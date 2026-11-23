@@ -466,6 +466,74 @@ void main() {
       expect(find.byType(MorphFixedLayout), findsOneWidget);
     });
 
+    // The picture of the next track is not decoded yet (skip spam, a slow CDN):
+    // the screen cannot know its shape for a moment. That moment must not drag
+    // the hero off the path it is on and back (two remounts of the artwork, the
+    // mix dissolve and the canvas).
+    Future<File> coldPicture(WidgetTester tester, String name, int w, int h) async {
+      final f = File('${dir.path}/$name.png');
+      await tester.runAsync(() async => f.writeAsBytes(await _png(w, h)));
+      return f;
+    }
+
+    screenTest('a square cover after a square cover, not decoded yet: the hero '
+        'path never moves', (tester) async {
+      phone(tester, const Size(360, 800));
+      await makeFiles(tester);
+      final next = await coldPicture(tester, 'next_square', 600, 600);
+      final p = await provide(tester, 'square0001', square.path);
+      await tester.pumpWidget(_screen(p));
+      await tester.pump();
+      expect(find.byType(MorphFixedLayout), findsOneWidget);
+      final before = tester.element(find.byType(MorphFixedLayout));
+
+      p.setTrack(_trackWith('square0002', next.path));
+      await tester.pump();
+      expect(find.byType(MorphFixedLayout), findsOneWidget,
+          reason: 'shape unknown: keep the path it is on');
+      expect(tester.element(find.byType(MorphFixedLayout)), same(before),
+          reason: 'the hero subtree must not be remounted');
+
+      await _settle(tester);
+      expect(find.byType(MorphFixedLayout), findsOneWidget);
+      expect(tester.element(find.byType(MorphFixedLayout)), same(before),
+          reason: 'known and still square: nothing to switch');
+    });
+
+    screenTest('a portrait cover after a square one switches once its shape is '
+        'known, at rest', (tester) async {
+      phone(tester, const Size(360, 800));
+      await makeFiles(tester);
+      final next = await coldPicture(tester, 'next_portrait', 600, 900);
+      final p = await provide(tester, 'square0001', square.path);
+      await tester.pumpWidget(_screen(p));
+      await tester.pump();
+      expect(find.byType(MorphFixedLayout), findsOneWidget);
+
+      p.setTrack(_trackWith('portrait02', next.path));
+      await tester.pump();
+      expect(find.byType(MorphFixedLayout), findsOneWidget,
+          reason: 'shape unknown: still the path it was on');
+
+      await _settle(tester);
+      expect(find.byType(MorphFixedLayout), findsNothing,
+          reason: 'the portrait is known now: back to the layout that crops it');
+    });
+
+    screenTest('the first cover ever, not decoded yet, starts on the safe layout '
+        'path and moves to the transform once it is known', (tester) async {
+      phone(tester, const Size(360, 800));
+      final first = await coldPicture(tester, 'first_square', 600, 600);
+      final p = await provide(tester, 'square0001', first.path);
+      await tester.pumpWidget(_screen(p));
+      await tester.pump();
+      expect(find.byType(MorphFixedLayout), findsNothing,
+          reason: 'nothing decided yet: the layout that is right for any picture');
+
+      await _settle(tester);
+      expect(find.byType(MorphFixedLayout), findsOneWidget);
+    });
+
     screenTest('the path does not switch during a flight', (tester) async {
       phone(tester, const Size(360, 800));
       await makeFiles(tester);

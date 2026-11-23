@@ -1369,11 +1369,20 @@ child: Transform.scale(
             );
         // A transform reproduces the flight only for a picture that is square or
         // wider than the box it is cropped to (see MorphFixedLayout), and never
-        // for a canvas video, whose crop depends on the box it fills. A picture
-        // whose shape is not known yet takes the layout that is right for any.
-        final canFixHero = !musicProvider.animatedCanvasEnabled &&
-            MorphFixedLayout.canReproduce(Size(totalW, heroH)) &&
-            MorphFixedLayout.canReproduceArt(_heroArtAspect.aspect);
+        // for a canvas video, whose crop depends on the box it fills. The first
+        // picture, while its shape is not known yet, takes the layout that is right
+        // for any.
+        final canFixWindow = !musicProvider.animatedCanvasEnabled &&
+            MorphFixedLayout.canReproduce(Size(totalW, heroH));
+        final heroAspect = _heroArtAspect.aspect;
+        final canFixHero =
+            canFixWindow && MorphFixedLayout.canReproduceArt(heroAspect);
+        // The aspect is unknown again on every track change until the new
+        // picture's decode lands. That decides nothing: the hero keeps the path
+        // it is on rather than dropping to the layout path and back, which
+        // remounts its subtree twice. The very first picture has no path to
+        // keep, and _fixedHero starts on the layout one.
+        final keepHeroPath = canFixWindow && heroAspect == null;
 
         return AnimatedBuilder(
           // Both stages. The morph drives the artwork; the panel fade drives the
@@ -1384,7 +1393,9 @@ child: Transform.scale(
             final t = _morphAnim.value;
             final fade = _panelFadeController.value;
             // Only at rest: swapping the layout under a moving picture is a jump.
-            if (!_morphController.isAnimating && (t == 0.0 || t == 1.0)) {
+            if (!_morphController.isAnimating &&
+                (t == 0.0 || t == 1.0) &&
+                !keepHeroPath) {
               _fixedHero = canFixHero;
             }
             final fixedHero = _fixedHero;
