@@ -46,6 +46,15 @@ class DockFrame {
 /// the cover lands on the bar and not on a ghost of the player.
 const double kDockFadeLead = 0.15;
 
+/// From this opacity up, the player is drawn opaque.
+///
+/// The fade ends in a long tail: the panel's spring spends a third of its flight
+/// in the last 2%, where the page under the player is a ghost of 2% or less. An
+/// opacity under 1 is a full-screen offscreen pass for the whole player; 1 is
+/// free, so the tail is drawn without one. A step of 2% is under what the eye
+/// tells apart (the page is dimmed by the scrim as well).
+const double kDockOpaqueAt = 0.98;
+
 /// The artwork at progress [t] (1 open, 0 on the cover).
 ///
 /// It rides the sheet as much as it can without ever passing the cover:
@@ -67,10 +76,11 @@ DockFrame dockFrame({
   final offset = (1 - p) * travel;
   final ride = travel <= 0 ? 0.0 : ((mini.top - open.top) / travel).clamp(0.0, 1.0);
   final target = open.shift(Offset(0, offset * ride));
+  final fade = ((p - kDockFadeLead) / (1 - kDockFadeLead)).clamp(0.0, 1.0);
   return DockFrame(
     rect: Rect.lerp(mini, target, p)!,
     corner: lerpDouble(miniCorner, openCorner, p)!,
-    playerAlpha: ((p - kDockFadeLead) / (1 - kDockFadeLead)).clamp(0.0, 1.0),
+    playerAlpha: fade >= kDockOpaqueAt ? 1.0 : fade,
     edgeFade: softEdge ? p : 0.0,
   );
 }

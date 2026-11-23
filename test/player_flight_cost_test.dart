@@ -75,7 +75,7 @@ void main() {
 
 /// Offscreen passes that reach the screen in a frame of the flight, in this
 /// scene, by progress, opening.
-final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 13};
+final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 12};
 
 /// The same, closing: the player was open and still, then pulled down.
 final Map<double, int> _closeCeilings = {0.5: 9};
