@@ -127,6 +127,7 @@ class MusicProvider
   late final SessionRecorder _session = SessionRecorder(
     store: _sessionStore,
     capture: _captureSession,
+    signature: _sessionSignature,
     positionMs: () => _position.inMilliseconds,
   );
 
@@ -151,6 +152,30 @@ class MusicProvider
       durationMs: _duration.inMilliseconds,
     );
   }
+
+  /// [SessionCore.signature] of what [_captureSession] would build, read straight
+  /// from the live fields. Runs on every notify, so it must not copy a list.
+  String? _sessionSignature() {
+    final track = _currentTrack;
+    if (track == null) return null;
+    final context = _currentPlayingTracks;
+    return SessionCore.signatureOf(
+      trackId: track.id,
+      contextLength: context?.length ?? 0,
+      contextFirstId: context == null || context.isEmpty ? null : context.first.id,
+      orderLength: _shuffleEnabled ? _getActivePlaylist().length : 0,
+      playlistId: _currentPlaylistId,
+      queueLength: _queue.length,
+      queueFirstId: _queue.isEmpty ? null : _queue.first.id,
+      shuffle: _shuffleEnabled,
+      repeat: _repeatMode.index,
+    );
+  }
+
+  /// Both session signatures, for the test that keeps them identical.
+  @visibleForTesting
+  ({String? cheap, String? full}) debugSessionSignatures() =>
+      (cheap: _sessionSignature(), full: _captureSession()?.signature);
 
   /// Puts the player back where the listener left it - paused, never playing.
   ///

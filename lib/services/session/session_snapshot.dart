@@ -56,10 +56,35 @@ class SessionCore {
   final int durationMs;
 
   /// A cheap fingerprint: two cores with the same signature serialise the same.
-  String get signature =>
-      '${track.id}|${context.length}|${context.isEmpty ? '' : context.first.id}|'
-      '${order.length}|$playlistId|${queue.length}|'
-      '${queue.isEmpty ? '' : queue.first.id}|$shuffle|$repeat';
+  String get signature => signatureOf(
+        trackId: track.id,
+        contextLength: context.length,
+        contextFirstId: context.isEmpty ? null : context.first.id,
+        orderLength: order.length,
+        playlistId: playlistId,
+        queueLength: queue.length,
+        queueFirstId: queue.isEmpty ? null : queue.first.id,
+        shuffle: shuffle,
+        repeat: repeat,
+      );
+
+  /// [signature] from bare fields, so the owner of the live state can compare
+  /// without copying its lists into a core first. The one place the format
+  /// lives: [signature] is defined through it.
+  static String signatureOf({
+    required String trackId,
+    required int contextLength,
+    String? contextFirstId,
+    required int orderLength,
+    String? playlistId,
+    required int queueLength,
+    String? queueFirstId,
+    required bool shuffle,
+    required int repeat,
+  }) =>
+      '$trackId|$contextLength|${contextFirstId ?? ''}|'
+      '$orderLength|$playlistId|$queueLength|'
+      '${queueFirstId ?? ''}|$shuffle|$repeat';
 
   /// Keeps at most [maxContext] tracks of the list, windowed around the current
   /// one so "what plays next" survives, and drops [order] ids that fell out.

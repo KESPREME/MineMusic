@@ -123,6 +123,36 @@ void main() {
     });
   });
 
+  group('SessionCore.signatureOf', () {
+    String viaFields(SessionCore c) => SessionCore.signatureOf(
+          trackId: c.track.id,
+          contextLength: c.context.length,
+          contextFirstId: c.context.isEmpty ? null : c.context.first.id,
+          orderLength: c.order.length,
+          playlistId: c.playlistId,
+          queueLength: c.queue.length,
+          queueFirstId: c.queue.isEmpty ? null : c.queue.first.id,
+          shuffle: c.shuffle,
+          repeat: c.repeat,
+        );
+
+    test('is byte-for-byte the signature of the core with the same fields', () {
+      final fixtures = <SessionCore>[
+        SessionCore(track: t('solo')),
+        core(),
+        core(n: 0),
+        core(shuffle: true, order: ['s2', 's0', 's1']),
+        core(queue: [t('q1'), t('q2')]),
+        core(shuffle: true, order: ['s1', 's2', 's0'], queue: [t('q9')]),
+        SessionCore(track: t('a'), context: [t('b')], repeat: 0),
+        SessionCore(track: t('a'), context: [t('b')], repeat: 1, playlistId: 'PL'),
+        SessionCore(track: t('a'), context: [t('b')], repeat: 2),
+      ];
+      for (final c in fixtures) {
+        expect(viaFields(c), c.signature, reason: c.signature);
+      }
+    });
+  });
   group('SessionSnapshot.resumeAt', () {
     SessionSnapshot snap(int pos, {int dur = 200000}) => SessionSnapshot(
           SessionCore(track: t('a'), durationMs: dur),
@@ -336,6 +366,82 @@ void main() {
       r.dispose();
     });
 
+    test('notes with nothing changed never build the snapshot', () async {
+      var captures = 0;
+      var sig = 'a';
+      final counting = SessionRecorder(
+        store: store,
+        capture: () {
+          captures++;
+          return live;
+        },
+        signature: () => sig,
+        positionMs: () => pos,
+        debounce: const Duration(milliseconds: 30),
+        tick: const Duration(milliseconds: 40),
+      );
+      addTearDown(counting.dispose);
+
+      counting.note(playing: false);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(captures, 1, reason: 'the first state is written once');
+
+      for (var i = 0; i < 50; i++) {
+        counting.note(playing: false);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(captures, 1, reason: '50 unchanged notes copy nothing');
+
+      sig = 'b';
+      for (var i = 0; i < 5; i++) {
+        counting.note(playing: false);
+      }
+      expect(captures, 1, reason: 'a change is only noticed, not captured');
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(captures, 2, reason: 'the burst is captured once, on the flush');
+    });
+
+    test('the playhead tick checks for a song without building the snapshot',
+        () async {
+      var captures = 0;
+      final counting = SessionRecorder(
+        store: store,
+        capture: () {
+          captures++;
+          return live;
+        },
+        signature: () => 'a',
+        positionMs: () => pos,
+        debounce: const Duration(milliseconds: 30),
+        tick: const Duration(milliseconds: 20),
+      );
+      addTearDown(counting.dispose);
+
+      counting.note(playing: true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final afterFirstWrite = captures;
+      pos = 31000;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(afterFirstWrite, 1, reason: 'the debounced core write');
+      expect(captures, 1, reason: 'ticks must not capture');
+      expect(await pos0(), 31000);
+    });
+
+    test('a tick with no song loaded writes nothing', () async {
+      final empty = SessionRecorder(
+        store: store,
+        capture: () => null,
+        signature: () => null,
+        positionMs: () => 999,
+        debounce: const Duration(milliseconds: 30),
+        tick: const Duration(milliseconds: 20),
+      );
+      addTearDown(empty.dispose);
+      empty.note(playing: true);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(await pos0(), isNull);
+    });
     test('after dispose it is silent', () async {
       rec.dispose();
       rec.note(playing: true);
@@ -425,6 +531,68 @@ void main() {
     });
   });
 
+  group('the cheap session signature of the provider', () {
+    Future<MusicProvider> boot(Map<String, Object> prefs) async {
+      SharedPreferences.setMockInitialValues(prefs);
+      final store = SessionStore()..enable();
+      await store.preload();
+      return MusicProvider(sessionStore: store);
+    }
+
+    Map<String, Object> saved({bool shuffle = false, int repeat = 0}) => {
+          'session_v1_core': SessionCore(
+            track: t('s1'),
+            context: [for (var i = 0; i < 3; i++) t('s$i')],
+            order: shuffle ? ['s2', 's1', 's0'] : const [],
+            playlistId: 'PL1',
+            queue: [t('q1'), t('q2')],
+            shuffle: shuffle,
+            repeat: repeat,
+            durationMs: 200000,
+          ).encode(),
+          'session_v1_pos': 95000,
+          if (shuffle) 'shuffleEnabled': true,
+        };
+
+    void expectParity(MusicProvider p, {required bool hasTrack}) {
+      final s = p.debugSessionSignatures();
+      expect(s.cheap, s.full, reason: 'cheap and full signatures must agree');
+      expect(s.cheap != null, hasTrack);
+    }
+
+    test('nothing loaded: both are null', () async {
+      final p = await boot({});
+      expectParity(p, hasTrack: false);
+      p.dispose();
+    });
+
+    test('a track with a list and a queue: both agree', () async {
+      final p = await boot(saved());
+      await until(() => p.currentTrack != null);
+      expectParity(p, hasTrack: true);
+      p.dispose();
+    });
+
+    test('shuffle on, with its order: both agree', () async {
+      final p = await boot(saved(shuffle: true));
+      await until(() => p.currentTrack != null);
+      expect(p.shuffleEnabled, isTrue);
+      expectParity(p, hasTrack: true);
+      p.dispose();
+    });
+
+    test('every repeat mode and a queue change: both agree', () async {
+      final p = await boot(saved());
+      await until(() => p.currentTrack != null);
+      for (final mode in RepeatMode.values) {
+        p.setRepeatMode(mode);
+        expectParity(p, hasTrack: true);
+      }
+      p.addToQueue(t('q3'));
+      expectParity(p, hasTrack: true);
+      p.dispose();
+    });
+  });
   group('AppPlatform', () {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     setUp(AppPlatform.resetCache);
