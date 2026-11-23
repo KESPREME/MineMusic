@@ -73,6 +73,7 @@ abstract final class AppFont {
     if (f == _family && d == _weightDelta) return;
     _family = f;
     _weightDelta = d;
+    _cache.clear();
     revision.value++;
   }
 
@@ -80,7 +81,21 @@ abstract final class AppFont {
   static void debugReset() {
     _family = defaultFamily;
     _weightDelta = 0;
+    _cache.clear();
+    debugGoogleFontsCalls = 0;
   }
+
+  /// How many times [style] went to google_fonts, for tests.
+  @visibleForTesting
+  static int debugGoogleFontsCalls = 0;
+
+  /// How many styles are remembered, for tests.
+  @visibleForTesting
+  static int get debugCacheSize => _cache.length;
+
+  /// The most styles remembered at once.
+  @visibleForTesting
+  static const int cacheLimit = 512;
 
   /// [weight] moved by the weight setting (null reads as regular, w400).
   static FontWeight? shift(FontWeight? weight) {
@@ -91,9 +106,89 @@ abstract final class AppFont {
     return FontWeight.values[i];
   }
 
+  /// Each style asked for, by what was asked. google_fonts is not free (it copies
+  /// the style twice, matches the weight against the family's variants and builds
+  /// two strings to ask whether the face is loaded) and builds call this for
+  /// every text they draw. A [TextStyle] is immutable, so the answer to one
+  /// request is the answer to every later one, until the family or the weight
+  /// setting changes ([apply] empties this).
+  ///
+  /// Bounded, oldest out first: a color animated through [style] is a new request
+  /// on every frame.
+  static final Map<_StyleKey, TextStyle> _cache = <_StyleKey, TextStyle>{};
+
   /// A text style in the chosen family. Same parameters as
   /// `GoogleFonts.plusJakartaSans`.
   static TextStyle style({
+    TextStyle? textStyle,
+    Color? color,
+    Color? backgroundColor,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    double? letterSpacing,
+    double? wordSpacing,
+    TextBaseline? textBaseline,
+    double? height,
+    Locale? locale,
+    Paint? foreground,
+    Paint? background,
+    List<Shadow>? shadows,
+    List<FontFeature>? fontFeatures,
+    TextDecoration? decoration,
+    Color? decorationColor,
+    TextDecorationStyle? decorationStyle,
+    double? decorationThickness,
+  }) {
+    // A Paint is mutable and compares by identity, so a style that carries one
+    // is made fresh, as it always was.
+    final probe = foreground == null && background == null
+        ? _StyleKey(textStyle, color, backgroundColor, fontSize, fontWeight,
+            fontStyle, letterSpacing, wordSpacing, textBaseline, height, locale,
+            shadows, fontFeatures, decoration, decorationColor, decorationStyle,
+            decorationThickness)
+        : null;
+    if (probe != null) {
+      final known = _cache[probe];
+      if (known != null) return known;
+    }
+    // The remembered request owns its lists, so a caller that changes its own
+    // afterwards cannot change what the next caller is given.
+    final key = probe?.owningItsLists();
+    if (key != null) {
+      shadows = key.shadows;
+      fontFeatures = key.fontFeatures;
+    }
+    debugGoogleFontsCalls++;
+    final made = _fromGoogleFonts(
+      textStyle: textStyle,
+      color: color,
+      backgroundColor: backgroundColor,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      fontStyle: fontStyle,
+      letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+      textBaseline: textBaseline,
+      height: height,
+      locale: locale,
+      foreground: foreground,
+      background: background,
+      shadows: shadows,
+      fontFeatures: fontFeatures,
+      decoration: decoration,
+      decorationColor: decorationColor,
+      decorationStyle: decorationStyle,
+      decorationThickness: decorationThickness,
+    );
+    if (key != null) {
+      if (_cache.length >= cacheLimit) _cache.remove(_cache.keys.first);
+      _cache[key] = made;
+    }
+    return made;
+  }
+
+  static TextStyle _fromGoogleFonts({
     TextStyle? textStyle,
     Color? color,
     Color? backgroundColor,
@@ -235,4 +330,111 @@ abstract final class AppFont {
 
     root.visitChildren(visit);
   }
+}
+
+/// What [AppFont.style] was asked for, as a map key: every parameter that shapes
+/// the style, compared by value (a Paint is never part of one).
+@immutable
+class _StyleKey {
+  _StyleKey(
+    this.textStyle,
+    this.color,
+    this.backgroundColor,
+    this.fontSize,
+    this.fontWeight,
+    this.fontStyle,
+    this.letterSpacing,
+    this.wordSpacing,
+    this.textBaseline,
+    this.height,
+    this.locale,
+    this.shadows,
+    this.fontFeatures,
+    this.decoration,
+    this.decorationColor,
+    this.decorationStyle,
+    this.decorationThickness,
+  ) : hashCode = Object.hash(
+          textStyle,
+          color,
+          backgroundColor,
+          fontSize,
+          fontWeight,
+          fontStyle,
+          letterSpacing,
+          wordSpacing,
+          textBaseline,
+          height,
+          locale,
+          shadows == null ? null : Object.hashAll(shadows),
+          fontFeatures == null ? null : Object.hashAll(fontFeatures),
+          decoration,
+          decorationColor,
+          decorationStyle,
+          decorationThickness,
+        );
+
+  final TextStyle? textStyle;
+  final Color? color;
+  final Color? backgroundColor;
+  final double? fontSize;
+  final FontWeight? fontWeight;
+  final FontStyle? fontStyle;
+  final double? letterSpacing;
+  final double? wordSpacing;
+  final TextBaseline? textBaseline;
+  final double? height;
+  final Locale? locale;
+  final List<Shadow>? shadows;
+  final List<FontFeature>? fontFeatures;
+  final TextDecoration? decoration;
+  final Color? decorationColor;
+  final TextDecorationStyle? decorationStyle;
+  final double? decorationThickness;
+
+  @override
+  final int hashCode;
+
+  /// The same request with its two lists copied and sealed.
+  _StyleKey owningItsLists() => _StyleKey(
+        textStyle,
+        color,
+        backgroundColor,
+        fontSize,
+        fontWeight,
+        fontStyle,
+        letterSpacing,
+        wordSpacing,
+        textBaseline,
+        height,
+        locale,
+        shadows == null ? null : List<Shadow>.unmodifiable(shadows!),
+        fontFeatures == null ? null : List<FontFeature>.unmodifiable(fontFeatures!),
+        decoration,
+        decorationColor,
+        decorationStyle,
+        decorationThickness,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _StyleKey &&
+      other.hashCode == hashCode &&
+      other.fontSize == fontSize &&
+      other.fontWeight == fontWeight &&
+      other.color == color &&
+      other.height == height &&
+      other.letterSpacing == letterSpacing &&
+      other.fontStyle == fontStyle &&
+      other.textStyle == textStyle &&
+      other.backgroundColor == backgroundColor &&
+      other.wordSpacing == wordSpacing &&
+      other.textBaseline == textBaseline &&
+      other.locale == locale &&
+      listEquals(other.shadows, shadows) &&
+      listEquals(other.fontFeatures, fontFeatures) &&
+      other.decoration == decoration &&
+      other.decorationColor == decorationColor &&
+      other.decorationStyle == decorationStyle &&
+      other.decorationThickness == decorationThickness;
 }
