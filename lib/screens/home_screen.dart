@@ -95,12 +95,6 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    // Bottom inset derived from the actual persistent surfaces: mini-player
-    // inset token + navigation bar + breathing gap + system gesture area.
-    final bottomInset = GlassTokens.playerBottomInset +
-        88 +
-        MediaQuery.paddingOf(context).bottom;
-
     return Scaffold(
       extendBody: true,
       backgroundColor: Colors.transparent, // Ambient canvas behind
@@ -154,7 +148,6 @@ class _HomeScreenState extends State<HomeScreen>
               // so the swap does not shift the header or the scroll extent.
               SliverToBoxAdapter(
                 child: _HomeBody(
-                  bottomInset: bottomInset,
                   entryController: _entry,
                   heroBuilder: _buildTopPicks,
                 ),
@@ -999,6 +992,18 @@ class _VideoShelf extends StatelessWidget {
   }
 }
 
+/// Bottom inset derived from the actual persistent surfaces: mini-player inset
+/// token + navigation bar + breathing gap + system gesture area.
+///
+/// Read by the few widgets that lay out against it (the skeleton, the retry and
+/// the space under the last shelf), each in its own build, never by the screen
+/// or the body. Under the shell's `Scaffold(extendBody: true)` the padding this
+/// reads is the nav bar's height, which moves on every frame the bar minimizes
+/// or expands. Read by the screen, that rebuilt the whole feed for each of those
+/// frames, including while a page pushed over Home was the one being scrolled.
+double _homeBottomInset(BuildContext context) =>
+    GlassTokens.playerBottomInset + 88 + MediaQuery.paddingOf(context).bottom;
+
 /// What the hero carousel is made of: [_HomeScreenState._topPicksList] and
 /// [_HomeScreenState._heroCandidate] read nothing else.
 ReadSignature _heroRead(MusicProvider p) => ReadSignature([
@@ -1048,12 +1053,9 @@ ReadSignature _lowerRead(MusicProvider p) => ReadSignature([
 /// also gives up on its own after [_kSkeletonGiveUpAfter].
 class _HomeBody extends StatefulWidget {
   const _HomeBody({
-    required this.bottomInset,
     required this.entryController,
     required this.heroBuilder,
   });
-
-  final double bottomInset;
 
   /// Owned by the screen: the entry choreography controller must outlive any
   /// swap between placeholder and content, so the skeleton cannot own it.
@@ -1139,9 +1141,13 @@ class _HomeBodyState extends State<_HomeBody> {
 
     final showSkeleton = loading && !_gaveUp;
     if (showSkeleton) {
-      return HomeSkeleton(
-        bottomInset: widget.bottomInset,
-        withHero: hasHero,
+      // A Builder, so the skeleton alone follows the bottom inset (see
+      // [_homeBottomInset]).
+      return Builder(
+        builder: (context) => HomeSkeleton(
+          bottomInset: _homeBottomInset(context),
+          withHero: hasHero,
+        ),
       );
     }
 
@@ -1150,7 +1156,6 @@ class _HomeBodyState extends State<_HomeBody> {
     // away content the listener could actually use.
     if (exhausted || _gaveUp) {
       return _HomeRetry(
-        bottomInset: widget.bottomInset,
         onRetry: () {
           setState(() => _gaveUp = false);
           _armGiveUpTimer();
@@ -1160,7 +1165,6 @@ class _HomeBodyState extends State<_HomeBody> {
     }
 
     return _RealHomeBody(
-      bottomInset: widget.bottomInset,
       entryController: widget.entryController,
       heroBuilder: widget.heroBuilder,
     );
@@ -1170,12 +1174,10 @@ class _HomeBodyState extends State<_HomeBody> {
 /// The screen's real content: hero plus lower sections.
 class _RealHomeBody extends StatelessWidget {
   const _RealHomeBody({
-    required this.bottomInset,
     required this.entryController,
     required this.heroBuilder,
   });
 
-  final double bottomInset;
   final AnimationController entryController;
   final WidgetBuilder heroBuilder;
 
@@ -1222,7 +1224,6 @@ class _RealHomeBody extends StatelessWidget {
         Selector<MusicProvider, int>(
           selector: (_, p) => p.homeContentVersion,
           child: _LowerSections(
-            bottomInset: bottomInset,
             // The hero is its own block here, so the section gap has to be
             // applied across that boundary explicitly.
             topGap: hasHero ? t.HomeTokens.sectionGap : 0.0,
@@ -1238,13 +1239,13 @@ class _RealHomeBody extends StatelessWidget {
 
 /// The load settled with nothing to show, and a retry is the honest response.
 class _HomeRetry extends StatelessWidget {
-  const _HomeRetry({required this.bottomInset, required this.onRetry});
+  const _HomeRetry({required this.onRetry});
 
-  final double bottomInset;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = _homeBottomInset(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 48,
           t.HomeTokens.contentPadding, 100 + bottomInset),
@@ -1294,13 +1295,10 @@ class _HomeRetry extends StatelessWidget {
 
 class _LowerSections extends StatelessWidget {
 const _LowerSections({
-      required this.bottomInset,
       required this.topGap,
       this.heroSection,
       this.heroTrackIds = const {},
     });
-
-    final double bottomInset;
 
     /// Space between a rendered hero carousel and the first section below it.
     /// The hero is a separate sliver, so the inter-section gap does not reach
@@ -1526,7 +1524,12 @@ const _LowerSections({
           if (i > 0) const SizedBox(height: t.HomeTokens.sectionGap),
           sections[i],
         ],
-        SizedBox(height: bottomInset - 88 + 28),
+        // A Builder, so the space under the last shelf alone follows the bottom
+        // inset (see [_homeBottomInset]).
+        Builder(
+          builder: (context) =>
+              SizedBox(height: _homeBottomInset(context) - 88 + 28),
+        ),
       ],
     );
   }

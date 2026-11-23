@@ -598,7 +598,7 @@ class StaggerIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MediaQuery.of(context).disableAnimations;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     if (reduced) return child;
     final curved = CurvedAnimation(parent: controller, curve: interval);
     return AnimatedBuilder(
