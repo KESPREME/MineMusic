@@ -31,8 +31,14 @@ Nothing else upstream was touched (`JustAudioPlugin.java`, `MainMethodCallHandle
     configuration); registers in `MixControl` by audio session id; optional PCM dump.
   - `MixControl`: process-wide AutoMix/dump flags and the session-id -> sink registry.
   - `PcmDump`: debug dump of what the sink accepted (see below).
-  - `MixNative`: guarded `System.loadLibrary("minemix")`, `version()`, `selfTest()`.
-- `android/src/main/cpp/`: `CMakeLists.txt` (Android), `minemix_core.cmake` (shared
+  - `MixNative`: guarded `System.loadLibrary("minemix")`, `version()`, `selfTest()`, and (P1b,
+    compile-only until P1c wires the sink) the renderer over direct `ByteBuffer`s: one-shot
+    `render(planJson, a, b, out, info)` and streaming `open` / `process` / `close`, errors as
+    negative codes plus `lastError()`.
+- `android/src/main/cpp/`: `mix_plan.{h,cpp}` (the MixPlan, its JSON reader and validation, the
+  twin of `lib/services/transition/mix_plan.dart`), `mix_renderer.{h,cpp}` (the renderer: sample
+  envelopes, Signalsmith stretch, 200 Hz low shelves, true-peak lookahead limiter; its contract is
+  in the header), `CMakeLists.txt` (Android), `minemix_core.cmake` (shared
   with `tool/mix_render`), `minemix.{h,cpp}` (portable core), `jni.cpp`,
   `third_party/` (see `third_party/VENDORED.md`).
 - `android/consumer-rules.pro`: keeps `MixNative`'s JNI method names under R8.
