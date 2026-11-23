@@ -57,7 +57,10 @@ class MixerInfo {
       autoMixMode: raw['autoMixMode'] == true,
       dump: raw['dump'] == true,
       sessions: sessions is List
-          ? [for (final s in sessions) if (s is num) s.toInt()]
+          ? [
+              for (final s in sessions)
+                if (s is num) s.toInt()
+            ]
           : const <int>[],
     );
   }
