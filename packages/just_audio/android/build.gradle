@@ -29,6 +29,15 @@ project.getTasks().withType(JavaCompile) {
 
 apply plugin: "com.android.library"
 
+// AutoMix: build libminemix.so only for the ABIs Flutter is asked for (CI builds
+// arm64 only); all three when the property is absent (IDE sync, tests).
+def mixAbis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+if (project.hasProperty("target-platform")) {
+    def byFlutter = ["android-arm": "armeabi-v7a", "android-arm64": "arm64-v8a", "android-x64": "x86_64"]
+    def asked = project.property("target-platform").toString().split(",").collect { byFlutter[it.trim()] }.findAll { it }
+    if (!asked.isEmpty()) mixAbis = asked
+}
+
 android {
     namespace "com.ryanheise.just_audio"
 
@@ -48,7 +57,7 @@ android {
         consumerProguardFiles "consumer-rules.pro"
         externalNativeBuild {
             cmake {
-                abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
+                abiFilters(*mixAbis)
                 arguments "-DANDROID_STL=c++_static"
             }
         }

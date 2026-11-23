@@ -10,12 +10,12 @@ Why vendored: AutoMix v2 needs to wrap the ExoPlayer audio sink
 `new DefaultRenderersFactory(context)` and offers no hook for an `AudioSink`.
 Commit `50bb6b3` is the pub release unchanged; everything below came after it.
 
-## Edits to upstream files (budget: 40 lines; used: 28 = 26 added, 2 removed)
+## Edits to upstream files (budget: 40 lines; used: 37 = 35 added, 2 removed)
 
 | File | Lines | Change |
 |---|---|---|
 | `android/src/main/java/com/ryanheise/just_audio/AudioPlayer.java` | +1 import, 1 changed (`:780`) (+2 / -1) | `new DefaultRenderersFactory(context)` becomes `new MixRenderersFactory(context)` |
-| `android/build.gradle` | +24 / -1 | `ndkVersion "28.2.13676358"`; `minSdk` 16 -> 21 (NDK r26+ cannot target lower; the app's minSdk is 24); `consumerProguardFiles "consumer-rules.pro"`; `externalNativeBuild.cmake` (abiFilters arm64-v8a, armeabi-v7a, x86_64; `-DANDROID_STL=c++_static`; path `src/main/cpp/CMakeLists.txt`, CMake 3.22.1); `testOptions.unitTests.returnDefaultValues`; `testImplementation junit:junit:4.13.2` |
+| `android/build.gradle` | +33 / -1 | `ndkVersion "28.2.13676358"`; `minSdk` 16 -> 21 (NDK r26+ cannot target lower; the app's minSdk is 24); `consumerProguardFiles "consumer-rules.pro"`; `externalNativeBuild.cmake` (abiFilters: arm64-v8a, armeabi-v7a, x86_64, narrowed to what `-Ptarget-platform` asks for so an arm64 release builds one ABI; `-DANDROID_STL=c++_static`; path `src/main/cpp/CMakeLists.txt`, CMake 3.22.1); `testOptions.unitTests.returnDefaultValues`; `testImplementation junit:junit:4.13.2` |
 
 Nothing else upstream was touched (`JustAudioPlugin.java`, `MainMethodCallHandler.java`,
 `lib/just_audio.dart` are as released).
