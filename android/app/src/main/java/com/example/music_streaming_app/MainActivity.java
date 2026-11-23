@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
+import android.hardware.display.DisplayManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioDeviceCallback;
 import android.media.AudioManager;
@@ -41,6 +43,31 @@ public class MainActivity extends AudioServiceFragmentActivity {
 
     private AudioManager audioManager;
     private EventChannel.EventSink eventSink;
+
+    /**
+     * Re-applies the refresh-rate request when this activity's display changes
+     * mode (a Samsung switching FHD to QHD, an OEM profile, an external display
+     * plugged in). Registered while resumed, see watchDisplay().
+     */
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                }
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    final android.view.Display display = activityDisplay();
+                    if (display != null && display.getDisplayId() == displayId) {
+                        requestHighRefreshRate();
+                    }
+                }
+            };
+    private boolean watchingDisplay;
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -194,6 +221,27 @@ public class MainActivity extends AudioServiceFragmentActivity {
     protected void onResume() {
         super.onResume();
         requestHighRefreshRate();
+        watchDisplay();
+    }
+
+    @Override
+    protected void onPause() {
+        stopWatchingDisplay();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopWatchingDisplay();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // The manifest handles screenSize, density and the rest itself, so a
+        // resolution switch does not recreate the activity or run onResume.
+        requestHighRefreshRate();
     }
 
     /**
@@ -202,13 +250,20 @@ public class MainActivity extends AudioServiceFragmentActivity {
      * unless it asks, which caps every animation at 60 fps. Same approach as
      * flutter_displaymode's setHighRefreshRate, without the dependency. The
      * engine follows the display's vsync, and draws nothing when nothing moves.
+     *
+     * The mode id is only valid at the resolution it was picked for, and the
+     * request is stored in the window, so it has to be made again whenever the
+     * display changes under a running activity: from onResume, from
+     * onConfigurationChanged and from a display listener. It is cheap to repeat,
+     * because the window is only touched when the best mode id differs from the
+     * stored one (so a switch it caused ends there). Only the mode id is asked
+     * for: preferredRefreshRate and Surface.setFrameRate are held back until a
+     * measurement on a device shows the app is not getting 120 Hz.
      */
     private void requestHighRefreshRate() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
         try {
-            final android.view.Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    ? getDisplay()
-                    : getWindowManager().getDefaultDisplay();
+            final android.view.Display display = activityDisplay();
             if (display == null) return;
             final android.view.Display.Mode current = display.getMode();
             android.view.Display.Mode best = current;
@@ -226,6 +281,39 @@ public class MainActivity extends AudioServiceFragmentActivity {
             }
         } catch (Throwable ignored) {
             // A display that refuses is left at its default rate.
+        }
+    }
+
+    /** The display this activity is on, or null when it has none right now. */
+    private android.view.Display activityDisplay() {
+        try {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? getDisplay()
+                    : getWindowManager().getDefaultDisplay();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private void watchDisplay() {
+        if (watchingDisplay || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            final DisplayManager displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (displays == null) return;
+            displays.registerDisplayListener(displayListener, mainHandler);
+            watchingDisplay = true;
+        } catch (Throwable ignored) {
+            // Without the listener the request is still made on resume.
+        }
+    }
+
+    private void stopWatchingDisplay() {
+        if (!watchingDisplay) return;
+        watchingDisplay = false;
+        try {
+            final DisplayManager displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (displays != null) displays.unregisterDisplayListener(displayListener);
+        } catch (Throwable ignored) {
         }
     }
 
