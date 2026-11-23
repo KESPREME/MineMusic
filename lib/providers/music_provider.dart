@@ -1118,7 +1118,7 @@ for (final track in releases)
       onStarted: (provider) {
         if (!_lyricsCurrent(generation)) return;
         _lyricsProviderStates[provider] = ProviderState.fetching;
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
       onResult: (provider, entries) {
         if (!_lyricsCurrent(generation)) return;
@@ -1138,7 +1138,7 @@ for (final track in releases)
             return;
           }
         }
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
       onCancelled: (provider) {
         if (!_lyricsCurrent(generation)) return;
@@ -1156,7 +1156,7 @@ for (final track in releases)
             unawaited(_fetchSelectedProvider(provider, generation));
           }
         }
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
     );
   }
@@ -1190,13 +1190,24 @@ for (final track in releases)
     notifyListeners();
   }
 
-  /// Notifies for provider-sheet progress.
-  ///
-  /// Deliberately a plain [notifyListeners]. It fires several times per lookup as
-  /// providers report, and the listener that cares about that is the live sheet -
-  /// which selects on the maps above and rebuilds only when they change.
+  /// Notifies for a failed dedicated fetch.
   void _notifyLyrics() {
     notifyListeners();
+  }
+
+  /// Ticks when a provider in the race starts, answers, or is given up on.
+  /// Those change only the live sheet's rows ("Fetching...", "Found", "Not
+  /// found"); what is on screen changes through [_applyProviderLyrics].
+  ///
+  /// A lookup reports twice per provider and a dozen providers race, so routing
+  /// these through [notifyListeners] made one track start rebuild every broad
+  /// listener ~25 extra times for a sheet that is rarely open. The sheet listens
+  /// here as well as to the provider; nothing else reads those states.
+  final ValueNotifier<int> lyricsProgress = ValueNotifier<int>(0);
+
+  void _notifyLyricsProgress() {
+    if (_disposed) return;
+    lyricsProgress.value++;
   }
 
   /// The provider sheet's manual choice.
@@ -3187,6 +3198,11 @@ for (final track in releases)
       _currentPlaylistId != null &&
       _currentPlaylistId != 'auto_queue' &&
       !_isAutoQueueContext;
+
+  /// Runs the player's own advance to [id], as the engine reports it, for tests
+  /// of what a track start announces.
+  @visibleForTesting
+  Future<void> debugAdvanceTo(String id) => _onPlayerAdvancedTo(id);
 
   /// The player moved to a windowed track on its own.
   ///
@@ -6993,6 +7009,7 @@ for (final track in releases)
     _audioSubscriptions.clear();
     _notifyDebouncer?.cancel();
     _lyricsDurationTimer?.cancel();
+    lyricsProgress.dispose();
     unawaited(_seekEvents.close());
 
     _audioService.dispose();

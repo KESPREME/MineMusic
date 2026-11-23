@@ -275,33 +275,39 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
                 width: 0.8,
               ),
             ),
-            child: Selector<MusicProvider, _LiveData>(
-              selector: (_, p) => _LiveData(
-                current: p.lyricsSourceProvider,
-                states: Map.of(p.lyricsProviderStates),
-                loading: p.isLoadingLyrics,
+            // A provider starting or being given up on does not notify the
+            // provider (see MusicProvider.lyricsProgress); it ticks this instead.
+            // Building the Selector anew each tick makes it read the states again.
+            child: ListenableBuilder(
+              listenable: context.read<MusicProvider>().lyricsProgress,
+              builder: (context, _) => Selector<MusicProvider, _LiveData>(
+                selector: (_, p) => _LiveData(
+                  current: p.lyricsSourceProvider,
+                  states: Map.of(p.lyricsProviderStates),
+                  loading: p.isLoadingLyrics,
+                ),
+                builder: (context, data, _) {
+                  _maybeDismissOnLand(data.current);
+                  return CustomScrollView(
+                    controller: scrollController,
+                    // Clamping: this is a translucent lens, and a stretch
+                    // overscroll under one renders black at both edges on Android.
+                    physics: const ClampingScrollPhysics(),
+                    slivers: [
+                      SliverToBoxAdapter(child: _header(accent, data)),
+                      if (providers.isEmpty)
+                        SliverToBoxAdapter(child: _empty())
+                      else
+                        SliverList.builder(
+                          itemCount: providers.length,
+                          itemBuilder: (context, index) =>
+                              _row(context, providers[index], data),
+                        ),
+                      SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
+                    ],
+                  );
+                },
               ),
-              builder: (context, data, _) {
-                _maybeDismissOnLand(data.current);
-                return CustomScrollView(
-                  controller: scrollController,
-                  // Clamping: this is a translucent lens, and a stretch
-                  // overscroll under one renders black at both edges on Android.
-                  physics: const ClampingScrollPhysics(),
-                  slivers: [
-                    SliverToBoxAdapter(child: _header(accent, data)),
-                    if (providers.isEmpty)
-                      SliverToBoxAdapter(child: _empty())
-                    else
-                      SliverList.builder(
-                        itemCount: providers.length,
-                        itemBuilder: (context, index) =>
-                            _row(context, providers[index], data),
-                      ),
-                    SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
-                  ],
-                );
-              },
             ),
           );
         },
