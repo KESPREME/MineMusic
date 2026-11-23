@@ -944,23 +944,33 @@ class InnerTubeService {
           final url = await _extractBestStream(streamingData, preferredBitrate);
           if (url != null) {
             final sep = url.contains('?') ? '&' : '?';
-            debugPrint('InnerTubeService: stream via webRemix+poToken');
+            if (kDebugMode) {
+              debugPrint('InnerTubeService: stream via webRemix+poToken');
+            }
             return '$url${sep}pot=${Uri.encodeComponent(pots.streaming)}';
           }
           // Visible fallthrough: OK status but cipher-only formats (no
           // plain url) — the ladder is next, not a silent mystery.
-          debugPrint('InnerTubeService: webRemix+poToken OK but no plain '
-              'stream url (cipher-only?) for $videoId');
+          if (kDebugMode) {
+            debugPrint('InnerTubeService: webRemix+poToken OK but no plain '
+                'stream url (cipher-only?) for $videoId');
+          }
         } else {
-          debugPrint('InnerTubeService: webRemix+poToken OK but no '
-              'streamingData for $videoId');
+          if (kDebugMode) {
+            debugPrint('InnerTubeService: webRemix+poToken OK but no '
+                'streamingData for $videoId');
+          }
         }
       } else {
-        debugPrint(
-            'InnerTubeService: webRemix+poToken not OK: ${status?['status']} ${status?['reason']}');
+        if (kDebugMode) {
+          debugPrint(
+              'InnerTubeService: webRemix+poToken not OK: ${status?['status']} ${status?['reason']}');
+        }
       }
     } catch (e) {
-      debugPrint('InnerTubeService: webRemix+poToken failed: $e');
+      if (kDebugMode) {
+        debugPrint('InnerTubeService: webRemix+poToken failed: $e');
+      }
     }
 
     // FALLBACK ladder (token-less; usually bot-gated, kept for rotation waves
@@ -975,15 +985,19 @@ class InnerTubeService {
         final playerResponse = await _getPlayerWithClient(videoId, client);
         final status = playerResponse['playabilityStatus'];
         if (status?['status'] != 'OK') {
-          debugPrint(
-              'InnerTubeService: $client not OK for $videoId: ${status?['status']} ${status?['reason']}');
+          if (kDebugMode) {
+            debugPrint(
+                'InnerTubeService: $client not OK for $videoId: ${status?['status']} ${status?['reason']}');
+          }
           continue;
         }
         final streamingData = playerResponse['streamingData'];
         if (streamingData == null) continue;
         final url = await _extractBestStream(streamingData, preferredBitrate);
         if (url != null) {
-          debugPrint('InnerTubeService: stream via $client');
+          if (kDebugMode) {
+            debugPrint('InnerTubeService: stream via $client');
+          }
           return url;
         }
       } catch (e) {

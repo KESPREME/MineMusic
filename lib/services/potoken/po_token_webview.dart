@@ -135,7 +135,7 @@ class PoTokenWebGenerator {
       onConsoleMessage: (controller, consoleMessage) {
         final msg = consoleMessage.message;
         if (msg.contains('Uncaught')) {
-          debugPrint('PoTokenWebView JS error: $msg');
+          if (kDebugMode) debugPrint('PoTokenWebView JS error: $msg');
           if (!_readyCompleted) {
             _readyCompleted = true;
             completer.completeError(Exception('PoTokenWebView: $msg'));

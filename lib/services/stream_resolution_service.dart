@@ -162,23 +162,29 @@ class StreamResolutionService {
       try {
         legResult = await fut;
       } catch (e) {
-        debugPrint(
-            'StreamResolution: leg $index threw: $e');
+        if (kDebugMode) {
+          debugPrint(
+              'StreamResolution: leg $index threw: $e');
+        }
         legResult = null;
       }
       try {
         if (winner == null) {
           if (legResult == null) {
-            debugPrint(
-                'StreamResolution: leg $index returned null');
+            if (kDebugMode) {
+              debugPrint(
+                  'StreamResolution: leg $index returned null');
+            }
             _recordFailure(index);
           } else {
             final valid =
                 await _validate(legResult.url, legResult.userAgent);
             if (winner == null) {
               if (valid) {
-                debugPrint(
-                    'StreamResolution: leg $index WON');
+                if (kDebugMode) {
+                  debugPrint(
+                      'StreamResolution: leg $index WON');
+                }
                 _recordSuccess(index);
                 winner = ResolvedStream(
                   url: legResult.url,
@@ -186,8 +192,10 @@ class StreamResolutionService {
                   userAgent: legResult.userAgent,
                 );
               } else {
-                debugPrint(
-                    'StreamResolution: leg $index failed validation');
+                if (kDebugMode) {
+                  debugPrint(
+                      'StreamResolution: leg $index failed validation');
+                }
                 _recordFailure(index);
               }
             }
