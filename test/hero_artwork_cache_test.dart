@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -19,6 +20,7 @@ import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
+import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/utils/app_image_cache.dart';
 import 'package:music_streaming_app/widgets/fallback_network_image.dart';
 import 'package:music_streaming_app/widgets/global_music_overlay.dart';
@@ -33,11 +35,15 @@ import 'package:music_streaming_app/widgets/global_music_overlay.dart';
 ///    that `CachedNetworkImage(memCacheWidth:)` hands to its `Image`. Before the
 ///    fix every track change decoded the hero twice, the second time
 ///    mid-animation.
+/// 2. During the lyrics morph the hero used to ask for a smaller decode once the
+///    flight passed halfway. A different size is a different key: a second
+///    decode on an animated frame, and the placeholder shown until it landed.
 ///
 /// Every assertion drives the real overlay / the real player. The network is a
 /// counting cache manager: one `load` is one decode the engine pays for.
 
 const _art = 'https://lh3.googleusercontent.com/hero-art=w60-h60';
+const _incomingArt = 'https://lh3.googleusercontent.com/incoming-art=w60-h60';
 
 // A 1x1 PNG: the smallest thing the engine will decode.
 final _png = base64Decode(
@@ -86,8 +92,19 @@ class _Provider extends MusicProvider {
 
   final Track _track;
 
+  final ValueNotifier<TransitionUiState> mix =
+      ValueNotifier<TransitionUiState>(TransitionUiState.idle);
+
+  Track? incoming;
+
   @override
   Track? get currentTrack => _track;
+
+  @override
+  ValueListenable<TransitionUiState> get transitionState => mix;
+
+  @override
+  Track? windowedTrack(String id) => id == incoming?.id ? incoming : null;
 
   @override
   bool get isPlaying => true;
@@ -119,9 +136,16 @@ Track _track({String art = _art, String id = 'track1234567'}) => Track(
 
 final _heroBox = find.byKey(const ValueKey('now_playing_album_art'));
 
-/// The images the player's hero box holds right now.
+/// The images the hero box holds right now (its own artwork and, during a mix,
+/// the incoming one dissolving over it).
 Finder get _heroImages =>
     find.descendant(of: _heroBox, matching: find.byType(Image));
+
+/// What the hero asks the engine to decode: the width of each `ResizeImage`.
+List<int?> _decodeWidths(WidgetTester tester) => [
+      for (final e in _heroImages.evaluate())
+        if ((e.widget as Image).image case final ResizeImage r) r.width else null,
+    ];
 
 /// A provider whose own start-up runs on the real clock. With no network here it
 /// fails its home fetch and keeps a retry loop with 2 s pauses going; as fake-clock
@@ -133,6 +157,25 @@ Future<_Provider> _provider(WidgetTester tester, Track track) async =>
 Future<void> _finish(WidgetTester tester, _Provider provider) async {
   await tester.pumpWidget(const SizedBox.shrink());
   provider.dispose();
+}
+
+/// The app's grey music-note box, shown until the picture's first frame.
+int _placeholders(WidgetTester tester) => find
+    .descendant(of: _heroBox, matching: find.byIcon(Icons.music_note))
+    .evaluate()
+    .length;
+
+/// Lets real IO and the engine's decoder run (neither advances under the test
+/// binding's fake clock) until the hero's placeholder has been replaced and has
+/// finished fading out.
+Future<void> _loadHero(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)));
+    await tester.pump(const Duration(milliseconds: 100));
+    if (_placeholders(tester) == 0 && _heroImages.evaluate().isNotEmpty) return;
+  }
+  fail('the hero never replaced its placeholder');
 }
 
 void main() {
@@ -253,5 +296,68 @@ void main() {
     });
   });
 
+  group('one decode per flight', () {
+    testWidgets('the lyrics morph never changes what the hero decodes',
+        (tester) async {
+      final provider = await _provider(tester, _track());
+      await tester.pumpWidget(player(provider));
+      await _loadHero(tester);
 
+      final atRest = _decodeWidths(tester);
+      expect(atRest, [AppImageCache.heroMemCache]);
+      final loadsAtRest = manager.loads.length;
+
+      // Open the lyrics: the artwork shrinks to the header across ~420 ms. Walk
+      // the whole flight, and the return.
+      Future<void> fly() async {
+        await tester.tap(_heroBox);
+        await tester.pump();
+        for (var i = 0; i < 22; i++) {
+          await tester.pump(const Duration(milliseconds: 35));
+          expect(_decodeWidths(tester), atRest,
+              reason: 'frame $i: a new size is a new ImageCache key, so a new '
+                  'decode on an animated frame');
+          expect(_placeholders(tester), 0,
+              reason: 'frame $i: the hero showed its placeholder mid-flight');
+        }
+      }
+
+      await fly(); // open
+      await tester.pump(const Duration(milliseconds: 400));
+      await fly(); // close
+
+      expect(manager.loads.length, loadsAtRest,
+          reason: 'no load after the hero first landed: ${manager.loads}');
+      await _finish(tester, provider);
+    });
+
+    testWidgets('the incoming mix artwork keeps the hero decode too',
+        (tester) async {
+      final provider = await _provider(tester, _track())
+        ..incoming = _track(art: _incomingArt, id: 'incoming1234');
+      await tester.pumpWidget(player(provider));
+      await _loadHero(tester);
+
+      provider.mix.value = const TransitionUiState(
+        phase: TransitionPhase.fading,
+        progress: 0.4,
+        outgoingId: 'track1234567',
+        incomingId: 'incoming1234',
+        isMix: true,
+      );
+      await tester.pump();
+      expect(_decodeWidths(tester), hasLength(2),
+          reason: 'the hero and the incoming artwork');
+      expect(_decodeWidths(tester).toSet(), {AppImageCache.heroMemCache});
+
+      await tester.tap(_heroBox);
+      await tester.pump();
+      for (var i = 0; i < 22; i++) {
+        await tester.pump(const Duration(milliseconds: 35));
+        expect(_decodeWidths(tester).toSet(), {AppImageCache.heroMemCache},
+            reason: 'frame $i: the incoming art changed size mid-flight');
+      }
+      await _finish(tester, provider);
+    });
+  });
 }

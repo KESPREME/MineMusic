@@ -1372,12 +1372,12 @@ child: Transform.scale(
                               SizedBox.expand(
                                 child: _buildAlbumArtImage(
                                   currentTrack,
-                                  // Small once it is on its way to the pill:
-                                  // an 800px bitmap resampled into a 46dp box
-                                  // is pure waste for 380ms.
-                                  cacheSize: t > 0.5
-                                      ? AppImageCache.morphMemCache
-                                      : AppImageCache.heroMemCache,
+                                  // One decode for the whole flight. Another
+                                  // size is another ImageCache key: a second
+                                  // decode on an animated frame, and the
+                                  // placeholder until it lands. That costs more
+                                  // than resampling 800px into a 46dp box.
+                                  cacheSize: AppImageCache.heroMemCache,
                                 ),
                               ),
                               // During a mix: the incoming artwork dissolving
@@ -1387,9 +1387,7 @@ child: Transform.scale(
                                 trackFor: musicProvider.windowedTrack,
                                 buildArt: (incoming) => _buildAlbumArtImage(
                                   incoming,
-                                  cacheSize: t > 0.5
-                                      ? AppImageCache.morphMemCache
-                                      : AppImageCache.heroMemCache,
+                                  cacheSize: AppImageCache.heroMemCache,
                                 ),
                               ),
                               // In-place animated motion canvas overlay
