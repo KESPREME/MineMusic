@@ -146,6 +146,90 @@ public final class MixNative {
         }
     }
 
+    /**
+     * Renderer statistics so far: {frames processed, deepest limiter gain in dB (0 = none), 1 when
+     * the incoming region ran out else 0}. Returns 0 or a negative code.
+     */
+    public static int stats(long handle, double[] info) {
+        if (!LOADED || handle == 0) return ERR_UNAVAILABLE;
+        try {
+            return nativeStats(handle, info);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /**
+     * Opens a streaming stereo sample-rate converter (polyphase Kaiser sinc, resampler.h).
+     * Same buffer rules as the renderer. Equal rates give a copy. Returns a handle or 0.
+     */
+    public static long resamplerOpen(int srcRate, int dstRate) {
+        if (!LOADED) return 0;
+        try {
+            return nativeResamplerOpen(srcRate, dstRate);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Pushes {@code inFrames} frames; writes what is ready. Returns the frames written or a negative code. */
+    public static int resamplerProcess(long handle, ByteBuffer in, int inFrames, ByteBuffer out, int outCapFrames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativeResamplerProcess(handle, in, inFrames, out, outCapFrames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /** Pushes silence so everything pushed so far is written; returns the frames written. */
+    public static int resamplerFlush(long handle, ByteBuffer out, int outCapFrames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativeResamplerFlush(handle, out, outCapFrames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /** The most output frames {@link #resamplerProcess} can write for {@code inFrames} input frames. */
+    public static int resamplerMaxOutput(long handle, int inFrames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativeResamplerInfo(handle, 0, inFrames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /** Input frames the converter needs after a position before it can write it. */
+    public static int resamplerLatency(long handle) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativeResamplerInfo(handle, 1, 0);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /** Forgets the stream: the next input is the start of a signal. */
+    public static void resamplerReset(long handle) {
+        if (!LOADED || handle == 0) return;
+        try {
+            nativeResamplerReset(handle);
+        } catch (Throwable ignored) {
+            // nothing to do
+        }
+    }
+
+    public static void resamplerClose(long handle) {
+        if (!LOADED || handle == 0) return;
+        try {
+            nativeResamplerClose(handle);
+        } catch (Throwable ignored) {
+            // nothing to do
+        }
+    }
     private static native String nativeVersion();
 
     private static native String nativeSelfTest();
@@ -162,4 +246,19 @@ public final class MixNative {
     private static native int nativeProcess(long handle, ByteBuffer a, ByteBuffer out, int frames);
 
     private static native void nativeClose(long handle);
+
+    private static native int nativeStats(long handle, double[] info);
+
+    private static native long nativeResamplerOpen(int srcRate, int dstRate);
+
+    private static native int nativeResamplerProcess(long handle, ByteBuffer in, int inFrames, ByteBuffer out,
+                                                     int outCapFrames);
+
+    private static native int nativeResamplerFlush(long handle, ByteBuffer out, int outCapFrames);
+
+    private static native int nativeResamplerInfo(long handle, int what, int frames);
+
+    private static native void nativeResamplerReset(long handle);
+
+    private static native void nativeResamplerClose(long handle);
 }

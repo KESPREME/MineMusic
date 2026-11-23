@@ -51,6 +51,44 @@ public final class MixControl {
         }
     }
 
+    private static volatile MixEvent.Listener eventListener;
+
+    /** Where the sinks report mix events (the app's channel), or null. */
+    public static void setEventListener(MixEvent.Listener listener) {
+        eventListener = listener;
+    }
+
+    static void emit(MixEvent event) {
+        MixEvent.Listener l = eventListener;
+        if (l == null) return;
+        try {
+            l.onMixEvent(event);
+        } catch (Throwable ignored) {
+            // a listener must never reach the playback thread
+        }
+    }
+
+    /**
+     * Hands an armed mix to the sink of {@code audioSessionId}. False (and the caller keeps
+     * ownership of the renderer) when there is no such sink or it cannot take a mix now.
+     */
+    public static boolean arm(int audioSessionId, MixArm arm) {
+        MixAudioSink sink = sinks.get(audioSessionId);
+        return sink != null && sink.arm(arm);
+    }
+
+    /** What a mix would need from the sink of {@code audioSessionId}, or null when it cannot take one. */
+    static MixAudioSink.ArmInfo armInfo(int audioSessionId) {
+        MixAudioSink sink = sinks.get(audioSessionId);
+        return sink == null ? null : sink.armInfo();
+    }
+
+    /** Asks the sink of {@code audioSessionId} to abandon its mix (a no-op without one). */
+    public static void abort(int audioSessionId, String reason) {
+        MixAudioSink sink = sinks.get(audioSessionId);
+        if (sink != null) sink.requestAbort(reason);
+    }
+
     /** The sink playing in {@code audioSessionId}, or null. */
     public static MixAudioSink sinkFor(int audioSessionId) {
         return sinks.get(audioSessionId);
