@@ -15,6 +15,8 @@ import androidx.annotation.NonNull;
 
 import com.ryanheise.audioservice.AudioServiceFragmentActivity;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -50,31 +52,42 @@ public class MainActivity extends AudioServiceFragmentActivity {
         // Equalizer, bass boost, spatial widening, loudness: native audio effects.
         EqualizerChannel.register(audioManager, flutterEngine.getDartExecutor().getBinaryMessenger());
 
-        // Analysis decode: file in, small mono PCM out. See AudioDecoder.
+        // Analysis decode: audio file in, 16-bit PCM file out. The PCM of a song is
+        // ~10 MB, and the channel codec would copy it on the main thread (which is
+        // also Dart's UI thread), so it goes to a file Dart reads on a background
+        // isolate and only the byte count comes back. See AudioDecoder.
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), DECODE)
                 .setMethodCallHandler((call, result) -> {
-                    if (!"decode".equals(call.method)) {
+                    if (!"decodeToFile".equals(call.method)) {
                         result.notImplemented();
                         return;
                     }
                     final String path = call.argument("path");
+                    final String outPath = call.argument("out");
                     final Integer rate = call.argument("rate");
                     final Integer maxSeconds = call.argument("maxSeconds");
                     final Integer channels = call.argument("channels");
-                    if (path == null) {
-                        result.error("ARG", "path required", null);
+                    if (path == null || outPath == null) {
+                        result.error("ARG", "path and out required", null);
                         return;
                     }
                     final int outRate = rate == null ? 11025 : rate;
                     final int limit = maxSeconds == null ? 900 : maxSeconds;
                     final int outChannels = channels == null ? 1 : channels;
                     decodeExecutor.execute(() -> {
+                        final File target = new File(outPath);
                         try {
                             final byte[] pcm = AudioDecoder.decodeToPcm16(path, outRate, limit, outChannels);
-                            mainHandler.post(() -> result.success(pcm));
+                            try (FileOutputStream stream = new FileOutputStream(target)) {
+                                stream.write(pcm);
+                            }
+                            mainHandler.post(() -> result.success(pcm.length));
                         } catch (AudioDecoder.DecodeException e) {
+                            target.delete();
                             mainHandler.post(() -> result.error("DECODE", e.getMessage(), null));
                         } catch (Throwable t) {
+                            // A half-written file would read as a short song.
+                            target.delete();
                             mainHandler.post(() -> result.error("DECODE", String.valueOf(t), null));
                         }
                     });

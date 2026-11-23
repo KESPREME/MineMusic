@@ -2,12 +2,14 @@
 //
 // Finds out what AutoMix needs to know about a song, once, and remembers it.
 //
-//   request(id) -> [already known?] -> [saved?] -> get the audio -> decode ->
-//   analyse (isolate) -> save -> tell the engine
+//   request(id) -> [already known?] -> [saved?] -> get the audio -> decode to a
+//   PCM file -> analyse it (isolate) -> save -> tell the engine
 //
 // ONE AT A TIME, at the pace of a background job: a decode is a few hundred ms
 // of CPU and an analysis another 200 ms, and nothing here is worth a dropped
-// frame in the animation the listener is looking at.
+// frame in the animation the listener is looking at. The decoded song is ~10 MB
+// of samples, and none of it passes through the UI isolate: the decoder writes
+// it to a file, and one background isolate reads, splits and measures it.
 //
 // WHAT IT WILL NOT DO, by default
 //   * spend mobile data - a song is a few MB, so over cellular it waits for the
@@ -22,6 +24,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -63,6 +66,22 @@ typedef AnalysisLocator = Future<AnalysisSource?> Function(String trackId);
 /// levels are read from, and the side ((L-R)/2) the loudness meter needs.
 class DecodedAudio {
   const DecodedAudio(this.mid, [this.side]);
+
+  /// Splits interleaved left/right samples into mid and side. A trailing half
+  /// frame is dropped.
+  factory DecodedAudio.fromInterleavedStereo(Int16List st) {
+    final frames = st.length ~/ 2;
+    final mid = Int16List(frames);
+    final side = Int16List(frames);
+    for (var i = 0; i < frames; i++) {
+      final l = st[2 * i];
+      final r = st[2 * i + 1];
+      mid[i] = (l + r) >> 1;
+      side[i] = (l - r) >> 1;
+    }
+    return DecodedAudio(mid, side);
+  }
+
   final Int16List mid;
   final Int16List? side;
 }
@@ -74,6 +93,40 @@ typedef AnalysisDecoder = Future<DecodedAudio?> Function(String path, int rate);
 typedef AnalysisFetcher = Future<String?> Function(AnalysisSource source);
 
 typedef AnalysisRunner = Future<TrackAnalysis> Function(AnalysisInput input);
+
+/// Decodes the file at [path] and measures it, off the UI isolate. Null if the
+/// file cannot be decoded. [durationMs] is the song's own, 0 when not known.
+typedef AnalysisFileRunner = Future<TrackAnalysis?> Function(
+    String path, int rate, String trackId, int durationMs);
+
+/// What the analyser is given for [audio]: the song's own duration when the
+/// player knows it, else the length of what was decoded.
+AnalysisInput _inputFor(DecodedAudio audio, String trackId, int durationMs) =>
+    AnalysisInput(
+      pcm: audio.mid,
+      side: audio.side,
+      trackId: trackId,
+      durationMs: durationMs > 0
+          ? durationMs
+          : audio.mid.length * 1000 ~/ AudioAnalyzer.sampleRate,
+    );
+
+/// Measures the PCM the decoder wrote to [pcmPath]: interleaved little-endian
+/// 16-bit left/right at [AudioAnalyzer.sampleRate]. Null if it holds no audio.
+///
+/// Runs on a background isolate (see [AnalysisPlatform.analyzeFile]), so it is
+/// top-level and takes plain values only. It does not delete the file; whoever
+/// asked for the decode owns it.
+TrackAnalysis? analyzePcmFile(String pcmPath, String trackId, int durationMs) {
+  final bytes = File(pcmPath).readAsBytesSync();
+  // Every platform Flutter runs on is little-endian, so the bytes ARE the
+  // samples. A file read comes back in a buffer of its own, which an Int16List
+  // can sit on.
+  final st = Int16List.view(bytes.buffer, bytes.offsetInBytes, bytes.lengthInBytes ~/ 2);
+  final audio = DecodedAudio.fromInterleavedStereo(st);
+  if (audio.mid.isEmpty) return null;
+  return analyzeInput(_inputFor(audio, trackId, durationMs));
+}
 
 /// Whether this device may spend mobile data on analysis right now.
 typedef NetworkPolicy = Future<bool> Function({required bool allowCellular});
@@ -168,34 +221,30 @@ class AnalysisPlatform {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  static Future<DecodedAudio?> decode(String path, int rate) async {
+  /// Has the platform decode [path] to a PCM file in the temp directory, then
+  /// measures that file on a background isolate, and returns only the analysis.
+  /// The ~10 MB of samples never reach the UI isolate (and the channel carries
+  /// a byte count, not the song). Null if the file cannot be decoded.
+  static Future<TrackAnalysis?> analyzeFile(
+      String path, int rate, String trackId, int durationMs) async {
     if (!supported) return null;
+    final dir = await getTemporaryDirectory();
+    final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
     try {
-      final bytes = await _channel.invokeMethod<Uint8List>('decode', {
+      final written = await _channel.invokeMethod<int>('decodeToFile', {
         'path': path,
         'rate': rate,
         'maxSeconds': AnalysisService.maxSongMs ~/ 1000,
         'channels': 2,
+        'out': pcm,
       });
-      if (bytes == null || bytes.lengthInBytes < 2) return null;
-      // Interleaved little-endian 16-bit left/right; every platform Flutter runs
-      // on is little-endian, so the bytes ARE the samples. The channel hands back
-      // a view that may start on an odd offset, which an Int16List cannot sit on,
-      // so take one copy to a fresh, aligned buffer.
-      final aligned = Uint8List.fromList(bytes);
-      final st = Int16List.view(aligned.buffer, 0, aligned.lengthInBytes ~/ 2);
-      final frames = st.length ~/ 2;
-      final mid = Int16List(frames);
-      final side = Int16List(frames);
-      for (var i = 0; i < frames; i++) {
-        final l = st[2 * i];
-        final r = st[2 * i + 1];
-        mid[i] = (l + r) >> 1;
-        side[i] = (l - r) >> 1;
-      }
-      return DecodedAudio(mid, side);    } on PlatformException catch (e) {
+      if (written == null || written < 2) return null;
+      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs));
+    } on PlatformException catch (e) {
       if (kDebugMode) debugPrint('AnalysisPlatform: decode failed: ${e.message}');
       return null;
+    } finally {
+      await _delete(pcm);
     }
   }
 
@@ -284,6 +333,7 @@ class AnalysisService {
     required this.allowCellular,
     required this.onResult,
     AnalysisStore? store,
+    AnalysisFileRunner? analyzeFile,
     AnalysisDecoder? decode,
     AnalysisFetcher? fetch,
     AnalysisRunner? run,
@@ -293,12 +343,26 @@ class AnalysisService {
     this.cooldown = const Duration(minutes: 10),
     this.maxKnown = 200,
   })  : store = store ?? SqfliteAnalysisStore(),
-        _decode = decode ?? AnalysisPlatform.decode,
+        _analyze = analyzeFile ??
+            _inTwoStages(decode, run) ??
+            AnalysisPlatform.analyzeFile,
         _fetch = fetch ?? AnalysisPlatform.fetch,
-        _run = run ?? ((input) => compute(analyzeInput, input)),
         _network = network ?? AnalysisPlatform.networkAllowed,
         _supported = supported ?? AnalysisPlatform.supported,
         _now = now ?? DateTime.now;
+
+  /// Tests that fake the decoder and the isolate separately pass [decode] and
+  /// [run] together (and no [analyzeFile]); this joins them into the one stage
+  /// the service works with. Production passes neither.
+  static AnalysisFileRunner? _inTwoStages(
+      AnalysisDecoder? decode, AnalysisRunner? run) {
+    if (decode == null || run == null) return null;
+    return (path, rate, trackId, durationMs) async {
+      final audio = await decode(path, rate);
+      if (audio == null || audio.mid.isEmpty) return null;
+      return run(_inputFor(audio, trackId, durationMs));
+    };
+  }
 
   final AnalysisLocator locate;
   final bool Function() isEnabled;
@@ -308,9 +372,8 @@ class AnalysisService {
   final void Function() onResult;
 
   final AnalysisStore store;
-  final AnalysisDecoder _decode;
+  final AnalysisFileRunner _analyze;
   final AnalysisFetcher _fetch;
-  final AnalysisRunner _run;
   final NetworkPolicy _network;
   final bool _supported;
   final DateTime Function() _now;
@@ -406,18 +469,9 @@ class AnalysisService {
       }
       if (path == null) return _fail(job.id, 'no audio');
 
-      final audio = await _decode(path, AudioAnalyzer.sampleRate);
-      if (audio == null || audio.mid.isEmpty) {
-        return _fail(job.id, 'undecodable');
-      }
-
-      final decodedMs = audio.mid.length * 1000 ~/ AudioAnalyzer.sampleRate;
-      final analysis = await _run(AnalysisInput(
-        pcm: audio.mid,
-        side: audio.side,
-        trackId: job.id,
-        durationMs: job.durationMs > 0 ? job.durationMs : decodedMs,
-      ));
+      final analysis =
+          await _analyze(path, AudioAnalyzer.sampleRate, job.id, job.durationMs);
+      if (analysis == null) return _fail(job.id, 'undecodable');
       if (_disposed) return;
       analysed++;
       _failed.remove(job.id);
