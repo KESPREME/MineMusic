@@ -309,6 +309,17 @@ class TransitionEngine {
   static const double handoffAt = 0.5;
   static const int sleepFadeMs = 8000;
 
+  /// The next song is measured (a stream lookup, a download, a decode) once the
+  /// playing one is this old, not as it starts: a song's first seconds are the
+  /// busiest frames the app draws (backdrop fade, hero swap, player opening).
+  static const Duration analysisDelay = Duration(seconds: 10);
+
+  /// A song with less than this left once the delay is over is measured at
+  /// once. A download, a decode and the analysis take seconds, so waiting never
+  /// makes a mix miss its measurements; this is the margin for a slow link
+  /// (the download gives up after 40 s).
+  static const Duration analysisMinLead = Duration(seconds: 90);
+
   TransitionPhase _phase = TransitionPhase.idle;
   TransitionPhase get phase => _phase;
 
@@ -362,6 +373,10 @@ class TransitionEngine {
   int _sleepLen = sleepFadeMs;
   bool _sleepByPosition = false;
 
+  // The wait before the next song is measured: for which pair, and its wake-up.
+  String? _analysisPair;
+  Timer? _analysisTimer;
+
   // Tempo ease-back after a stretched mix.
   Timer? _easeTimer;
   bool _easing = false;
@@ -379,6 +394,7 @@ class TransitionEngine {
     if (_phase == TransitionPhase.idle && !_watching) {
       _timer?.cancel();
       _timer = null;
+      _cancelAnalysisWait(); // resumes from the song's position on play
       // Nothing to wait for, but what WOULD happen is still worth showing (a
       // paused queue names its next transition): a computation, no timer.
       _refreshUpcoming();
@@ -429,6 +445,7 @@ class TransitionEngine {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _cancelAnalysisWait();
     _easeTimer?.cancel();
     _releaseTimer?.cancel();
     settings.removeListener(poke);
@@ -509,8 +526,7 @@ class TransitionEngine {
     // Both songs are measured for AutoMix (beats, outro) and for level matching
     // (loudness), which Crossfade uses too.
     if (settings.isAutomix || settings.levelMatching) {
-      hooks.requestAnalysis(ctx.currentId);
-      hooks.requestAnalysis(ctx.nextId);
+      _requestAnalyses(ctx, dur, speed);
     }
     final plan = _planFor(ctx, durMs);
     if (plan.isNone) return null;
@@ -523,6 +539,44 @@ class TransitionEngine {
     }
     _startArming(plan, ctx);
     return const Duration(milliseconds: armTickMs);
+  }
+
+  /// Asks for both songs to be measured, but not before the playing one has
+  /// been playing for [analysisDelay] (unless it is too short to wait, see
+  /// [analysisMinLead]). Until then it keeps a timer to wake up on; the ticks
+  /// are what decide, so a hand-stepped engine has no timer.
+  void _requestAnalyses(TransitionContext ctx, Duration dur, double speed) {
+    final wait = analysisDelay - decks.activePosition;
+    if (wait > Duration.zero && dur - analysisDelay >= analysisMinLead) {
+      final pair = '${ctx.currentId}>${ctx.nextId}';
+      if (_analysisPair != pair) {
+        _cancelAnalysisWait();
+        _analysisPair = pair;
+        if (autoSchedule) _analysisTimer = Timer(wait * (1 / speed), _analysisWaitOver);
+      }
+      return;
+    }
+    _cancelAnalysisWait();
+    hooks.requestAnalysis(ctx.currentId);
+    hooks.requestAnalysis(ctx.nextId);
+  }
+
+  void _analysisWaitOver() {
+    final pair = _analysisPair;
+    _cancelAnalysisWait();
+    if (_disposed || pair == null || !settings.wantsAnalysis) return;
+    // The same two songs still? After a skip or a queue change the next tick
+    // has the say, with a wait of its own.
+    final ctx = hooks.context();
+    if (ctx == null || '${ctx.currentId}>${ctx.nextId}' != pair) return;
+    hooks.requestAnalysis(ctx.currentId);
+    hooks.requestAnalysis(ctx.nextId);
+  }
+
+  void _cancelAnalysisWait() {
+    _analysisTimer?.cancel();
+    _analysisTimer = null;
+    _analysisPair = null;
   }
 
   TransitionPlan _planFor(TransitionContext ctx, int durMs) {
