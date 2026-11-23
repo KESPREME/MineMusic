@@ -316,6 +316,8 @@ class _MyAppState extends State<MyApp> {
     // Selected, not watched: only this one flag rebuilds the app's theme, not
     // every unrelated ThemeProvider change.
     final amoled = context.select<ThemeProvider, bool>((t) => t.isAmoled);
+    // Material You shares this ThemeData; it keeps the framework's page transition.
+    final glassPages = !context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
     final glassRendering =
         context.select<ThemeProvider, GlassRendering>((t) => t.glassRendering);
     // The font setting (Settings > Appearance): watched so a change rebuilds
@@ -342,6 +344,7 @@ class _MyAppState extends State<MyApp> {
       theme: GlassTheme.build(accent,
           textTheme: textTheme,
           amoled: amoled,
+          glassPageTransitions: glassPages,
           glassRendering: glassRendering),
       // Integrate Global Music Overlay here.
       //
