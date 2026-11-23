@@ -3,11 +3,19 @@ import 'dart:math';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../../design/motion/ambient_loop.dart';
 import 'explore_tokens.dart';
 
 /// Spinning vinyl disc: circular artwork with center-hole cutout.
 /// Spins on a slow linear loop only while [spinning]; otherwise static
 /// (no RotationTransition in the tree — cheaper + testable).
+///
+/// The loop is on the shared ~30 Hz [AmbientLoop], not a repeating
+/// AnimationController (on Impeller a running Ticker submits a whole-scene frame
+/// on every vsync). 30 Hz is enough here because the rim, the fastest point,
+/// moves 2*pi*38 dp / 8 s = 29.8 dp/s at the 76 dp pill size: 0.98 dp per 33 ms
+/// step, under the ~2 dp at which stepping becomes visible. A disc much larger
+/// or faster than that must go back to the display rate.
 class VinylDisc extends StatefulWidget {
   const VinylDisc({
     super.key,
@@ -27,31 +35,14 @@ class VinylDisc extends StatefulWidget {
 }
 
 class _VinylDiscState extends State<VinylDisc>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _spin = AnimationController(
-      vsync: this, duration: ExploreTokens.spinDuration);
+    with AmbientLoopStateMixin<VinylDisc> {
+  final AmbientLoop _spin = AmbientLoop(period: ExploreTokens.spinDuration);
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.spinning) _spin.repeat();
-  }
+  AmbientLoop get ambientLoop => _spin;
 
   @override
-  void didUpdateWidget(VinylDisc oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.spinning && !_spin.isAnimating) {
-      _spin.repeat();
-    } else if (!widget.spinning && _spin.isAnimating) {
-      _spin.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _spin.dispose();
-    super.dispose();
-  }
+  bool get ambientWanted => widget.spinning;
 
   @override
   Widget build(BuildContext context) {
@@ -128,6 +119,10 @@ class _DiscFallback extends StatelessWidget {
 
 /// Active micro-equalizer: 4 bouncing liquid bars. Mounted only while the
 /// active row is playing, so the loop never runs idle.
+///
+/// On the shared ~30 Hz [AmbientLoop]. A bar tip moves at most
+/// 10 dp * pi / 0.7 s = 44.9 dp/s (at the kink of |sin|), which is 1.48 dp per
+/// 33 ms step, under the ~2 dp at which stepping becomes visible.
 class MicroEqualizer extends StatefulWidget {
   const MicroEqualizer({super.key, required this.color, this.barCount = 4});
 
@@ -139,16 +134,15 @@ class MicroEqualizer extends StatefulWidget {
 }
 
 class _MicroEqualizerState extends State<MicroEqualizer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _loop = AnimationController(
-      vsync: this, duration: ExploreTokens.eqLoop)
-    ..repeat();
+    with AmbientLoopStateMixin<MicroEqualizer> {
+  final AmbientLoop _loop = AmbientLoop(period: ExploreTokens.eqLoop);
 
   @override
-  void dispose() {
-    _loop.dispose();
-    super.dispose();
-  }
+  AmbientLoop get ambientLoop => _loop;
+
+  // Mounted only while the row plays, so it always wants to move.
+  @override
+  bool get ambientWanted => true;
 
   @override
   Widget build(BuildContext context) {

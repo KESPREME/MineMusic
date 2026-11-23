@@ -2,6 +2,15 @@ import 'package:flutter/widgets.dart';
 
 import 'ambient_clock.dart';
 
+/// Loop periods shared by more than one widget (or too slow to name inline).
+abstract final class AmbientPeriod {
+  /// Three-bar equalizer icons ([AnimatedEqualizerIcon], CollectionEqualizer).
+  static const Duration equalizer = Duration(milliseconds: 900);
+
+  /// The Liquid Orb's idle float and breathing.
+  static const Duration orbIdle = Duration(milliseconds: 3500);
+}
+
 /// One decorative loop's view of the [AmbientClock]: an `Animation<double>`
 /// that runs `0 -> 1` every [period] while [active] and holds its value
 /// otherwise.

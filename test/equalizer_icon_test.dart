@@ -5,7 +5,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/design/motion/ambient_clock.dart';
 import 'package:music_streaming_app/widgets/animated_equalizer_icon.dart';
+
+import 'support/frame_budget.dart';
 
 /// THE ICON THIS FILE PINS.
 ///
@@ -166,12 +169,75 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(builds, built);
-      expect(tester.hasRunningAnimations, isTrue);
+      expect(AmbientClock.instance.isRunning, isTrue,
+          reason: 'a playing icon holds the ambient clock');
+      expect(tester.hasRunningAnimations, isFalse,
+          reason: 'and it must not use a Ticker, which asks for a frame per vsync');
 
       playing.value = false;
       await tester.pump();
-      expect(tester.hasRunningAnimations, isFalse,
+      expect(AmbientClock.instance.isRunning, isFalse,
           reason: 'a paused icon must not keep the frame loop alive');
+      expect(await framesRequestedOver(tester, const Duration(seconds: 1)), 0);
+    });
+
+    testWidgets('a playing icon asks for about 30 frames a second, not 120',
+        (tester) async {
+      await tester.pumpWidget(const Directionality(
+        textDirection: TextDirection.ltr,
+        child: AnimatedEqualizerIcon(isPlaying: true, color: _color),
+      ));
+      await tester.pump();
+
+      // A 120 Hz display, one second. A Ticker would request every vsync (125).
+      final frames = await framesRequestedOver(tester, const Duration(seconds: 1));
+      expect(frames, inInclusiveRange(28, 31));
+    });
+
+    testWidgets('its bars move on the 900 ms period it always had',
+        (tester) async {
+      await tester.pumpWidget(const Directionality(
+        textDirection: TextDirection.ltr,
+        child: AnimatedEqualizerIcon(isPlaying: true, color: _color),
+      ));
+      final painter = tester
+          .widget<CustomPaint>(find.descendant(
+              of: find.byType(AnimatedEqualizerIcon),
+              matching: find.byType(CustomPaint)))
+          .painter! as EqualizerBarsPainter;
+      expect(painter.animation.value, 0, reason: 'starts at the first pose');
+
+      await tester.pump(const Duration(milliseconds: 33 * 7));
+      expect(painter.animation.value, closeTo(33 * 7 / 900, 1e-9));
+    });
+
+    testWidgets('under the open player (tickers off) it stops, and resumes',
+        (tester) async {
+      Widget tree(bool tickers) => Directionality(
+            textDirection: TextDirection.ltr,
+            child: TickerMode(
+              enabled: tickers,
+              child: const AnimatedEqualizerIcon(isPlaying: true, color: _color),
+            ),
+          );
+      await tester.pumpWidget(tree(false));
+      expect(AmbientClock.instance.isRunning, isFalse);
+      expect(await framesRequestedOver(tester, const Duration(seconds: 1)), 0);
+
+      await tester.pumpWidget(tree(true));
+      expect(AmbientClock.instance.isRunning, isTrue);
+    });
+
+    testWidgets('reduced motion shows a still icon', (tester) async {
+      await tester.pumpWidget(const MediaQuery(
+        data: MediaQueryData(disableAnimations: true),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: AnimatedEqualizerIcon(isPlaying: true, color: _color),
+        ),
+      ));
+      expect(AmbientClock.instance.isRunning, isFalse);
+      expect(await framesRequestedOver(tester, const Duration(seconds: 1)), 0);
     });
 
     testWidgets('keeps its 16-square footprint', (tester) async {

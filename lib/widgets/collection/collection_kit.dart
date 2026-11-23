@@ -16,6 +16,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../jelly_icon_button.dart';
 import 'package:flutter/services.dart';
+import '../../design/motion/ambient_loop.dart';
 import '../../theme/app_font.dart';
 
 import '../../models/track.dart';
@@ -816,6 +817,13 @@ class CollectionTrackRow extends StatelessWidget {
 }
 
 /// Three bars that dance while [playing] and rest (static) otherwise.
+///
+/// One painter on the shared ~30 Hz [AmbientLoop]. It was a repeating
+/// AnimationController that rebuilt a Row of three Containers on every tick,
+/// and on Impeller a running Ticker also submits a whole-scene frame per vsync,
+/// so a playing row held its page at the display rate. Now a step repaints only
+/// this 20x18 layer, once per 33 ms, and nothing runs while paused, covered, or
+/// under reduced motion.
 class CollectionEqualizer extends StatefulWidget {
   const CollectionEqualizer({super.key, required this.playing});
 
@@ -825,36 +833,50 @@ class CollectionEqualizer extends StatefulWidget {
   State<CollectionEqualizer> createState() => _CollectionEqualizerState();
 }
 
-class _CollectionEqualizerState extends State<CollectionEqualizer> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+class _CollectionEqualizerState extends State<CollectionEqualizer>
+    with AmbientLoopStateMixin<CollectionEqualizer> {
+  final AmbientLoop _loop = AmbientLoop(period: AmbientPeriod.equalizer);
 
-  void _sync() {
+  @override
+  AmbientLoop get ambientLoop => _loop;
+
+  @override
+  bool get ambientWanted => widget.playing;
+
+  @override
+  Widget build(BuildContext context) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (widget.playing && !reduce) {
-      if (!_c.isAnimating) _c.repeat();
-    } else {
-      _c.stop();
-    }
+    return Semantics(
+      label: widget.playing ? 'Now playing' : 'Paused',
+      child: SizedBox(
+        width: 20,
+        height: 18,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _CollectionBarsPainter(
+              animation: _loop,
+              dancing: widget.playing && !reduce,
+            ),
+          ),
+        ),
+      ),
+    );
   }
+}
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
+/// Three 4-wide rounded bars spread across the width, bottom-aligned. The same
+/// pixels as the Row of Containers it replaces: spaceBetween puts the bars at
+/// x = 0, (w-4)/2 and w-4.
+class _CollectionBarsPainter extends CustomPainter {
+  _CollectionBarsPainter({required this.animation, required this.dancing})
+      : super(repaint: animation);
 
-  @override
-  void didUpdateWidget(CollectionEqualizer old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
+  final Animation<double> animation;
+  final bool dancing;
 
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+  static const double _barWidth = 4;
+  static const List<double> _phases = [0.0, 0.33, 0.66];
+  static const List<double> _rest = [0.45, 0.8, 0.6];
 
   static double _wave(double t) {
     final x = t * 2 - 1;
@@ -862,40 +884,29 @@ class _CollectionEqualizerState extends State<CollectionEqualizer> with SingleTi
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: widget.playing ? 'Now playing' : 'Paused',
-      child: SizedBox(
-        width: 20,
-        height: 18,
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (_, __) {
-            const phases = [0.0, 0.33, 0.66];
-            const rest = [0.45, 0.8, 0.6];
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < 3; i++)
-                  Container(
-                    width: 4,
-                    height: 18 *
-                        (_c.isAnimating
-                            ? 0.3 + 0.7 * (0.5 + 0.5 * _wave((_c.value + phases[i]) % 1))
-                            : rest[i]),
-                    decoration: BoxDecoration(
-                      color: CollectionStyle.accent,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-              ],
-            );
-          },
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = CollectionStyle.accent
+      ..isAntiAlias = true;
+    final gap = (size.width - _barWidth * 3) / 2;
+    for (var i = 0; i < 3; i++) {
+      final fraction = dancing
+          ? 0.3 + 0.7 * (0.5 + 0.5 * _wave((animation.value + _phases[i]) % 1))
+          : _rest[i];
+      final h = size.height * fraction;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(i * (_barWidth + gap), size.height - h, _barWidth, h),
+          const Radius.circular(_barWidth / 2),
         ),
-      ),
-    );
+        paint,
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(_CollectionBarsPainter old) =>
+      old.animation != animation || old.dancing != dancing;
 }
 
 // ── Selection bar ──────────────────────────────────────────────────────────

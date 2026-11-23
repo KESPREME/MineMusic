@@ -1,13 +1,22 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 
+import '../design/motion/ambient_loop.dart';
+
 /// Animated equalizer waveform icon matching the playing track indicator in Apple Music / Muzo.
 ///
-/// Drawn by a painter that listens to the controller directly, inside its own
+/// Drawn by a painter that listens to the loop directly, inside its own
 /// repaint boundary. The earlier version rebuilt a Row of three Containers on
 /// every tick, which meant a build, a layout and a paint per frame for sixteen
 /// pixels of bars - and, because it sat in the queue row's layer, dirtied the
 /// row around it too. Now a tick repaints only this icon.
+///
+/// The loop is on the shared ~30 Hz [AmbientLoop], not a repeating
+/// AnimationController. On Impeller a running Ticker submits a whole-scene frame
+/// on every vsync (glass lenses included) however small the thing it repaints,
+/// so a playing icon used to hold its whole page at the display rate for the
+/// length of the song. Here it asks for one frame per 33 ms, and for none while
+/// the track is paused, the page is covered, or reduced motion is on.
 class AnimatedEqualizerIcon extends StatefulWidget {
   final bool isPlaying;
   final Color color;
@@ -25,38 +34,14 @@ class AnimatedEqualizerIcon extends StatefulWidget {
 }
 
 class _AnimatedEqualizerIconState extends State<AnimatedEqualizerIcon>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+    with AmbientLoopStateMixin<AnimatedEqualizerIcon> {
+  final AmbientLoop _loop = AmbientLoop(period: AmbientPeriod.equalizer);
 
   @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    );
-    if (widget.isPlaying) {
-      _controller.repeat();
-    }
-  }
+  AmbientLoop get ambientLoop => _loop;
 
   @override
-  void didUpdateWidget(covariant AnimatedEqualizerIcon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isPlaying != oldWidget.isPlaying) {
-      if (widget.isPlaying) {
-        _controller.repeat();
-      } else {
-        _controller.stop();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  bool get ambientWanted => widget.isPlaying;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +49,7 @@ class _AnimatedEqualizerIconState extends State<AnimatedEqualizerIcon>
       child: CustomPaint(
         size: Size.square(widget.size),
         painter: EqualizerBarsPainter(
-          animation: _controller,
+          animation: _loop,
           isPlaying: widget.isPlaying,
           color: widget.color,
         ),
