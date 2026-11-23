@@ -22,6 +22,7 @@ import '../models/track.dart';
 import '../services/transition/transition_engine.dart';
 import 'blurred_backdrop.dart';
 import 'transition_glyph.dart';
+import 'transition_visual_clock.dart';
 
 /// How far the visual dissolve has got: eased, and finished at the handoff.
 double dissolveAt(double progress) => Curves.easeInOut
@@ -29,6 +30,25 @@ double dissolveAt(double progress) => Curves.easeInOut
 
 bool _showing(TransitionUiState s) =>
     s.phase == TransitionPhase.fading && s.incomingId != null;
+
+/// [child] at the dissolve's opacity, following [progress] frame by frame
+/// without rebuilding [child].
+class _Dissolve extends StatelessWidget {
+  const _Dissolve({required this.progress, required this.child});
+
+  final ValueListenable<double> progress;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: progress,
+      child: child,
+      builder: (context, p, child) =>
+          Opacity(opacity: dissolveAt(p), child: child),
+    );
+  }
+}
 
 /// The incoming song's artwork, dissolving in over the current one.
 class MixIncomingArt extends StatelessWidget {
@@ -45,16 +65,16 @@ class MixIncomingArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<TransitionUiState>(
-      valueListenable: state,
-      builder: (context, s, _) {
+    return MixProgressBuilder(
+      state: state,
+      builder: (context, s, progress) {
         if (!_showing(s)) return const SizedBox.shrink();
         final track = trackFor(s.incomingId!);
         if (track == null) return const SizedBox.shrink();
         return Positioned.fill(
           child: IgnorePointer(
-            child: Opacity(
-              opacity: dissolveAt(s.progress),
+            child: _Dissolve(
+              progress: progress,
               child: SizedBox.expand(child: buildArt(track)),
             ),
           ),
@@ -77,9 +97,9 @@ class MixIncomingBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<TransitionUiState>(
-      valueListenable: state,
-      builder: (context, s, _) {
+    return MixProgressBuilder(
+      state: state,
+      builder: (context, s, progress) {
         if (!_showing(s)) return const SizedBox.shrink();
         final track = trackFor(s.incomingId!);
         final image =
@@ -87,8 +107,8 @@ class MixIncomingBackdrop extends StatelessWidget {
         if (image == null) return const SizedBox.shrink();
         return Positioned.fill(
           child: IgnorePointer(
-            child: Opacity(
-              opacity: dissolveAt(s.progress),
+            child: _Dissolve(
+              progress: progress,
               // Its own fade is off: the dissolve IS the progress.
               child: BlurredBackdrop(
                 image: image,
@@ -116,9 +136,9 @@ class MixBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    return ValueListenableBuilder<TransitionUiState>(
-      valueListenable: state,
-      builder: (context, s, _) {
+    return MixProgressBuilder(
+      state: state,
+      builder: (context, s, progress) {
         final show = _showing(s) && s.isMix;
         return AnimatedSwitcher(
           duration: const Duration(milliseconds: 260),
@@ -148,11 +168,14 @@ class MixBadge extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CustomPaint(
-                          size: const Size.square(14),
-                          painter: TransitionGlyphPainter(
-                            Colors.white,
-                            overlap: Curves.easeInOut.transform(s.progress),
+                        ValueListenableBuilder<double>(
+                          valueListenable: progress,
+                          builder: (context, p, _) => CustomPaint(
+                            size: const Size.square(14),
+                            painter: TransitionGlyphPainter(
+                              Colors.white,
+                              overlap: Curves.easeInOut.transform(p),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 5),

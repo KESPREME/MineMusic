@@ -167,6 +167,7 @@ class TransitionUiState {
     this.incomingId,
     this.isMix = false,
     this.handedOff = false,
+    this.spanMs = 0,
   });
 
   static const TransitionUiState idle = TransitionUiState();
@@ -184,6 +185,12 @@ class TransitionUiState {
   /// The session has already moved to the incoming song.
   final bool handedOff;
 
+  /// How long the whole overlap takes on the wall clock, ms: its length in song
+  /// time over the play speed. 0 when nothing is fading. The pictures use it to
+  /// carry [progress] on between two samples (see transition_visual_clock.dart);
+  /// the audio does not read it.
+  final int spanMs;
+
   bool get isFading => phase == TransitionPhase.fading;
 
   @override
@@ -194,11 +201,12 @@ class TransitionUiState {
       other.outgoingId == outgoingId &&
       other.incomingId == incomingId &&
       other.isMix == isMix &&
-      other.handedOff == handedOff;
+      other.handedOff == handedOff &&
+      other.spanMs == spanMs;
 
   @override
-  int get hashCode =>
-      Object.hash(phase, progress, outgoingId, incomingId, isMix, handedOff);
+  int get hashCode => Object.hash(
+      phase, progress, outgoingId, incomingId, isMix, handedOff, spanMs);
 }
 
 /// The pair, as the engine sees it.
@@ -1049,6 +1057,10 @@ class TransitionEngine {
             incomingId: ctx?.nextId,
             isMix: _plan?.isMix ?? false,
             handedOff: _handedOff,
+            spanMs: phase == TransitionPhase.fading
+                ? (_fadeLen / (decks.userSpeed <= 0 ? 1.0 : decks.userSpeed))
+                    .round()
+                : 0,
           );
   }
 }

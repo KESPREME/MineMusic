@@ -368,6 +368,19 @@ void main() {
       expect(r.decks.standbyPlay, isFalse);
     });
 
+    test('publishes how long the overlap takes on the wall clock, for the pictures',
+        () async {
+      final r = await Rig.make(); // a 6 s fade at normal speed
+      expect(r.engine.ui.value.spanMs, 0, reason: 'nothing is mixing yet');
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+      expect(r.engine.ui.value.spanMs, 6000);
+      await r.step(2000);
+      expect(r.engine.ui.value.spanMs, 6000, reason: 'it is the whole overlap, not what is left');
+      await r.runUntil(() => r.engine.phase == TransitionPhase.idle);
+      expect(r.engine.ui.value.spanMs, 0);
+    });
+
     test('a pause freezes the mix where it is', () async {
       final r = await Rig.make();
       await r.seekTo(90000);
