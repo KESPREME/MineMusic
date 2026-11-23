@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/thermal_service.dart';
 import 'package:music_streaming_app/services/transition/analysis_service.dart';
 import 'package:music_streaming_app/services/transition/audio_analyzer.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
@@ -33,6 +35,7 @@ class _Rig {
       onResult: () => results++,
       store: this.store,
       supported: supported,
+      thermal: thermal,
       now: () => clock,
       decode: (path, rate) async {
         decoded.add(path);
@@ -60,6 +63,8 @@ class _Rig {
   AnalysisSource? source;
   final Int16List? pcm;
   bool enabled;
+  final ValueNotifier<ThermalStatus> thermal =
+      ValueNotifier<ThermalStatus>(ThermalStatus.none);
   bool cellular = false;
   bool networkUp;
   bool cellularUp = true;
@@ -212,6 +217,121 @@ void main() {
     }
     expect(order, ['a', 'b', 'c']);
     expect(peak, 1);
+  });
+
+  group('a hot phone', () {
+    // THERMAL_STATUS_SEVERE: the phone is missing the vsync of every frame, and
+    // a decode (a few hundred ms of CPU) plus a measurement is exactly what
+    // keeps it there. Nothing waits for an analysis, so none is started.
+
+    test('starts no analysis at severe, and holds nothing against the song',
+        () async {
+      final r = _Rig();
+      r.thermal.value = ThermalStatus.severe;
+      r.service.request('a', durationMs: 200000);
+      await r.settle();
+
+      expect(r.located, isEmpty);
+      expect(r.fetched, isEmpty);
+      expect(r.decoded, isEmpty);
+      expect(r.results, 0);
+      expect(r.service.lookup('a', 200000), isNull);
+
+      // Cooled: it is asked again at once. A refusal is not a failure, so there
+      // is no ten-minute cooldown on the song.
+      r.thermal.value = ThermalStatus.moderate;
+      r.service.request('a', durationMs: 200000);
+      await r.settle();
+      expect(r.decoded, ['/songs/a.m4a']);
+      expect(r.service.lookup('a', 200000), isNotNull);
+    });
+
+    test('critical, emergency and shutdown are as bad as severe', () async {
+      for (final status in [
+        ThermalStatus.critical,
+        ThermalStatus.emergency,
+        ThermalStatus.shutdown,
+      ]) {
+        final r = _Rig();
+        r.thermal.value = status;
+        r.service.request('a', durationMs: 200000);
+        await r.settle();
+        expect(r.decoded, isEmpty, reason: '$status');
+      }
+    });
+
+    test('none, light and moderate analyse as usual', () async {
+      for (final status in [
+        ThermalStatus.none,
+        ThermalStatus.light,
+        ThermalStatus.moderate,
+      ]) {
+        final r = _Rig();
+        r.thermal.value = status;
+        r.service.request('a', durationMs: 200000);
+        await r.settle();
+        expect(r.decoded, ['/songs/a.m4a'], reason: '$status');
+      }
+    });
+
+    test('a saved result still loads: reading it is not an analysis', () async {
+      final store = MemoryAnalysisStore();
+      await store.write(const TrackAnalysis(
+          trackId: 'a', durationMs: 200000, bpm: 98, beatConfidence: 0.8));
+      final r = _Rig(store: store);
+      r.thermal.value = ThermalStatus.severe;
+      r.service.request('a', durationMs: 200000);
+      await r.settle();
+
+      expect(r.decoded, isEmpty);
+      expect(r.service.lookup('a', 200000)!.bpm, 98);
+    });
+
+    test('an analysis already running finishes; the one queued behind it waits',
+        () async {
+      final thermal = ValueNotifier<ThermalStatus>(ThermalStatus.none);
+      final gate = Completer<void>();
+      final decoded = <String>[];
+      final service = AnalysisService(
+        locate: (id) async => AnalysisSource.file('/songs/$id.m4a'),
+        isEnabled: () => true,
+        allowCellular: () => false,
+        onResult: () {},
+        store: MemoryAnalysisStore(),
+        supported: true,
+        thermal: thermal,
+        decode: (path, rate) async {
+          decoded.add(path);
+          await gate.future;
+          return DecodedAudio(Int16List(rate * 3));
+        },
+        run: (input) async =>
+            TrackAnalysis(trackId: input.trackId, durationMs: input.durationMs),
+      );
+      service.request('a');
+      service.request('b');
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(decoded, ['/songs/a.m4a'], reason: 'a is decoding, b is queued');
+
+      thermal.value = ThermalStatus.severe; // while a is in the decoder
+      gate.complete();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(service.lookup('a', 0), isNotNull, reason: 'a was already running');
+      expect(decoded, ['/songs/a.m4a'], reason: 'b never started');
+      expect(service.lookup('b', 0), isNull);
+
+      thermal.value = ThermalStatus.none;
+      service.request('b');
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(service.lookup('b', 0), isNotNull, reason: 'and picks up once cool');
+    });
   });
 
   group('the network', () {

@@ -35,6 +35,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../thermal_service.dart';
 import 'audio_analyzer.dart';
 import 'track_analysis.dart';
 
@@ -339,10 +340,12 @@ class AnalysisService {
     AnalysisRunner? run,
     NetworkPolicy? network,
     bool? supported,
+    ValueListenable<ThermalStatus>? thermal,
     DateTime Function()? now,
     this.cooldown = const Duration(minutes: 10),
     this.maxKnown = 200,
   })  : store = store ?? SqfliteAnalysisStore(),
+        _thermal = thermal,
         _analyze = analyzeFile ??
             _inTwoStages(decode, run) ??
             AnalysisPlatform.analyzeFile,
@@ -376,6 +379,7 @@ class AnalysisService {
   final AnalysisFetcher _fetch;
   final NetworkPolicy _network;
   final bool _supported;
+  final ValueListenable<ThermalStatus>? _thermal;
   final DateTime Function() _now;
   final Duration cooldown;
   final int maxKnown;
@@ -448,6 +452,14 @@ class AnalysisService {
     }
 
     if (job.durationMs > maxSongMs) return _fail(job.id, 'too long to be a song');
+
+    // A phone at THERMAL_STATUS_SEVERE is missing the vsync of every frame, and
+    // the decode and the measurement below are what keep it there. Nothing
+    // waits for them, so a job that has not started leaves the song unmeasured:
+    // the engine plans a plain crossfade, exactly as when analysis is
+    // unavailable, and asks again on its next tick. A refusal is not a failure,
+    // so there is no cooldown. An analysis already past this point finishes.
+    if ((_thermal ?? ThermalService.instance.status).value.isSevere) return;
 
     final source = await locate(job.id);
     if (source == null) return; // not known right now; the engine will ask again
