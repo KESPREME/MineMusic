@@ -1,0 +1,576 @@
+// Scripted UI scenarios for the performance harness (plan T1-T9).
+//
+// Drives the REAL app (`main()` from lib/main.dart) and records one timeline
+// per scenario with `binding.traceAction`. Run it with tool/perf/run_perf.ps1,
+// which wraps `flutter drive --profile` and turns the timelines into a table;
+// see docs/PERF-HARNESS.md.
+//
+// Rules this file follows:
+//  * Time passes by pumping 8 ms at a time. Never `pumpAndSettle`: the app has
+//    animations that repeat for as long as they are on screen, so it never settles.
+//  * Every scenario runs twice, `_paused` and `_playing`. The gap between the two
+//    is what playing audio costs the UI thread. Playback comes from a local file
+//    so a run is repeatable (see `_fixturePaths`); without it only `_paused`
+//    runs and the `_playing` rows say why.
+//  * A scenario whose UI is not there (no playlist card on an empty Home, no
+//    track loaded) is recorded as skipped with the reason, never failed.
+//  * Each scenario is played once untraced first, so the traced run is warm
+//    (shaders, image decodes, route caches). Cold start is not measured here.
+//  * No production code is touched and no keys were added to it. Finders use
+//    the visible tab labels, the Semantics labels already in the widgets, widget
+//    types, and `ValueKey` prefixes that already exist in the Home screen.
+//
+// Test code, not app code: it logs with `debugPrint` outside `kDebugMode` on
+// purpose, because the run is a profile build.
+
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:music_streaming_app/core/navigation/root_navigator.dart';
+import 'package:music_streaming_app/main.dart' as app;
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/now_playing_screen.dart';
+import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/widgets/library/library_shelves.dart';
+import 'package:music_streaming_app/widgets/mini_player.dart';
+import 'package:music_streaming_app/widgets/themed_nav_bar.dart';
+import 'package:provider/provider.dart';
+
+import '../test_driver/perf_math.dart' show kPerfMetaKey;
+
+/// Where the audio fixture is looked for, in order. The first is the one
+/// `run_perf.ps1 -Fixture` pushes; the second needs no storage permission.
+/// Anything over 50 KB works (smaller files are treated as corrupt by the app).
+const List<String> _fixturePaths = <String>[
+  '/sdcard/Music/perf_fixture.mp3',
+  '/sdcard/Android/data/com.example.music_streaming_app/files/perf_fixture.mp3',
+];
+
+/// How frames are scheduled while the test pumps; see `_framePolicy`.
+const String _framePolicyName =
+    String.fromEnvironment('PERF_FRAME_POLICY', defaultValue: 'benchmarkLive');
+
+/// Comma-separated scenario names to run (all when empty), for quick re-runs.
+const String _only = String.fromEnvironment('PERF_ONLY');
+
+/// Frames come from the engine's vsync, as for a user. `benchmarkLive` makes a
+/// pump a plain delay and lets the framework's own frame requests drive the
+/// rendering. The Live binding schedules another frame after every frame, so
+/// this harness cannot measure how many frames an IDLE screen draws (use the
+/// PerfTrace `PERF_WINDOW` log lines for that); it measures what each frame
+/// costs and whether transitions hold the refresh rate.
+LiveTestWidgetsFlutterBindingFramePolicy get _framePolicy => switch (_framePolicyName) {
+      'fadePointers' => LiveTestWidgetsFlutterBindingFramePolicy.fadePointers,
+      'fullyLive' => LiveTestWidgetsFlutterBindingFramePolicy.fullyLive,
+      'onlyPumps' => LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps,
+      _ => LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive,
+    };
+
+const Duration _step = Duration(milliseconds: 8);
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = _framePolicy;
+
+  testWidgets('perf scenarios', (tester) async {
+    final h = _Harness(tester, binding);
+    app.main();
+    await h.waitForApp();
+
+    final fixture = await _findFixture();
+    h.meta['frame_policy'] = _framePolicyName;
+    h.meta['build_mode'] = kProfileMode ? 'profile' : (kReleaseMode ? 'release' : 'debug');
+    h.meta['os'] = Platform.operatingSystemVersion;
+    h.meta['display_refresh_rate_hz'] = tester.view.display.refreshRate;
+    h.meta['fixture'] = fixture.path ?? 'none: ${fixture.reason}';
+    if (!kProfileMode) {
+      debugPrint('PERF WARNING: not a profile build; timings are not representative.');
+    }
+
+    final wanted = _only.isEmpty
+        ? null
+        : _only.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
+    final scenarios = <_Scenario>[
+      for (final s in _scenarios)
+        if (wanted == null || wanted.contains(s.name)) s,
+    ];
+
+    for (final phase in const <String>['paused', 'playing']) {
+      h.phase = phase;
+      String? unplayable;
+      try {
+        unplayable = await h.loadFixture(fixture);
+      } catch (e, st) {
+        debugPrint('PERF fixture load failed: $e\n$st');
+        unplayable = 'loading the fixture threw: $e';
+      }
+      if (unplayable != null) h.meta['${phase}_phase_note'] = unplayable;
+      for (final s in scenarios) {
+        final key = '${s.name}_$phase';
+        if (phase == 'playing' && unplayable != null) {
+          h.skip(key, unplayable);
+          continue;
+        }
+        debugPrint('PERF scenario $key');
+        try {
+          final String? reason = await s.run(h);
+          if (reason != null) h.skip(key, reason);
+        } catch (e, st) {
+          debugPrint('PERF scenario $key failed: $e\n$st');
+          h.skip(key, '$e', error: true);
+        }
+        await h.closeAll();
+      }
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Fixture
+// ---------------------------------------------------------------------------
+
+class _Fixture {
+  const _Fixture(this.path, this.reason);
+  final String? path;
+  final String reason;
+}
+
+/// The first readable fixture file, or why there is none. Opening a byte is the
+/// readable test: on Android 13+ the file can exist and still be refused until
+/// the audio permission is granted.
+Future<_Fixture> _findFixture() async {
+  final problems = <String>[];
+  for (final p in _fixturePaths) {
+    try {
+      final f = File(p);
+      if (!await f.exists()) {
+        problems.add('$p is missing');
+        continue;
+      }
+      if (await f.length() < 50 * 1024) {
+        problems.add('$p is under 50 KB');
+        continue;
+      }
+      await f.openRead(0, 1).first;
+      return _Fixture(p, '');
+    } catch (e) {
+      problems.add('$p is not readable ($e)');
+    }
+  }
+  return _Fixture(
+    null,
+    'no readable audio fixture: ${problems.join('; ')}. '
+    'Push one with tool/perf/run_perf.ps1 -Fixture <file.mp3>.',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+class _Harness {
+  _Harness(this.tester, this.binding) {
+    // The same map is filled in as the run goes, so a run that dies half way
+    // still reports what it knew.
+    binding.reportData ??= <String, dynamic>{};
+    binding.reportData![kPerfMetaKey] = meta;
+  }
+
+  final WidgetTester tester;
+  final IntegrationTestWidgetsFlutterBinding binding;
+
+  /// `paused` or `playing`; the suffix of every report key.
+  String phase = 'paused';
+
+  /// Run facts for `meta.json`.
+  final Map<String, dynamic> meta = <String, dynamic>{};
+
+  MusicProvider get music => Provider.of<MusicProvider>(
+        tester.element(find.byType(app.MainScreen)),
+        listen: false,
+      );
+
+  /// Lets time pass, a frame at a time, for [d] of wall clock.
+  Future<void> wait(Duration d) async {
+    final clock = Stopwatch()..start();
+    while (clock.elapsed < d) {
+      await tester.pump(_step);
+    }
+  }
+
+  Future<void> ms(int n) => wait(Duration(milliseconds: n));
+
+  /// Waits for the main screen, then lets start-up work (feed, update check,
+  /// session restore) quieten down before anything is measured.
+  Future<void> waitForApp() async {
+    final clock = Stopwatch()..start();
+    while (clock.elapsed < const Duration(seconds: 120)) {
+      if (find.byType(ThemedNavBar).evaluate().isNotEmpty) break;
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(ThemedNavBar), findsWidgets, reason: 'the app never reached its main screen');
+    await wait(const Duration(seconds: 8));
+    await closeAll();
+  }
+
+  /// Taps the centre of the first hit-testable match. False when there is none.
+  Future<bool> tap(Finder f) async {
+    final hit = f.hitTestable();
+    if (hit.evaluate().isEmpty) return false;
+    await tester.tap(hit.first, warnIfMissed: false);
+    return true;
+  }
+
+  /// The system back button, exactly as the engine delivers it. Only call it
+  /// when something is open: at Home with nothing open it leaves the app.
+  Future<void> systemBack() async {
+    final message = const JSONMethodCodec().encodeMethodCall(const MethodCall('popRoute'));
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'flutter/navigation',
+      message,
+      (_) {},
+    );
+  }
+
+  bool get playerOpen => music.isPlayerExpanded;
+  bool get pageOpen => mainNavigatorKey.currentState?.canPop() ?? false;
+
+  /// Back, but only when the shell would use it to close something.
+  Future<bool> backIfOpen() async {
+    if (!playerOpen && !pageOpen) return false;
+    await systemBack();
+    return true;
+  }
+
+  /// Closes the player, pages, sheets and dialogs, so the next scenario starts
+  /// from the tab bar.
+  Future<void> closeAll() async {
+    for (var i = 0; i < 5; i++) {
+      if (playerOpen || pageOpen) {
+        await systemBack();
+      } else if (ModalRouteTracker.anyModalOpen.value &&
+          (rootNavigatorKey.currentState?.canPop() ?? false)) {
+        rootNavigatorKey.currentState!.pop();
+      } else {
+        break;
+      }
+      await ms(700);
+    }
+  }
+
+  // The tab bar's own labels, found inside it so a "Home" on a page cannot match.
+  Finder tabLabel(String label) =>
+      find.descendant(of: find.byType(ThemedNavBar), matching: find.text(label));
+
+  Finder get searchButton =>
+      find.descendant(of: find.byType(ThemedNavBar), matching: find.byIcon(Icons.search_rounded));
+
+  /// Switches tab like a user. When the bar is collapsed (after scrolling with a
+  /// track loaded) the labels are not on screen, so ask the shell instead.
+  Future<void> goTab(String label, int index) async {
+    await closeAll();
+    if (!await tap(tabLabel(label))) music.requestTab(index);
+    await ms(800);
+  }
+
+  Future<void> goHome() => goTab('Home', 0);
+  Future<void> goLibrary() => goTab('Library', 2);
+
+  /// Opens the full player from the mini player. False when it never opened.
+  Future<bool> openPlayer() async {
+    if (music.currentTrack == null) return false;
+    final mini = find.byType(MiniPlayer).hitTestable();
+    if (mini.evaluate().isEmpty) return false;
+    final r = tester.getRect(mini.first);
+    // Left of centre: the title, not the transport buttons on the right.
+    await tester.tapAt(Offset(r.left + r.width * 0.4, r.center.dy));
+    final clock = Stopwatch()..start();
+    while (!playerOpen && clock.elapsed < const Duration(seconds: 3)) {
+      await ms(50);
+    }
+    await ms(1000);
+    return playerOpen;
+  }
+
+  /// A Semantics node's widget, matched on its label, without turning the
+  /// semantics tree on (which would slow every frame being measured).
+  Finder semantics(String label) => find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.label == label,
+        description: 'Semantics(label: $label)',
+      );
+
+  /// A widget whose `ValueKey<String>` starts with [prefix].
+  Finder keyPrefix(String prefix) => find.byWidgetPredicate(
+        (Widget w) {
+          final k = w.key;
+          return k is ValueKey<String> && k.value.startsWith(prefix);
+        },
+        description: 'key starting "$prefix"',
+      );
+
+  /// Plays [body] once untraced (warm), then once under `traceAction`.
+  Future<void> measure(String name, Future<void> Function() body) async {
+    await body();
+    await ms(600);
+    await binding.traceAction(body, reportKey: '${name}_$phase');
+    await ms(300);
+  }
+
+  /// Loads the fixture as a queue of 12 and leaves it paused or playing to suit
+  /// [phase]. Returns why it cannot, or null on success.
+  Future<String?> loadFixture(_Fixture fixture) async {
+    final path = fixture.path;
+    if (path == null) return fixture.reason;
+    await closeAll();
+    // Fresh ids per phase: playing the track that is already current toggles it.
+    final tracks = <Track>[
+      for (var i = 0; i < 12; i++)
+        Track(
+          id: 'perf_${phase}_$i',
+          trackName: 'Perf fixture $i',
+          artistName: 'Perf',
+          albumName: 'Perf',
+          previewUrl: path,
+          source: 'local',
+        ),
+    ];
+    await music.playOfflineTrack(tracks.first, contextList: tracks);
+    await ms(3000);
+    if (phase == 'paused') {
+      await music.pauseTrack();
+      await ms(1000);
+      if (music.isPlaying) return 'the fixture would not pause';
+    } else if (!music.isPlaying) {
+      return 'the fixture loaded but audio is not playing';
+    }
+    return null;
+  }
+
+  void skip(String key, String reason, {bool error = false}) {
+    binding.reportData![key] = <String, dynamic>{
+      'skipped': reason,
+      if (error) 'error': true,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios. Each returns null when it measured, or why it could not.
+// ---------------------------------------------------------------------------
+
+class _Scenario {
+  const _Scenario(this.name, this.run);
+  final String name;
+  final Future<String?> Function(_Harness h) run;
+}
+
+final List<_Scenario> _scenarios = <_Scenario>[
+  const _Scenario('tabs', _tabs),
+  const _Scenario('push_pop', _pushPopHome),
+  const _Scenario('push_pop_liked', _pushPopLiked),
+  const _Scenario('player_open_close', _playerOpenClose),
+  const _Scenario('lyrics_toggle', _lyricsToggle),
+  const _Scenario('queue_toggle', _queueToggle),
+  const _Scenario('options_sheet', _optionsSheet),
+  const _Scenario('scroll_home', _scrollHome),
+  const _Scenario('scroll_library', _scrollLibrary),
+  const _Scenario('skip5', _skip5Open),
+  const _Scenario('skip5_closed', _skip5Closed),
+];
+
+/// T1: Home, Library, Search, Home through the real tab bar.
+Future<String?> _tabs(_Harness h) async {
+  await h.goHome();
+  if (h.tabLabel('Library').hitTestable().evaluate().isEmpty) {
+    return 'the tab bar shows no "Library" label (collapsed?)';
+  }
+  await h.measure('tabs', () async {
+    await h.tap(h.tabLabel('Library'));
+    await h.ms(700);
+    var inSearch = false;
+    if (await h.tap(h.searchButton)) {
+      inSearch = true;
+      await h.ms(900);
+    }
+    // Home from the search bar: its tab if it is shown, else back (which leaves
+    // search; the tab is Library, so back can never leave the app from here).
+    if (!await h.tap(h.tabLabel('Home')) && inSearch) {
+      await h.systemBack();
+    }
+    await h.ms(800);
+    await h.tap(h.tabLabel('Home'));
+    await h.ms(700);
+  });
+  return null;
+}
+
+/// T2 on Home: the first playlist card, then back.
+Future<String?> _pushPopHome(_Harness h) async {
+  await h.goHome();
+  final card = h.keyPrefix('pl_');
+  if (card.evaluate().isEmpty) {
+    return 'no playlist card on Home (empty feed: offline or signed out)';
+  }
+  await h.tester.ensureVisible(card.first);
+  await h.ms(400);
+  if (card.hitTestable().evaluate().isEmpty) return 'the playlist card is not tappable';
+  await h.measure('push_pop', () async {
+    if (!await h.tap(card)) return;
+    await h.ms(1000);
+    await h.backIfOpen();
+    await h.ms(900);
+  });
+  return null;
+}
+
+/// T2 offline: Library > Liked Songs (the same collection page as an album or
+/// playlist, with no network needed), then back.
+Future<String?> _pushPopLiked(_Harness h) async {
+  await h.goLibrary();
+  final row = find.text('Liked Songs');
+  if (row.hitTestable().evaluate().isEmpty) return 'no "Liked Songs" entry on Library';
+  await h.measure('push_pop_liked', () async {
+    if (!await h.tap(row)) return;
+    await h.ms(1000);
+    await h.backIfOpen();
+    await h.ms(900);
+  });
+  return null;
+}
+
+/// T3: the mini player opens the full player, back closes it.
+Future<String?> _playerOpenClose(_Harness h) async {
+  await h.goHome();
+  if (h.music.currentTrack == null) return 'no track loaded';
+  if (find.byType(MiniPlayer).hitTestable().evaluate().isEmpty) return 'no mini player on screen';
+  await h.measure('player_open_close', () async {
+    final mini = find.byType(MiniPlayer).hitTestable();
+    if (mini.evaluate().isEmpty) return;
+    final r = h.tester.getRect(mini.first);
+    await h.tester.tapAt(Offset(r.left + r.width * 0.4, r.center.dy));
+    await h.ms(1100);
+    await h.backIfOpen();
+    await h.ms(1000);
+  });
+  return null;
+}
+
+/// Opens the player, then runs [body] with the control named [label] inside it.
+Future<String?> _inPlayer(
+  _Harness h,
+  String name,
+  String label,
+  Future<void> Function(Finder control) body,
+) async {
+  await h.goHome();
+  if (!await h.openPlayer()) return 'the player did not open (no track loaded?)';
+  final control = find.descendant(
+    of: find.byType(NowPlayingScreen),
+    matching: h.semantics(label),
+  );
+  if (control.hitTestable().evaluate().isEmpty) {
+    return 'no "$label" control in the player';
+  }
+  await h.measure(name, () => body(control));
+  return null;
+}
+
+/// T4: lyrics view open and closed.
+Future<String?> _lyricsToggle(_Harness h) => _inPlayer(h, 'lyrics_toggle', 'Lyrics tab', (c) async {
+      await h.tap(c);
+      await h.ms(1200);
+      await h.tap(c);
+      await h.ms(1000);
+    });
+
+/// T5: queue open and closed.
+Future<String?> _queueToggle(_Harness h) => _inPlayer(h, 'queue_toggle', 'Queue tab', (c) async {
+      await h.tap(c);
+      await h.ms(1200);
+      await h.tap(c);
+      await h.ms(1000);
+    });
+
+/// T6: long-press a song to open its options sheet, then close it. Prefers the
+/// Library "Recently played" rail (the fixture lands there), else a Home row.
+Future<String?> _optionsSheet(_Harness h) async {
+  await h.goLibrary();
+  var row = find.byType(LibraryArtCard);
+  if (row.hitTestable().evaluate().isEmpty) {
+    await h.goHome();
+    row = h.keyPrefix('compact_');
+    if (row.evaluate().isNotEmpty) {
+      await h.tester.ensureVisible(row.first);
+      await h.ms(400);
+    }
+  }
+  if (row.hitTestable().evaluate().isEmpty) {
+    return 'no song row to long-press (nothing played yet and Home is empty)';
+  }
+  await h.measure('options_sheet', () async {
+    final hit = row.hitTestable();
+    if (hit.evaluate().isEmpty) return;
+    await h.tester.longPress(hit.first, warnIfMissed: false);
+    await h.ms(1100);
+    await h.backIfOpen();
+    await h.ms(900);
+  });
+  return null;
+}
+
+/// The first vertical scrollable that can be touched: the page's own list.
+Finder get _pageScrollable => find
+    .byWidgetPredicate((Widget w) => w is Scrollable && w.axis == Axis.vertical)
+    .hitTestable();
+
+Future<String?> _scroll(_Harness h, String name, {required bool library}) async {
+  await (library ? h.goLibrary() : h.goHome());
+  if (_pageScrollable.evaluate().isEmpty) return 'no scrollable page on screen';
+  await h.measure(name, () async {
+    for (var i = 0; i < 2; i++) {
+      await h.tester.fling(_pageScrollable.first, const Offset(0, -520), 2400, warnIfMissed: false);
+      await h.ms(1300);
+    }
+    for (var i = 0; i < 2; i++) {
+      await h.tester.fling(_pageScrollable.first, const Offset(0, 520), 2400, warnIfMissed: false);
+      await h.ms(1300);
+    }
+  });
+  return null;
+}
+
+/// T7: fling Home down and up.
+Future<String?> _scrollHome(_Harness h) => _scroll(h, 'scroll_home', library: false);
+
+/// T7: fling Library down and up.
+Future<String?> _scrollLibrary(_Harness h) => _scroll(h, 'scroll_library', library: true);
+
+/// T8: five skip-next taps with the player open.
+Future<String?> _skip5Open(_Harness h) => _inPlayer(h, 'skip5', 'Next track', (next) async {
+      for (var i = 0; i < 5; i++) {
+        await h.tap(next);
+        await h.ms(900);
+      }
+      await h.ms(600);
+    });
+
+/// T9: five skips with the player closed, by swiping the mini player.
+Future<String?> _skip5Closed(_Harness h) async {
+  await h.goHome();
+  if (h.music.currentTrack == null) return 'no track loaded';
+  if (find.byType(MiniPlayer).hitTestable().evaluate().isEmpty) return 'no mini player on screen';
+  await h.measure('skip5_closed', () async {
+    for (var i = 0; i < 5; i++) {
+      final mini = find.byType(MiniPlayer).hitTestable();
+      if (mini.evaluate().isEmpty) return;
+      await h.tester.flingFrom(h.tester.getCenter(mini.first), const Offset(-220, 0), 1200);
+      await h.ms(900);
+    }
+    await h.ms(600);
+  });
+  return null;
+}

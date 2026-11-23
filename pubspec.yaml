@@ -71,6 +71,12 @@ flutter:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # On-device performance harness (integration_test/, test_driver/,
+  # tool/perf/); see docs/PERF-HARNESS.md. Not part of the app build.
+  integration_test:
+    sdk: flutter
+  flutter_driver:
+    sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.13.1
 
