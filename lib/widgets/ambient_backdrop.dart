@@ -133,16 +133,17 @@ class _BlurredArt extends StatelessWidget {
     // an `Opacity` inside it: on Impeller (no raster cache) that full-screen
     // blur re-ran on every frame anything in the shell moved. Now it is
     // blurred once per artwork into a small image and drawn as one quad; the
-    // same picture (test/blurred_backdrop_test.dart pins the bake).
+    // same picture (test/blurred_backdrop_test.dart pins the bake). The 85% is
+    // part of that image's paint - an `Opacity` here became a full-screen
+    // offscreen layer for the whole 900 ms cross-fade between two artworks
+    // (test/ambient_backdrop_opacity_test.dart pins the composite).
     return RepaintBoundary(
-      child: Opacity(
+      child: BlurredBackdrop(
+        image: image,
+        sigma: 48,
+        scale: 1.2,
         opacity: 0.85,
-        child: BlurredBackdrop(
-          image: image,
-          sigma: 48,
-          scale: 1.2,
-          fade: MediaQuery.maybeDisableAnimationsOf(context) ?? false ? Duration.zero : Motion.ambient,
-        ),
+        fade: MediaQuery.maybeDisableAnimationsOf(context) ?? false ? Duration.zero : Motion.ambient,
       ),
     );
   }

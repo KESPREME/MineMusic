@@ -90,11 +90,8 @@ void main() {
     await _mount(tester, image);
     // A wash that arrives later fades in from nothing; a reused one is the
     // switcher's first child and is simply there, at full opacity.
-    final fade = tester.widget<FadeTransition>(find.ancestor(
-      of: find.byType(RawImage),
-      matching: find.byType(FadeTransition),
-    ));
-    expect(fade.opacity.value, 1.0);
+    final raw = tester.widget<RawImage>(find.byType(RawImage));
+    expect(raw.opacity, isNull, reason: 'drawn at full alpha, not mid-fade');
   });
 
   testWidgets('a different blur, scale, alignment or size is a different wash',

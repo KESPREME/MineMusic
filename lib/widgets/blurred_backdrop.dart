@@ -148,6 +148,11 @@ Future<ui.Image> bakeBlurredBackdrop({
   }
 }
 
+/// Local artwork files already seen to exist, so a build does not stat the disk
+/// again for the same file. Only hits are kept: a file that is not there yet may
+/// be written a moment later. Small on purpose; emptied when it fills.
+final Set<String> _knownArtFiles = <String>{};
+
 /// The artwork provider the wash is made from, or null when there is none.
 ///
 /// Decoded small ([kBackdropSourcePx]) - and for a local file too, which used to
@@ -157,7 +162,9 @@ ImageProvider? backdropArtProvider(String albumArtUrl) {
   if (art.isEmpty) return null;
   if (!art.contains('://')) {
     final file = File(art);
-    if (file.existsSync()) {
+    if (_knownArtFiles.contains(art) || file.existsSync()) {
+      if (_knownArtFiles.length >= 32) _knownArtFiles.clear();
+      _knownArtFiles.add(art);
       return ResizeImage(
         FileImage(file),
         width: kBackdropSourcePx,
@@ -187,8 +194,9 @@ class BlurredBackdrop extends StatefulWidget {
     required this.scale,
     this.alignment = Alignment.center,
     this.fade = const Duration(milliseconds: 450),
+    this.opacity = 1.0,
     this.errorColor,
-  });
+  }) : assert(opacity >= 0 && opacity <= 1);
 
   /// What to wash. Compared by value, so rebuilding with an equal provider is
   /// free.
@@ -197,6 +205,11 @@ class BlurredBackdrop extends StatefulWidget {
   final double scale;
   final Alignment alignment;
   final Duration fade;
+
+  /// How opaque the whole wash is, cross-fade included - as if the backdrop were
+  /// wrapped in `Opacity(opacity: ...)`, but folded into the paint of each image
+  /// so there is no offscreen layer (see [crossFadeAlphas]).
+  final double opacity;
 
   /// Shown when the image cannot be loaded.
   final Color? errorColor;
@@ -414,31 +427,146 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
         final baked = _baked;
         final Widget child;
         if (_failed) {
-          child = ColoredBox(
+          child = _Pic(
             key: const ValueKey<int>(-2),
             color: widget.errorColor ?? Colors.grey.shade900,
           );
         } else if (baked == null) {
-          child = const SizedBox.expand(key: ValueKey<int>(-1));
+          child = const _Pic(key: ValueKey<int>(-1));
         } else {
-          child = RawImage(
-            key: ValueKey<int>(_washId),
-            image: baked,
-            fit: BoxFit.fill,
-            filterQuality: FilterQuality.medium,
-          );
+          child = _Pic(key: ValueKey<int>(_washId), image: baked);
         }
         return AnimatedSwitcher(
           duration: widget.fade,
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
-          layoutBuilder: (current, previous) => Stack(
-            fit: StackFit.expand,
-            children: <Widget>[...previous, if (current != null) current],
+          transitionBuilder: (pic, fade) =>
+              _Fading(fade: fade, pic: pic as _Pic),
+          layoutBuilder: (current, previous) => _FadeStack(
+            opacity: widget.opacity,
+            layers: <Widget>[...previous, if (current != null) current],
           ),
           child: child,
         );
       },
     );
   }
+}
+
+/// One picture of the cross-fade, as data: the baked wash, or the flat colour
+/// shown when the image cannot load, or neither (nothing yet).
+///
+/// Never built: [_FadeStack] reads it and draws it at the alpha its place in the
+/// stack calls for, which is what lets a fade be folded into the paint.
+class _Pic extends StatelessWidget {
+  const _Pic({super.key, this.image, this.color});
+
+  final ui.Image? image;
+  final Color? color;
+
+  bool get paints => image != null || color != null;
+
+  Widget paint(double alpha) {
+    final image = this.image;
+    if (image != null) {
+      return RawImage(
+        image: image,
+        fit: BoxFit.fill,
+        filterQuality: FilterQuality.medium,
+        opacity: alpha < 1 ? AlwaysStoppedAnimation<double>(alpha) : null,
+      );
+    }
+    final color = this.color!;
+    return ColoredBox(
+      color: alpha < 1 ? color.withValues(alpha: color.a * alpha) : color,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// A [_Pic] and the clock of its fade, as [AnimatedSwitcher] hands them over.
+/// Never built either.
+class _Fading extends StatelessWidget {
+  const _Fading({required this.fade, required this.pic});
+
+  final Animation<double> fade;
+  final _Pic pic;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// Draws the pictures of a cross-fade, bottom to top, each at the alpha that
+/// makes the stack come out as [opacity] applied to the whole of it
+/// ([crossFadeAlphas]), without an offscreen layer.
+///
+/// Rebuilds only while a fade runs, and then only these few `RawImage`s.
+class _FadeStack extends StatelessWidget {
+  const _FadeStack({required this.opacity, required this.layers});
+
+  final double opacity;
+
+  /// What [AnimatedSwitcher] passes its layout: each [_Fading], wrapped in the
+  /// [KeyedSubtree] it keys them with.
+  final List<Widget> layers;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = <(Key?, _Fading)>[];
+    for (final w in layers) {
+      final fading = (w is KeyedSubtree ? w.child : w) as _Fading;
+      if (fading.pic.paints) shown.add((w.key, fading));
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        for (final (_, fading) in shown) fading.fade,
+      ]),
+      builder: (context, _) {
+        final alphas = crossFadeAlphas(opacity, <double>[
+          for (final (_, fading) in shown) fading.fade.value,
+        ]);
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (var i = 0; i < shown.length; i++)
+              KeyedSubtree(key: shown[i].$1, child: shown[i].$2.pic.paint(alphas[i])),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The alpha to draw each picture of a cross-fade with ([fades] bottom to top,
+/// each picture's own fade in 0..1), so that drawing them one by one over the
+/// background (src-over) gives exactly what drawing the whole stack at [fades]
+/// into a group and then the group at [opacity] gives.
+///
+/// This replaces an `Opacity` around the stack, which is a full-screen offscreen
+/// layer for as long as two pictures overlap. Giving each picture `opacity *
+/// fade` is NOT the same: the picture below shows through the one above, and
+/// the background through both, by different amounts.
+///
+/// Working from the top down: the top picture is `opacity * fade`. A picture
+/// below must leave, of what is under it, the same share the group would -
+/// `opacity * fade * (what the group leaves over it) / (what the pictures drawn
+/// so far leave over it)`. At [opacity] 1 that ratio is exactly 1, so every
+/// picture keeps its own fade, as before.
+@visibleForTesting
+List<double> crossFadeAlphas(double opacity, List<double> fades) {
+  final alphas = List<double>.filled(fades.length, 0);
+  var groupLeaves = 1.0; // product of (1 - fade) of the pictures above
+  var drawnLeaves = 1.0; // product of (1 - alpha) of the pictures above
+  for (var i = fades.length - 1; i >= 0; i--) {
+    // drawnLeaves hits 0 only at opacity 1 under a fully opaque picture: what is
+    // below it is not seen at all.
+    alphas[i] = drawnLeaves <= 0
+        ? 0
+        : opacity * fades[i] * (groupLeaves / drawnLeaves);
+    groupLeaves *= 1 - fades[i];
+    drawnLeaves *= 1 - alphas[i];
+  }
+  return alphas;
 }
