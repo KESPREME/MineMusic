@@ -76,20 +76,9 @@ class _BakeCache {
       _entries.remove(_entries.keys.first)!.dispose();
     }
   }
-
-  void clear() {
-    for (final image in _entries.values) {
-      image.dispose();
-    }
-    _entries.clear();
-  }
 }
 
 final _BakeCache _bakeCache = _BakeCache();
-
-/// Forgets every shared wash. For tests that need a cold start.
-@visibleForTesting
-void clearBackdropBakeCache() => _bakeCache.clear();
 
 /// Renders [source] as the player renders its backdrop - cover-fitted into
 /// [size], blurred with [sigma], then scaled by [scale] about [alignment] - into
