@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -161,10 +163,19 @@ void tearDownFlightScene(io.Directory dir) {
 
 /// A mounted scene and the hand that parks its panel.
 class FlightScene {
-  FlightScene._(this._tester);
+  FlightScene._(this._tester, this._boundary);
 
   final WidgetTester _tester;
+  final GlobalKey _boundary;
   double _at = 0.0;
+
+  /// The scene as the test engine draws it: RGBA, [flightSceneSize].
+  Future<Uint8List> pixels() async {
+    final box = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await _tester.runAsync(() => box.toImage());
+    final data = await _tester.runAsync(() => image!.toByteData(format: ui.ImageByteFormat.rawRgba));
+    return data!.buffer.asUint8List();
+  }
 
   /// The panel's progress: 0 closed, 1 open.
   double get at => _at;
@@ -209,16 +220,20 @@ Future<FlightScene> mountFlightScene(WidgetTester tester) async {
   );
   final provider = (await tester.runAsync(() async => _Provider(track)))!;
   final theme = ThemeProvider();
-  await tester.pumpWidget(MultiProvider(
-    providers: [
-      ChangeNotifierProvider<MusicProvider>.value(value: provider),
-      ChangeNotifierProvider<ThemeProvider>.value(value: theme),
-    ],
-    child: MaterialApp(
-      theme: GlassTheme.build(AccentColors.peach).copyWith(
-        splashFactory: NoSplash.splashFactory,
+  final boundary = GlobalKey();
+  await tester.pumpWidget(RepaintBoundary(
+    key: boundary,
+    child: MultiProvider(
+      providers: [
+        ChangeNotifierProvider<MusicProvider>.value(value: provider),
+        ChangeNotifierProvider<ThemeProvider>.value(value: theme),
+      ],
+      child: MaterialApp(
+        theme: GlassTheme.build(AccentColors.peach).copyWith(
+          splashFactory: NoSplash.splashFactory,
+        ),
+        home: const GlobalMusicOverlay(child: _Shell()),
       ),
-      home: const GlobalMusicOverlay(child: _Shell()),
     ),
   ));
   for (var i = 0; i < 12; i++) {
@@ -232,5 +247,19 @@ Future<FlightScene> mountFlightScene(WidgetTester tester) async {
     provider.dispose();
     theme.dispose();
   });
-  return FlightScene._(tester);
+  return FlightScene._(tester, boundary);
+}
+
+/// The mean of |a - b| over the red, green and blue bytes, in 0..255.
+double meanPixelDiff(Uint8List a, Uint8List b) {
+  expect(a.length, b.length);
+  var sum = 0;
+  var n = 0;
+  for (var i = 0; i < a.length; i += 4) {
+    for (var c = 0; c < 3; c++) {
+      sum += (a[i + c] - b[i + c]).abs();
+      n++;
+    }
+  }
+  return n == 0 ? 0 : sum / n;
 }

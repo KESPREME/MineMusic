@@ -13,16 +13,16 @@ import 'support/offscreen_cost.dart';
 /// budget on them, and `queueBuffer` waited on the GPU. Nothing in a test can
 /// time a GPU, so this file counts what the framework hands the engine instead
 /// (see support/offscreen_cost.dart): layers that force an offscreen pass, and
-/// every `canvas.saveLayer` the pictures record. The counts are a proxy for the
-/// device's; the ceilings below exist so a later change cannot quietly add passes
-/// back.
+/// every `canvas.saveLayer` the pictures record, those that reach the screen.
+/// The counts are a proxy for the device's; the ceilings below exist so a later
+/// change cannot quietly add passes back.
 ///
 /// What the scene is, and is not: the real overlay and the real Now Playing
 /// screen over a stand-in page with the real glass tab bar and pill (see
 /// support/flight_scene.dart). The test engine has no Impeller, so every lens
 /// draws its lite glass (two backdrop reads and a layer where the device's
-/// shader lens makes one read): a count here is a floor for the app's, in other
-/// units than the device's.
+/// shader lens makes one read), and the page is a list of boxes, not the feed:
+/// a count here is a floor for the app's, in other units than the device's.
 void main() {
   late io.Directory dir;
   setUpAll(() => dir = setUpFlightScene());
@@ -39,11 +39,11 @@ void main() {
   group('what the flight costs', () {
     testWidgets('opening: the passes across the flight stay under their ceiling', (tester) async {
       final scene = await mountFlightScene(tester);
-      for (final t in [0.25, 0.5, 0.75]) {
-        final cost = await costAt(tester, scene, t);
+      for (final e in _openCeilings.entries) {
+        final cost = await costAt(tester, scene, e.key);
         expect(PlayerDock.instance.docking, isTrue,
-            reason: 'this is the dock flight, not the plain slide (t = $t)');
-        expect(cost.total, lessThanOrEqualTo(_midFlightCeiling), reason: 'open, t = $t');
+            reason: 'this is the dock flight, not the plain slide (t = ${e.key})');
+        expect(cost.total, lessThanOrEqualTo(e.value), reason: 'open, t = ${e.key}');
       }
     });
 
@@ -51,12 +51,37 @@ void main() {
       final scene = await mountFlightScene(tester);
       await scene.park(1.0);
       await tester.pump(const Duration(milliseconds: 300));
-      final cost = await costAt(tester, scene, 0.5);
-      expect(PlayerDock.instance.docking, isTrue);
-      expect(cost.total, lessThanOrEqualTo(_midFlightCeiling), reason: 'close, t = 0.5');
+      for (final e in _closeCeilings.entries) {
+        final cost = await costAt(tester, scene, e.key);
+        expect(PlayerDock.instance.docking, isTrue);
+        expect(cost.total, lessThanOrEqualTo(e.value), reason: 'close, t = ${e.key}');
+      }
+    });
+
+    testWidgets('landed: the frames after the flight, before and after the page is covered', (tester) async {
+      final scene = await mountFlightScene(tester);
+      final landed = await costAt(tester, scene, 1.0);
+      expect(PlayerDock.instance.docking, isFalse);
+      expect(landed.total, lessThanOrEqualTo(_landedCeiling), reason: 'landed, page not yet covered');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 16));
+      final covered = measureOffscreenPasses(tester);
+      // ignore: avoid_print
+      print(covered.describe('covered'));
+      expect(covered.total, lessThanOrEqualTo(_coveredCeiling), reason: 'covered');
     });
   });
 }
 
-/// Offscreen passes in a frame of the flight, in this scene, today.
-const int _midFlightCeiling = 13;
+/// Offscreen passes that reach the screen in a frame of the flight, in this
+/// scene, by progress, opening.
+final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 13};
+
+/// The same, closing: the player was open and still, then pulled down.
+final Map<double, int> _closeCeilings = {0.5: 9};
+
+/// The frame the flight ends on, with the page still under it for the settle delay.
+const int _landedCeiling = 13;
+
+/// Once the page is covered: the player at rest.
+const int _coveredCeiling = 5;
