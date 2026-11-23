@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:provider/provider.dart';
@@ -17,6 +16,7 @@ import '../utils/app_image_cache.dart';
 import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import '../widgets/covered_gate.dart';
+import '../widgets/fallback_network_image.dart';
 import '../widgets/material_you_playback_bar.dart';
 import '../widgets/mini_player.dart';
 import 'player_dock.dart';
@@ -665,9 +665,10 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// one hitch that was guaranteed on every single open, and the reason the
   /// reveal could read as staged rather than instant.
   ///
-  /// The provider here is built with the same URL and the same dimensions the
-  /// player's `CachedNetworkImage` uses, so this populates the exact entry that
-  /// will be read rather than a near-miss that still has to decode.
+  /// The provider here comes from [FallbackNetworkImage.providerFor], the one
+  /// the player's artwork reads through at the same URL and width, so this
+  /// populates the exact [ImageCache] entry that will be read rather than a
+  /// near-miss that still has to decode (and, with `maxWidth`, resize on disk).
   ///
   /// Fire and forget, once per URL. Deliberately not evicting the previous
   /// warm on a track change: it shares the [ImageCache] with images that may be
@@ -682,10 +683,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     _precachedArtUrl = art;
 
     precacheImage(
-      CachedNetworkImageProvider(
+      FallbackNetworkImage.providerFor(
         art,
-        maxWidth: AppImageCache.heroMemCache,
-        maxHeight: AppImageCache.heroMemCache,
+        memCacheWidth: AppImageCache.heroMemCache,
       ),
       context,
       // A failure here is not interesting: the player renders its own

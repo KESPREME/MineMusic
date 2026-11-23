@@ -49,6 +49,23 @@ class FallbackNetworkImage extends StatefulWidget {
   final int? memCacheWidth;
   final Duration fadeInDuration;
 
+  /// The provider this widget's picture is read through for [url] at
+  /// [memCacheWidth], and so the key it holds in the [ImageCache].
+  ///
+  /// [CachedNetworkImage] hands its `Image` a `ResizeImage` of a plain
+  /// `CachedNetworkImageProvider(url)` at `memCacheWidth`. A picture warmed with
+  /// `precacheImage` is only found again if it was warmed through that same
+  /// provider: a `CachedNetworkImageProvider(maxWidth:, maxHeight:)` is another
+  /// key, and also resizes on disk (a decode and a PNG encode) before the
+  /// decode the picture then pays anyway. Warm through this, not by hand.
+  /// test/hero_artwork_cache_test.dart fails if the two ever drift apart.
+  static ImageProvider providerFor(String url, {int? memCacheWidth}) =>
+      ResizeImage.resizeIfNeeded(
+        memCacheWidth,
+        null,
+        CachedNetworkImageProvider(url),
+      );
+
   /// Test seam: replaces the network image so a test can fail chosen links
   /// deterministically (the test binding's own failure timing is not something to
   /// build an assertion on). Call onError the way an image's error builder would.
