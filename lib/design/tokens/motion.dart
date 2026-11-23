@@ -25,6 +25,20 @@ abstract final class Motion {
   /// Ambient material morph: artwork-derived environment blend. Slow but rare.
   static const Duration ambient = Duration(milliseconds: 900);
 
+  /// Track-change colour: the accent, backdrop and ambient tint settling to the
+  /// new artwork's palette. One timing for every surface that follows the
+  /// playing track, so they arrive together instead of one after another.
+  static const Duration colour = Duration(milliseconds: 600);
+
+  /// Route pop. Shorter than [page]: a page leaves the way it came, and faster
+  /// than it arrived.
+  static const Duration pageExit = Duration(milliseconds: 300);
+
+  /// Step of an ambient loop (backdrop drift, glow): one redraw every 33 ms,
+  /// about 30 fps. Slow decorative motion gains nothing from 120 Hz, and every
+  /// frame it skips is heat saved.
+  static const Duration ambientFrame = Duration(milliseconds: 33);
+
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.
   static const Curve enter = Curves.easeOutCubic;
@@ -50,9 +64,29 @@ abstract final class Motion {
   static final SpringDescription springSnappy =
       SpringDescription.withDampingRatio(mass: 0.8, stiffness: 760.0, ratio: 0.72);
 
+  /// The now-playing panel (mini player to full screen and back): critically
+  /// damped, stiffness 195, about 0.45 s. Identical to the spring
+  /// `global_music_overlay.dart` drives the panel with; a spring rather than a
+  /// tween so an interrupted drag or tap carries its velocity through a
+  /// reversal. Critically damped, so it never wobbles from rest.
+  static final SpringDescription panelSpring =
+      SpringDescription.withDampingRatio(mass: 1.0, stiffness: 195.0, ratio: 1.0);
+
   /// Approximate spring as a curve for TweenAnimationBuilder usage.
   static const Curve springCurve = Curves.easeOutBack;
 
   /// Overshoot for settle moments (mini-player landing).
   static const Curve settle = Curves.easeOutBack;
+
+  /// Whole-screen route transitions (push and pop). Accelerates and decelerates
+  /// without overshoot, so a page change never reads as a bounce (invariant 16).
+  static const Curve pageCurve = Curves.easeInOutCubicEmphasized;
+
+  // --- Reduced motion --------------------------------------------------------
+  /// [d], or [Duration.zero] when the platform asks for no animations. Reduced
+  /// motion collapses to the end state, it does not become a shorter animation.
+  /// Read it where the duration is chosen, so the end state is the same either
+  /// way.
+  static Duration resolve(BuildContext context, Duration d) =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : d;
 }
