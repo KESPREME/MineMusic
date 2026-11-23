@@ -18,8 +18,8 @@ import 'support/frame_budget.dart';
 /// and does not emit TickerMode, so the gating has to be explicit.
 ///
 /// Note: these assert on *frame scheduling*, not pixels. The idle drift is on
-/// the ~30 Hz ambient clock (a Timer), so an active orb asks for a frame every
-/// 33 ms rather than after every frame; `framesRequestedOver` counts the frames
+/// the ~40 Hz ambient clock (a Timer), so an active orb asks for a frame every
+/// 25 ms rather than after every frame; `framesRequestedOver` counts the frames
 /// a vsync-driven engine would produce, and none means the drift has stopped.
 void main() {
   group('LiquidOrb visibility gating', () {

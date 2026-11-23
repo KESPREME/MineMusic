@@ -19,7 +19,7 @@ abstract final class AmbientPeriod {
 /// value and the notifications are used (`CustomPainter(repaint:)`,
 /// `AnimatedBuilder`, `RotationTransition`), with two differences that matter:
 ///
-/// * It notifies once per clock step (~30 Hz) and requests no frame between
+/// * It notifies once per clock step (~40 Hz) and requests no frame between
 ///   them. A `Ticker` would request one per vsync.
 /// * It counts only the time it was active, so it starts at 0 and resumes
 ///   where it stopped, whatever other loops did with the shared clock.

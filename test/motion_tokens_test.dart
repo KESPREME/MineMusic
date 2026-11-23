@@ -39,7 +39,7 @@ void main() {
     test('durations', () {
       expect(Motion.colour, const Duration(milliseconds: 600));
       expect(Motion.pageExit, const Duration(milliseconds: 300));
-      expect(Motion.ambientFrame, const Duration(milliseconds: 33));
+      expect(Motion.ambientFrame, const Duration(milliseconds: 25));
     });
 
     test('a page leaves faster than it arrives', () {

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
+import 'package:music_streaming_app/design/motion/ambient_loop.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/widgets/animated_equalizer_icon.dart';
 
 import 'support/frame_budget.dart';
@@ -21,6 +23,39 @@ import 'support/frame_budget.dart';
 
 const double _size = 16;
 const Color _color = Color(0xFFE89838);
+
+/// The ambient clock's steps per second, as the rate tests count frames at.
+final int _perSecond = 1000 ~/ Motion.ambientFrame.inMilliseconds;
+
+/// A stepped loop looks smooth only while its fastest point moves no more than
+/// ~2 logical px per step (the plan's rule for the ambient rate).
+const double _maxPxPerStep = 2.0;
+
+/// The farthest any bar tip travels in one [step] of the loop, for an icon
+/// [side] dp square. Worked out from the painter's own heights along the
+/// continuous curve, from every start phase, so it is the largest jump a viewer
+/// can see between two steps. (The loop's wrap from 1 back to 0 is a separate,
+/// older seam that does not depend on the step.)
+double _peakTipStepPx(double side, Duration step) {
+  const samples = 3600;
+  final stepValue = step.inMicroseconds /
+      AmbientPeriod.equalizer.inMicroseconds; // loop value covered per step
+  double tip(double value, int bar) {
+    final h = (EqualizerBarsPainter.heightsAt(value, true)[bar] * side)
+        .clamp(3.0, side)
+        .toDouble();
+    return side - h;
+  }
+
+  var peak = 0.0;
+  for (var i = 0; i < samples; i++) {
+    final v = i / samples;
+    for (var bar = 0; bar < 3; bar++) {
+      peak = max(peak, (tip(v + stepValue, bar) - tip(v, bar)).abs());
+    }
+  }
+  return peak;
+}
 
 /// The widget tree the icon used to build, for the given bar heights (in
 /// pixels), reproduced here as the reference.
@@ -147,6 +182,15 @@ void main() {
     }
   });
 
+  group('the 2 px per step rule', () {
+    for (final side in [16.0, 18.0]) {
+      test('the ${side.toInt()} dp icon bar tip moves under 2 px per step', () {
+        expect(_peakTipStepPx(side, Motion.ambientFrame),
+            lessThanOrEqualTo(_maxPxPerStep));
+      });
+    }
+  });
+
   group('AnimatedEqualizerIcon', () {
     testWidgets('animates only while playing, and repaints without rebuilding',
         (tester) async {
@@ -181,7 +225,7 @@ void main() {
       expect(await framesRequestedOver(tester, const Duration(seconds: 1)), 0);
     });
 
-    testWidgets('a playing icon asks for about 30 frames a second, not 120',
+    testWidgets('a playing icon asks for frames at the ambient rate, not 120',
         (tester) async {
       await tester.pumpWidget(const Directionality(
         textDirection: TextDirection.ltr,
@@ -191,7 +235,7 @@ void main() {
 
       // A 120 Hz display, one second. A Ticker would request every vsync (125).
       final frames = await framesRequestedOver(tester, const Duration(seconds: 1));
-      expect(frames, inInclusiveRange(28, 31));
+      expect(frames, inInclusiveRange(_perSecond - 2, _perSecond + 1));
     });
 
     testWidgets('its bars move on the 900 ms period it always had',
@@ -207,8 +251,9 @@ void main() {
           .painter! as EqualizerBarsPainter;
       expect(painter.animation.value, 0, reason: 'starts at the first pose');
 
-      await tester.pump(const Duration(milliseconds: 33 * 7));
-      expect(painter.animation.value, closeTo(33 * 7 / 900, 1e-9));
+      await tester.pump(Motion.ambientFrame * 7);
+      expect(painter.animation.value,
+          closeTo(Motion.ambientFrame.inMilliseconds * 7 / 900, 1e-9));
     });
 
     testWidgets('under the open player (tickers off) it stops, and resumes',

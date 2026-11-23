@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/presentation/explore/explore_tokens.dart';
 import 'package:music_streaming_app/presentation/explore/explore_vinyl.dart';
 
@@ -11,15 +12,17 @@ import 'support/frame_budget.dart';
 /// The two loops on the Explore wheel's active row: the spinning vinyl and the
 /// micro equalizer in its Play pill.
 ///
-/// Each moves at ~30 Hz only because its fastest-moving point travels no more
-/// than ~2 logical px per 33 ms step at its rendered size (the numbers are
-/// asserted below, so a larger disc or a faster spin fails here and has to go
-/// back to the display rate on purpose). Both used to repeat() an
+/// Each moves at the ambient rate (~40 Hz) only because its fastest-moving
+/// point travels no more than ~2 logical px per step at its rendered size (the
+/// numbers are asserted below, so a larger disc or a faster spin fails here and
+/// has to go back to the display rate on purpose). Both used to repeat() an
 /// AnimationController, which on Impeller submits a whole-scene frame on every
 /// vsync for as long as the row plays.
 
 const double _maxPxPerStep = 2.0;
-const double _stepSeconds = 0.033;
+final double _stepSeconds =
+    Motion.ambientFrame.inMicroseconds / Duration.microsecondsPerSecond;
+final int _perSecond = 1000 ~/ Motion.ambientFrame.inMilliseconds;
 
 Widget _app(Widget child) => MaterialApp(
       home: Scaffold(body: Center(child: child)),
@@ -44,7 +47,7 @@ void main() {
   });
 
   group('VinylDisc', () {
-    testWidgets('spinning asks for about 30 frames a second, not 120',
+    testWidgets('spinning asks for frames at the ambient rate, not 120',
         (tester) async {
       await tester.pumpWidget(_app(const VinylDisc(
           imageUrl: '', size: ExploreTokens.pillDiscSize, spinning: true)));
@@ -52,7 +55,7 @@ void main() {
 
       final frames =
           await framesRequestedOver(tester, const Duration(seconds: 1));
-      expect(frames, inInclusiveRange(28, 31));
+      expect(frames, inInclusiveRange(_perSecond - 2, _perSecond + 1));
     });
 
     testWidgets('turns on the 8 s period it always had', (tester) async {
@@ -62,9 +65,10 @@ void main() {
           find.byKey(const ValueKey('vinyl_spin')));
       expect(spin.turns.value, 0, reason: 'starts upright, as it did');
 
-      await tester.pump(const Duration(milliseconds: 33 * 10));
-      expect(spin.turns.value,
-          closeTo(330 / ExploreTokens.spinDuration.inMilliseconds, 1e-9));
+      final turned = Motion.ambientFrame * 10;
+      await tester.pump(turned);
+      final period = ExploreTokens.spinDuration.inMilliseconds;
+      expect(spin.turns.value, closeTo(turned.inMilliseconds / period, 1e-9));
     });
 
     testWidgets('a disc that is not spinning is static and asks for nothing',
@@ -84,16 +88,20 @@ void main() {
           imageUrl: '', size: ExploreTokens.pillDiscSize, spinning: spinning));
 
       await tester.pumpWidget(tree(true));
-      await tester.pump(const Duration(milliseconds: 33 * 6));
+      await tester.pump(Motion.ambientFrame * 6);
       await tester.pumpWidget(tree(false));
       expect(AmbientClock.instance.isRunning, isFalse);
 
       await tester.pumpWidget(tree(true));
       final spin = tester.widget<RotationTransition>(
           find.byKey(const ValueKey('vinyl_spin')));
-      expect(spin.turns.value,
-          closeTo(198 / ExploreTokens.spinDuration.inMilliseconds, 1e-9),
-          reason: 'the 198 ms already turned are kept, as the controller did');
+      expect(
+          spin.turns.value,
+          closeTo(
+              (Motion.ambientFrame * 6).inMilliseconds /
+                  ExploreTokens.spinDuration.inMilliseconds,
+              1e-9),
+          reason: 'the time already turned is kept, as the controller did');
     });
 
     testWidgets('under the open player (tickers off) it stops',
@@ -114,13 +122,13 @@ void main() {
     double barHeight(WidgetTester tester, int i) =>
         tester.getSize(find.byKey(ValueKey('eq_bar_$i'))).height;
 
-    testWidgets('asks for about 30 frames a second, not 120', (tester) async {
+    testWidgets('asks for frames at the ambient rate, not 120', (tester) async {
       await tester.pumpWidget(_app(const MicroEqualizer(color: Colors.white)));
       await tester.pump();
 
       final frames =
           await framesRequestedOver(tester, const Duration(seconds: 1));
-      expect(frames, inInclusiveRange(28, 31));
+      expect(frames, inInclusiveRange(_perSecond - 2, _perSecond + 1));
     });
 
     testWidgets('bars follow the same 700 ms curve', (tester) async {
@@ -128,8 +136,9 @@ void main() {
       expect(barHeight(tester, 0), closeTo(6, 1e-9));
       expect(barHeight(tester, 1), closeTo(6 + 10 * sin(pi / 4), 1e-9));
 
-      await tester.pump(const Duration(milliseconds: 33 * 7));
-      const v = 231 / 700;
+      final elapsed = Motion.ambientFrame * 7;
+      await tester.pump(elapsed);
+      final v = elapsed.inMilliseconds / 700;
       for (var i = 0; i < 4; i++) {
         expect(barHeight(tester, i),
             closeTo(6 + 10 * sin(pi * (v + i / 4)).abs(), 1e-9),

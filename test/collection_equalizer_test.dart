@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/widgets/collection/collection_kit.dart';
 
 import 'support/frame_budget.dart';
@@ -15,7 +16,7 @@ import 'support/frame_budget.dart';
 /// AnimationController and rebuild a Row of three Containers on every tick:
 /// a build, a layout and a paint per vsync for 20x18 pixels, and a whole-scene
 /// frame per vsync on Impeller. It now draws the same bars with one painter on
-/// the ~30 Hz ambient clock. The picture must not change, so it is compared with
+/// the ~40 Hz ambient clock. The picture must not change, so it is compared with
 /// the Row it replaced, reproduced below.
 
 const Color _accent = CollectionStyle.accent;
@@ -105,16 +106,17 @@ void main() {
     expect(_maxDiff(legacy, modern), lessThanOrEqualTo(2));
   });
 
-  // Steps of the 33 ms clock; the loop's value is steps * 33 / 900.
+  // Steps of the ambient clock; the loop's value is steps * step / 900.
+  final stepMs = Motion.ambientFrame.inMilliseconds;
   for (final steps in [0, 3, 7, 12, 20, 27]) {
     testWidgets('dancing after $steps steps: draws the same picture',
         (tester) async {
-      final legacy = await _legacySnapshot(tester, steps * 33 / 900);
+      final legacy = await _legacySnapshot(tester, steps * stepMs / 900);
 
       final key = GlobalKey();
       await tester.pumpWidget(
           _framed(key, const CollectionEqualizer(playing: true)));
-      await tester.pump(Duration(milliseconds: steps * 33));
+      await tester.pump(Motion.ambientFrame * steps);
       final modern = await _snapshot(tester, key);
 
       expect(_maxDiff(legacy, modern), lessThanOrEqualTo(2));
@@ -122,7 +124,7 @@ void main() {
     });
   }
 
-  testWidgets('playing asks for about 30 frames a second, not 120',
+  testWidgets('playing asks for frames at the ambient rate, not 120',
       (tester) async {
     await tester.pumpWidget(const Directionality(
       textDirection: TextDirection.ltr,
@@ -131,7 +133,8 @@ void main() {
     await tester.pump();
 
     final frames = await framesRequestedOver(tester, const Duration(seconds: 1));
-    expect(frames, inInclusiveRange(28, 31));
+    final perSecond = 1000 ~/ stepMs;
+    expect(frames, inInclusiveRange(perSecond - 2, perSecond + 1));
   });
 
   testWidgets('paused asks for no frames and lets the clock go',

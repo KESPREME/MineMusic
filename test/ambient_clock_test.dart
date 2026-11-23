@@ -9,7 +9,7 @@ import 'package:music_streaming_app/design/tokens/motion.dart';
 ///
 /// On Impeller there is no raster cache, so any active Ticker submits a
 /// whole-scene frame on every vsync, however small the thing it repaints. The
-/// ambient clock is a Timer at ~30 Hz instead: a decorative loop that listens
+/// ambient clock is a Timer at ~40 Hz instead: a decorative loop that listens
 /// to it requests one frame per step, and nothing at all when nobody listens.
 ///
 /// All of it runs on fake time. `binding.delayed` advances the clock without
@@ -38,7 +38,7 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
-    testWidgets('one holder ticks about thirty times a second', (tester) async {
+    testWidgets('one holder ticks at the step rate', (tester) async {
       final clock = AmbientClock();
       addTearDown(clock.dispose);
       var ticks = 0;
@@ -48,7 +48,8 @@ void main() {
       await _elapse(tester, const Duration(seconds: 1));
       handle.release();
 
-      expect(ticks, inInclusiveRange(29, 31));
+      final perSecond = 1000 ~/ _step.inMilliseconds;
+      expect(ticks, inInclusiveRange(perSecond - 1, perSecond + 1));
       expect(clock.elapsed, _step * ticks);
     });
 
@@ -71,13 +72,13 @@ void main() {
       await tester.pump();
       expect(tester.binding.hasScheduledFrame, isFalse);
 
-      await _elapse(tester, const Duration(milliseconds: 20));
+      await _elapse(tester, _step * 0.6);
       expect(tester.binding.hasScheduledFrame, isFalse,
           reason: 'no step yet, so no frame');
 
-      await _elapse(tester, const Duration(milliseconds: 20));
+      await _elapse(tester, _step * 0.6);
       expect(tester.binding.hasScheduledFrame, isTrue,
-          reason: 'the 33 ms step repaints');
+          reason: 'the step repaints');
 
       await tester.pumpWidget(const SizedBox());
       handle.release();

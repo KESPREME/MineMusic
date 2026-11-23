@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/widgets/library/library_hero_artwork.dart';
 
 import 'support/frame_budget.dart';
@@ -13,15 +14,16 @@ import 'support/frame_budget.dart';
 /// out of view or not.
 ///
 /// Its idle drift (a 2.2 px float, a +-1.4 % breathing, and the shader's slow
-/// fluid flow) now rides the ~30 Hz ambient clock, and only while the orb is at
+/// fluid flow) now rides the ~40 Hz ambient clock, and only while the orb is at
 /// least partly inside the Scrollable that holds it. The drift is slow enough
-/// for 30 Hz: bounded at ~0.24 px per 33 ms step at idle and ~1.0 px per step in
-/// the "thinking" state, against a ~2 px threshold. Touch, squish, tilt and the
-/// idle <-> thinking transition are separate controllers and stay at the display
-/// rate.
+/// for that rate: bounded at ~0.18 px per 25 ms step at idle and ~0.75 px per
+/// step in the "thinking" state, against a ~2 px threshold. Touch, squish, tilt
+/// and the idle <-> thinking transition are separate controllers and stay at the
+/// display rate.
 
 const Size _orb = Size(80, 80);
-const Duration _step = Duration(milliseconds: 33);
+const Duration _step = Motion.ambientFrame;
+final int _perSecond = 1000 ~/ _step.inMilliseconds;
 
 /// The float offset the orb builds for [steps] clock steps of idle time.
 double _floatAfter(int steps) {
@@ -70,7 +72,7 @@ void main() {
   });
 
   group('LiquidOrb in a scroll view', () {
-    testWidgets('in view: about 30 frames a second, not 120', (tester) async {
+    testWidgets('in view: frames at the ambient rate, not 120', (tester) async {
       final controller = ScrollController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(_scrolling(controller));
@@ -78,7 +80,7 @@ void main() {
 
       final frames =
           await framesRequestedOver(tester, const Duration(seconds: 1));
-      expect(frames, inInclusiveRange(28, 31));
+      expect(frames, inInclusiveRange(_perSecond - 2, _perSecond + 1));
     });
 
     testWidgets('scrolled out of view: no frames and no clock',
@@ -164,8 +166,8 @@ void main() {
       await press.up();
       await tester.pumpAndSettle();
       expect(await framesRequestedOver(tester, const Duration(seconds: 1)),
-          inInclusiveRange(28, 31),
-          reason: 'back to the 30 Hz idle once the springs settle');
+          inInclusiveRange(_perSecond - 2, _perSecond + 1),
+          reason: 'back to the ambient-rate idle once the springs settle');
     });
   });
 }

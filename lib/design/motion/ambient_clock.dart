@@ -4,14 +4,14 @@ import 'package:flutter/widgets.dart';
 
 import '../tokens/motion.dart';
 
-/// A shared ~30 Hz heartbeat for decorative loops (equalizer bars, a slow
+/// A shared ~40 Hz heartbeat for decorative loops (equalizer bars, a slow
 /// vinyl, an idle orb), driven by a [Timer] and not a `Ticker`.
 ///
 /// Why not a ticker: on Impeller there is no raster cache, so an active
 /// `Ticker` submits a whole-scene frame on every vsync, glass lenses included,
 /// even when the thing it animates is a 16 dp icon. A painter that listens to
 /// this clock repaints once per step instead, so a loop costs one frame per
-/// 33 ms and no frame at all while nobody holds the clock.
+/// 25 ms and no frame at all while nobody holds the clock.
 ///
 /// * Reference counted: [acquire] a [AmbientClockHandle], `release` it when
 ///   done. The timer exists only while at least one handle is held.

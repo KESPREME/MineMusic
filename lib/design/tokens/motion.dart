@@ -34,10 +34,17 @@ abstract final class Motion {
   /// than it arrived.
   static const Duration pageExit = Duration(milliseconds: 300);
 
-  /// Step of an ambient loop (backdrop drift, glow): one redraw every 33 ms,
-  /// about 30 fps. Slow decorative motion gains nothing from 120 Hz, and every
+  /// Step of an ambient loop (backdrop drift, glow): one redraw every 25 ms,
+  /// about 40 fps. Slow decorative motion gains nothing from 120 Hz, and every
   /// frame it skips is heat saved.
-  static const Duration ambientFrame = Duration(milliseconds: 33);
+  ///
+  /// Why 25 ms and not 33: stepping shows once a loop's fastest point moves
+  /// more than ~2 dp per step. The three-bar equalizer icon's tallest bar tip
+  /// moves 2.3 dp (16 dp icon) to 2.6 dp (18 dp) per step at 33 ms, and 1.8 to
+  /// 2.0 dp at 25 ms, which is also the gap BitChord uses for the same bars.
+  /// Every loop on this clock keeps its fastest point under ~2 dp per step; the
+  /// tests assert it.
+  static const Duration ambientFrame = Duration(milliseconds: 25);
 
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.
