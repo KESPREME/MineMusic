@@ -10,7 +10,7 @@
 namespace minemix {
 
 const char* version() {
-  return "minemix 0.1.0 api 1 (signalsmith-stretch 1.4.0, signalsmith-linear 0.6.4)";
+  return "minemix 0.2.0 api 2 (signalsmith-stretch 1.4.0, signalsmith-linear 0.6.4)";
 }
 
 SelfTestResult selfTest() {

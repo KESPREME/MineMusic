@@ -6,7 +6,10 @@
 
 set(MINEMIX_CPP_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
-add_library(minemix_core STATIC "${MINEMIX_CPP_DIR}/minemix.cpp")
+add_library(minemix_core STATIC
+    "${MINEMIX_CPP_DIR}/minemix.cpp"
+    "${MINEMIX_CPP_DIR}/mix_plan.cpp"
+    "${MINEMIX_CPP_DIR}/mix_renderer.cpp")
 set_target_properties(minemix_core PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON

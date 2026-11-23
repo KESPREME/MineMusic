@@ -4,9 +4,8 @@
 // translation unit builds on the phone (CMakeLists.txt) and on the dev machine
 // (tool/mix_render/CMakeLists.txt) where the offline render tests run.
 //
-// P1a ships only the toolchain proof: a version string and a self-test that
-// constructs a Signalsmith stretcher and pushes a tone through it. The renderer
-// itself (envelopes, shelves, limiter, splice) arrives in P1b.
+// This header holds the toolchain proof (version string, Signalsmith self-test). The mixer
+// itself is mix_plan.h (the plan, its JSON and validation) and mix_renderer.h (the renderer).
 #pragma once
 
 #include <string>
@@ -14,9 +13,9 @@
 namespace minemix {
 
 // Bumped when the Java <-> native contract changes.
-constexpr int kApiVersion = 1;
+constexpr int kApiVersion = 2;
 
-// "minemix 0.1.0 api 1 (signalsmith-stretch 1.4.0, signalsmith-linear 0.6.4)".
+// "minemix 0.2.0 api 2 (signalsmith-stretch 1.4.0, signalsmith-linear 0.6.4)".
 const char* version();
 
 struct SelfTestResult {
