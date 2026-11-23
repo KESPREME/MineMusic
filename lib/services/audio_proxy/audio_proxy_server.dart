@@ -258,7 +258,10 @@ class AudioProxyServer {
     final upstream = await _open(source.url, source.headers,
         range: 'bytes=${span.start}-${span.endEx - 1}',
         expect: HttpStatus.partialContent);
-    if (reader.gone) return;
+    if (reader.gone) {
+      await upstream.listen(null).cancel(); // frees the connection
+      return;
+    }
     _begin(reader, head.contentType,
         rangeOk: true, total: head.total, span: span);
     reader.sent = true;
