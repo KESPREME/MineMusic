@@ -1208,6 +1208,62 @@ child: Transform.scale(
     );
   }
 
+  // ── Lyric panel (built once per change of its inputs) ───────────────────
+
+  Widget? _lyricsPanelWidget;
+  Object? _lyricsPanelInputs;
+
+  /// The lyric panel, built once per change of what it is built from.
+  ///
+  /// The morph's builder runs every tick of the 420ms collapse and the 200ms
+  /// fade. Constructing a LyricsScreen inside it handed the panel a fresh widget
+  /// on every one of them, so the whole lyric list rebuilt per frame even while
+  /// the panel was still offstage. Only the track, the discs (which arrive when
+  /// the fade lands and leave on close), the lower-half tap and the host's
+  /// minimize callback ever change what it shows, so the same widget is handed
+  /// back until one of them does and the framework skips its subtree.
+  ///
+  /// The callbacks are this State's own methods and notifiers, which never
+  /// change, so they are not part of the key.
+  Widget _lyricsPanel({
+    required String trackId,
+    required bool discsVisible,
+    required bool lowerHalfTap,
+  }) {
+    final inputs = (trackId, discsVisible, lowerHalfTap, widget.onMinimize);
+    if (_lyricsPanelWidget != null && _lyricsPanelInputs == inputs) {
+      return _lyricsPanelWidget!;
+    }
+    _lyricsPanelInputs = inputs;
+    return _lyricsPanelWidget = LowerHalfTap(
+      // A tap in the lower half brings the controls back when they are away.
+      // Raw pointer events, so it never competes with a lyric row's seek or the
+      // list's drag.
+      enabled: lowerHalfTap,
+      onTap: () => _setControlsShown(true),
+      child: LyricsScreen(
+        onMinimize: widget.onMinimize,
+        onReturnToAlbum: _closeLyrics,
+        onTabTap: _navigateToTab,
+        isEmbedded: true,
+        showHeader: false,
+        // Deck below owns seek/volume: one set only.
+        showBottomScrubber: false,
+        // The ONE clock, shared with the seek-bar strip.
+        clock: _lyricClock,
+        // The discs belong to the controls: they arrive with the deck and leave
+        // with it, on this one decision.
+        discsVisible: discsVisible,
+        // The caption under the lyric says what the panel is doing to the words.
+        onTransformStatusChanged: (status) => _transformStatus.value = status,
+        onDisplayLinesChanged: (lines) => _displayLines.value = lines,
+        // Ties the transform to this track, so a slow answer cannot land under
+        // the next song.
+        trackKey: trackId,
+      ),
+    );
+  }
+
   // ── Page 1: Main Player (BitChord Hero Full Bleed Artwork & Compact Controls) ─
 
   Widget _buildMainPlayerPage(
@@ -1275,32 +1331,13 @@ child: Transform.scale(
                             // A tap in the lower half brings the controls back
                             // when they are away. Raw pointer events, so it never
                             // competes with a lyric row's seek or the list's drag.
-                            child: LowerHalfTap(
-                              enabled: _isLyricsOpen && !_controlsShown,
-                              onTap: () => _setControlsShown(true),
-                              child: LyricsScreen(
-                                onMinimize: widget.onMinimize,
-                                onReturnToAlbum: _closeLyrics,
-                                onTabTap: _navigateToTab,
-                                isEmbedded: true,
-                                showHeader: false,
-                                // Deck below owns seek/volume: one set only.
-                                showBottomScrubber: false,
-                                // The ONE clock, shared with the seek-bar strip.
-                                clock: _lyricClock,
-                                // The discs belong to the controls: they arrive
-                                // with the deck and leave with it, on this one
-                                // decision.
-                                discsVisible: fade >= 1.0 && _controlsShown,
-                                // The caption under the lyric says what the panel
-                                // is doing to the words.
-                                onTransformStatusChanged: (status) =>
-                                    _transformStatus.value = status,
-      onDisplayLinesChanged: (lines) => _displayLines.value = lines,
-                                // Ties the transform to this track, so a slow
-                                // answer cannot land under the next song.
-                                trackKey: currentTrack.id,
-                              ),
+                            // Built once per change of what it is built from, NOT
+                            // once per tick of the two animations above: see
+                            // _lyricsPanel.
+                            child: _lyricsPanel(
+                              trackId: currentTrack.id,
+                              discsVisible: fade >= 1.0 && _controlsShown,
+                              lowerHalfTap: _isLyricsOpen && !_controlsShown,
                             ),
                           ),
                         ),
