@@ -6,6 +6,8 @@ import 'package:music_streaming_app/widgets/library/library_brand_promo_card.dar
 import 'package:music_streaming_app/widgets/library/library_hero_artwork.dart';
 import 'package:music_streaming_app/widgets/themed_library_screen.dart';
 
+import 'support/frame_budget.dart';
+
 /// Regression guards for the Phase 2 "zero visual change" performance work.
 ///
 /// The Liquid Orb is the most expensive thing in the app: a per-pixel fragment
@@ -15,8 +17,10 @@ import 'package:music_streaming_app/widgets/themed_library_screen.dart';
 /// burns GPU on a tab nobody can see. `FadeIndexedStack` keeps every tab alive
 /// and does not emit TickerMode, so the gating has to be explicit.
 ///
-/// Note: these assert on *frame scheduling*, not pixels — `hasScheduledFrame`
-/// going false is the observable proof that the ticker stopped.
+/// Note: these assert on *frame scheduling*, not pixels. The idle drift is on
+/// the ~30 Hz ambient clock (a Timer), so an active orb asks for a frame every
+/// 33 ms rather than after every frame; `framesRequestedOver` counts the frames
+/// a vsync-driven engine would produce, and none means the drift has stopped.
 void main() {
   group('LiquidOrb visibility gating', () {
     testWidgets('active orb keeps scheduling frames (animation runs)',
@@ -26,7 +30,9 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(tester.binding.hasScheduledFrame, isTrue,
+      expect(
+          await framesRequestedOver(tester, const Duration(milliseconds: 200)),
+          greaterThan(0),
           reason: 'an active orb must keep animating');
     });
 
@@ -54,7 +60,9 @@ void main() {
         home: Center(child: LiquidOrb(size: Size(80, 80), isActive: true)),
       ));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.hasScheduledFrame, isTrue);
+      expect(
+          await framesRequestedOver(tester, const Duration(milliseconds: 200)),
+          greaterThan(0));
 
       await tester.pumpWidget(const MaterialApp(
         home: Center(child: LiquidOrb(size: Size(80, 80), isActive: false)),
