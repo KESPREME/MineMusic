@@ -44,6 +44,10 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 android/build/
+# Gradle/CMake output of vendored plugins (packages/<name>/android)
+packages/*/android/build/
+packages/*/android/.gradle/
+packages/*/android/.cxx/
 
 # Third-party reference apps (research only)
 Metrolist-main/
