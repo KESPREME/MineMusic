@@ -2438,6 +2438,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               child: onQueuePage
                   ? LiquidGlassSegmented(
                       key: const ValueKey('controls'),
+                      flatWhileDocking: true,
                       segments: queueControlSegments(
                         shuffleActive: musicProvider.shuffleEnabled,
                         repeatActive:
@@ -2461,6 +2462,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                     )
                   : LiquidGlassSegmented(
                       key: const ValueKey('tabs'),
+                      flatWhileDocking: true,
                       segments: [
                         GlassSegment(
                           semanticLabel: 'Film tab',

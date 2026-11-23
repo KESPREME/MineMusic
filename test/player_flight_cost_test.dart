@@ -47,12 +47,21 @@ void main() {
       }
     });
 
+    testWidgets('the deck capsule is flat while the player flies and glass once it has landed', (tester) async {
+      final scene = await mountFlightScene(tester);
+      // Where the capsule is on the screen: the last stretch of the flight.
+      final flying = await costAt(tester, scene, 0.99);
+      expect(flying.ownedBy('LiquidLens'), 0, reason: 'flat in flight');
+      final landed = await costAt(tester, scene, 1.0);
+      expect(landed.ownedBy('LiquidLens'), greaterThan(0), reason: 'glass at rest');
+    });
+
     testWidgets('closing: the same flight, from the open player', (tester) async {
       final scene = await mountFlightScene(tester);
       await scene.park(1.0);
       await tester.pump(const Duration(milliseconds: 300));
       for (final e in _closeCeilings.entries) {
-        final cost = await costAt(tester, scene, e.key);
+          final cost = await costAt(tester, scene, e.key);
         expect(PlayerDock.instance.docking, isTrue);
         expect(cost.total, lessThanOrEqualTo(e.value), reason: 'close, t = ${e.key}');
       }
@@ -75,7 +84,7 @@ void main() {
 
 /// Offscreen passes that reach the screen in a frame of the flight, in this
 /// scene, by progress, opening.
-final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 12};
+final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 9};
 
 /// The same, closing: the player was open and still, then pulled down.
 final Map<double, int> _closeCeilings = {0.5: 9};

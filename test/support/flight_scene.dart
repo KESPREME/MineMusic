@@ -263,3 +263,20 @@ double meanPixelDiff(Uint8List a, Uint8List b) {
   }
   return n == 0 ? 0 : sum / n;
 }
+
+/// [meanPixelDiff] over the pixels inside [region] of an image [width] wide.
+double meanPixelDiffIn(Uint8List a, Uint8List b, {required int width, required Rect region}) {
+  expect(a.length, b.length);
+  var sum = 0;
+  var n = 0;
+  for (var y = region.top.floor(); y < region.bottom.ceil(); y++) {
+    for (var x = region.left.floor(); x < region.right.ceil(); x++) {
+      final i = (y * width + x) * 4;
+      for (var c = 0; c < 3; c++) {
+        sum += (a[i + c] - b[i + c]).abs();
+        n++;
+      }
+    }
+  }
+  return n == 0 ? 0 : sum / n;
+}

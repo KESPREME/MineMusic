@@ -5,6 +5,7 @@ import 'package:liquid_glass_easy/liquid_glass_easy.dart'
 
 import '../theme/app_font.dart';
 import '../design/glass/lens_surface.dart';
+import 'player_dock.dart';
 
 // Shared liquid-glass bottom controls for Now Playing and Queue.
 //
@@ -106,10 +107,16 @@ class LiquidGlassSegmented extends StatelessWidget {
   final List<GlassSegment> segments;
   final double height;
 
+  /// Draw the lens flat (see [LiquidLens.flat]) while the player's dock flight is
+  /// under way. For the capsule that sits inside the player: during the flight
+  /// the whole player is under a fade, and its glass reads nothing worth the pass.
+  final bool flatWhileDocking;
+
   const LiquidGlassSegmented({
     super.key,
     required this.segments,
     this.height = 52,
+    this.flatWhileDocking = false,
   });
 
   @override
@@ -121,7 +128,10 @@ class LiquidGlassSegmented extends StatelessWidget {
     // past 1.0 is the visible wobble. Listener is purely passive, so the
     // segment taps inside never compete for the gesture.
     return _JiggleWrap(
-      child: LiquidLens(
+      child: _FlatWhileDocking(
+        enabled: flatWhileDocking,
+        builder: (flat) => LiquidLens(
+        flat: flat,
         tier: GlassTier.floating,
         // Cranked past the package defaults (3%/2% read as nothing): the
         // body visibly compresses on press, pops on tap, swells while
@@ -158,6 +168,26 @@ class LiquidGlassSegmented extends StatelessWidget {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+/// Builds the lens flat while the player's dock flight is under way (see
+/// [LiquidLens.flat]), and as glass the rest of the time. Rebuilds for that one
+/// flag only. Off, it is the plain builder.
+class _FlatWhileDocking extends StatelessWidget {
+  const _FlatWhileDocking({required this.enabled, required this.builder});
+
+  final bool enabled;
+  final Widget Function(bool flat) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return builder(false);
+    return ListenableBuilder(
+      listenable: PlayerDock.instance,
+      builder: (context, _) => builder(PlayerDock.instance.docking),
     );
   }
 }
