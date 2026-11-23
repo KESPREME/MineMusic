@@ -40,6 +40,8 @@ import 'widgets/fade_indexed_stack.dart';
 import 'widgets/themed_library_screen.dart';
 import 'widgets/global_music_overlay.dart'; // Import Global Overlay
 import 'widgets/ambient_backdrop.dart';
+import 'widgets/covered_gate.dart';
+import 'widgets/search_reveal_probe.dart';
 
 class AppColors {
   static const Color background = Colors.black; // Pure black AMOLED canvas
@@ -422,6 +424,12 @@ class _MainScreenState extends State<MainScreen> {
   late final lgw.GlassTabBarMinimizeController _minimizeController;
   late final ValueNotifier<({int index, bool searchMode})> _tabState;
 
+  /// True while the opaque search overlay has fully landed over the tab pages,
+  /// so they are neither painted nor ticked. Switched on when the overlay's
+  /// entry finishes (see [SearchRevealProbe]) and off by [_exitSearch] and
+  /// [_pushDetailFromSearch], in the same frame the overlay starts to leave.
+  final ValueNotifier<bool> _searchCovered = ValueNotifier(false);
+
   @override
   void initState() {
     super.initState();
@@ -452,6 +460,7 @@ class _MainScreenState extends State<MainScreen> {
   void dispose() {
     ShellPageTracker.canPop.removeListener(_onShellPagesChanged);
     _tabState.dispose();
+    _searchCovered.dispose();
     _minimizeController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
@@ -501,6 +510,7 @@ class _MainScreenState extends State<MainScreen> {
     _searchController.clear();
     Provider.of<MusicProvider>(context, listen: false).clearSearchResults();
     _minimizeController.expand();
+    _searchCovered.value = false;
     setState(() {
       _searchMode = false;
       _searchSuspended = false;
@@ -508,8 +518,16 @@ class _MainScreenState extends State<MainScreen> {
     _tabState.value = (index: _currentIndex, searchMode: false);
   }
 
+  /// The overlay's entry finished. Checked against the live state, not the
+  /// build that made the callback: a tap that closes search lands before the
+  /// frame in which the last tick completes the entry, and must win.
+  void _onSearchRevealed() {
+    if (_searchMode && !_searchSuspended) _searchCovered.value = true;
+  }
+
   void _pushDetailFromSearch(Widget screen) {
     _searchFocus.unfocus();
+    _searchCovered.value = false;
     setState(() {
       _searchSuspended = true;
     });
@@ -631,26 +649,31 @@ class _MainScreenState extends State<MainScreen> {
                     builder: (_) => ValueListenableBuilder<({int index, bool searchMode})>(
                       valueListenable: _tabState,
                       builder: (context, state, _) {
-                        return FadeIndexedStack(
-                          index: state.index,
-                          children: [
-                            TickerMode(
-                              enabled: state.index == 0,
-                              child: const ThemedHomeScreen(),
-                            ),
-                            TickerMode(
-                              enabled: state.index == 1 && !state.searchMode,
-                              child: ThemedExploreScreen(
-                                isActive: state.index == 1 && !state.searchMode,
+                        // Under the opaque search overlay once it has landed:
+                        // tickers muted, nothing painted, layout untouched.
+                        return CoveredGate(
+                          covered: _searchCovered,
+                          child: FadeIndexedStack(
+                            index: state.index,
+                            children: [
+                              TickerMode(
+                                enabled: state.index == 0,
+                                child: const ThemedHomeScreen(),
                               ),
-                            ),
-                            TickerMode(
-                              enabled: state.index == 2,
-                              child: ThemedLibraryScreen(
-                                isActive: state.index == 2,
+                              TickerMode(
+                                enabled: state.index == 1 && !state.searchMode,
+                                child: ThemedExploreScreen(
+                                  isActive: state.index == 1 && !state.searchMode,
+                                ),
                               ),
-                            ),
-                          ],
+                              TickerMode(
+                                enabled: state.index == 2,
+                                child: ThemedLibraryScreen(
+                                  isActive: state.index == 2,
+                                ),
+                              ),
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -664,16 +687,29 @@ class _MainScreenState extends State<MainScreen> {
                 duration: const Duration(milliseconds: 260),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, 0.03),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                ),
+                transitionBuilder: (child, animation) {
+                  final transition = FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(
+                        begin: const Offset(0, 0.03),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                  // Material You's overlay is not known to be opaque, so its
+                  // page stays drawn.
+                  if (child.key != const ValueKey('search_overlay') ||
+                      themeProvider.isMaterialYou) {
+                    return transition;
+                  }
+                  return SearchRevealProbe(
+                    animation: animation,
+                    onRevealed: _onSearchRevealed,
+                    child: transition,
+                  );
+                },
                 child: showSearchOverlay
                     ? Builder(
                         key: const ValueKey('search_overlay'),
