@@ -375,7 +375,11 @@ public class MixPipelineTest {
 
     /** Runs a whole mix and the splice; returns the output. */
     private float[] wholeMix(int deltaFrames, boolean aEndsEarly) throws Exception {
-        open(true);
+        return wholeMix(deltaFrames, aEndsEarly, true);
+    }
+
+    private float[] wholeMix(int deltaFrames, boolean aEndsEarly, boolean fl) throws Exception {
+        open(fl);
         final long takeoverMs = 500;
         final long t = takeoverIdx(takeoverMs);
         final int m = 6000;
@@ -395,7 +399,11 @@ public class MixPipelineTest {
         sink.playToEndOfStream();
         assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
         assertTrue("the renderer was released", r.closed);
-        return delegate.floats();
+        if (fl) return delegate.floats();
+        final short[] s = delegate.shorts();
+        final float[] f = new float[s.length];
+        for (int i = 0; i < s.length; i++) f[i] = s[i] / 32768f;
+        return f;
     }
 
     @Test
@@ -688,4 +696,83 @@ public class MixPipelineTest {
         assertEquals(0.5f, out[2 * 1000], 1e-6f);
         assertEquals(0.5f, out[2 * 1001], 1e-6f);
     }
-}
+
+    @Test
+    public void wholeMix_inPcm16_recoversTheLagAndStaysWithinOneLsb() throws Exception {
+        final float[] out = wholeMix(-300, false, false);
+        assertEquals(300, ((Number) event("done").info.get("lagFrames")).intValue());
+        final long t = takeoverIdx(500);
+        final long mixEnd = t + 6000;
+        final long resumeIdx = 200_000 + 6000;
+        double worst = 0;
+        for (int n = (int) mixEnd; n < out.length / 2 - L - 1; n++) {
+            worst = Math.max(worst, Math.abs(out[2 * n] - bFull(resumeIdx + (n - mixEnd))));
+        }
+        assertTrue("within 1 LSB of 16 bit: " + worst * 32768, worst * 32768 <= 1.01);
+        for (int n = 0; n < t; n++) assertEquals(Math.round(a(n) * 32768.0) / 32768f, out[2 * n], 0f);
+    }
+
+    @Test
+    public void handoff_isRaisedWhenTheMixReachesTheHandoffTime() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final MixArm arm = new MixArm("A->B", "X", 500, 100, RATE, new FakeRenderer(20000, 100_000), 0); // handoff at 100 ms = 4800 frames
+        assertTrue(MixControl.arm(77, arm));
+        feedA(0, t + 4800 + L - 100);
+        assertEquals("not yet", null, event("handoff"));
+        feedA(t + 4800 + L - 100, t + 4800 + L + 1000);
+        assertNotNull(event("handoff"));
+    }
+
+    @Test
+    public void theStreamEndingDuringTheMix_endsItAtItsOwnLengthWithoutASplice() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final FakeRenderer r = arm(6000, 200_000, 500);
+        feedA(0, t + 2500);
+        sink.playToEndOfStream();
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        final MixEvent done = event("done");
+        assertNotNull(done);
+        assertEquals(false, done.info.get("spliced"));
+        assertEquals("the mix and what came before it, nothing doubled", (int) (t + 6000), delegate.bytes.size() / 8);
+    }
+
+    @Test
+    public void leavingAutoMixMode_releasesTheFifoAndForwardsTheNextFormatUntouched() throws Exception {
+        open(true);
+        feedA(0, 5000);
+        assertEquals((5000 - L) * 8, delegate.bytes.size());
+        MixControl.setAutoMixMode(false);
+        final Format next = format(44100, false);
+        sink.configure(next, 0, null);
+        assertSame("the stock path takes over untouched", next, delegate.configured.get(delegate.configured.size() - 1));
+        assertEquals("nothing the pipeline held back is lost", 5000 * 8, delegate.bytes.size());
+        assertFalse(MixControl.arm(77, new MixArm("x", "X", 0, 0, RATE, new FakeRenderer(10, 0), 0)));
+    }
+
+    @Test
+    public void aStreamBoundaryWhileArmed_dropsTheArm() throws Exception {
+        open(true);
+        final FakeRenderer r = arm(20000, 100_000, 5000);
+        feedA(0, 3000);
+        assertEquals(MixAudioSink.State.ARMED, sink.stateForTest());
+        sink.setOutputStreamOffsetUs(OFFSET_B);
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        assertEquals("stream-changed", event("aborted").reason);
+    }
+
+    @Test
+    public void theOffsetAnnouncedBeforeTheFirstConfiguration_isRemembered() throws Exception {
+        sink = new MixAudioSink(delegate.sink, null, RATE, null);
+        sink.setAudioSessionId(77);
+        sink.setOutputStreamOffsetUs(OFFSET_A); // ExoPlayer may say this before it configures
+        sink.configure(format(RATE, true), 0, null);
+        final long t = takeoverIdx(500);
+        arm(20000, 100_000, 500);
+        floatPcm = true;
+        feedA(0, t + 100);
+        assertEquals("the media time is PTS minus that offset, so the takeover is found", MixAudioSink.State.RENDER, sink.stateForTest());
+    }}
