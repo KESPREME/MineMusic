@@ -376,6 +376,47 @@ void main() {
       expect(overlap(), greaterThan(atSample));
     });
 
+    testWidgets('swapping the engine notifier hands the builder a clock on the new one',
+        (tester) async {
+      final a = ValueNotifier<TransitionUiState>(TransitionUiState.idle);
+      final b = ValueNotifier<TransitionUiState>(TransitionUiState.idle);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+
+      Widget host(ValueNotifier<TransitionUiState> source) => app(
+            MixProgressBuilder(
+              state: source,
+              builder: (context, state, progress) =>
+                  ValueListenableBuilder<double>(
+                valueListenable: progress,
+                builder: (_, p, __) => Text('shown ${p.toStringAsFixed(2)}'),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(host(a));
+      a.value = _fading(0.2);
+      await tester.pump();
+      expect(find.text('shown 0.20'), findsOneWidget);
+
+      // A second ticker from the same State: the first clock must be gone.
+      await tester.pumpWidget(host(b));
+      expect(tester.takeException(), isNull);
+
+      b.value = _fading(0.6);
+      await tester.pump();
+      expect(find.text('shown 0.60'), findsOneWidget);
+
+      // The old source no longer moves what is shown.
+      a.value = _fading(0.9);
+      await tester.pump();
+      expect(find.text('shown 0.60'), findsOneWidget);
+
+      b.value = TransitionUiState.idle;
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0,
+          reason: 'neither clock may leave a ticker running');
+    });
     testWidgets('a mix badge with no length behaves as it always did', (tester) async {
       await tester.pumpWidget(app(Center(child: MixBadge(state: engine))));
       engine.value = _fading(0.3, mix: true, spanMs: 0);

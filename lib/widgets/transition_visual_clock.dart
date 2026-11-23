@@ -175,7 +175,9 @@ class MixProgressBuilder extends StatefulWidget {
 }
 
 class _MixProgressBuilderState extends State<MixProgressBuilder>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  // Not a SingleTickerProviderStateMixin: a swapped `state` makes a second clock,
+  // and so a second ticker, from this State.
   late TransitionVisualClock _clock;
 
   @override
