@@ -34,6 +34,7 @@ import 'package:provider/provider.dart';
 
 import '../theme/app_font.dart';
 import '../models/lyrics_entry.dart';
+import '../models/track.dart';
 import '../providers/music_provider.dart';
 import '../services/lyrics/lyric_clock.dart';
 import '../services/lyrics/lyric_clock_feed.dart';
@@ -883,28 +884,51 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final musicProvider = Provider.of<MusicProvider>(context);
-    final track = musicProvider.currentTrack;
-    final accentColor = ColorUtils.getVibrantAccent(
-      musicProvider.paletteGenerator,
-      const Color(0xFFE89838),
-    );
+    // Selected, not watched. The panel stays mounted (ticker-muted) behind the
+    // player, and a broad listen rebuilt it, list and all, on every provider
+    // notification while nobody could see it. These are the fields the build
+    // reads; the header and scrubber below select their own.
+    final track = context.select<MusicProvider, Track?>((p) => p.currentTrack);
+    final lyrics =
+        context.select<MusicProvider, List<LyricsEntry>?>((p) => p.currentLyrics);
+    final isLoadingLyrics =
+        context.select<MusicProvider, bool>((p) => p.isLoadingLyrics);
+    final musicProvider = Provider.of<MusicProvider>(context, listen: false);
 
     final Widget mainContent = Column(
       children: [
         if (track != null && widget.showHeader)
-          LyricsMiniHeader(
-            track: track,
-            provider: musicProvider,
-            accentColor: accentColor,
-            isEmbedded: widget.isEmbedded,
-            onReturnToAlbum: widget.onReturnToAlbum,
-            onTabTap: widget.onTabTap,
+          // The header reads the like state from the provider in its own build,
+          // so the liked flag is selected here to rebuild it; the accent is the
+          // star's colour once liked.
+          Selector<MusicProvider, ({bool liked, Color accent})>(
+            selector: (_, p) => (
+              liked: p.isSongLiked(track.id),
+              accent: ColorUtils.getVibrantAccent(
+                p.paletteGenerator,
+                const Color(0xFFE89838),
+              ),
+            ),
+            builder: (_, header, __) => LyricsMiniHeader(
+              track: track,
+              provider: musicProvider,
+              accentColor: header.accent,
+              isEmbedded: widget.isEmbedded,
+              onReturnToAlbum: widget.onReturnToAlbum,
+              onTabTap: widget.onTabTap,
+            ),
           )
         else if (widget.isEmbedded)
           SizedBox(height: MediaQuery.of(context).padding.top + 90.0),
-        Expanded(child: _buildLyricsBody(context, musicProvider)),
-        if (widget.showBottomScrubber) LyricsMiniScrubber(provider: musicProvider),
+        Expanded(child: _buildLyricsBody(context, lyrics, isLoadingLyrics)),
+        if (widget.showBottomScrubber)
+          // The scrubber reads these from the provider in its own build; the
+          // position comes through its own stream.
+          Selector<MusicProvider, ({bool playing, Duration total, double volume})>(
+            selector: (_, p) =>
+                (playing: p.isPlaying, total: p.duration, volume: p.volume),
+            builder: (_, __, ___) => LyricsMiniScrubber(provider: musicProvider),
+          ),
       ],
     );
 
@@ -929,15 +953,18 @@ class _LyricsScreenState extends State<LyricsScreen>
     );
   }
 
-  Widget _buildLyricsBody(BuildContext context, MusicProvider musicProvider) {
-    final lyrics = musicProvider.currentLyrics;
+  Widget _buildLyricsBody(
+    BuildContext context,
+    List<LyricsEntry>? lyrics,
+    bool isLoadingLyrics,
+  ) {
     _adoptLyrics(lyrics);
 
     if (lyrics == null || lyrics.isEmpty) {
       // A lookup in flight with nothing yet to show gets the skeleton; one that
       // came back empty says so. With lyrics already on screen (a provider
       // switch) neither applies: the list stays put until the new one lands.
-      if (musicProvider.isLoadingLyrics) {
+      if (isLoadingLyrics) {
         return const Align(
           alignment: Alignment.topCenter,
           child: Padding(
