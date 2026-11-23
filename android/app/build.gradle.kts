@@ -34,6 +34,10 @@ fun signingValue(property: String, env: String): String? =
 android {
     namespace = "com.example.music_streaming_app"
     compileSdk = 36
+    // Pinned (it is also Flutter 3.47's default) because the vendored just_audio
+    // plugin builds libminemix.so with the same NDK; the app and that module must
+    // not drift apart. Needs CMake 3.22.1 in the SDK as well.
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
