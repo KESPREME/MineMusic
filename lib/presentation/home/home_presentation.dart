@@ -274,10 +274,21 @@ HomePresentationModel planPresentation(HomeSection section) {
   }
 }
 
+/// The Track made from each feed item, remembered by the item's identity.
+///
+/// Making one runs the metadata enricher (a dozen regular expressions), and Home
+/// asks for every item of every shelf several times per build. A [HomeItem] is
+/// immutable and the feed hands out the same instances until it is replaced, so
+/// one answer per instance is the answer every time. An [Expando] holds it weakly:
+/// a feed that is replaced takes its entries with it, and no list needs bounding.
+final Expando<Track> _trackOfItem = Expando<Track>('homeItemToTrack');
+
 /// Converts a HomeItem to a display Track when it has playback identity.
 Track? homeItemToTrack(HomeItem item) {
   final videoId = item.videoId;
   if (videoId == null) return null;
+  final known = _trackOfItem[item];
+  if (known != null) return known;
   final rawArtist =
       item.artists.isNotEmpty ? item.artists.join(', ') : item.subtitle;
   final sanitized = TrackMetadataEnricher.sanitize(
@@ -285,7 +296,7 @@ Track? homeItemToTrack(HomeItem item) {
     artist: rawArtist,
     album: '',
   );
-  return Track(
+  return _trackOfItem[item] = Track(
     id: videoId,
     trackName: sanitized.title,
     artistName: sanitized.artist,
