@@ -58,3 +58,21 @@ class _SearchRevealProbeState extends State<SearchRevealProbe> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
+
+/// Drops a search cover that the glass overlay earned, once Material You is on.
+///
+/// Only the glass search overlay is known to be opaque (the probe above is not
+/// installed for Material You). If the variant is switched while the glass
+/// overlay is up (search header, avatar, Settings, toggle, back), [cover] would
+/// stay on and keep the tab pages unpainted behind a page that may be
+/// translucent. Call from `build` while Material You is on. The reset is
+/// deferred to after the frame: a notifier must not change during a build.
+void dropSearchCoverForMaterialYou(
+  BuildContext context,
+  ValueNotifier<bool> cover,
+) {
+  if (!cover.value) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (context.mounted) cover.value = false;
+  });
+}

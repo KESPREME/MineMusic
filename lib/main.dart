@@ -565,6 +565,12 @@ class _MainScreenState extends State<MainScreen> {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
     final themeProvider = Provider.of<ThemeProvider>(context);
 
+    // The search cover belongs to the glass overlay; Material You's is not known
+    // to be opaque, so a cover left over from the glass one must go.
+    if (themeProvider.isMaterialYou) {
+      dropSearchCoverForMaterialYou(context, _searchCovered);
+    }
+
     // Tab switch requested from a pushed route (Explore tab bar).
     // Consumed post-frame so setState never runs during build.
     final requestedTab =

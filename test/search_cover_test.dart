@@ -55,16 +55,22 @@ class _CountingPainter extends CustomPainter {
 }
 
 /// `main.dart`'s shape: the gated page under an `AnimatedSwitcher` whose
-/// overlay is wrapped in the probe.
+/// overlay is wrapped in the probe. [materialYou] stands for the line in
+/// `MainScreen.build` that drops a cover the glass overlay earned.
 Widget _shell({
   required bool show,
   required ValueNotifier<bool> cover,
   required List<int> paints,
+  bool materialYou = false,
 }) =>
     Directionality(
       textDirection: TextDirection.ltr,
       child: Stack(
         children: [
+          Builder(builder: (context) {
+            if (materialYou) dropSearchCoverForMaterialYou(context, cover);
+            return const SizedBox.shrink();
+          }),
           CoveredGate(covered: cover, child: _Page(paints: paints)),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 260),
@@ -194,6 +200,45 @@ void main() {
 
     expect(cover.value, isTrue);
     expect(tickersOn(tester), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a cover the glass overlay earned does not survive Material You',
+      (tester) async {
+    await tester.pumpWidget(_shell(show: false, cover: cover, paints: paints));
+    await tester.pumpWidget(_shell(show: true, cover: cover, paints: paints));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(cover.value, isTrue);
+    expect(tickersOn(tester), isFalse);
+    final frozenAt = paints.length;
+
+    // Material You is switched on while the search overlay is up (Settings was
+    // opened from the search header). Its page is not known to be opaque, so the
+    // tab pages behind it must be drawn again.
+    await tester
+        .pumpWidget(_shell(show: true, cover: cover, paints: paints, materialYou: true));
+    await tester.pump();
+    await tester.pump();
+
+    expect(cover.value, isFalse);
+    expect(tickersOn(tester), isTrue);
+    expect(paints.length, greaterThan(frozenAt));
+    expect(tester.takeException(), isNull);
+
+    // Back to glass: nothing re-covers it until a new entry completes.
+    await tester.pumpWidget(_shell(show: true, cover: cover, paints: paints));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(cover.value, isFalse);
+  });
+
+  testWidgets('with no cover to drop, the Material You line schedules nothing',
+      (tester) async {
+    await tester.pumpWidget(
+        _shell(show: false, cover: cover, paints: paints, materialYou: true));
+    await tester.pump();
+    expect(cover.value, isFalse);
+    expect(tickersOn(tester), isTrue);
     expect(tester.takeException(), isNull);
   });
 }
