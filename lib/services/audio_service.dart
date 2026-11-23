@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import '../services/network_service.dart';
 import '../utils/network_config.dart';
 import '../core/constants/user_agents.dart';
+import 'audio_proxy/isolate_audio_proxy.dart';
 import 'innertube/innertube_service.dart';
 import 'dart:math';
 
@@ -22,6 +23,10 @@ class AudioService {
   late final DeckPair _decks;
   AudioPlayer get _audioPlayer => _decks.active;
   late final bool _enableEqualizer;
+
+  /// Streamed audio bytes come through this isolate, not through just_audio's
+  /// Dart proxy on the UI isolate. Null when [kIsolateAudioProxy] is off.
+  late final IsolateAudioProxy? _proxy;
   
   final NetworkService _networkService = NetworkService();
   bool _isInitialized = false;
@@ -266,8 +271,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   return effects;
 }
 
-  AudioService({bool enableEqualizer = false}) {
+  AudioService({
+    bool enableEqualizer = false,
+    @visibleForTesting IsolateAudioProxy? audioProxy,
+  }) {
     _enableEqualizer = enableEqualizer;
+    _proxy = kIsolateAudioProxy ? (audioProxy ?? IsolateAudioProxy()) : null;
     _decks = DeckPair(_newPlayer);
     _attachFeeds(_decks.active);
 
@@ -607,13 +616,17 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         // the song is not fully cached: a second LockCachingAudioSource on the
         // same cache file, in a second player, would have two writers.
         if (!cacheWrites) {
-          return AudioSource.uri(
-            uri,
-            headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
-            tag: tag,
-          );
+          return await _proxied(uri, resolvedHeaders, tag) ??
+              AudioSource.uri(
+                uri,
+                headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
+                tag: tag,
+              );
         }
         unawaited(_pruneAudioCacheIfNeeded());
+        final proxied =
+            await _proxied(uri, resolvedHeaders, tag, cachePath: cacheFile.path);
+        if (proxied != null) return proxied;
         return LockCachingAudioSource(
           uri,
           cacheFile: cacheFile,
@@ -625,11 +638,30 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       }
     }
 
-    return AudioSource.uri(
-      uri,
-      headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
-      tag: tag,
+    return await _proxied(uri, resolvedHeaders, tag) ??
+        AudioSource.uri(
+          uri,
+          headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
+          tag: tag,
+        );
+  }
+
+  /// [uri] served by the byte proxy isolate: a plain localhost URL, with no
+  /// headers, so just_audio has nothing to proxy itself and ExoPlayer reads from
+  /// the isolate. Null when the proxy is off or could not start; the caller then
+  /// builds the source just_audio's own way.
+  Future<IndexedAudioSource?> _proxied(
+    Uri uri,
+    Map<String, String> headers,
+    MediaItem tag, {
+    String? cachePath,
+  }) async {
+    final local = await _proxy?.register(
+      url: uri.toString(),
+      headers: headers,
+      cachePath: cachePath,
     );
+    return local == null ? null : AudioSource.uri(local, tag: tag);
   }
 
   /// Rebuilds [source] carrying [tag], so a preloaded source (created before
@@ -720,6 +752,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       initialPosition: initialPosition,
     );
     if (kDebugMode) debugPrint('AudioService: setAudioSources done');
+    // The previous window is gone: the proxy can stop serving it.
+    _pruneProxy();
     // Speed/pitch survive a source swap only if reapplied; ExoPlayer resets
     // them on setAudioSources.
     if (_speed != 1.0) await _audioPlayer.setSpeed(_speed);
@@ -1454,6 +1488,19 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     _publishMedia();
     _publishQueue();
     _publishSession();
+    _pruneProxy();
+  }
+
+  /// Tells the byte proxy which of its streams a deck still holds, so it can
+  /// drop the rest. The newest few are kept regardless: a source is registered
+  /// a moment before a deck holds it.
+  void _pruneProxy() {
+    _proxy?.prune(inUse: [
+      for (final deck in <AudioPlayer?>[_decks.active, _decks.standbyIfAny])
+        if (deck != null)
+          for (final source in deck.sequence)
+            if (source is UriAudioSource) source.uri,
+    ]);
   }
 
   /// Bookkeeping that tracks "the head": what a network retry would reload.
@@ -1466,7 +1513,11 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     } else if (head is LockCachingAudioSource) {
       uri = head.uri;
     }
-    _currentUrl = uri == null ? null : (uri.scheme == 'file' ? uri.toFilePath() : uri.toString());
+    // A source the byte proxy serves is a localhost URL; what a network retry
+    // must rebuild from is the song's own.
+    final upstream = uri == null ? null : _proxy?.upstreamOf(uri);
+    _currentUrl = upstream ??
+        (uri == null ? null : (uri.scheme == 'file' ? uri.toFilePath() : uri.toString()));
     _isLocalFile = uri != null && uri.scheme == 'file';
     if (tag is MediaItem) {
       _lastTitle = tag.title;
@@ -1475,6 +1526,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _lastId = tag.id;
     }
   }
+
+  @visibleForTesting
+  void debugAdoptHead(IndexedAudioSource? head) => _adoptHead(head);
+
+  @visibleForTesting
+  String? get debugCurrentUrl => _currentUrl;
 
   /// Ends the standby deck's part: silence it, release its decoder, and give
   /// the next transition a clean deck.
@@ -1524,6 +1581,9 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
     _subscriptions.clear();
     
+    unawaited(_proxy?.dispose().catchError((Object e) {
+      if (kDebugMode) debugPrint('AudioService: proxy dispose failed: $e');
+    }));
     _decks.dispose();
     for (final relay in <DeckRelay<dynamic>>[
       _positionRelay,
