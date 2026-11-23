@@ -44,6 +44,9 @@ void main() {
         expect(PlayerDock.instance.docking, isTrue,
             reason: 'this is the dock flight, not the plain slide (t = ${e.key})');
         expect(cost.total, lessThanOrEqualTo(e.value), reason: 'open, t = ${e.key}');
+        // The player's own hero mask is hidden while the copy flies: the one mask
+        // in the frame is the copy's.
+        expect(cost.count('ShaderMaskLayer'), lessThanOrEqualTo(1), reason: 'open, t = ${e.key}');
       }
     });
 
@@ -90,7 +93,7 @@ void main() {
 final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 2};
 
 /// The same, closing: the player was open and still, then pulled down.
-final Map<double, int> _closeCeilings = {0.5: 9};
+final Map<double, int> _closeCeilings = {0.99: 2, 0.5: 9};
 
 /// The frame the flight ends on. The page is out of it from this frame, not from
 /// the cover's settle delay later.

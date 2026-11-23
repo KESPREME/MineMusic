@@ -28,6 +28,12 @@
 //
 // The asymmetry is the point: closing must show the page the instant the card
 // starts to leave, while a quick open/close/open must not thrash the page.
+//
+// Paint alone has a faster, finer switch: [CoveredGate.visibleTop], the screen row
+// where an opaque card begins. The overlay sets it from the frame the dock draws
+// the player opaque, and to 0 from the frame it lands, so the page is not painted
+// under the card for the settle delay as well. Nothing but paint hangs on it (no
+// ticker, no scope), so it needs no delay: a page uncovered again is a composite.
 
 import 'dart:async';
 

@@ -47,6 +47,13 @@ import 'player_dock.dart';
 /// into `AnimatedBuilder.child`). The dock adds the player's alpha (one
 /// composite of its cached layer) and a small positioned image, laid out per
 /// frame. The page and the player are never rebuilt for a tick.
+///
+/// What the dock leaves out, because nothing of it can be seen: the player is drawn
+/// opaque for the last 2% of its fade (no full-screen opacity layer), the page is
+/// painted only above the player's top edge from there and not at all from the
+/// frame the player lands (CoveredGate.visibleTop), and the deck's glass capsule
+/// is drawn flat while the copy flies (LiquidGlassSegmented.flatWhileDocking).
+/// 	est/player_flight_cost_test.dart counts the offscreen passes a frame asks for.
 class GlobalMusicOverlay extends StatefulWidget {
   final Widget child;
 
