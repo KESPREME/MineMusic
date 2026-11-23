@@ -1126,6 +1126,9 @@ class TransitionEngine {
   String? _nBlockedPair; // the native mixer refused this pair: the legacy engine does it
   int _nStartedAt = 0;
 
+  /// A wait of [ms] milliseconds (the one place the native path spells a Duration out).
+  static Duration _ms(int ms) => Duration(milliseconds: ms);
+
   bool get _nativeOn => native != null && native!.enabled;
 
   /// The native mixer's share of an idle tick: when to look again, or null when this pair is not
@@ -1149,14 +1152,14 @@ class TransitionEngine {
     final measured = outgoing != null && incoming != null;
     final lead = settings.isAutomix && !measured ? nativeAnalysisWaitMs : nativeArmLeadMs;
     if (remaining > lead) {
-      return Duration(milliseconds: (remaining - lead).clamp(250, 30000));
+      return _ms((remaining - lead).clamp(250, 30000));
     }
     if (remaining < nativeMinArmMs) {
       _nBlockedPair = pair;
       return null;
     }
     _startNativeArming(ctx, plan);
-    return const Duration(milliseconds: nativeTickMs);
+    return _ms(nativeTickMs);
   }
 
   void _startNativeArming(TransitionContext ctx, MixPlan plan) {
@@ -1266,7 +1269,7 @@ class TransitionEngine {
     }
     if (_nStarted) {
       _startNativeFade();
-      return const Duration(milliseconds: fadeTickMs);
+      return _ms(fadeTickMs);
     }
     if (_nEnded) {
       // Abandoned before it began (the sink refused the takeover as late, the stream changed...).
@@ -1283,7 +1286,7 @@ class TransitionEngine {
         _nativeRefused(_token, 'arm-timeout');
         return null;
       }
-      return const Duration(milliseconds: nativeTickMs);
+      return _ms(nativeTickMs);
     }
     final pos = decks.activePosition.inMilliseconds;
     if (pos > plan.takeoverMs + nativeStartGraceMs) {
@@ -1291,7 +1294,7 @@ class TransitionEngine {
       _nativeRefused(_token, 'no-start');
       return null;
     }
-    return const Duration(milliseconds: nativeTickMs);
+    return _ms(nativeTickMs);
   }
 
   void _startNativeFade() {
@@ -1343,7 +1346,7 @@ class TransitionEngine {
       _nCompleted = false;
       _nReason = 'no-end-event';
     }
-    return const Duration(milliseconds: fadeTickMs);
+    return _ms(fadeTickMs);
   }
 
   Future<void> _nativeFinish() async {
@@ -1396,7 +1399,7 @@ class TransitionEngine {
         _nReason = e.reason;
     }
     if (kDebugMode) debugPrint('TransitionEngine: native event $e');
-    _reschedule(const Duration(milliseconds: 1));
+    _reschedule(_ms(1));
   }
 
   /// The account of a native mix for the diagnostics card: the legacy trace's shape, filled from
