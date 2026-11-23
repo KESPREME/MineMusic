@@ -253,9 +253,9 @@ bool testT0() {
 
 // ---- T1: beat alignment -----------------------------------------------------------------------
 
-bool testT1() {
-  Check c;
-  const double bpmA = 120, bpmB = 126;
+// One tempo pair: A at bpmA, B at bpmB stretched by bpmA / bpmB to meet it.
+void t1Case(Check& c, const char* label, double bpmA, double bpmB) {
+  c.note("%s", label);
   const double rate0 = bpmA / bpmB;
   BeatPlan bp = makeBeatPlan(bpmA, rate0);
   // Hold rate 1.0 for 2.5 s after the glide so there is something to measure "after the glide".
@@ -267,11 +267,14 @@ bool testT1() {
   RenderStats stats;
   if (!render(bp.plan, &A, nullptr, &outA, &err) || !render(bp.plan, nullptr, &B, &outB, &err, &stats)) {
     c.expect(false, "render failed: %s", err.c_str());
-    return false;
+    return;
   }
   const double mixMs = planMixMs(bp.plan);
   const RateOracle oracle(bp.plan.inRate, mixMs + 100);
   const double srcBeat = 60000.0 / bpmB;
+  // The detector reads a click ~0.5 ms after its first sample (the burst is 1 ms long). Measured
+  // once on the unprocessed source so the late-grid check below is about the renderer only.
+  const double bias = detectClickMs(B, 3 * srcBeat, 40) - 3 * srcBeat;
 
   std::vector<double> offsets;
   for (int k = 1; k < 40; ++k) {
@@ -304,21 +307,28 @@ bool testT1() {
     if (e < bp.glideEndMs + 400 || e > mixMs - 300) continue;
     const double d = detectClickMs(outB, e, 40);
     if (d < 0) continue;
-    late.push_back(std::fabs(d - e));
+    late.push_back(std::fabs(d - e - bias));
     if (prev > 0) spacing.push_back(std::fabs((d - prev) - srcBeat));
     prev = d;
-    if (verbose()) std::printf("      late %d: %.3f ms (expected %.3f)\n", k, d, e);
+    if (verbose()) std::printf("      late %d: %.3f ms (expected %.3f + detector bias %.3f)\n", k, d, e, bias);
   }
   double lateMax = 0, spMax = 0;
   for (double v : late) lateMax = std::max(lateMax, v);
   for (double v : spacing) spMax = std::max(spMax, v);
   c.expect(late.size() >= 2, "%zu clicks measured after the glide ends (%.0f ms)", late.size(), bp.glideEndMs);
-  c.expect(lateMax <= 1.0, "after the glide B clicks sit within %.3f ms of the rate integral (limit 1.0)", lateMax);
+  c.expect(lateMax <= 1.0, "after the glide B clicks sit within %.3f ms of the rate integral (detector bias %.3f ms removed; limit 1.0)", lateMax, bias);
   c.expect(spMax <= 1.0, "after the glide the click spacing is within %.3f ms of the source's %.3f ms (limit 1.0)", spMax, srcBeat);
 
   // resumeMs against an independent integral.
   const double want = bp.plan.cueMs + oracle.sourceAt(mixMs);
   c.expect(std::fabs(stats.resumeMs - want) < 0.05, "resumeMs %.3f vs oracle %.3f (limit 0.05)", stats.resumeMs, want);
+}
+
+bool testT1() {
+  Check c;
+  t1Case(c, "120 BPM into 126 BPM: B slowed to 0.952", 120, 126);
+  t1Case(c, "126 BPM into 120 BPM: B sped up to 1.050", 126, 120);
+  t1Case(c, "100 BPM into 94 BPM: B sped up to 1.064", 100, 94);
   return c.ok;
 }
 
@@ -705,6 +715,25 @@ bool testT8() {
   const bool ok = render(small.plan, &A, &B, &o1, &err) && render(small.plan, &A, &B, &o2, &err);
   c.expect(ok && o1.size() == o2.size() && std::memcmp(o1.data(), o2.data(), o1.size() * sizeof(float)) == 0,
            "two renders of the same plan are bit-identical");
+
+  // Other device rates: the same plan at 44.1 and 96 kHz renders the planned length, finite and under the ceiling.
+  for (const int sr : {44100, 96000}) {
+    RenderOptions o;
+    o.sampleRate = sr;
+    const BeatPlan bp2 = makeBeatPlan(120, 120.0 / 126.0);
+    Buf out2(static_cast<size_t>(std::llround(planMixMs(bp2.plan) * sr / 1000.0)) * 2 + 16, 0.0f);
+    RenderStats st;
+    const int64_t n = renderMix(bp2.plan, A.data(), frames(A), B.data(), frames(B), o, out2.data(), static_cast<int64_t>(out2.size() / 2), &st, &err);
+    bool finite = true;
+    double peak = 0;
+    for (int64_t i = 0; i < n * 2; ++i) {
+      finite = finite && std::isfinite(out2[static_cast<size_t>(i)]);
+      peak = std::max(peak, static_cast<double>(std::fabs(out2[static_cast<size_t>(i)])));
+    }
+    c.expect(n == std::llround(planMixMs(bp2.plan) * sr / 1000.0) && finite && peak < 0.9,
+             "%d Hz: %lld frames (planned %lld), finite, peak %.3f, latency %d frames", sr, static_cast<long long>(n),
+             static_cast<long long>(std::llround(planMixMs(bp2.plan) * sr / 1000.0)), peak, st.latencyFrames);
+  }
 
   // Block size independence: 1 frame at a time equals 256 at a time.
   MixRenderer a, b;
