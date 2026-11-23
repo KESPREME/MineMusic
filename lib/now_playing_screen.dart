@@ -38,6 +38,7 @@ import '../widgets/stagger_in.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/in_place_canvas_player.dart';
 import '../widgets/player_dock.dart';
+import '../widgets/player/morph_hero.dart';
 import '../screens/lyrics_screen.dart';
 import '../screens/queue_screen.dart';
 import '../utils/color_utils.dart';
@@ -231,6 +232,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     colors: [Colors.white, Colors.white, Colors.transparent],
     stops: [0.0, 0.58, 1.0],
   );
+
+  static Shader _heroOpaqueMask(Rect bounds) => _kOpaqueFade.createShader(bounds);
+  static Shader _heroBottomMask(Rect bounds) => _kBottomFade.createShader(bounds);
 
   /// Accumulated artwork drag. Read only on pointer-up, so a swipe that the
   /// PageView also claims cannot double-fire.
@@ -1282,6 +1286,60 @@ child: Transform.scale(
       builder: (context, constraints) {
         final totalW = constraints.maxWidth;
 
+        // Built once per build of this page, NOT once per tick of the morph. The
+        // artwork's own subtree never changes while it flies; only the window it
+        // is seen through does.
+        final heroStack = Stack(
+          fit: StackFit.expand,
+          children: [
+            SizedBox.expand(
+              child: _buildAlbumArtImage(
+                currentTrack,
+                // One decode for the whole flight. Another size is another
+                // ImageCache key: a second decode on an animated frame, and the
+                // placeholder until it lands. That costs more than resampling
+                // 800px into a 46dp box.
+                cacheSize: AppImageCache.heroMemCache,
+              ),
+            ),
+            // During a mix: the incoming artwork dissolving in over this one
+            // (see mix_overlays.dart).
+            MixIncomingArt(
+              state: musicProvider.transitionState,
+              trackFor: musicProvider.windowedTrack,
+              buildArt: (incoming) => _buildAlbumArtImage(
+                incoming,
+                cacheSize: AppImageCache.heroMemCache,
+              ),
+            ),
+            // In-place animated motion canvas overlay
+            if (musicProvider.animatedCanvasEnabled)
+              Positioned.fill(
+                child: InPlaceCanvasPlayer(
+                  track: currentTrack,
+                  isPlaying: isPlaying,
+                ),
+              ),
+          ],
+        );
+        // Own repaint boundary. Without one this subtree is re-rasterised on
+        // every frame of the flight; with one, the artwork rasterises once and
+        // only the layer matrix changes. This is the single biggest win for the
+        // morph. The mask callbacks are static so that a tick hands the render
+        // object the SAME callback and it does not repaint the boundary.
+        Widget heroArt(double t) => RepaintBoundary(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: t >= 0.05 ? _heroOpaqueMask : _heroBottomMask,
+                child: heroStack,
+              ),
+            );
+        // A transform reproduces the flight only for a picture that is square or
+        // wider than the box it is cropped to (see MorphFixedLayout), and never
+        // for a canvas video, whose crop depends on the box it fills.
+        final fixedHero = !musicProvider.animatedCanvasEnabled &&
+            MorphFixedLayout.canReproduce(Size(totalW, heroH));
+
         return AnimatedBuilder(
           // Both stages. The morph drives the artwork; the panel fade drives the
           // lyric. Reading both in one builder keeps them in the same frame
@@ -1308,9 +1366,15 @@ child: Transform.scale(
                 // is offstage, its tickers are muted (so its lines drop off the
                 // clock and nothing schedules a frame for it), and it takes no
                 // touches.
-                if (_panelWarm)
-                  Positioned.fill(
-                    child: Offstage(
+                //
+                // Its slot in the Stack is there from the start, empty until
+                // then: a child that appears at the front of an unkeyed list
+                // moves every sibling one place along, and the framework
+                // answers by rebuilding the artwork under the one before it.
+                Positioned.fill(
+                    child: !_panelWarm
+                        ? const SizedBox.shrink()
+                        : Offstage(
                       offstage: !panelVisible,
                       child: TickerMode(
                         enabled: panelVisible,
@@ -1383,63 +1447,27 @@ child: Transform.scale(
                         HapticFeedback.lightImpact();
                         _toggleLyrics();
                       },
-                      child: ClipRRect(
                       // Radius ramp is part of the motion: the small end has to
                       // read as a rounded card, not a shrunken rectangle.
-                      borderRadius: BorderRadius.circular(
-                        lerpDouble(_kHeroStartRadius, 8.0, t)!,
-                      ),
-                      // Own repaint boundary. Without one this subtree is
-                      // re-rasterised on every frame of the flight; with one,
-                      // the artwork rasterises once and only the layer matrix
-                      // changes. This is the single biggest win for the morph.
-                      child: RepaintBoundary(
-                        child: ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          // Hoisted: building these gradients inside the
-                          // callback allocated two shader objects per frame
-                          // for the whole flight.
-                          shaderCallback: (bounds) => (t >= 0.05
-                                  ? _kOpaqueFade
-                                  : _kBottomFade)
-                              .createShader(bounds),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              SizedBox.expand(
-                                child: _buildAlbumArtImage(
-                                  currentTrack,
-                                  // One decode for the whole flight. Another
-                                  // size is another ImageCache key: a second
-                                  // decode on an animated frame, and the
-                                  // placeholder until it lands. That costs more
-                                  // than resampling 800px into a 46dp box.
-                                  cacheSize: AppImageCache.heroMemCache,
-                                ),
+                      child: fixedHero
+                          // Laid out ONCE at its resting size and flown by a
+                          // transform (see MorphFixedLayout): the picture, the
+                          // mix art and the soft edge are never laid out, nor
+                          // their boundary repainted, while the window moves.
+                          ? MorphFixedLayout(
+                              t: t,
+                              startSize: Size(totalW, heroH),
+                              endSide: 46.0,
+                              cornerRadius:
+                                  lerpDouble(_kHeroStartRadius, 8.0, t)!,
+                              child: heroArt(t),
+                            )
+                          : ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                lerpDouble(_kHeroStartRadius, 8.0, t)!,
                               ),
-                              // During a mix: the incoming artwork dissolving
-                              // in over this one (see mix_overlays.dart).
-                              MixIncomingArt(
-                                state: musicProvider.transitionState,
-                                trackFor: musicProvider.windowedTrack,
-                                buildArt: (incoming) => _buildAlbumArtImage(
-                                  incoming,
-                                  cacheSize: AppImageCache.heroMemCache,
-                                ),
-                              ),
-                              // In-place animated motion canvas overlay
-                              if (musicProvider.animatedCanvasEnabled)
-                                Positioned.fill(
-                                  child: InPlaceCanvasPlayer(
-                                    track: currentTrack,
-                                    isPlaying: isPlaying,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                              child: heroArt(t),
+                            ),
                     ),
                   ),
                   ),
