@@ -28,6 +28,7 @@ import '../widgets/themed_playlist_detail_screen.dart';
 import '../core/navigation/root_navigator.dart';
 import 'album_detail_screen.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/read_signature.dart';
 
 class ArtistSearchTile extends StatelessWidget {
   final String artistName;
@@ -497,10 +498,11 @@ class _SearchScreenState extends State<SearchScreen>
                           ),
                         ),
                       ),
-                      Consumer<MusicProvider>(
-                        builder: (context, p, _) {
-                          final accent = ColorUtils.getVibrantAccent(
-                              p.paletteGenerator, muzoMauve);
+                      // Selected, not watched: the accent is all the header reads.
+                      Selector<MusicProvider, Color>(
+                        selector: (_, p) => ColorUtils.getVibrantAccent(
+                            p.paletteGenerator, muzoMauve),
+                        builder: (context, accent, _) {
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1139,8 +1141,21 @@ class SearchTabContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<MusicProvider>(
-      builder: (context, musicProvider, child) {
+    // Selected, not watched: rebuilt when something this list reads changes, not
+    // on every announcement the provider makes (about six per track start, and
+    // one per suggestion fetched while typing). Every field read below is here.
+    return Selector<MusicProvider, ReadSignature>(
+      selector: (_, p) => ReadSignature([
+        List.of(p.searchedTracks),
+        p.searchPhase,
+        p.activeSearchKind,
+        p.activeSearchQuery,
+        p.errorMessage,
+        p.currentTrack?.id,
+        p.isPlaying,
+      ]),
+      builder: (context, _, child) {
+        final musicProvider = context.read<MusicProvider>();
         final searchResults = musicProvider.searchedTracks;
         final phase = musicProvider.searchPhase;
         final kindMatches = musicProvider.activeSearchKind == SearchKind.songs;
