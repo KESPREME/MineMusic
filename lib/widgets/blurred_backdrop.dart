@@ -47,6 +47,50 @@ const double kBackdropBakeCell = 4.0;
 /// has - and is a third of the memory of the hero's 800px decode.
 const int kBackdropSourcePx = 256;
 
+/// How many finished washes are kept for the next [BlurredBackdrop] that asks
+/// for the same one. A wash is ~25-75 KB (a screen is ~1/16 of its pixels), so
+/// this is a few hundred KB at most.
+const int kBackdropBakeCacheSize = 4;
+
+/// What makes one baked wash different from another: the artwork, the size it
+/// was baked for (to the pixel) and the blur, scale and alignment applied.
+typedef _BakeKey = (ImageProvider, int, int, double, double, Alignment);
+
+/// The last few washes, newest last, shared by every [BlurredBackdrop].
+///
+/// The cache owns the images it holds; a widget takes its own `clone()`, so
+/// evicting an entry never frees a picture that is still on screen.
+class _BakeCache {
+  final Map<_BakeKey, ui.Image> _entries = <_BakeKey, ui.Image>{};
+
+  ui.Image? get(_BakeKey key) {
+    final hit = _entries.remove(key);
+    if (hit != null) _entries[key] = hit;
+    return hit;
+  }
+
+  void put(_BakeKey key, ui.Image image) {
+    _entries.remove(key)?.dispose();
+    _entries[key] = image;
+    while (_entries.length > kBackdropBakeCacheSize) {
+      _entries.remove(_entries.keys.first)!.dispose();
+    }
+  }
+
+  void clear() {
+    for (final image in _entries.values) {
+      image.dispose();
+    }
+    _entries.clear();
+  }
+}
+
+final _BakeCache _bakeCache = _BakeCache();
+
+/// Forgets every shared wash. For tests that need a cold start.
+@visibleForTesting
+void clearBackdropBakeCache() => _bakeCache.clear();
+
 /// Renders [source] as the player renders its backdrop - cover-fitted into
 /// [size], blurred with [sigma], then scaled by [scale] about [alignment] - into
 /// an image of `size / cell`.
@@ -261,21 +305,57 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
     _stream = stream;
     _listener = listener;
     stream.addListener(listener);
+
+    // A wash baked earlier for this artwork needs no source: show it now rather
+    // than after the decode.
+    final size = _size;
+    if (size != null && !size.isEmpty) _adoptShared(size);
+  }
+
+  _BakeKey _keyFor(Size size) => (
+        widget.image,
+        size.width.round(),
+        size.height.round(),
+        widget.sigma,
+        widget.scale,
+        widget.alignment,
+      );
+
+  /// Takes the shared wash for [size], if one was baked. Changes fields only:
+  /// the caller is inside a build, or calls setState itself.
+  bool _adoptShared(Size size) {
+    final shared = _bakeCache.get(_keyFor(size));
+    if (shared == null) return false;
+    _generation++; // abandons a bake still in flight
+    final newWash = _baked == null || _washPending;
+    final old = _baked;
+    if (old != null) _retire(old);
+    _baked = shared.clone();
+    _bakedFor = size;
+    if (newWash) _washId++;
+    _washPending = false;
+    return true;
   }
 
   void _maybeBake() {
-    final source = _source;
     final size = _size;
-    if (source == null || size == null || size.isEmpty) return;
+    if (size == null || size.isEmpty) return;
     final done = _bakedFor;
     if (done != null &&
         (done.width - size.width).abs() < 1 &&
         (done.height - size.height).abs() < 1) {
       return;
     }
+    if (_adoptShared(size)) {
+      if (mounted) setState(() {});
+      return;
+    }
+    final source = _source;
+    if (source == null) return;
     _bakedFor = size;
     final generation = ++_generation;
     final newWash = _baked == null || _washPending;
+    final key = _keyFor(size);
     bakeBlurredBackdrop(
       source: source,
       size: size,
@@ -283,14 +363,14 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
       scale: widget.scale,
       alignment: widget.alignment,
     ).then((image) {
-      if (!mounted || generation != _generation) {
-        image.dispose();
-        return;
-      }
+      // Whoever asks for this wash next gets it for free, even if this widget
+      // has moved on or gone.
+      _bakeCache.put(key, image);
+      if (!mounted || generation != _generation) return;
       setState(() {
         final old = _baked;
         if (old != null) _retire(old);
-        _baked = image;
+        _baked = image.clone();
         if (newWash) _washId++;
         _washPending = false;
       });
@@ -322,11 +402,14 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
         final size = constraints.biggest;
         if (_size != size) {
           _size = size;
-          // After this frame: baking starts a future, which must not run
-          // inside layout.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _maybeBake();
-          });
+          // A wash baked before is taken right here, so the first frame has it.
+          // Otherwise, after this frame: baking starts a future, which must not
+          // run inside layout.
+          if (size.isEmpty || !_adoptShared(size)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _maybeBake();
+            });
+          }
         }
         final baked = _baked;
         final Widget child;

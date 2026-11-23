@@ -1,15 +1,16 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'jelly_press.dart';
 import 'song_sheet_plan.dart';
 import '../theme/app_font.dart';
 import '../utils/app_image_cache.dart';
 import 'package:flutter/services.dart';
+import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
+import 'blurred_backdrop.dart';
 import 'themed_album_detail_screen.dart';
 import 'themed_artist_detail_screen.dart';
 import '../theme/glass_tokens.dart';
@@ -126,11 +127,24 @@ class GlassOptionsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Check if liked (requires listening to provider or passing in state,
-    // but Consumer is safer for up-to-date state in a sheet)
-
-    return Consumer<MusicProvider>(
-      builder: (context, provider, child) {
+    // The sheet follows the provider (a like or a download changes it while it
+    // is open) - but only the parts it shows. A full Consumer rebuilt every row
+    // on each of the several notifies a track change sends.
+    return Selector<MusicProvider, _SheetWatch>(
+      selector: (_, p) => (
+        // Only read when the caller did not pass the colours (see below).
+        palette: accentColor == null || dominantColor == null
+            ? p.paletteGenerator
+            : null,
+        liked: p.isSongLiked(track.id),
+        current: p.currentTrack?.id == track.id,
+        inUpNext: p.upNext.any((t) => t.id == track.id),
+        download: _downloadStateOf(p, track.id),
+        progress: p.downloadProgress[track.id] ?? 0.0,
+        playlists: p.playlistsContaining(track.id).length,
+      ),
+      builder: (context, _, child) {
+        final provider = context.read<MusicProvider>();
         final dynAccent = accentColor ??
             ColorUtils.getVibrantAccent(
               provider.paletteGenerator,
@@ -149,6 +163,7 @@ class GlassOptionsSheet extends StatelessWidget {
             .toColor();
 
         final borderTint = dynAccent.withValues(alpha: 0.28);
+        final wash = backdropArtProvider(track.albumArtUrl);
 
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
@@ -168,7 +183,7 @@ class GlassOptionsSheet extends StatelessWidget {
             child: Stack(
               children: [
                 // BitChord ArtworkBackdrop: Blurred artwork wash across top 70%
-                if (track.albumArtUrl.isNotEmpty)
+                if (wash != null)
                   Positioned(
                     top: 0,
                     left: 0,
@@ -178,24 +193,18 @@ class GlassOptionsSheet extends StatelessWidget {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Transform.scale(
+                          // Was ImageFiltered(blur 45) over an 800 px decode,
+                          // re-blurred on the GPU every frame of the slide, the
+                          // entrance and every press. Baked once instead (and
+                          // kept for the next open of the same track); the same
+                          // picture - test/glass_options_sheet_wash_test.dart.
+                          BlurredBackdrop(
+                            image: wash,
+                            sigma: 45,
                             scale: 1.4,
                             alignment: Alignment.topCenter,
-                            child: ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                sigmaX: 45,
-                                sigmaY: 45,
-                              ),
-                              child: CachedNetworkImage(
-                                imageUrl: ImageQualityUtils.getHighResArtwork(
-                                  track.albumArtUrl,
-                                ),
-                                fit: BoxFit.cover,
-                                memCacheWidth: AppImageCache.heroMemCache,
-                                errorWidget: (_, __, ___) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            ),
+                            // A picture that cannot load shows nothing, as it did.
+                            errorColor: Colors.transparent,
                           ),
                           Container(
                             decoration: BoxDecoration(
@@ -270,6 +279,27 @@ String _addToPlaylistLabel(int inCount) => inCount == 0
     : 'Add to a playlist... (in $inCount)';
 
 enum _Dl { idle, queued, running, done }
+
+/// Where [id]'s download stands, as the sheet's tile shows it.
+_Dl _downloadStateOf(MusicProvider provider, String id) {
+  if (provider.isTrackDownloadedSync(id)) return _Dl.done;
+  if (provider.isDownloading[id] == true) return _Dl.running;
+  if (provider.downloadQueue.any((t) => t.id == id)) return _Dl.queued;
+  return _Dl.idle;
+}
+
+/// Everything the open sheet reads from [MusicProvider] while it builds: the
+/// sheet rebuilds when one of these changes and for nothing else. Add a field
+/// here whenever the sheet starts showing another part of the provider.
+typedef _SheetWatch = ({
+  PaletteGenerator? palette,
+  bool liked,
+  bool current,
+  bool inUpNext,
+  _Dl download,
+  double progress,
+  int playlists,
+});
 
 /// The sheet's header, quick tiles and grouped rows.
 ///
@@ -450,12 +480,7 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
 
   // ── Downloads: one tile that morphs through its states ────────────────────
 
-  _Dl get _dlState {
-    if (provider.isTrackDownloadedSync(track.id)) return _Dl.done;
-    if (provider.isDownloading[track.id] == true) return _Dl.running;
-    if (provider.downloadQueue.any((t) => t.id == track.id)) return _Dl.queued;
-    return _Dl.idle;
-  }
+  _Dl get _dlState => _downloadStateOf(provider, track.id);
 
   Future<void> _downloadTap(_Dl state) async {
     switch (state) {
