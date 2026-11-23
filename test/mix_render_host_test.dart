@@ -1,0 +1,286 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/transition/mix_plan.dart';
+import 'package:music_streaming_app/services/transition/transition_planner.dart';
+
+import 'mix_planner_fixtures.dart';
+
+/// THE DART <-> C++ CONTRACT AND THE RENDER TESTS, FROM `flutter test`.
+///
+/// The renderer is C++ (packages/just_audio/android/src/main/cpp) and its offline tests
+/// T0-T8 are a host program, `tool/mix_render`. This file (a) runs that program when it
+/// has been built, so one `flutter test` covers the audio, and (b) feeds it plans made by
+/// the real Dart planner, which is the check that the two languages agree on the plan's
+/// JSON, on the mix length and on where the incoming song resumes.
+///
+/// Not built = skipped, with the commands in the skip message. Build it with
+///   cmake -S tool/mix_render -B build/mix_render
+///   cmake --build build/mix_render --config Release
+/// (or point MIX_RENDER at the executable).
+
+const int _rate = 48000;
+
+String? _findCli() {
+  final fromEnv = Platform.environment['MIX_RENDER'];
+  final candidates = <String>[
+    if (fromEnv != null && fromEnv.isNotEmpty) fromEnv,
+    'build/mix_render/Release/mix_render.exe',
+    'build/mix_render/Release/mix_render',
+    'build/mix_render/mix_render',
+    'build/mix_render/RelWithDebInfo/mix_render.exe',
+  ];
+  for (final c in candidates) {
+    if (File(c).existsSync()) return File(c).absolute.path;
+  }
+  return null;
+}
+
+final String? _cli = _findCli();
+final String _skip = _cli != null
+    ? ''
+    : 'mix_render is not built: cmake -S tool/mix_render -B build/mix_render && '
+        'cmake --build build/mix_render --config Release (or set MIX_RENDER)';
+
+/// A stereo float32 WAV.
+Uint8List _wavFloat(Float32List interleaved) {
+  final data = interleaved.buffer.asUint8List(interleaved.offsetInBytes, interleaved.lengthInBytes);
+  final b = BytesBuilder();
+  void u32(int v) => b.add((ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List());
+  void u16(int v) => b.add((ByteData(2)..setUint16(0, v, Endian.little)).buffer.asUint8List());
+  b.add(ascii.encode('RIFF'));
+  u32(36 + data.length);
+  b.add(ascii.encode('WAVEfmt '));
+  u32(16);
+  u16(3);
+  u16(2);
+  u32(_rate);
+  u32(_rate * 8);
+  u16(8);
+  u16(32);
+  b.add(ascii.encode('data'));
+  u32(data.length);
+  b.add(data);
+  return b.toBytes();
+}
+
+class _Wav {
+  _Wav(this.format, this.bits, this.frames, this.samples);
+  final int format;
+  final int bits;
+  final int frames;
+
+  /// Interleaved, as floats in -1..1.
+  final Float64List samples;
+}
+
+_Wav _readWav(File f) {
+  final bytes = f.readAsBytesSync();
+  final d = ByteData.sublistView(bytes);
+  expect(ascii.decode(bytes.sublist(0, 4)), 'RIFF');
+  var pos = 12;
+  var format = 0, bits = 0;
+  while (pos + 8 <= bytes.length) {
+    final id = ascii.decode(bytes.sublist(pos, pos + 4));
+    final size = d.getUint32(pos + 4, Endian.little);
+    if (id == 'fmt ') {
+      format = d.getUint16(pos + 8, Endian.little);
+      bits = d.getUint16(pos + 22, Endian.little);
+    } else if (id == 'data') {
+      final n = size ~/ (bits ~/ 8);
+      final out = Float64List(n);
+      for (var i = 0; i < n; i++) {
+        out[i] = bits == 16
+            ? d.getInt16(pos + 8 + 2 * i, Endian.little) / 32768.0
+            : d.getFloat32(pos + 8 + 4 * i, Endian.little);
+      }
+      return _Wav(format, bits, n ~/ 2, out);
+    }
+    pos += 8 + size + (size & 1);
+  }
+  fail('no data chunk in ${f.path}');
+}
+
+/// A 220 Hz tone with a click on every beat, [ms] long, in both channels.
+Float32List _song(double freq, double bpm, double ms, {double amp = 0.3}) {
+  final n = (ms * _rate / 1000).round();
+  final out = Float32List(2 * n);
+  final beat = (60 * _rate / bpm).round();
+  for (var i = 0; i < n; i++) {
+    var v = amp * math.sin(2 * math.pi * freq * i / _rate);
+    final k = i % beat;
+    if (k < 48) v += 0.4 * math.sin(2 * math.pi * 4000 * k / _rate) * (0.5 - 0.5 * math.cos(2 * math.pi * k / 48));
+    out[2 * i] = v;
+    out[2 * i + 1] = v;
+  }
+  return out;
+}
+
+class _Run {
+  _Run(this.exit, this.stdout, this.stderr, this.out);
+  final int exit;
+  final String stdout;
+  final String stderr;
+  final File out;
+}
+
+Future<_Run> _render(Directory dir, MixPlan plan, Float32List a, Float32List b,
+    {List<String> flags = const <String>[], String name = 'out'}) async {
+  File('${dir.path}/plan.json').writeAsStringSync(plan.encode());
+  File('${dir.path}/a.wav').writeAsBytesSync(_wavFloat(a));
+  File('${dir.path}/b.wav').writeAsBytesSync(_wavFloat(b));
+  final out = File('${dir.path}/$name.wav');
+  final r = await Process.run(_cli!, <String>[
+    'render',
+    '${dir.path}/plan.json',
+    '${dir.path}/a.wav',
+    '${dir.path}/b.wav',
+    out.path,
+    ...flags,
+  ]);
+  return _Run(r.exitCode, r.stdout as String, r.stderr as String, out);
+}
+
+/// cueMs + the integral of the plan's rate over the mix: where the incoming song resumes.
+double _resumeMs(MixPlan p) {
+  const step = 0.05;
+  var s = 0.0;
+  final end = p.mixEndMs;
+  for (var t = 0.0; t < end; t += step) {
+    s += p.inRate.valueAt(t + step / 2, whenEmpty: 1.0) * math.min(step, end - t);
+  }
+  return p.cueMs + s;
+}
+
+void main() {
+  late Directory dir;
+  setUp(() => dir = Directory.systemTemp.createTempSync('mix_render_host_'));
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  test('the C++ render tests T0-T8 pass', () async {
+    final r = await Process.run(_cli!, <String>['--test']);
+    // ignore: avoid_print
+    if (r.exitCode != 0) print('${r.stdout}\n${r.stderr}');
+    expect(r.exitCode, 0);
+    expect(r.stdout, contains('8 of 8 render tests passed'));
+  }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 100)));
+
+  test('the toolchain self-test passes', () async {
+    final r = await Process.run(_cli!, <String>['--self-test']);
+    expect(r.exitCode, 0, reason: '${r.stdout}');
+    expect(r.stdout, contains('self-test: ok'));
+  }, skip: _skip.isEmpty ? false : _skip);
+
+  group('plans from the Dart planner render to the planned length', () {
+    final aSong = _song(220, 120, 12000);
+    final bSong = _song(330, 126, 16000, amp: 0.2);
+
+    MixPlan beat() => MixPlanner.plan(fixtureRequest(
+          outgoing: outgoingSong(),
+          incoming: incomingSong(),
+        ))!;
+
+    test('type B: the mix is mixMs long, resumes where the rate integral says, starts as A', () async {
+      final plan = beat();
+      expect(plan.type, MixType.beat);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      final wav = _readWav(run.out);
+      expect(wav.format, 3);
+      expect(wav.frames, (plan.mixEndMs * _rate / 1000).round());
+
+      final m = RegExp(r'resumeMs ([0-9.]+)').firstMatch(run.stdout);
+      expect(m, isNotNull, reason: run.stdout);
+      expect(double.parse(m!.group(1)!), closeTo(_resumeMs(plan), 0.25));
+
+      // At mix time 0 the incoming gain is 0 and nothing else is on: the output is A. This also
+      // pins the renderer's limiter delay as compensated, to the sample.
+      var worst = 0.0;
+      for (var i = 0; i < 240; i++) {
+        worst = math.max(worst, (wav.samples[2 * i] - aSong[2 * i]).abs());
+      }
+      expect(worst, lessThan(1e-3));
+
+      var peak = 0.0;
+      for (final v in wav.samples) {
+        expect(v.isFinite, isTrue);
+        peak = math.max(peak, v.abs());
+      }
+      expect(peak, lessThan(0.9), reason: 'the -1 dBTP limiter ceiling');
+    });
+
+    test('type X with a level release renders the 8 s release too', () async {
+      final plan = MixPlanner.plan(fixtureRequest(
+        outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14),
+        incoming: incomingSong(bpm: 0, confidence: 0, lufs: -20),
+      ))!;
+      expect(plan.type, MixType.crossfade);
+      expect(plan.levelDb, 6.0);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
+      expect(plan.mixMs, 7000 + MixPlanner.levelReleaseMs);
+    });
+
+    test('type G renders nothing: the sink stays in PASS', () async {
+      final plan = MixPlanner.plan(fixtureRequest(albumSequential: true))!;
+      expect(plan.type, MixType.gapless);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      expect(_readWav(run.out).frames, 0);
+    });
+
+    test('--pcm16 writes 16-bit PCM within 2 LSB of the float render (TPDF dither)', () async {
+      final plan = beat();
+      final f = await _render(dir, plan, aSong, bSong, name: 'float');
+      final p = await _render(dir, plan, aSong, bSong, flags: <String>['--pcm16'], name: 'pcm16');
+      expect(f.exit, 0);
+      expect(p.exit, 0, reason: p.stderr);
+      final wf = _readWav(f.out), wp = _readWav(p.out);
+      expect(wp.format, 1);
+      expect(wp.bits, 16);
+      expect(wp.frames, wf.frames);
+      var worst = 0.0;
+      for (var i = 0; i < wf.samples.length; i++) {
+        worst = math.max(worst, (wp.samples[i] - wf.samples[i]).abs());
+      }
+      expect(worst * 32768, lessThan(2.01));
+      expect(worst * 32768, greaterThan(0.4), reason: 'the dither is really there');
+    });
+
+    test('the CLI refuses an invalid plan and says why', () async {
+      const bad = MixPlan(
+        id: 'bad',
+        type: MixType.crossfade,
+        outId: 'a',
+        inId: 'b',
+        takeoverMs: 0,
+        cueMs: 0,
+        outGain: MixEnvelope([MixPoint(0, 1), MixPoint(500, 1), MixPoint(400, 0)]),
+      );
+      final run = await _render(dir, bad, aSong, bSong);
+      expect(run.exit, isNot(0));
+      expect(run.stderr, contains('strictly increasing'));
+    });
+
+    test('the CLI refuses LP/HP envelopes until the P3 renderer exists', () async {
+      const f = MixPlan(
+        id: 'f',
+        type: MixType.filter,
+        outId: 'a',
+        inId: 'b',
+        takeoverMs: 0,
+        cueMs: 0,
+        outGain: MixEnvelope([MixPoint(0, 1), MixPoint(500, 0)]),
+        inGain: MixEnvelope([MixPoint(0, 0), MixPoint(500, 1)]),
+        outLpHz: MixEnvelope([MixPoint(0, 7000), MixPoint(500, 300, MixCurve.exp)]),
+      );
+      final run = await _render(dir, f, aSong, bSong);
+      expect(run.exit, isNot(0));
+      expect(run.stderr, contains('P3'));
+    });
+  }, skip: _skip.isEmpty ? false : _skip);
+}

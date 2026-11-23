@@ -227,14 +227,18 @@ class MixPlan {
         MapEntry('inRate', inRate),
       ];
 
-  /// Length of the render, ms: the last envelope point of any envelope. 0 for a gapless plan.
-  int get mixMs {
+  /// Length of the render, ms: the last envelope point of any envelope, exact (the renderer
+  /// produces round(mixEndMs * rate / 1000) frames). 0 for a gapless plan.
+  double get mixEndMs {
     var end = 0.0;
     for (final e in _envelopes) {
       end = math.max(end, e.value.endMs);
     }
-    return end.round();
+    return end;
   }
+
+  /// [mixEndMs] rounded to whole milliseconds.
+  int get mixMs => mixEndMs.round();
 
   /// Everything wrong with this plan, empty when it is valid. The C++ side applies the same
   /// ranges and orderings (and rejects what this rejects).

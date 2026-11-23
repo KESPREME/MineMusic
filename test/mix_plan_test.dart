@@ -184,6 +184,7 @@ void main() {
       final p = _plan(
         inRate: const MixEnvelope([MixPoint(0, 0.95), MixPoint(9534.6, 1.0)]),
       );
+      expect(p.mixEndMs, 9534.6, reason: 'exact: the renderer makes round(mixEndMs * rate / 1000) frames');
       expect(p.mixMs, 9535);
       expect(_plan().mixMs, 6000);
       expect(

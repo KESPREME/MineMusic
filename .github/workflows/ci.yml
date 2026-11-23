@@ -69,3 +69,25 @@ jobs:
 
       - name: Test
         run: flutter test --no-pub
+
+  # The AutoMix renderer is C++ (packages/just_audio/android/src/main/cpp). Its offline
+  # render tests T0-T8 (docs/PLAN-automix-v2.md section 4) are a host program that needs
+  # nothing but a C++17 compiler and CMake.
+  mix-render:
+    name: Mix renderer (host render tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The 20x real-time floor is the product number, checked on the dev machine; shared
+      # runners are several times slower.
+      MIX_RENDER_SPEED_FLOOR: '8'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -S tool/mix_render -B build/mix_render -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/mix_render --parallel
+
+      - name: Render tests T0-T8
+        run: build/mix_render/mix_render --test
