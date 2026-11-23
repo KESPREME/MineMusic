@@ -67,13 +67,16 @@ void main() {
       }
     });
 
-    testWidgets('landed: the frames after the flight, before and after the page is covered', (tester) async {
+    testWidgets('landed: the frames after the flight, the page out of them from the first', (tester) async {
       final scene = await mountFlightScene(tester);
       final landed = await costAt(tester, scene, 1.0);
       expect(PlayerDock.instance.docking, isFalse);
       expect(landed.total, lessThanOrEqualTo(_landedCeiling), reason: 'landed, page not yet covered');
+      final landedPixels = await scene.pixels();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 16));
+      expect(meanPixelDiff(landedPixels, await scene.pixels()), 0,
+          reason: 'the page is out of the frame from the landing, the same picture as once it is covered');
       final covered = measureOffscreenPasses(tester);
       // ignore: avoid_print
       print(covered.describe('covered'));
@@ -84,13 +87,14 @@ void main() {
 
 /// Offscreen passes that reach the screen in a frame of the flight, in this
 /// scene, by progress, opening.
-final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 9};
+final Map<double, int> _openCeilings = {0.25: 9, 0.5: 9, 0.75: 10, 0.9: 10, 0.99: 2};
 
 /// The same, closing: the player was open and still, then pulled down.
 final Map<double, int> _closeCeilings = {0.5: 9};
 
-/// The frame the flight ends on, with the page still under it for the settle delay.
-const int _landedCeiling = 13;
+/// The frame the flight ends on. The page is out of it from this frame, not from
+/// the cover's settle delay later.
+const int _landedCeiling = 5;
 
 /// Once the page is covered: the player at rest.
 const int _coveredCeiling = 5;

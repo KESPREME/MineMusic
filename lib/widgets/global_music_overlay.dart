@@ -82,6 +82,15 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// under it is worth drawing. See [CoveredGate] and [PanelCover].
   late final PanelCover _cover;
 
+  /// Where the opaque player's top edge is while the page is not yet wholly under
+  /// it, for the page's paint gate (see [CoveredGate.visibleTop]); null while the
+  /// page may show in full.
+  final ValueNotifier<double?> _pageTop = ValueNotifier<double?>(null);
+
+  /// Rows kept below the player's top edge, so the page is still there under the
+  /// edge's own anti-aliased row.
+  static const double _kPageSeam = 2.0;
+
   /// Where the current flight is headed, or null when at rest.
   ///
   /// This is what makes a mid-flight reversal safe. The previous version tracked
@@ -199,6 +208,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     }
     _dock.setDocking(false);
     _cover.dispose();
+    _pageTop.dispose();
     _panelController.dispose();
     super.dispose();
   }
@@ -334,6 +344,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     final isGlassTheme = Provider.of<ThemeProvider>(context).isGlassmorphism;
 
     _precacheHeroArtwork(gate.track);
+    // No player to stand over the page: nothing of it is covered.
+    if (gate.track == null) _pageTop.value = null;
 
     // Page metrics resolved once per build, outside the animation, so a tick
     // costs a matrix and a multiply rather than a layout pass.
@@ -362,6 +374,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
               // replay per frame; skipping them is the only way they are free.
               CoveredGate(
                 covered: _cover,
+                visibleTop: _pageTop,
                 child: RepaintBoundary(child: widget.child),
               ),
 
@@ -393,6 +406,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     if (t <= 0.0) {
                       _dock.setDocking(false);
                       _lastCardOffset = null;
+                      _pageTop.value = null;
                       return const SizedBox.shrink();
                     }
 
@@ -401,6 +415,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // Both real artworks stand aside only while the copy flies.
                     _dock.setDocking(frame != null);
                     _lastCardOffset = cardOffset;
+                    _pageTop.value = _pageTopFor(t, cardOffset, frame);
                     final sleeve = _dock.sleeve;
 
                     return Stack(
@@ -439,6 +454,21 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         },
       ),
     );
+  }
+
+  /// Where the player's opaque top edge is at progress [t], or null when the page
+  /// can still show beneath the player.
+  ///
+  /// Below that edge the page is under an opaque card, from the frame the dock
+  /// draws the player opaque (see [kDockOpaqueAt]) and from the frame it lands. The
+  /// page is not painted there, which is the frames its glass would be redrawn for
+  /// nothing; [PanelCover] switches its tickers off later, once it has been still.
+  double? _pageTopFor(double t, double cardOffset, DockFrame? frame) {
+    // The harness parks a frame to compare it, page and all.
+    if (MorphFreeze.enabled) return null;
+    if (t >= 1.0) return 0.0;
+    if (frame != null && frame.playerAlpha >= 1.0) return cardOffset + _kPageSeam;
+    return null;
   }
 
   /// The dim over the page.
@@ -589,6 +619,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       bottom: 0,
       child: CoveredGate(
         covered: _cover,
+        visibleTop: _pageTop,
         child: ValueListenableBuilder<bool>(
         valueListenable: AppRouteObserver.instance.isAtRoot,
         builder: (context, isAtRoot, _) {
