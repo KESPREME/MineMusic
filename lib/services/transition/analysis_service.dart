@@ -459,6 +459,11 @@ class AnalysisService {
     // the engine plans a plain crossfade, exactly as when analysis is
     // unavailable, and asks again on its next tick. A refusal is not a failure,
     // so there is no cooldown. An analysis already past this point finishes.
+    //
+    // The OS listener goes with the activity while this engine lives on, so a
+    // "severe" heard before the UI was swiped away can be stale: read it fresh
+    // (one channel call per analysis). Not when a status was injected.
+    if (_thermal == null) await ThermalService.instance.refresh();
     if ((_thermal ?? ThermalService.instance.status).value.isSevere) return;
 
     final source = await locate(job.id);

@@ -73,6 +73,15 @@ class ThermalService {
     if (_started || _disposed || !_supported) return;
     _started = true;
     AppPlatform.listenForThermalChanges(_set);
+    await refresh();
+  }
+
+  /// Reads the status from the host once more. The OS listener goes when the
+  /// activity is destroyed, but the engine can live on (audio_service keeps it
+  /// so playback survives the UI), so a status heard earlier may be stale for as
+  /// long as it runs. Never throws; a host that cannot answer changes nothing.
+  Future<void> refresh() async {
+    if (_disposed || !_supported) return;
     final code = await AppPlatform.thermalStatus();
     if (code != null) _set(code);
   }

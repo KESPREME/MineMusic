@@ -147,6 +147,55 @@ void main() {
       expect(asked, ['thermalStatus']);
     });
 
+    test('refresh re-reads the host, so a stale status can be replaced',
+        () async {
+      var now = 3;
+      host((_) async => now);
+      final service = ThermalService(supported: true);
+      addTearDown(service.dispose);
+      await service.start();
+      expect(service.isSevere, isTrue);
+
+      // The OS listener is gone (the activity was destroyed); the phone cooled.
+      now = 0;
+      await service.refresh();
+
+      expect(asked, ['thermalStatus', 'thermalStatus']);
+      expect(service.status.value, ThermalStatus.none);
+    });
+
+    test('refresh keeps what it had when the host cannot answer, and never throws',
+        () async {
+      var fail = false;
+      host((_) async => fail ? throw PlatformException(code: 'APP') : 3);
+      final service = ThermalService(supported: true);
+      addTearDown(service.dispose);
+      await service.start();
+
+      fail = true;
+      await service.refresh();
+      expect(service.status.value, ThermalStatus.severe);
+
+      _messenger.setMockMethodCallHandler(AppPlatform.channel, null);
+      await service.refresh(); // no plugin at all
+      expect(service.status.value, ThermalStatus.severe);
+    });
+
+    test('refresh off Android asks nothing; a disposed service ignores it',
+        () async {
+      host((_) async => 5);
+      final off = ThermalService(supported: false);
+      addTearDown(off.dispose);
+      await off.refresh();
+      expect(asked, isEmpty);
+      expect(off.status.value, ThermalStatus.none);
+
+      final gone = ThermalService(supported: true);
+      gone.dispose();
+      await gone.refresh();
+      expect(asked, isEmpty);
+    });
+
     test('a disposed service ignores the host', () async {
       host((_) async => 0);
       final service = ThermalService(supported: true);
