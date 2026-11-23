@@ -51,7 +51,11 @@ dependencies:
   video_player: ^2.14.0
   video_player_win: ^3.2.2
   flutter_secure_storage: ^10.3.4
-dependency_overrides: {}
+# just_audio is vendored so the audio sink can be wrapped for AutoMix (the patch
+# list is in packages/just_audio/PATCHES.md). Everything else is stock 0.10.5.
+dependency_overrides:
+  just_audio:
+    path: packages/just_audio
 
 flutter:
   uses-material-design: true

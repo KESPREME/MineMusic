@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml:1:1-2:12
+INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml:1:1-2:12
+	package
+		INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml
+	xmlns:android
+		ADDED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml:1:11-69
+uses-sdk
+INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml
+INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from D:\Projects\music_streaming_app\packages\just_audio\android\src\main\AndroidManifest.xml
