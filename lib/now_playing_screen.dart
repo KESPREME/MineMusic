@@ -22,7 +22,6 @@ import '../widgets/glass_options_sheet.dart';
 import '../widgets/glass_snackbar.dart';
 import '../widgets/apple_player_icons.dart';
 import '../widgets/thin_slider.dart';
-import '../widgets/track_swap.dart';
 import '../widgets/seek_zone.dart';
 import '../widgets/device_volume_slider.dart';
 import '../widgets/audio_output_sheet.dart';
@@ -39,6 +38,7 @@ import '../widgets/jelly_press.dart';
 import '../widgets/in_place_canvas_player.dart';
 import '../widgets/player_dock.dart';
 import '../widgets/player/morph_hero.dart';
+import '../widgets/player/morph_title.dart';
 import '../screens/lyrics_screen.dart';
 import '../screens/queue_screen.dart';
 import '../utils/color_utils.dart';
@@ -1499,46 +1499,11 @@ child: Transform.scale(
                         }
                       }
                     },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // The words change hands once, at the handoff of a mix (or
-                        // on a skip): see track_swap.dart.
-                        TrackTextSwap(
-                          identity: currentTrack.id,
-                          child: Text(
-                            currentTrack.trackName,
-                            style: AppFont.style(
-                              color: Colors.white,
-                              fontSize: lerpDouble(24.0, 15.0, t)!,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: lerpDouble(-0.3, 0.0, t)!,
-                              height: 1.15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        SizedBox(height: lerpDouble(3.0, 2.0, t)!),
-                        TrackTextSwap(
-                          identity: currentTrack.id,
-                          lag: 0.18,
-                          child: Text(
-                            currentTrack.artistName,
-                            style: AppFont.style(
-                              color: Colors.white.withValues(
-                                  alpha: lerpDouble(0.68, 0.65, t)!),
-                              fontSize: lerpDouble(17.0, 13.0, t)!,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: -0.1,
-                              height: 1.15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                    child: MorphTitleBlock(
+                      t: t,
+                      identity: currentTrack.id,
+                      title: currentTrack.trackName,
+                      artist: currentTrack.artistName,
                     ),
                   ),
                 ),
@@ -1558,18 +1523,24 @@ child: Transform.scale(
                 Positioned(
                   right: lerpDouble(76.0, 58.0, t)!,
                   top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
-                  child: _buildCircularGlassButton(
-                    icon: isLiked
-                        ? Icons.star_rounded
-                        : Icons.star_border_rounded,
-                    iconColor: isLiked ? accentColor : Colors.white,
-                    semanticLabel: 'Favorite',
-                    size: lerpDouble(42.0, 36.0, t)!,
-                    iconSize: lerpDouble(22.0, 19.0, t)!,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      musicProvider.toggleLike(currentTrack);
-                    },
+                  // Built at 42 and scaled while it shrinks (see MorphButton): a
+                  // frame of the flight moves it, it does not lay it out again.
+                  child: Transform.scale(
+                    scale: MorphButton.scale(t),
+                    alignment: Alignment.topRight,
+                    child: _buildCircularGlassButton(
+                      icon: isLiked
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      iconColor: isLiked ? accentColor : Colors.white,
+                      semanticLabel: 'Favorite',
+                      size: MorphButton.size(t),
+                      iconSize: MorphButton.iconSize(t),
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        musicProvider.toggleLike(currentTrack);
+                      },
+                    ),
                   ),
                 ),
 
@@ -1577,21 +1548,25 @@ child: Transform.scale(
                 Positioned(
                   right: lerpDouble(24.0, 14.0, t)!,
                   top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
-                  child: _buildCircularGlassButton(
-                    icon: Icons.more_horiz_rounded,
-                    iconColor: Colors.white,
-                    semanticLabel: 'Options',
-                    size: lerpDouble(42.0, 36.0, t)!,
-                    iconSize: lerpDouble(22.0, 19.0, t)!,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      GlassOptionsSheet.show(
-                        context,
-                        track: currentTrack,
-                        accentColor: accentColor,
-                        origin: SongSheetOrigin.nowPlaying,
-                      );
-                    },
+                  child: Transform.scale(
+                    scale: MorphButton.scale(t),
+                    alignment: Alignment.topRight,
+                    child: _buildCircularGlassButton(
+                      icon: Icons.more_horiz_rounded,
+                      iconColor: Colors.white,
+                      semanticLabel: 'Options',
+                      size: MorphButton.size(t),
+                      iconSize: MorphButton.iconSize(t),
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        GlassOptionsSheet.show(
+                          context,
+                          track: currentTrack,
+                          accentColor: accentColor,
+                          origin: SongSheetOrigin.nowPlaying,
+                        );
+                      },
+                    ),
                   ),
                 ),
               ],
