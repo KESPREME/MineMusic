@@ -487,9 +487,12 @@ struct MixRenderer::Impl {
     const size_t un = static_cast<size_t>(n);
     // A, deinterleaved.
     if (a != nullptr) {
+      // A non-finite sample (a corrupt decode) would poison the shelf filters for good:
+      // it becomes silence here.
       for (int i = 0; i < n; ++i) {
-        aL[static_cast<size_t>(i)] = a[2 * i];
-        aR[static_cast<size_t>(i)] = a[2 * i + 1];
+        const float l = a[2 * i], r = a[2 * i + 1];
+        aL[static_cast<size_t>(i)] = std::isfinite(l) ? l : 0.0f;
+        aR[static_cast<size_t>(i)] = std::isfinite(r) ? r : 0.0f;
       }
     } else {
       std::fill(aL.begin(), aL.begin() + static_cast<std::ptrdiff_t>(un), 0.0f);
@@ -611,6 +614,7 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
   m.opt = options;
   m.sr = options.sampleRate;
   m.pos = 0;
+  m.rng = 0x9E3779B9u;
   m.bExhausted = false;
   m.bFramesOriginal = bFrames;
 
@@ -659,8 +663,9 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
   m.srcL.assign(static_cast<size_t>(m.srcFrames), 0.0f);
   m.srcR.assign(static_cast<size_t>(m.srcFrames), 0.0f);
   for (int64_t i = 0; i < bFrames; ++i) {
-    m.srcL[static_cast<size_t>(i)] = b[2 * i];
-    m.srcR[static_cast<size_t>(i)] = b[2 * i + 1];
+    const float l = b[2 * i], r = b[2 * i + 1];
+    m.srcL[static_cast<size_t>(i)] = std::isfinite(l) ? l : 0.0f;
+    m.srcR[static_cast<size_t>(i)] = std::isfinite(r) ? r : 0.0f;
   }
   m.zeros.assign(static_cast<size_t>(4 * kBlock + 16), 0.0f);
 

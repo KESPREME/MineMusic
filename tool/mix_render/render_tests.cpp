@@ -432,6 +432,17 @@ bool testT3() {
   const bool ok = render(loose, &qa, &qb, &o1, &err) && render(tight, &qa, &qb, &o2, &err);
   c.expect(ok && o1.size() == o2.size() && std::memcmp(o1.data(), o2.data(), o1.size() * sizeof(float)) == 0,
            "with the signal 18 dB under the ceiling the limiter is bit-transparent");
+  // A corrupt decode (NaN / Inf in A or B) must not poison the filters for the rest of the mix.
+  {
+    Buf badA = A, badB = B;
+    badA[2 * 1000] = std::nanf("");
+    badA[2 * 5000 + 1] = INFINITY;
+    badB[2 * 3000] = -INFINITY;
+    Buf bout;
+    bool finite = render(makeFadePlan(8000).plan, &badA, &badB, &bout, &err);
+    for (float v : bout) finite = finite && std::isfinite(v);
+    c.expect(finite && !bout.empty(), "non-finite input samples are treated as silence: the output stays finite");
+  }
   return c.ok;
 }
 
