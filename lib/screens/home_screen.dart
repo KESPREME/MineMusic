@@ -48,6 +48,7 @@ import '../widgets/themed_settings_screen.dart';
 import '../widgets/themed_trending_now_screen.dart';
 import '../core/navigation/root_navigator.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/read_signature.dart';
 
 /// Home: a curated listening environment.
 ///
@@ -293,7 +294,9 @@ static bool _hasHero(MusicProvider provider) =>
       _topPicksList(provider).isNotEmpty || _heroCandidate(provider) != null;
 
   Widget _buildTopPicks(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
+    // Read, not watched: the one caller, [_RealHomeBody], is rebuilt when exactly
+    // these inputs change (see [_heroRead]).
+    final provider = context.read<MusicProvider>();
 
     // 1. Personalized recommendations from engine / radio / Jump Back In take priority
     final personalizedPicks = _topPicksList(provider);
@@ -996,6 +999,33 @@ class _VideoShelf extends StatelessWidget {
   }
 }
 
+/// What the hero carousel is made of: [_HomeScreenState._topPicksList] and
+/// [_HomeScreenState._heroCandidate] read nothing else.
+ReadSignature _heroRead(MusicProvider p) => ReadSignature([
+      List.of(p.recommendedTracks),
+      List.of(p.quickPicks),
+      List.of(p.trendingTracks),
+      p.homeFeed,
+      p.quickPicksGeneration,
+    ]);
+
+/// Everything [_LowerSections] reads, each as a copy so a list or set changed in
+/// place is still seen to have changed. Whether it is playing matters only to the
+/// fallback shelf that shows when there is no feed.
+ReadSignature _lowerRead(MusicProvider p) => ReadSignature([
+      p.homeFeed,
+      List.of(p.recentlyPlayed),
+      List.of(p.quickPicks),
+      List.of(p.recommendedTracks),
+      List.of(p.trendingTracks),
+      List.of(p.newReleases),
+      List.of(p.userPlaylists),
+      Set.of(p.homePagedSectionIds),
+      p.isLoadingMoreHome,
+      p.currentTrack?.id,
+      p.homeFeed == null && p.isPlaying,
+    ]);
+
 /// Data-driven lower-Home renderer. Observes only [homeContentVersion], so
 /// playback ticks and palette updates never rebuild these sections. Order
 /// adapts to available data; empty sections collapse entirely (spacing
@@ -1093,21 +1123,32 @@ class _HomeBodyState extends State<_HomeBody> {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
-    _syncGiveUpTimer(provider.isHomeLoading);
+    // Selected, not watched: the body changes with the load state, not with
+    // every announcement the provider makes.
+    final (loading, exhausted, hasHero) =
+        context.select<MusicProvider, (bool, bool, bool)>((p) {
+      final isLoading = p.isHomeLoading;
+      // Only the skeleton asks whether a hero is coming.
+      return (
+        isLoading,
+        p.isHomeLoadExhausted,
+        isLoading && _HomeScreenState._hasHero(p),
+      );
+    });
+    _syncGiveUpTimer(loading);
 
-    final showSkeleton = provider.isHomeLoading && !_gaveUp;
+    final showSkeleton = loading && !_gaveUp;
     if (showSkeleton) {
       return HomeSkeleton(
         bottomInset: widget.bottomInset,
-        withHero: _HomeScreenState._hasHero(provider),
+        withHero: hasHero,
       );
     }
 
     // Only when nothing at all can be rendered. A null feed still leaves the
     // local-signal sections on screen, and covering those with an error takes
     // away content the listener could actually use.
-    if (provider.isHomeLoadExhausted || _gaveUp) {
+    if (exhausted || _gaveUp) {
       return _HomeRetry(
         bottomInset: widget.bottomInset,
         onRetry: () {
@@ -1146,7 +1187,12 @@ class _RealHomeBody extends StatelessWidget {
     // an unrelated rebuild. Reading them here - from a provider this widget
     // already watches - means the carousel appears the moment there is something
     // to put in it, which is at start-up rather than after listening.
-    final provider = context.watch<MusicProvider>();
+    //
+    // Watched through a selection of what the hero is made of ([_heroRead]), not
+    // the whole provider: that rebuilt the hero and, through it, every shelf on
+    // each announcement (about six per track start), whatever had changed.
+    context.select<MusicProvider, ReadSignature>(_heroRead);
+    final provider = context.read<MusicProvider>();
     final hasHero = _HomeScreenState._hasHero(provider);
 
     // What the hero is showing, so nothing below it repeats it: a feed shelf
@@ -1269,7 +1315,10 @@ const _LowerSections({
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
+    // Selected, not watched: rebuilt when something it reads changes
+    // ([_lowerRead]), not on every announcement the provider makes.
+    context.select<MusicProvider, ReadSignature>(_lowerRead);
+    final provider = context.read<MusicProvider>();
     // Watched so a mode change repaints the section that owns the toggle, and
     // no other. Without the watch the button would flip its icon and nothing
     // else would move.
