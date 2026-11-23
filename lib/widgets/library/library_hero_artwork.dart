@@ -269,17 +269,17 @@ class LiquidOrb extends StatefulWidget {
 class _LiquidOrbState extends State<LiquidOrb>
     with TickerProviderStateMixin, AmbientLoopStateMixin<LiquidOrb> {
   /// Idle float, breathing and the shader's slow fluid flow, on the shared
-  /// ~30 Hz [AmbientLoop] instead of a repeating AnimationController (a Ticker
+  /// ~40 Hz [AmbientLoop] instead of a repeating AnimationController (a Ticker
   /// submits a whole-scene frame on every vsync on Impeller).
   ///
-  /// 30 Hz is enough because the drift is slow. Fastest-moving visible point
-  /// per 33 ms step, in this orb's 160x150 dp box (1 uv = 75 dp), worked out
+  /// 40 Hz is enough because the drift is slow. Fastest-moving visible point
+  /// per 25 ms step, in this orb's 160x150 dp box (1 uv = 75 dp), worked out
   /// by hand from the shader and the constants below, not measured:
-  /// * float: 2.2 dp * 2*pi / 3.5 s = 3.95 dp/s -> 0.13 dp
-  /// * breathing (+-1.4 % of the 80 dp radius): 2.0 dp/s -> 0.07 dp
+  /// * float: 2.2 dp * 2*pi / 3.5 s = 3.95 dp/s -> 0.10 dp
+  /// * breathing (+-1.4 % of the 80 dp radius): 2.0 dp/s -> 0.05 dp
   /// * shader flow, upper bound summing every noise octave at maximum gradient:
-  ///   ~7 dp/s idle -> 0.24 dp; ~30 dp/s in the thinking state (3.3x the flow,
-  ///   1.4x the warp) -> ~1.0 dp.
+  ///   ~7 dp/s idle -> 0.18 dp; ~30 dp/s in the thinking state (3.3x the flow,
+  ///   1.4x the warp) -> ~0.75 dp.
   /// All under the ~2 dp where stepping shows. Touch, squish, tilt and the
   /// idle <-> thinking blend are the two controllers below and stay at the
   /// display rate. The loop runs only while [LiquidOrb.isActive] and the orb is

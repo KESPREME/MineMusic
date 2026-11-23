@@ -818,11 +818,11 @@ class CollectionTrackRow extends StatelessWidget {
 
 /// Three bars that dance while [playing] and rest (static) otherwise.
 ///
-/// One painter on the shared ~30 Hz [AmbientLoop]. It was a repeating
+/// One painter on the shared ~40 Hz [AmbientLoop]. It was a repeating
 /// AnimationController that rebuilt a Row of three Containers on every tick,
 /// and on Impeller a running Ticker also submits a whole-scene frame per vsync,
 /// so a playing row held its page at the display rate. Now a step repaints only
-/// this 20x18 layer, once per 33 ms, and nothing runs while paused, covered, or
+/// this 20x18 layer, once per 25 ms, and nothing runs while paused, covered, or
 /// under reduced motion.
 class CollectionEqualizer extends StatefulWidget {
   const CollectionEqualizer({super.key, required this.playing});

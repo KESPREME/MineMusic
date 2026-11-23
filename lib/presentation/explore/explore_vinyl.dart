@@ -10,10 +10,10 @@ import 'explore_tokens.dart';
 /// Spins on a slow linear loop only while [spinning]; otherwise static
 /// (no RotationTransition in the tree — cheaper + testable).
 ///
-/// The loop is on the shared ~30 Hz [AmbientLoop], not a repeating
+/// The loop is on the shared ~40 Hz [AmbientLoop], not a repeating
 /// AnimationController (on Impeller a running Ticker submits a whole-scene frame
-/// on every vsync). 30 Hz is enough here because the rim, the fastest point,
-/// moves 2*pi*38 dp / 8 s = 29.8 dp/s at the 76 dp pill size: 0.98 dp per 33 ms
+/// on every vsync). 40 Hz is enough here because the rim, the fastest point,
+/// moves 2*pi*38 dp / 8 s = 29.8 dp/s at the 76 dp pill size: 0.75 dp per 25 ms
 /// step, under the ~2 dp at which stepping becomes visible. A disc much larger
 /// or faster than that must go back to the display rate.
 class VinylDisc extends StatefulWidget {
@@ -120,9 +120,9 @@ class _DiscFallback extends StatelessWidget {
 /// Active micro-equalizer: 4 bouncing liquid bars. Mounted only while the
 /// active row is playing, so the loop never runs idle.
 ///
-/// On the shared ~30 Hz [AmbientLoop]. A bar tip moves at most
-/// 10 dp * pi / 0.7 s = 44.9 dp/s (at the kink of |sin|), which is 1.48 dp per
-/// 33 ms step, under the ~2 dp at which stepping becomes visible.
+/// On the shared ~40 Hz [AmbientLoop]. A bar tip moves at most
+/// 10 dp * pi / 0.7 s = 44.9 dp/s (at the kink of |sin|), which is 1.12 dp per
+/// 25 ms step, under the ~2 dp at which stepping becomes visible.
 class MicroEqualizer extends StatefulWidget {
   const MicroEqualizer({super.key, required this.color, this.barCount = 4});
 
