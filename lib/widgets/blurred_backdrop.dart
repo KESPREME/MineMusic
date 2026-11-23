@@ -32,6 +32,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../design/tokens/motion.dart';
 import '../utils/image_quality_utils.dart';
 
 /// How many logical pixels one baked pixel covers (per axis).
@@ -182,7 +183,7 @@ class BlurredBackdrop extends StatefulWidget {
     required this.sigma,
     required this.scale,
     this.alignment = Alignment.center,
-    this.fade = const Duration(milliseconds: 450),
+    this.fade = Motion.colour,
     this.opacity = 1.0,
     this.errorColor,
   }) : assert(opacity >= 0 && opacity <= 1);

@@ -300,8 +300,8 @@ class _PillBody extends StatelessWidget {
                 begin: vibrantColor,
                 end: vibrantColor,
               ),
-              duration: const Duration(milliseconds: 380),
-              curve: Curves.easeOutCubic,
+              duration: Motion.colour,
+              curve: Motion.standard,
               builder: (context, animColor, _) {
                 final activeVibrant = animColor ?? vibrantColor;
                 return LiquidGlassLens(

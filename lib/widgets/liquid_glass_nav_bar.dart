@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 
 import '../design/glass/chrome_glass.dart';
+import '../design/tokens/motion.dart';
 import '../design/tokens/type.dart' as type_tokens;
 import '../providers/music_provider.dart';
 import '../utils/color_utils.dart';
@@ -83,8 +84,8 @@ class LiquidGlassNavBar extends StatelessWidget {
 
     return TweenAnimationBuilder<Color?>(
       tween: ColorTween(begin: targetAccent, end: targetAccent),
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeOutCubic,
+      duration: Motion.colour,
+      curve: Motion.standard,
       builder: (context, animatedAccent, child) {
         final albumAccent = animatedAccent ?? targetAccent;
 

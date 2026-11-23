@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:palette_generator/palette_generator.dart';
 
+import 'design/tokens/motion.dart';
 import 'theme/app_font.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
@@ -928,8 +929,8 @@ child: Transform.scale(
               Positioned.fill(
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(begin: accentColor, end: accentColor),
-                  duration: const Duration(milliseconds: 800),
-                  curve: Curves.easeOutCubic,
+                  duration: Motion.colour,
+                  curve: Motion.standard,
                   builder: (context, color, child) {
                     final dynColor = color ?? accentColor;
                     return Stack(
