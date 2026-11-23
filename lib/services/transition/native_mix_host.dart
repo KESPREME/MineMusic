@@ -4,6 +4,8 @@
 // window and the audio session, the mixer channel for the renderer, and the app for "where is
 // this song's file".
 
+import 'package:flutter/foundation.dart';
+
 import '../audio_service.dart';
 import 'mix_plan.dart';
 import 'native_mix_port.dart';
@@ -22,8 +24,10 @@ class NativeMixHost implements NativeMixPort {
   final NativeMixer _mixer;
   final Future<String?> Function(String trackId) _fileFor;
 
+  /// The flag, on Android (the sink hook and the renderer are Android's).
   @override
-  bool get enabled => kAutomixNative && _audio.nativeMix;
+  bool get enabled =>
+      kAutomixNative && _audio.nativeMix && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   int? get sessionId => _audio.audioSessionId;
@@ -33,7 +37,8 @@ class NativeMixHost implements NativeMixPort {
 
   @override
   Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile}) =>
-      _mixer.arm(plan, sessionId: sessionId, inFile: inFile);
+      _mixer.arm(plan,
+          sessionId: sessionId, inFile: inFile, playerClockOffsetMs: _audio.clipOffsetMs);
 
   @override
   Future<void> abort({required int sessionId, String reason = 'abort'}) =>

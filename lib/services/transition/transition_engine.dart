@@ -1110,7 +1110,7 @@ class TransitionEngine {
   static const int nativeTickMs = 250;
 
   /// The sink did not start the mix this long after the planned takeover: give up on it.
-  static const int nativeStartGraceMs = 3000;
+  static const int nativeStartGraceMs = 1500;
 
   StreamSubscription<NativeMixEvent>? _nativeSub;
   bool _nativeRun = false; // the mix in flight (arming or fading) is a native one
@@ -1256,8 +1256,12 @@ class TransitionEngine {
       _endNativeRun(completed: false);
       return null;
     }
-    if (decks.currentId != ctx.currentId) {
+    final now = hooks.context();
+    if (decks.currentId != ctx.currentId || now == null || now.nextId != ctx.nextId) {
+      // The song changed, or the queue was edited under the armed mix (plan risk R12): take it
+      // back and put the next item as it was; the next idle tick plans the new pair.
       _nativeBail();
+      unawaited(native?.restoreNext());
       return null;
     }
     if (_nStarted) {

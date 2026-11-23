@@ -424,6 +424,24 @@ void main() {
       expect(r.native.calls, contains('abort bail'));
     });
 
+    test('a queue edit under an armed mix takes the renderer back and puts the next item back', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.native.armedPlan!.inId, 'b');
+      r.native.calls.clear();
+      r.hooks.ctx = const TransitionContext(currentId: 'a', nextId: 'c', nextDurationMs: 100000);
+      await r.step(250);
+      expect(r.native.calls, contains('abort bail'));
+      expect(r.native.calls, contains('restoreNext'));
+      expect(r.engine.phase, TransitionPhase.idle);
+
+      // The new pair is armed on its own.
+      r.native.calls.clear();
+      await r.step(250);
+      expect(r.native.armedPlan!.inId, 'c');
+      expect(r.native.calls, contains('clipNext c'));
+    });
+
     test('a stale plan\'s events are ignored', () async {
       final r = await _Rig.make();
       await r.seekTo(64000);

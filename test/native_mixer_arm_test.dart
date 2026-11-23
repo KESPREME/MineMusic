@@ -73,6 +73,14 @@ void main() {
       expect(result.sampleRate, 48000);
     });
 
+    test('the takeover is counted on the player\'s clock when the playing item is a resumed clip', () async {
+      mockReply((_) async => {'resumeMs': 1.0, 'mixMs': 6000, 'handoffMs': 3000});
+      await mixer().arm(plan, sessionId: 1, inFile: '/x', playerClockOffsetMs: 12000);
+      final args = (calls.single.arguments as Map).cast<String, Object?>();
+      expect(args['takeoverMs'], 93750 - 12000, reason: 'the sink counts the clip\'s own clock');
+      expect(MixPlan.decode(args['plan']! as String)!.takeoverMs, 93750, reason: 'the plan stays in song time');
+    });
+
     test('a refusal is a null with the native reason, never an exception', () async {
       final m = mixer();
       mockReply((_) async => throw PlatformException(code: 'no-sink', message: 'no sink in PASS'));

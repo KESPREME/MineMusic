@@ -997,6 +997,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// Moving the cursor is the only unambiguous way to mean "carry on".
   Future<bool> advanceIntoWindow() async {
     if (!_audioPlayer.hasNext) return false;
+    if (_nativeClip != null) await restoreNextAfterNativeMix();
     await _audioPlayer.seekToNext();
     await _requestPlay();
     return true;
@@ -1022,6 +1023,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _sourceEpoch++;
       cancelPendingRetry();
       beforeTransport?.call();
+      if (_nativeClip != null) await restoreNextAfterNativeMix();
       await _audioPlayer.stop();
       await _decks.standbyIfAny?.stop();
       _activeGain = 1.0;
@@ -1430,6 +1432,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   /// The playing deck's Android audio session id (the native mixer's sink registers under it).
   int? get audioSessionId => _audioPlayer.androidAudioSessionId;
+
+  /// How far the playing item's own clock is behind the song's, ms (0 unless a native mix
+  /// resumed this song: see [clipOffsetOfSequence]).
+  int get clipOffsetMs => _clipOffsetOf(_audioPlayer).inMilliseconds;
   bool get activePlaying => _audioPlayer.playing;
 
   /// The tag id of the session deck's current item, or null.
@@ -1666,10 +1672,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       tag: tag,
     );
     // Recorded before the awaits: a skip during them must find it and put the original back.
-    _nativeClip = _NativeClip(original, clipped);
+    final record = _NativeClip(original, clipped);
+    _nativeClip = record;
     try {
       await p.removeAudioSourceAt(i + 1);
       await p.insertAudioSource(i + 1, clipped);
+      record.inserted = true;
       return true;
     } catch (e) {
       if (kDebugMode) debugPrint('AudioService: clipNext failed: $e');
@@ -1689,9 +1697,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final cur = p.currentIndex;
     final at = seq.indexWhere((s) => identical(s, clip.clipped));
     if (at < 0) {
-      // clipNextForNativeMix failed between the removal and the insertion: the next item is
-      // missing. (A new window clears the record first, so this is the only way here.)
-      if (cur == null || cur + 1 > seq.length) return;
+      // Someone else changed the window (a queue edit): leave it as they made it. Unless the
+      // clip never got in: clipNextForNativeMix failed between the removal and the insertion, and
+      // the next item is missing.
+      if (clip.inserted || cur == null || cur + 1 > seq.length) return;
       final next = cur + 1 < seq.length ? seq[cur + 1].tag : null;
       final originalTag = clip.original.tag;
       final present = next is MediaItem && originalTag is MediaItem && next.id == originalTag.id;
@@ -1764,6 +1773,9 @@ class _NativeClip {
 
   final IndexedAudioSource original;
   final ClippingAudioSource clipped;
+
+  /// The clipped copy is in the window (false while it is being swapped in).
+  bool inserted = false;
 }
 
 /// Where the item at [index] of [sequence] starts in its song: the clip start of a

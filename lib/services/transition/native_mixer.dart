@@ -253,10 +253,15 @@ class NativeMixer {
   /// Arms [plan] on the sink of audio session [sessionId]: decodes the incoming region from
   /// [inFile], opens the renderer and hands it over. Null when anything refused (see
   /// [lastArmFailure]); the caller then uses the legacy engine for this transition.
+  ///
+  /// [playerClockOffsetMs]: the player's own clock is that far behind the song's (the playing item is
+  /// a clip that an earlier native mix resumed). The plan's times are the song's; the sink counts
+  /// the player's, so the takeover it is given is shifted by it.
   Future<NativeArmResult?> arm(
     MixPlan plan, {
     required int sessionId,
     required String inFile,
+    int playerClockOffsetMs = 0,
   }) async {
     lastArmFailure = 'unavailable';
     if (!_isAndroid()) return null;
@@ -267,7 +272,7 @@ class NativeMixer {
         'type': plan.type.code,
         'plan': plan.encode(),
         'inFile': inFile,
-        'takeoverMs': plan.takeoverMs,
+        'takeoverMs': plan.takeoverMs - playerClockOffsetMs,
         'cueMs': plan.cueMs,
         'handoffMs': plan.handoffMs,
         'regionMs': regionMsFor(plan),
