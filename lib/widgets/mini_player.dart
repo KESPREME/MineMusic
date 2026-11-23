@@ -7,7 +7,9 @@ import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 
+import '../core/navigation/root_navigator.dart';
 import '../design/glass/chrome_glass.dart';
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
@@ -181,6 +183,32 @@ class _HairlinePainter extends CustomPainter {
       old.progress != progress || old.fill != fill || old.zone != zone;
 }
 
+/// How the pill arrives when it floats on its own (not hosted in the tab bar):
+/// it rises from below the bottom edge of the screen over 280 ms. Slide only,
+/// with no fade, because a translucent layer above the glass lens flattens it
+/// (CONTEXT invariant 17), and starting below the edge means nothing pops in at
+/// full strength. Under reduce motion, and when [animate] is false, it is just
+/// there.
+@visibleForTesting
+class MiniPillEntrance extends StatelessWidget {
+  const MiniPillEntrance({super.key, required this.animate, required this.child});
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: animate ? 0.0 : 1.0, end: 1.0),
+      duration: Motion.resolve(context, const Duration(milliseconds: 280)),
+      curve: Motion.enter,
+      builder: (context, t, child) =>
+          SlideOffBottom(progress: 1 - t, child: child!),
+      child: child,
+    );
+  }
+}
+
 class _PillBody extends StatelessWidget {
   const _PillBody({required this.musicProvider, this.onExpand});
 
@@ -236,15 +264,8 @@ class _PillBody extends StatelessWidget {
         : const EdgeInsets.symmetric(horizontal: 16.0);
     const double pillRadius = 26.0;
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: isHostedInTabBar ? 1.0 : 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child:
-            Transform.translate(offset: Offset(0, 18 * (1 - t)), child: child),
-      ),
+    return MiniPillEntrance(
+      animate: !isHostedInTabBar,
       child: Padding(
         padding: outerPadding,
         child: _PressSquish(
