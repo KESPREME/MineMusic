@@ -874,6 +874,11 @@ class _CollectionBarsPainter extends CustomPainter {
   final Animation<double> animation;
   final bool dancing;
 
+  // Held, not built in paint(): paint runs once per ambient tick.
+  final Paint _paint = Paint()
+    ..color = CollectionStyle.accent
+    ..isAntiAlias = true;
+
   static const double _barWidth = 4;
   static const List<double> _phases = [0.0, 0.33, 0.66];
   static const List<double> _rest = [0.45, 0.8, 0.6];
@@ -885,9 +890,6 @@ class _CollectionBarsPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = CollectionStyle.accent
-      ..isAntiAlias = true;
     final gap = (size.width - _barWidth * 3) / 2;
     for (var i = 0; i < 3; i++) {
       final fraction = dancing
@@ -899,7 +901,7 @@ class _CollectionBarsPainter extends CustomPainter {
           Rect.fromLTWH(i * (_barWidth + gap), size.height - h, _barWidth, h),
           const Radius.circular(_barWidth / 2),
         ),
-        paint,
+        _paint,
       );
     }
   }
