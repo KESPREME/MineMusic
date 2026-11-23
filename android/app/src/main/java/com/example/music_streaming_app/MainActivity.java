@@ -80,6 +80,8 @@ public class MainActivity extends AudioServiceFragmentActivity {
         appChannel = AppChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
         // Equalizer, bass boost, spatial widening, loudness: native audio effects.
         EqualizerChannel.register(audioManager, flutterEngine.getDartExecutor().getBinaryMessenger());
+        // AutoMix v2: mode switch, PCM dump and liveness check of the native mixer.
+        MixerChannel.register(flutterEngine.getDartExecutor().getBinaryMessenger());
 
         // Analysis decode: audio file in, 16-bit PCM file out. The PCM of a song is
         // ~10 MB, and the channel codec would copy it on the main thread (which is
