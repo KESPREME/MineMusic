@@ -236,6 +236,35 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   static Shader _heroOpaqueMask(Rect bounds) => _kOpaqueFade.createShader(bounds);
   static Shader _heroBottomMask(Rect bounds) => _kBottomFade.createShader(bounds);
 
+  /// The shape of the hero's picture, read from its decode (see ArtAspectProbe).
+  /// Decides whether the morph can fly it by transform.
+  late final ArtAspectProbe _heroArtAspect = ArtAspectProbe(() {
+    if (mounted) setState(() {});
+  });
+
+  /// Which path the hero is drawn on, held through a flight: it changes only at
+  /// rest, never between two frames of the same morph.
+  bool _fixedHero = false;
+
+  /// The provider the hero's picture is read through: the one
+  /// [_buildAlbumArtImage] draws, so the decode is shared. Null when it draws
+  /// the placeholder.
+  ImageProvider? _heroArtProvider(Track track) {
+    final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
+    if (art.isEmpty) return null;
+    if (!art.contains('://')) {
+      final f = File(art);
+      if (f.existsSync()) {
+        return ResizeImage.resizeIfNeeded(
+            AppImageCache.heroMemCache, null, FileImage(f));
+      }
+    }
+    final urls = ImageQualityUtils.candidates(track.albumArtUrl);
+    if (urls.isEmpty) return null;
+    return FallbackNetworkImage.providerFor(urls.first,
+        memCacheWidth: AppImageCache.heroMemCache);
+  }
+
   /// Accumulated artwork drag. Read only on pointer-up, so a swipe that the
   /// PageView also claims cannot double-fire.
   double _artDragDx = 0;
@@ -390,6 +419,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   @override
   void dispose() {
     _pageController.dispose();
+    _heroArtAspect.dispose();
     _queueMorphController.dispose();
     _lyricsIdleTimer?.cancel();
     _lyricFeed?.dispose();
@@ -1281,6 +1311,8 @@ child: Transform.scale(
     final mq = MediaQuery.of(context);
     final statusBarHeight = mq.padding.top;
     final isLiked = musicProvider.isSongLiked(currentTrack.id);
+    _heroArtAspect.watch(
+        currentTrack.albumArtUrl, () => _heroArtProvider(currentTrack));
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1336,9 +1368,11 @@ child: Transform.scale(
             );
         // A transform reproduces the flight only for a picture that is square or
         // wider than the box it is cropped to (see MorphFixedLayout), and never
-        // for a canvas video, whose crop depends on the box it fills.
-        final fixedHero = !musicProvider.animatedCanvasEnabled &&
-            MorphFixedLayout.canReproduce(Size(totalW, heroH));
+        // for a canvas video, whose crop depends on the box it fills. A picture
+        // whose shape is not known yet takes the layout that is right for any.
+        final canFixHero = !musicProvider.animatedCanvasEnabled &&
+            MorphFixedLayout.canReproduce(Size(totalW, heroH)) &&
+            MorphFixedLayout.canReproduceArt(_heroArtAspect.aspect);
 
         return AnimatedBuilder(
           // Both stages. The morph drives the artwork; the panel fade drives the
@@ -1348,6 +1382,11 @@ child: Transform.scale(
           builder: (context, _) {
             final t = _morphAnim.value;
             final fade = _panelFadeController.value;
+            // Only at rest: swapping the layout under a moving picture is a jump.
+            if (!_morphController.isAnimating && (t == 0.0 || t == 1.0)) {
+              _fixedHero = canFixHero;
+            }
+            final fixedHero = _fixedHero;
 
             // The panel exists only once the artwork has LANDED. Not scaled up
             // from 0.96, not slid in from below: the morph is carried by the
