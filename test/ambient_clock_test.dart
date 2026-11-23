@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
 import 'package:music_streaming_app/design/motion/ambient_loop.dart';
 import 'package:music_streaming_app/design/tokens/motion.dart';
+import 'package:music_streaming_app/services/thermal_service.dart';
 
 /// THE CLOCK THIS FILE PINS.
 ///
@@ -182,6 +183,135 @@ void main() {
       expect(clock.isRunning, isFalse);
     });
 
+    group('on a hot phone', () {
+      // THERMAL_STATUS_SEVERE and worse: the phone is missing the vsync of every
+      // frame, so decorative loops freeze in place instead of asking for more.
+
+      late _WatchedThermal thermal;
+      late AmbientClock clock;
+
+      setUp(() {
+        thermal = _WatchedThermal();
+        clock = AmbientClock(thermal: thermal);
+      });
+      tearDown(() {
+        clock.dispose();
+        thermal.dispose();
+      });
+
+      testWidgets('stops ticking at severe and resumes at the same phase',
+          (tester) async {
+        var ticks = 0;
+        clock.addListener(() => ticks++);
+        final handle = clock.acquire();
+
+        await _elapse(tester, _step * 3);
+        expect(ticks, 3);
+        final phase = clock.phase(_step * 10);
+
+        thermal.value = ThermalStatus.severe;
+        expect(clock.isRunning, isFalse);
+        expect(clock.holders, 1, reason: 'the loops still hold it, frozen');
+        await _elapse(tester, const Duration(seconds: 3));
+        expect(ticks, 3, reason: 'no timer, no frames');
+        expect(clock.elapsed, _step * 3);
+        expect(clock.phase(_step * 10), phase);
+
+        thermal.value = ThermalStatus.moderate;
+        expect(clock.isRunning, isTrue);
+        await _elapse(tester, _step * 2);
+        expect(ticks, 5);
+        expect(clock.elapsed, _step * 5,
+            reason: 'continues from where it froze, not from wall time');
+        expect(clock.phase(_step * 10), closeTo(0.5, 1e-12));
+        handle.release();
+      });
+
+      testWidgets('critical, emergency and shutdown are as bad as severe',
+          (tester) async {
+        final handle = clock.acquire();
+        for (final status in [
+          ThermalStatus.critical,
+          ThermalStatus.emergency,
+          ThermalStatus.shutdown,
+        ]) {
+          thermal.value = status;
+          expect(clock.isRunning, isFalse, reason: '');
+          thermal.value = ThermalStatus.none;
+          expect(clock.isRunning, isTrue);
+        }
+        handle.release();
+      });
+
+      testWidgets('light and moderate keep ticking', (tester) async {
+        final handle = clock.acquire();
+        for (final status in [ThermalStatus.light, ThermalStatus.moderate]) {
+          thermal.value = status;
+          expect(clock.isRunning, isTrue, reason: '');
+        }
+        handle.release();
+      });
+
+      testWidgets('holding the clock while severe waits for the cool-down',
+          (tester) async {
+        thermal.value = ThermalStatus.severe;
+
+        final handle = clock.acquire();
+        expect(clock.isRunning, isFalse);
+        await _elapse(tester, const Duration(seconds: 1));
+        expect(clock.elapsed, Duration.zero);
+
+        thermal.value = ThermalStatus.none;
+        expect(clock.isRunning, isTrue);
+        handle.release();
+        expect(clock.isRunning, isFalse);
+      });
+
+      testWidgets('an app that comes back to the foreground hot stays frozen',
+          (tester) async {
+        final handle = clock.acquire();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        addTearDown(() => tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+        thermal.value = ThermalStatus.severe;
+
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        expect(clock.isRunning, isFalse);
+
+        thermal.value = ThermalStatus.none;
+        expect(clock.isRunning, isTrue);
+        handle.release();
+      });
+
+      testWidgets('is only listened to while the clock is held', (tester) async {
+        expect(thermal.watched, isFalse);
+
+        final a = clock.acquire();
+        final b = clock.acquire();
+        expect(thermal.watched, isTrue);
+
+        a.release();
+        expect(thermal.watched, isTrue, reason: 'b still holds it');
+        b.release();
+        expect(thermal.watched, isFalse);
+
+        // A hot-to-cool change with nobody holding must not start a timer.
+        thermal.value = ThermalStatus.severe;
+        thermal.value = ThermalStatus.none;
+        expect(clock.isRunning, isFalse);
+      });
+
+      testWidgets('disposing a held clock stops listening', (tester) async {
+        final held = AmbientClock(thermal: thermal)..acquire();
+        expect(thermal.watched, isTrue);
+
+        held.dispose();
+
+        expect(thermal.watched, isFalse);
+        thermal.value = ThermalStatus.severe; // must not reach a disposed clock
+      });
+    });
     testWidgets('an inactive (still drawn) app keeps ticking', (tester) async {
       // Frames are produced while inactive (a pulled shade, an unfocused
       // desktop window), so the loops keep moving, as a Ticker's would.
@@ -226,6 +356,29 @@ void main() {
       loop.dispose();
     });
 
+    testWidgets('freezes at severe and carries on from the same value',
+        (tester) async {
+      final thermal = ValueNotifier<ThermalStatus>(ThermalStatus.none);
+      addTearDown(thermal.dispose);
+      final clock = AmbientClock(thermal: thermal);
+      addTearDown(clock.dispose);
+      final loop = AmbientLoop(period: _step * 10, clock: clock)..active = true;
+      var notifications = 0;
+      loop.addListener(() => notifications++);
+
+      await _elapse(tester, _step * 4);
+      expect(loop.value, closeTo(0.4, 1e-12));
+
+      thermal.value = ThermalStatus.severe;
+      await _elapse(tester, const Duration(seconds: 2));
+      expect(loop.value, closeTo(0.4, 1e-12), reason: 'frozen in place');
+      expect(notifications, 4, reason: 'and repainting nothing');
+
+      thermal.value = ThermalStatus.none;
+      await _elapse(tester, _step * 2);
+      expect(loop.value, closeTo(0.6, 1e-12));
+      loop.dispose();
+    });
     testWidgets('does not follow a clock that someone else is holding',
         (tester) async {
       final clock = AmbientClock();
@@ -318,6 +471,13 @@ void main() {
       expect(clock.isRunning, isFalse);
     });
   });
+}
+
+/// A thermal source that says whether anything is listening to it.
+class _WatchedThermal extends ValueNotifier<ThermalStatus> {
+  _WatchedThermal() : super(ThermalStatus.none);
+
+  bool get watched => hasListeners;
 }
 
 Widget _host(AmbientClock clock, ValueListenable<bool> wanted) =>

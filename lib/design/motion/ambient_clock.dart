@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
+import '../../services/thermal_service.dart';
 import '../tokens/motion.dart';
 
 /// A shared ~40 Hz heartbeat for decorative loops (equalizer bars, a slow
@@ -22,6 +24,9 @@ import '../tokens/motion.dart';
 ///   stops itself while the app draws no frames (`paused`, `hidden`,
 ///   `detached`). `inactive` keeps ticking: frames are still produced then (a
 ///   pulled shade, an unfocused desktop window).
+/// * Stops at thermal status severe or worse (see [ThermalService]): a hot
+///   phone is already missing frames, and a decorative loop is the first thing
+///   to give up. The loops freeze in place and resume where they stopped.
 ///
 /// Widgets should not hold the clock directly. [AmbientLoop] and
 /// `AmbientLoopStateMixin` (ambient_loop.dart) tie the hold to `TickerMode`,
@@ -29,8 +34,11 @@ import '../tokens/motion.dart';
 class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
   /// A clock stepping every [step]. Use [instance]; a separate clock exists for
   /// tests.
-  AmbientClock({this.step = Motion.ambientFrame})
-      : assert(step > Duration.zero);
+  AmbientClock({
+    this.step = Motion.ambientFrame,
+    ValueListenable<ThermalStatus>? thermal,
+  })  : _thermalOverride = thermal,
+        assert(step > Duration.zero);
 
   /// The app-wide clock.
   static final AmbientClock instance = AmbientClock();
@@ -38,16 +46,22 @@ class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
   /// How far [elapsed] advances per tick, and the interval between ticks.
   final Duration step;
 
+  /// Where the phone's temperature comes from; null reads the device's.
+  final ValueListenable<ThermalStatus>? _thermalOverride;
+
   int _holders = 0;
   Duration _elapsed = Duration.zero;
   Timer? _timer;
   bool _framesRun = true;
   bool _observing = false;
+  ValueListenable<ThermalStatus>? _thermal;
+  bool _cool = true;
 
   /// Total time the clock has run, summed over every period it was held.
   Duration get elapsed => _elapsed;
 
-  /// Whether the timer is currently live (held and the app is drawing).
+  /// Whether the timer is currently live (held, the app is drawing and the
+  /// phone is not at thermal severe or worse).
   bool get isRunning => _timer != null;
 
   /// How many handles are outstanding.
@@ -76,6 +90,10 @@ class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
     binding.addObserver(this);
     _observing = true;
     _framesRun = _drawsFrames(binding.lifecycleState);
+    final thermal = _thermalOverride ?? ThermalService.instance.status;
+    thermal.addListener(_onThermalChanged);
+    _thermal = thermal;
+    _cool = !thermal.value.isSevere;
     _syncTimer();
   }
 
@@ -84,6 +102,25 @@ class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       _observing = false;
     }
+    _stopWatchingThermal();
+    _syncTimer();
+  }
+
+  void _stopWatchingThermal() {
+    _thermal?.removeListener(_onThermalChanged);
+    _thermal = null;
+  }
+
+  /// A phone at THERMAL_STATUS_SEVERE misses the vsync of every frame, so the
+  /// loops freeze in place (decoration, not content) and the timer stops with
+  /// them. [elapsed] does not advance meanwhile, so they resume where they were
+  /// once the phone has cooled.
+  void _onThermalChanged() {
+    final thermal = _thermal;
+    if (thermal == null) return;
+    final cool = !thermal.value.isSevere;
+    if (cool == _cool) return;
+    _cool = cool;
     _syncTimer();
   }
 
@@ -104,7 +141,7 @@ class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
       state != AppLifecycleState.detached;
 
   void _syncTimer() {
-    final shouldRun = _holders > 0 && _framesRun;
+    final shouldRun = _holders > 0 && _framesRun && _cool;
     if (shouldRun) {
       _timer ??= Timer.periodic(step, _tick);
     } else if (_timer != null) {
@@ -126,6 +163,7 @@ class AmbientClock extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       _observing = false;
     }
+    _stopWatchingThermal();
     _holders = 0;
     super.dispose();
   }
