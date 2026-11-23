@@ -55,7 +55,6 @@ import '../services/palette/palette_service.dart';
 import 'accent_controller.dart';
 import 'lofi_controller.dart';
 import 'playback/playback_state.dart';
-import 'playback/playback_controller.dart';
 export 'playback/playback_state.dart' show RepeatMode;
 import '../services/cast_service.dart'; // Cast Service
 import 'package:cast/cast.dart'; // Cast Models
@@ -116,8 +115,7 @@ String _jsonEncode(Object data) => jsonEncode(data);
 List<dynamic> _jsonDecode(String s) => jsonDecode(s) as List<dynamic>;
 
 class MusicProvider
-    with ChangeNotifier, WidgetsBindingObserver
-    implements MusicProviderLike {
+    with ChangeNotifier, WidgetsBindingObserver {
   /// Album-art accent feed (null when not injected).
   final AccentController? _accentController;
 
@@ -1547,13 +1545,8 @@ for (final track in releases)
   }
   bool get isLoggedIn => AuthService().isLoggedIn;
   int get currentIndex => _currentIndex;
-  @override
   List<Track>? get currentPlayingTracks => _currentPlayingTracks;
 
-  /// Immutable playback projection for shell/player/queue/lyrics surfaces.
-  /// Shares the same AudioService instance as playback itself.
-  late final PlaybackController playback = PlaybackController(_audioService);
-  late final PlaybackController _playback = playback;
   late final LofiController _lofi = LofiController(
     onChanged: (enabled) {
       unawaited(_audioService.setSpeed(
@@ -6986,24 +6979,19 @@ for (final track in releases)
     _connectivityStatusSubscription?.cancel();
     _sleepTimer?.cancel();
     _downloads.dispose();
-    _playback.dispose();
     debugPrint('MusicProvider: Disposed.');
     super.dispose();
   }
 
-  // --- Playback projection sync ---
-  // Single sync point: every provider notification re-projects queue,
-  // context, and track identity into the immutable PlaybackState consumed
-  // by shell/player/queue/lyrics surfaces. Position/duration/buffering
-  // ticks stream directly into PlaybackController without going through
-  // here.
+  // --- Notification hook ---
+  // Single place every provider notification passes through: refreshes local
+  // art, notifies listeners, then notes the session.
   @override
   void notifyListeners() {
     // Unawaited async paths (init, local-music scan) can outlive dispose;
     // notifying a dead controller crashes. Drop late notifications.
     if (_disposed) return;
     _ensureCurrentLocalArt();
-    _playback.projectFromProvider(this);
     super.notifyListeners();
     // Every change the provider announces is also a chance to note the session.
     // One hook rather than a call at each of the dozens of places the queue or
