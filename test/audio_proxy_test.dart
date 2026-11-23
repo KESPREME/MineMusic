@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -195,6 +196,30 @@ void main() {
 
       upstream.gate!.complete();
       await eventually(() => File(cachePath).existsSync());
+    });
+
+    test('readers racing the end of the download all get exact bytes',
+        () async {
+      // A slow host (~0.4 s for the song) and readers arriving all along it,
+      // some before the end, some across the part -> final rename, some after.
+      upstream.sliceDelay = const Duration(milliseconds: 6);
+      final local = await register();
+      final random = Random(5);
+      final readers = <Future<void>>[];
+      for (var i = 0; i < 10; i++) {
+        final from = random.nextInt(body.length - 1);
+        final to = min(body.length - 1, from + random.nextInt(300 * 1024));
+        readers.add(() async {
+          await Future<void>.delayed(Duration(milliseconds: i * 45));
+          final got = await getBytes(local, range: 'bytes=$from-$to');
+          expect(got.status, 206, reason: 'reader $i');
+          expect(got.bytes, body.sublist(from, to + 1), reason: 'reader $i');
+        }());
+      }
+      await Future.wait(readers);
+
+      await eventually(() => File(cachePath).existsSync());
+      expect(File(cachePath).readAsBytesSync(), body);
     });
 
     test('two registrations of one cache file share a single download',

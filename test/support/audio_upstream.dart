@@ -20,6 +20,9 @@ class AudioUpstream {
 
   /// An unranged response sends this many bytes, then waits for [gate].
   int? holdAfter;
+
+  /// A pause after every 16 KB slice of an unranged response: a slow host.
+  Duration? sliceDelay;
   Completer<void>? gate;
 
   /// An unranged response sends this many bytes, then drops the connection
@@ -84,6 +87,7 @@ class AudioUpstream {
         res.add(Uint8List.sublistView(body, sent, sent + n));
         await res.flush();
         sent += n;
+        if (sliceDelay != null) await Future<void>.delayed(sliceDelay!);
       }
       await res.close();
       return;
