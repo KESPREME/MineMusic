@@ -207,7 +207,9 @@ class AudioService {
   int? get lastStartLatencyMs => _startLatencyMs;
 
   /// Buffer health of the current track, for the same reason.
-  Duration get bufferedPosition => _audioPlayer.bufferedPosition;
+  Duration get bufferedPosition => _nativeMix
+      ? _audioPlayer.bufferedPosition + _clipOffsetOf(_audioPlayer)
+      : _audioPlayer.bufferedPosition;
 
   /// Identifiers of the tracks in the player window, index-aligned.
   ///
