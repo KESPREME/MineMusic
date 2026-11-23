@@ -17,6 +17,7 @@
 #include "minemix.h"
 #include "mix_plan.h"
 #include "mix_renderer.h"
+#include "resampler.h"
 
 namespace {
 
@@ -197,4 +198,98 @@ Java_com_ryanheise_just_1audio_mix_MixNative_nativeClose(JNIEnv*, jclass, jlong 
   delete reinterpret_cast<minemix::MixRenderer*>(handle);
 }
 
+// Renderer statistics so far: [framesProcessed, deepest limiter gain in dB, bExhausted (0/1)].
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeStats(JNIEnv* env, jclass, jlong handle, jdoubleArray info) {
+  if (handle == 0 || info == nullptr) return kErrInvalid;
+  const minemix::MixRenderer* r = reinterpret_cast<const minemix::MixRenderer*>(handle);
+  const double g = r->lowestLimiterGain();
+  const double v[3] = {static_cast<double>(r->framesProcessed()), g > 0 ? 20.0 * std::log10(g) : -120.0,
+                       r->bExhausted() ? 1.0 : 0.0};
+  const jsize n = env->GetArrayLength(info);
+  env->SetDoubleArrayRegion(info, 0, n < 3 ? n : 3, v);
+  return 0;
+}
+
+// ---- sample-rate conversion (resampler.h) -------------------------------------------------
+
+// Opens a streaming stereo converter. Returns a handle, or 0 (see lastError).
+JNIEXPORT jlong JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerOpen(JNIEnv*, jclass, jint srcRate, jint dstRate) {
+  try {
+    g_lastError.clear();
+    minemix::StereoResampler* r = new minemix::StereoResampler();
+    std::string err;
+    if (!r->configure(srcRate, dstRate, &err)) {
+      g_lastError = err;
+      delete r;
+      return 0;
+    }
+    return reinterpret_cast<jlong>(r);
+  } catch (const std::exception& e) {
+    g_lastError = e.what();
+    return 0;
+  } catch (...) {
+    g_lastError = "unknown exception";
+    return 0;
+  }
+}
+
+// Pushes `inFrames` frames, writes what is ready into `out` (capacity `outCapFrames`, which must
+// cover maxOutputFrames). Returns the frames written or a negative code.
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerProcess(JNIEnv* env, jclass, jlong handle, jobject in,
+                                                                    jint inFrames, jobject out, jint outCapFrames) {
+  if (handle == 0) return kErrInvalid;
+  try {
+    float *pi = nullptr, *po = nullptr;
+    if (!floatBuffer(env, in, inFrames, false, "in", &pi) || !floatBuffer(env, out, outCapFrames, true, "out", &po)) {
+      return kErrBuffer;
+    }
+    const int64_t n =
+        reinterpret_cast<minemix::StereoResampler*>(handle)->process(pi, inFrames, po, outCapFrames);
+    return n < 0 ? kErrInvalid : static_cast<jint>(n);
+  } catch (...) {
+    return kErrInternal;
+  }
+}
+
+// Pushes silence so everything pushed so far is written; returns the frames written.
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerFlush(JNIEnv* env, jclass, jlong handle, jobject out,
+                                                                  jint outCapFrames) {
+  if (handle == 0) return kErrInvalid;
+  try {
+    float* po = nullptr;
+    if (!floatBuffer(env, out, outCapFrames, true, "out", &po)) return kErrBuffer;
+    const int64_t n = reinterpret_cast<minemix::StereoResampler*>(handle)->flush(po, outCapFrames);
+    return n < 0 ? kErrInvalid : static_cast<jint>(n);
+  } catch (...) {
+    return kErrInternal;
+  }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerInfo(JNIEnv*, jclass, jlong handle, jint what, jint frames) {
+  if (handle == 0) return kErrInvalid;
+  const minemix::StereoResampler* r = reinterpret_cast<const minemix::StereoResampler*>(handle);
+  switch (what) {
+    case 0:  // maxOutputFrames(frames)
+      return static_cast<jint>(r->maxOutputFrames(frames));
+    case 1:  // latencyInputFrames
+      return r->latencyInputFrames();
+    default:
+      return kErrInvalid;
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerReset(JNIEnv*, jclass, jlong handle) {
+  if (handle != 0) reinterpret_cast<minemix::StereoResampler*>(handle)->reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeResamplerClose(JNIEnv*, jclass, jlong handle) {
+  delete reinterpret_cast<minemix::StereoResampler*>(handle);
+}
 }  // extern "C"

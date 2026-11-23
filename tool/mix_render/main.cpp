@@ -8,6 +8,7 @@
 //       b.wav      the incoming song from the cue (frame 0 = cueMs)
 //       out.wav    exactly mixMs of mix (float32, or PCM16 with TPDF dither under --pcm16)
 //   mix_render --test [T1 T2 ...]              the offline render tests T1-T8 (all by default)
+//   mix_render --resampler-test                the sample-rate converter tests R1-R5
 //
 // Same sources and flags as libminemix (minemix_core.cmake), so a render that sounds right
 // here is the render the phone makes.
@@ -30,7 +31,7 @@ namespace {
 
 int usage(const char* argv0) {
   std::fprintf(stderr,
-               "usage: %s --version | --self-test | --test [T1..T8]\n"
+               "usage: %s --version | --self-test | --test [T1..T8] | --resampler-test\n"
                "       %s render plan.json a.wav b.wav out.wav [--pcm16] [--block-ms N] [--interval-ms N]\n",
                argv0, argv0);
   return 2;
@@ -117,6 +118,7 @@ int renderCommand(int argc, char** argv) {
 
 int main(int argc, char** argv) {
   if (argc >= 2 && std::strcmp(argv[1], "render") == 0) return renderCommand(argc, argv);
+  if (argc >= 2 && std::strcmp(argv[1], "--resampler-test") == 0) return mixtests::runResamplerTests();
   if (argc >= 2 && std::strcmp(argv[1], "--test") == 0) {
     std::vector<std::string> only;
     for (int i = 2; i < argc; ++i) only.push_back(argv[i]);

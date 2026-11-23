@@ -17,10 +17,11 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/just_audio/android/src/main/cpp/minemix_core.cmake")
 
-add_executable(mix_render main.cpp render_tests.cpp)
+add_executable(mix_render main.cpp render_tests.cpp resampler_tests.cpp)
 target_link_libraries(mix_render PRIVATE minemix_core)
 set_target_properties(mix_render PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 
 enable_testing()
 add_test(NAME self_test COMMAND mix_render --self-test)
 add_test(NAME render_tests COMMAND mix_render --test)
+add_test(NAME resampler_tests COMMAND mix_render --resampler-test)

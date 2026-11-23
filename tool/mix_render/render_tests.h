@@ -11,4 +11,7 @@ namespace mixtests {
 // per check with the measured values. Returns 0 when everything passed, 1 otherwise.
 int runAll(const std::vector<std::string>& only);
 
+// The polyphase resampler tests (resampler_tests.cpp), `mix_render --resampler-test`.
+int runResamplerTests();
+
 }  // namespace mixtests

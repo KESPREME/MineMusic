@@ -168,6 +168,15 @@ void main() {
     expect(r.stdout, contains('8 of 8 render tests passed'));
   }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 100)));
 
+  test('the resampler tests R1-R5 pass', () async {
+    final r = await Process.run(_cli!, <String>['--resampler-test']);
+    // ignore: avoid_print
+    if (r.exitCode != 0) print('${r.stdout}\n${r.stderr}');
+    expect(r.exitCode, 0);
+    expect(r.stdout, contains('resampler tests passed'));
+    expect(r.stdout, isNot(contains('FAIL')));
+  }, skip: _skip.isEmpty ? false : _skip);
+
   test('the toolchain self-test passes', () async {
     final r = await Process.run(_cli!, <String>['--self-test']);
     expect(r.exitCode, 0, reason: '${r.stdout}');

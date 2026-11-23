@@ -91,3 +91,5 @@ jobs:
 
       - name: Render tests T0-T8
         run: build/mix_render/mix_render --test
+      - name: Resampler tests R1-R5
+        run: build/mix_render/mix_render --resampler-test
