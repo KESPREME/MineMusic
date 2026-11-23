@@ -540,23 +540,39 @@ effect is not in the pipeline, which would hang init forever).
     installed in `GlassTheme`) slides the incoming page in from the right over
     `Motion.page`, drifts the covered page 25% left, and pops over
     `Motion.pageExit`. No fade, no colour box: the default Android builder fades
-    both pages, which flattens every lens on them (17). A page that is
-    transparent at rest must be pushed with
-    `settings: RouteSettings(arguments: TransparentAtRest())`, or the page below
-    shows through while it slides; the builder then paints the shell's ambient
-    backdrop behind it. As of d20f0a3 no route passes the marker (only
-    `test/glass_page_transition_test.dart` does); the album, artist and playlist
-    pages have transparent scaffolds (docs/PLAN-motion-120fps.md Phase 3.1) and
-    need it when that audit is done.
+    both pages, which flattens every lens on them (17). Pages pushed on the
+    shell's navigator are opaque at rest (the album, artist and playlist pages
+    paint an opaque `ArtworkWash` first), so no production route needs the
+    `TransparentAtRest` marker today; it is a safety marker for a future page that
+    is transparent at rest. Such a page is pushed with
+    `settings: RouteSettings(arguments: TransparentAtRest())`; the builder then
+    paints the shell's ambient backdrop behind it while it slides, or the page
+    below would show through (only `test/glass_page_transition_test.dart` passes
+    it). The Android back swipe (predictive back) previews by driving this same
+    slide: the builder registers the `WidgetsBindingObserver` that receives the
+    system gesture, which the framework's own predictive builder used to do and
+    which no longer runs for these pages. While the gesture is in progress the
+    page and the page below track the finger linearly (1:1, no curve), and the
+    route runs out the pop or the snap-back from where the finger left it. A
+    commit does not call the route's `handleCommitBackGesture`: that restarts the
+    controller from full and would throw the page back to rest. Do not install
+    another Android builder without carrying the observer over.
 21. **Morphs animate `Transform` and paint, never layout** (plan Phase 4). No
     `Positioned`, size or `fontSize` is lerped per frame: it re-lays out the
     subtree every frame. Lay the content out once at one size and fly it by
-    scale, translate and clip. Landed: the lyrics-morph hero (337c511,
-    `MorphFixedLayout` in `lib/widgets/player/morph_hero.dart`): the picture is
-    laid out in one fixed square, and only the clip window around it changes
-    size. Still lerped as of 337c511, in the same morph in `now_playing_screen.dart`:
-    the hero window's `Positioned`, the title, artist and button rows and their font
-    sizes. Do not copy that pattern into a new morph.
+    scale, translate and clip. Landed in the lyrics morph in
+    `now_playing_screen.dart`: the hero (337c511, `MorphFixedLayout` in
+    `lib/widgets/player/morph_hero.dart`: the picture is laid out in one fixed
+    square and only the clip window around it changes size), and the title,
+    artist and buttons (6217534, `MorphTitleBlock` and `MorphButton` in
+    `lib/widgets/player/morph_title.dart`, built once at one size and scaled). The
+    hero takes the transform path only for artwork that is square or wider, and not
+    over a canvas video (8490e4e); a portrait cover keeps the layout that crops it
+    in the window, and a picture whose shape is not known yet keeps the path the
+    hero is already on. Still lerped: the `Positioned` rects that place the hero
+    window and the title block, the corner radius, the hero on its layout path, and
+    the queue morph overlay (`_buildQueueMorphOverlay`), which still lerps
+    `fontSize` and `letterSpacing`. Do not copy that pattern into a new morph.
 22. **Glass hides by sliding, never by fading.** `SlideOffBottom`
     (`lib/core/navigation/root_navigator.dart`) paints its child shifted down by
     `progress` of the distance that carries it off the bottom edge. Nothing is

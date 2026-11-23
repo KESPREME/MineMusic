@@ -1,9 +1,14 @@
 # Plan: jitter-free motion at 120 Hz (v2)
 
-Status: PLAN ONLY. Nothing here is implemented. v2 folds in the skill-grounded review
+Status: implemented on branch `perf/motion-120fps`, except T20 (deck hide), T21 (dock lens) and
+Phase 6 (audio proxy), which wait for device measurements. Nothing has run on a device yet. Review
+follow-ups landed after the whole-branch review: back swipe previews again as a 1:1 slide (F1), the
+thermal status is re-read before AutoMix refuses a job (F2), the search cover is dropped on a switch
+to Material You (F3), the hero path is held while a new cover's shape is unknown (F4), CONTEXT.md
+invariants 20-21 corrected (F6). v2 folds in the skill-grounded review
 (`PLAN-motion-120fps.review.md`), which checked ~70 citations against the code and the Flutter
-3.47.1 SDK and corrected five wrong steps. Findings come from reading code; no device measurement
-exists yet. Phase 0 produces it.
+3.47.1 SDK and corrected five wrong steps. Findings come from reading code; Phase 0 produces the
+first device measurement.
 
 Builds on, and does not repeat: `PLAN-perf-battery.md` (CoveredGate, baked player wash, scrubber
 boundary, window filler) and `PLAN-motion-perf-downloads.md` P4–P5 (120 Hz request, baked ambient
