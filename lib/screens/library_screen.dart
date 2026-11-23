@@ -165,12 +165,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: SizedBox(height: 8),
               ),
 
-              // 4. Tab Content (All / Playlists / Artists / Albums), faded in on
-              // every switch so the change reads as one surface settling, not
-              // a cut. Keyed by tab: a new key is a new fade.
-              LibraryTabFade(
+              // 4. Tab Content (All / Playlists / Artists / Albums). The cards
+              // stagger in once per tab (a new key is a new data set), and only
+              // the ones built in that first frame: a card a lazy grid builds
+              // later is simply there. No sliver-wide fade on top, which faded
+              // every card twice.
+              StaggerScope(
                 key: ValueKey(_selectedFilter),
-                sliver: switch (_selectedFilter) {
+                child: switch (_selectedFilter) {
                   'Playlists' => _buildPlaylistsContent(context),
                   'Artists' => _buildArtistsContent(context),
                   'Albums' => _buildAlbumsContent(context),
@@ -1033,48 +1035,4 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
   }
-}
-
-/// Fades a tab's content in when it arrives (the screen keys this by tab).
-/// Opacity only, on a sliver, so a long grid costs one layer, not a rebuild.
-class LibraryTabFade extends StatefulWidget {
-  const LibraryTabFade({super.key, required this.sliver});
-
-  final Widget sliver;
-
-  @override
-  State<LibraryTabFade> createState() => _LibraryTabFadeState();
-}
-
-class _LibraryTabFadeState extends State<LibraryTabFade>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 260),
-  );
-  late final Animation<double> _opacity =
-      CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_c.status == AnimationStatus.dismissed) {
-      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduce) {
-        _c.value = 1;
-      } else {
-        _c.forward();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      SliverFadeTransition(opacity: _opacity, sliver: widget.sliver);
 }
