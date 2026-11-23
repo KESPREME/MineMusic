@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../core/morph_freeze.dart';
 import '../core/navigation/root_navigator.dart';
 import '../core/perf_trace.dart';
+import '../design/tokens/motion.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
 import '../providers/theme_provider.dart';
@@ -65,19 +64,6 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     upperBound: 1.0,
     value: 0.0,
   );
-
-  /// Critically damped, stiffness 195: about 0.45 s of response, the pace of
-  /// Apple Music's player sheet (BitChord's `SLIDE_STIFFNESS`). It leaves
-  /// briskly and spends most of its time settling, which is when the eye is
-  /// following the artwork home.
-  ///
-  /// A spring rather than a tween because a tween has no velocity at its ends:
-  /// interrupting one mid-flight restarts from a standstill and reads as a
-  /// hitch. A spring carries velocity through a reversal, so an interrupted
-  /// gesture just continues. Critically damped (c = 2·sqrt(k·m)) so it never
-  /// wobbles from rest.
-  static final SpringDescription _kPanelSpring =
-      SpringDescription(mass: 1, stiffness: 195, damping: 2 * math.sqrt(195));
 
   /// A release this fast (dp/s) decides the direction by itself; slower, the
   /// finger's position decides (past halfway opens).
@@ -308,7 +294,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     _panelController
         .animateWith(
           SpringSimulation(
-            _kPanelSpring,
+            Motion.panelSpring,
             _panelController.value,
             target,
             velocity,

@@ -72,10 +72,13 @@ abstract final class Motion {
       SpringDescription.withDampingRatio(mass: 0.8, stiffness: 760.0, ratio: 0.72);
 
   /// The now-playing panel (mini player to full screen and back): critically
-  /// damped, stiffness 195, about 0.45 s. Identical to the spring
-  /// `global_music_overlay.dart` drives the panel with; a spring rather than a
-  /// tween so an interrupted drag or tap carries its velocity through a
-  /// reversal. Critically damped, so it never wobbles from rest.
+  /// damped, stiffness 195, about 0.45 s, the pace of Apple Music's player
+  /// sheet (BitChord's `SLIDE_STIFFNESS`). The spring `global_music_overlay.dart`
+  /// drives the panel with. It leaves briskly and spends most of its time
+  /// settling, which is when the eye is following the artwork home. A spring
+  /// rather than a tween so an interrupted drag or tap carries its velocity
+  /// through a reversal. Critically damped (c = 2 sqrt(k m)), so it never
+  /// wobbles from rest.
   static final SpringDescription panelSpring =
       SpringDescription.withDampingRatio(mass: 1.0, stiffness: 195.0, ratio: 1.0);
 
