@@ -36,7 +36,8 @@ class AudioProxyServer {
       // nothing. Without this the client also adds `Accept-Encoding: gzip`.
       ..autoUncompress = false
       ..connectionTimeout = const Duration(seconds: 15);
-    _http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0)
+      ..autoCompress = false;
     _http.listen(
       (request) => unawaited(_handle(request)),
       onError: (Object e) {
@@ -181,7 +182,7 @@ class AudioProxyServer {
   Future<void> _passThrough(
       _Reader reader, _Source source, HttpRequest request) async {
     final upstream = await _open(source.url, source.headers,
-        range: request.headers.value(HttpHeaders.rangeHeader));
+        range: request.headers.value(HttpHeaders.rangeHeader), anyStatus: true);
     final response = reader.response;
     response.statusCode = upstream.statusCode;
     for (final name in const [
@@ -391,12 +392,14 @@ class AudioProxyServer {
     }
   }
 
-  /// A GET to [url]. Throws unless the status is [expect].
+  /// A GET to [url]. Throws unless the status is [expect] (any 2xx by default,
+  /// anything at all with [anyStatus], for a caller that relays it).
   Future<HttpClientResponse> _open(
     String url,
     Map<String, String> headers, {
     String? range,
     int? expect,
+    bool anyStatus = false,
   }) async {
     final request = await _client.getUrl(Uri.parse(url));
     for (final entry in headers.entries) {
@@ -406,9 +409,10 @@ class AudioProxyServer {
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
     final response = await request.close();
-    final ok = expect == null
-        ? response.statusCode >= 200 && response.statusCode < 300
-        : response.statusCode == expect;
+    final ok = anyStatus ||
+        (expect == null
+            ? response.statusCode >= 200 && response.statusCode < 300
+            : response.statusCode == expect);
     if (!ok) {
       // Free the connection before reporting.
       await response

@@ -1,154 +1,24 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/audio_proxy/isolate_audio_proxy.dart';
 
+import 'support/audio_upstream.dart';
+
 /// The byte proxy: a background isolate that owns the streamed audio, so the
 /// UI isolate never reads a TLS socket or copies a chunk. These tests run the
 /// real isolate against a real local "upstream" over real sockets.
 
-/// An upstream audio server: Range support, a hold-back gate to throttle it,
-/// and a truncation mode. It records what the proxy sent it.
-class _Upstream {
-  _Upstream(this.body);
-
-  final Uint8List body;
-  late HttpServer _server;
-  final List<HttpHeaders> seen = [];
-  final List<String?> ranges = [];
-  bool supportRange = true;
-
-  /// An unranged response sends this many bytes, then waits for [gate].
-  int? holdAfter;
-  Completer<void>? gate;
-
-  /// An unranged response sends this many bytes, then drops the connection
-  /// although it promised the whole body.
-  int? truncateAt;
-
-  /// A non-200 status for every request.
-  int? failWith;
-
-  Uri get url => Uri.parse('http://127.0.0.1:${_server.port}/song.m4a');
-
-  Future<void> start() async {
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _server.listen(_handle);
-  }
-
-  Future<void> stop() => _server.close(force: true);
-
-  Future<void> _handle(HttpRequest req) async {
-    try {
-      await _serve(req);
-    } on Object {
-      // The proxy hung up on us (a test tore it down mid-response).
-    }
-  }
-
-  Future<void> _serve(HttpRequest req) async {
-    seen.add(req.headers);
-    final range = req.headers.value(HttpHeaders.rangeHeader);
-    ranges.add(range);
-    final res = req.response;
-    if (failWith != null) {
-      res.statusCode = failWith!;
-      await res.close();
-      return;
-    }
-    res.bufferOutput = false;
-    res.headers.set(HttpHeaders.contentTypeHeader, 'audio/mp4');
-    if (supportRange) res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    final m =
-        range == null ? null : RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range);
-    if (m == null || !supportRange) {
-      res.statusCode = 200;
-      res.contentLength = body.length;
-      if (truncateAt != null) {
-        // Promise the whole song, send part of it, hang up.
-        final socket = await res.detachSocket(writeHeaders: true);
-        socket.add(Uint8List.sublistView(body, 0, truncateAt));
-        await socket.flush();
-        socket.destroy();
-        return;
-      }
-      var sent = 0;
-      while (sent < body.length) {
-        final stop = holdAfter;
-        if (stop != null && sent >= stop) {
-          await gate?.future;
-          holdAfter = null;
-        }
-        var n = min(16 * 1024, body.length - sent);
-        if (stop != null && sent < stop) n = min(n, stop - sent);
-        res.add(Uint8List.sublistView(body, sent, sent + n));
-        await res.flush();
-        sent += n;
-      }
-      await res.close();
-      return;
-    }
-    final from = int.parse(m.group(1)!);
-    final to = m.group(2)!.isEmpty
-        ? body.length - 1
-        : min(int.parse(m.group(2)!), body.length - 1);
-    res.statusCode = 206;
-    res.headers
-        .set(HttpHeaders.contentRangeHeader, 'bytes $from-$to/${body.length}');
-    res.contentLength = to - from + 1;
-    res.add(Uint8List.sublistView(body, from, to + 1));
-    await res.close();
-  }
-}
-
-class _Got {
-  _Got(this.status, this.headers, this.bytes);
-  final int status;
-  final HttpHeaders headers;
-  final Uint8List bytes;
-}
-
-Future<_Got> _get(Uri url, {String? range}) async {
-  final client = HttpClient();
-  try {
-    final req = await client.getUrl(url);
-    if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
-    final res = await req.close();
-    final out = BytesBuilder(copy: false);
-    await for (final chunk in res) {
-      out.add(chunk);
-    }
-    return _Got(res.statusCode, res.headers, out.takeBytes());
-  } finally {
-    client.close(force: true);
-  }
-}
-
-Uint8List _pattern(int n) {
-  final r = Random(11);
-  return Uint8List.fromList(List<int>.generate(n, (_) => r.nextInt(256)));
-}
-
-Future<void> _eventually(bool Function() ok,
-    {Duration timeout = const Duration(seconds: 10)}) async {
-  final end = DateTime.now().add(timeout);
-  while (!ok()) {
-    if (DateTime.now().isAfter(end)) fail('condition not met in $timeout');
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
-}
-
 void main() {
   late Directory dir;
-  late _Upstream upstream;
+  late AudioUpstream upstream;
   late IsolateAudioProxy proxy;
   late String cachePath;
   // 1 MB and an odd tail, so range arithmetic cannot pass by accident.
-  final body = _pattern(1024 * 1024 + 321);
+  final body = patternBytes(1024 * 1024 + 321);
 
   Future<Uri> register({
     String? path,
@@ -166,7 +36,7 @@ void main() {
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('audio_proxy_test');
     cachePath = '${dir.path}/audio_abc.m4a';
-    upstream = _Upstream(body);
+    upstream = AudioUpstream(body);
     await upstream.start();
     proxy = IsolateAudioProxy();
   });
@@ -185,7 +55,7 @@ void main() {
     test('a plain GET returns every upstream byte, as a 200', () async {
       final local = await register();
 
-      final got = await _get(local);
+      final got = await getBytes(local);
 
       expect(got.status, 200);
       expect(got.bytes, body);
@@ -211,8 +81,8 @@ void main() {
     test('Range reads at the start, middle and end are exact 206s', () async {
       final local = await register();
       // Let the download finish so the answers come from the cache.
-      await _get(local);
-      await _eventually(() => File(cachePath).existsSync());
+      await getBytes(local);
+      await eventually(() => File(cachePath).existsSync());
 
       final cases = <String, List<int>>{
         'bytes=0-99': [0, 99],
@@ -224,7 +94,7 @@ void main() {
       for (final entry in cases.entries) {
         final from = entry.value[0];
         final to = entry.value[1];
-        final got = await _get(local, range: entry.key);
+        final got = await getBytes(local, range: entry.key);
         expect(got.status, 206, reason: entry.key);
         expect(got.headers.value(HttpHeaders.contentRangeHeader),
             'bytes $from-$to/${body.length}',
@@ -240,7 +110,7 @@ void main() {
       final local = await register();
 
       // Within what has arrived: served from the part file.
-      final head = await _get(local, range: 'bytes=0-1999');
+      final head = await getBytes(local, range: 'bytes=0-1999');
       expect(head.status, 206);
       expect(head.headers.value(HttpHeaders.contentRangeHeader),
           'bytes 0-1999/${body.length}');
@@ -251,10 +121,10 @@ void main() {
 
     test('a range past the end is a 416 with the length', () async {
       final local = await register();
-      await _get(local);
-      await _eventually(() => File(cachePath).existsSync());
+      await getBytes(local);
+      await eventually(() => File(cachePath).existsSync());
 
-      final got = await _get(local, range: 'bytes=${body.length}-');
+      final got = await getBytes(local, range: 'bytes=${body.length}-');
 
       expect(got.status, 416);
       expect(got.headers.value(HttpHeaders.contentRangeHeader),
@@ -265,7 +135,7 @@ void main() {
       final local = await register();
       final bogus = local.replace(pathSegments: ['s', 'nope']);
 
-      expect((await _get(bogus)).status, 404);
+      expect((await getBytes(bogus)).status, 404);
     });
   });
 
@@ -307,11 +177,11 @@ void main() {
       upstream.gate = Completer<void>();
       final local = await register();
       // Start the main download.
-      final first = await _get(local, range: 'bytes=0-9');
+      final first = await getBytes(local, range: 'bytes=0-9');
       expect(first.status, 206);
 
       final from = 700 * 1024;
-      final got = await _get(local, range: 'bytes=$from-${from + 4999}');
+      final got = await getBytes(local, range: 'bytes=$from-${from + 4999}');
 
       expect(got.status, 206);
       expect(got.headers.value(HttpHeaders.contentRangeHeader),
@@ -324,7 +194,7 @@ void main() {
           reason: 'the main download is still held back');
 
       upstream.gate!.complete();
-      await _eventually(() => File(cachePath).existsSync());
+      await eventually(() => File(cachePath).existsSync());
     });
 
     test('two registrations of one cache file share a single download',
@@ -335,9 +205,9 @@ void main() {
       final b = await register();
       expect(a.path, isNot(b.path));
 
-      final ra = _get(a);
+      final ra = getBytes(a);
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      final rb = _get(b);
+      final rb = getBytes(b);
       upstream.gate!.complete();
 
       expect((await ra).bytes, body);
@@ -352,9 +222,9 @@ void main() {
         () async {
       final local = await register();
 
-      await _get(local);
+      await getBytes(local);
 
-      await _eventually(() => File(cachePath).existsSync());
+      await eventually(() => File(cachePath).existsSync());
       expect(File(cachePath).lengthSync(), body.length);
       expect(File(cachePath).readAsBytesSync(), body);
       expect(File('$cachePath.part').existsSync(), isFalse);
@@ -366,7 +236,7 @@ void main() {
 
       Object? error;
       try {
-        final got = await _get(local);
+        final got = await getBytes(local);
         // If the client saw a clean end it must at least not be the whole song.
         expect(got.bytes.length, lessThan(body.length));
       } on Object catch (e) {
@@ -386,7 +256,7 @@ void main() {
       upstream.failWith = 403;
       final local = await register();
 
-      final got = await _get(local);
+      final got = await getBytes(local);
 
       expect(got.status, greaterThanOrEqualTo(500));
       expect(File(cachePath).existsSync(), isFalse);
@@ -398,7 +268,7 @@ void main() {
       File('$cachePath.mime').writeAsStringSync('audio/mp4');
       final local = await register();
 
-      final got = await _get(local, range: 'bytes=1000-1999');
+      final got = await getBytes(local, range: 'bytes=1000-1999');
 
       expect(got.status, 206);
       expect(got.bytes, body.sublist(1000, 2000));
@@ -411,7 +281,7 @@ void main() {
       upstream.supportRange = false;
       final local = await register();
 
-      final got = await _get(local, range: 'bytes=5000-');
+      final got = await getBytes(local, range: 'bytes=5000-');
 
       expect(got.status, 200);
       expect(got.bytes, body);
@@ -427,7 +297,7 @@ void main() {
         'Referer': 'https://www.youtube.com/',
       });
 
-      await _get(local);
+      await getBytes(local);
 
       final h = upstream.seen.single;
       expect(h.value(HttpHeaders.userAgentHeader),
@@ -441,9 +311,9 @@ void main() {
       upstream.holdAfter = 50 * 1024;
       upstream.gate = Completer<void>();
       final local = await register();
-      await _get(local, range: 'bytes=0-9');
+      await getBytes(local, range: 'bytes=0-9');
 
-      await _get(local, range: 'bytes=800000-800099');
+      await getBytes(local, range: 'bytes=800000-800099');
 
       final leg = upstream.seen.last;
       expect(leg.value(HttpHeaders.userAgentHeader), 'MineTest/1');
@@ -462,7 +332,7 @@ void main() {
       );
       expect(uri, isNotNull);
 
-      final got = await _get(uri!, range: 'bytes=2000-2999');
+      final got = await getBytes(uri!, range: 'bytes=2000-2999');
 
       expect(got.status, 206);
       expect(got.headers.value(HttpHeaders.contentRangeHeader),
@@ -477,10 +347,19 @@ void main() {
     test('a plain GET passes through as a 200', () async {
       final uri = await proxy.register(url: upstream.url.toString());
 
-      final got = await _get(uri!);
+      final got = await getBytes(uri!);
 
       expect(got.status, 200);
       expect(got.bytes, body);
+    });
+
+    test('the upstream status is relayed as it is', () async {
+      upstream.failWith = 403;
+      final uri = await proxy.register(url: upstream.url.toString());
+
+      final got = await getBytes(uri!);
+
+      expect(got.status, 403);
     });
   });
 
@@ -496,10 +375,10 @@ void main() {
       // a request that follows is processed after it.
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
-      expect((await _get(gone)).status, 404);
+      expect((await getBytes(gone)).status, 404);
       expect(proxy.upstreamOf(gone), isNull);
-      expect((await _get(kept, range: 'bytes=0-9')).status, 206);
-      expect((await _get(fresh, range: 'bytes=0-9')).status, 206,
+      expect((await getBytes(kept, range: 'bytes=0-9')).status, 206);
+      expect((await getBytes(fresh, range: 'bytes=0-9')).status, 206,
           reason:
               'the newest registration is protected: it may not be installed yet');
     });
@@ -509,7 +388,7 @@ void main() {
       upstream.holdAfter = 100 * 1024;
       upstream.gate = Completer<void>();
       final local = await register();
-      await _get(local, range: 'bytes=0-9');
+      await getBytes(local, range: 'bytes=0-9');
 
       proxy.prune(inUse: const [], keepRecent: 0);
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -517,7 +396,7 @@ void main() {
 
       // The same policy as LockCachingAudioSource, which nothing ever cancelled:
       // a started download runs to the end, so the song can be replayed offline.
-      await _eventually(() => File(cachePath).existsSync());
+      await eventually(() => File(cachePath).existsSync());
       expect(File(cachePath).readAsBytesSync(), body);
     });
 
@@ -525,8 +404,8 @@ void main() {
       upstream.holdAfter = 100 * 1024;
       upstream.gate = Completer<void>();
       final local = await register();
-      await _get(local, range: 'bytes=0-9');
-      await _eventually(() => File('$cachePath.part').existsSync());
+      await getBytes(local, range: 'bytes=0-9');
+      await eventually(() => File('$cachePath.part').existsSync());
 
       await proxy.dispose();
 
@@ -534,7 +413,7 @@ void main() {
       expect(File(cachePath).existsSync(), isFalse);
       Object? error;
       try {
-        await _get(local);
+        await getBytes(local);
       } on Object catch (e) {
         error = e;
       }
