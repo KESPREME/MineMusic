@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.source.MediaSource; // Deprecated
 import androidx.media3.exoplayer.source.ProgressiveMediaSource; // Deprecated
 import androidx.media3.exoplayer.source.ShuffleOrder;
 import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder;
+import com.ryanheise.just_audio.mix.MixControl;
 import com.ryanheise.just_audio.mix.MixRenderersFactory;
 import androidx.media3.exoplayer.source.SilenceMediaSource; // Deprecated
 import androidx.media3.common.TrackGroup;
@@ -668,6 +669,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         case "clipping":
             Long start = getLong(map.get("start"));
             Long end = getLong(map.get("end"));
+            // AutoMix: the clipped item that continues a mix starts without the clip's initial discontinuity.
+            if (MixControl.isAutoMixMode()) return new ClippingMediaSource(getAudioSource(map.get("child")), start != null ? start : 0, end != null ? end : C.TIME_END_OF_SOURCE, false, false, false);
             return new ClippingMediaSource(getAudioSource(map.get("child")),
                     start != null ? start : 0,
                     end != null ? end : C.TIME_END_OF_SOURCE);
