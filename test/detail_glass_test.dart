@@ -203,7 +203,11 @@ void main() {
           slots: [DetailGlassSlot(icon: Icons.ios_share_rounded, label: 'Share', onTap: () => shared++)],
         ),
       ])));
-      double titleOpacity() => tester.widget<Opacity>(find.ancestor(of: find.text('Dawn FM'), matching: find.byType(Opacity)).first).opacity;
+      // The title fades by its own colour (no Opacity near the glass,
+      // invariant 17) and is not in the tree while it is invisible.
+      double titleOpacity() => find.text('Dawn FM').evaluate().isEmpty
+          ? 0.0
+          : tester.widget<Text>(find.text('Dawn FM')).style!.color!.a;
       expect(titleOpacity(), 0.0);
       await tester.tap(find.bySemanticsLabel('Share'));
       await tester.pump();

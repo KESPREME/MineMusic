@@ -395,7 +395,18 @@ class _CapsuleSlotState extends State<_CapsuleSlot> {
 /// The overlay bar over a detail page: a back circle on the left, the glass
 /// capsule on the right, and the page title between them once the header has
 /// scrolled away. Sits ABOVE the scroll view (never inside it).
-class DetailTopBar extends StatelessWidget {
+///
+/// Only the scrim under the bar and the title's fade follow the scroll offset.
+/// Each is a [ValueNotifier] moved by one scroll listener and read by the
+/// smallest widget that paints it, so the glass layer, the back circle and the
+/// capsule are built once, not once per scrolled pixel. Both values settle (the
+/// scrim at [titleAppearsAt], the title 60 px later) and a notifier ignores a
+/// value it already holds, so a scroll beyond that rebuilds nothing here.
+///
+/// The title fades through its own colour, never through an `Opacity`: nothing
+/// may fade above or around a glass lens (CONTEXT.md invariant 17), and a
+/// colour fade needs no offscreen layer.
+class DetailTopBar extends StatefulWidget {
   const DetailTopBar({
     super.key,
     required this.controller,
@@ -420,91 +431,136 @@ class DetailTopBar extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
+  State<DetailTopBar> createState() => _DetailTopBarState();
+}
+
+class _DetailTopBarState extends State<DetailTopBar> {
+  /// 0..1 across the first [DetailTopBar.titleAppearsAt] px of scroll.
+  final _scrim = ValueNotifier<double>(0);
+
+  /// 0..1 across the 60 px after that.
+  final _titleFade = ValueNotifier<double>(0);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_sync);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(DetailTopBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_sync);
+      widget.controller.addListener(_sync);
+    }
+    // A new controller or a new titleAppearsAt (a rotation) moves both values.
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_sync);
+    _scrim.dispose();
+    _titleFade.dispose();
+    super.dispose();
+  }
+
+  void _sync() {
+    final c = widget.controller;
+    final off = c.hasClients && c.position.hasPixels ? c.offset : 0.0;
+    _scrim.value = (off / widget.titleAppearsAt).clamp(0.0, 1.0);
+    _titleFade.value = ((off - widget.titleAppearsAt) / 60).clamp(0.0, 1.0);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
-    final side = DetailGlassCapsule.widthFor(slots.length) + 20;
+    final side = DetailGlassCapsule.widthFor(widget.slots.length) + 20;
+    final background = widget.background;
+    final titleStyle = AppFont.style(
+      color: Colors.white,
+      fontSize: 17,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.2,
+    );
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      child: AnimatedBuilder(
-        animation: controller,
-        builder: (context, _) {
-          final off = controller.hasClients && controller.position.hasPixels ? controller.offset : 0.0;
-          final scrim = (off / titleAppearsAt).clamp(0.0, 1.0);
-          final titleOpacity = ((off - titleAppearsAt) / 60).clamp(0.0, 1.0);
-          return Stack(
-            children: [
-              // Gradient-only: content scrolling under the bar is dimmed, not
-              // blurred, and there is no edge to see.
-              IgnorePointer(
-                child: Container(
-                  height: top + 76,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        background.withValues(alpha: 0.92 * scrim),
-                        background.withValues(alpha: 0.55 * scrim),
-                        background.withValues(alpha: 0.0),
-                      ],
-                      stops: const [0.0, 0.6, 1.0],
-                    ),
+      child: Stack(
+        children: [
+          // Gradient-only: content scrolling under the bar is dimmed, not
+          // blurred, and there is no edge to see.
+          IgnorePointer(
+            child: ValueListenableBuilder<double>(
+              valueListenable: _scrim,
+              builder: (context, scrim, _) => Container(
+                height: top + 76,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      background.withValues(alpha: 0.92 * scrim),
+                      background.withValues(alpha: 0.55 * scrim),
+                      background.withValues(alpha: 0.0),
+                    ],
+                    stops: const [0.0, 0.6, 1.0],
                   ),
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(12, top + 8, 12, 0),
-                child: DetailGlassScope(
-                  accent: accent,
-                  child: SizedBox(
-                    height: DetailGlass.barSize,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: Opacity(
-                              opacity: titleOpacity,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(horizontal: side),
-                                child: Center(
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppFont.style(
-                                      color: Colors.white,
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: -0.2,
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(12, top + 8, 12, 0),
+            child: DetailGlassScope(
+              accent: widget.accent,
+              child: SizedBox(
+                height: DetailGlass.barSize,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: side),
+                          child: Center(
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: _titleFade,
+                              // Not in the tree while invisible, as `Opacity(0)`
+                              // hid it from paint and from semantics.
+                              builder: (context, fade, _) => fade == 0
+                                  ? const SizedBox.shrink()
+                                  : Text(
+                                      widget.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: titleStyle.copyWith(color: Colors.white.withValues(alpha: fade)),
                                     ),
-                                  ),
-                                ),
-                              ),
                             ),
                           ),
                         ),
-                        Row(
-                          children: [
-                            DetailGlassCircle(
-                              icon: Icons.arrow_back_rounded,
-                              label: 'Back',
-                              accent: accent,
-                              onTap: onBack ?? () => Navigator.maybePop(context),
-                            ),
-                            const Spacer(),
-                            DetailGlassCapsule(slots: slots, accent: accent),
-                          ],
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        DetailGlassCircle(
+                          icon: Icons.arrow_back_rounded,
+                          label: 'Back',
+                          accent: widget.accent,
+                          onTap: widget.onBack ?? () => Navigator.maybePop(context),
                         ),
+                        const Spacer(),
+                        DetailGlassCapsule(slots: widget.slots, accent: widget.accent),
                       ],
                     ),
-                  ),
+                  ],
                 ),
               ),
-            ],
-          );
-        },
+            ),
+          ),
+        ],
       ),
     );
   }
