@@ -6,6 +6,8 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'equalizer_service.dart';
 import 'playback/decks.dart';
 import 'playback/mine_audio_handler.dart';
+import 'transition/native_mix_port.dart' show kAutomixNative;
+import 'transition/native_mixer.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
@@ -23,6 +25,12 @@ class AudioService {
   late final DeckPair _decks;
   AudioPlayer get _audioPlayer => _decks.active;
   late final bool _enableEqualizer;
+
+  /// AutoMix v2's native mixer is on (--dart-define=AUTOMIX_NATIVE=true). Everything this guards
+  /// is inert when it is off: the player, its streams and its transports are then exactly what
+  /// they were before the native mixer existed.
+  late final bool _nativeMix;
+  bool get nativeMix => _nativeMix;
 
   /// Streamed audio bytes come through this isolate, not through just_audio's
   /// Dart proxy on the UI isolate. Null when [kIsolateAudioProxy] is off.
@@ -152,8 +160,15 @@ class AudioService {
 
   /// Points every relay at [p]. Called once at start and again at each handoff.
   void _attachFeeds(AudioPlayer p) {
-    _positionRelay.follow(p.positionStream);
-    _durationRelay.follow(p.durationStream);
+    if (_nativeMix) {
+      // The item that follows a native mix is clipped to start where the mix left the song, so
+      // its own clock starts at 0 there: the listener's clock is the song's.
+      _positionRelay.follow(p.positionStream.map((d) => d + _clipOffsetOf(p)));
+      _durationRelay.follow(p.durationStream.map((d) => d == null ? null : d + _clipOffsetOf(p)));
+    } else {
+      _positionRelay.follow(p.positionStream);
+      _durationRelay.follow(p.durationStream);
+    }
     _playingRelay.follow(p.playingStream);
     _stateRelay.follow(p.playerStateStream);
     _processingRelay.follow(p.processingStateStream);
@@ -274,7 +289,9 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   AudioService({
     bool enableEqualizer = false,
     @visibleForTesting IsolateAudioProxy? audioProxy,
+    @visibleForTesting bool nativeMix = kAutomixNative,
   }) {
+    _nativeMix = nativeMix;
     _enableEqualizer = enableEqualizer;
     _proxy = kIsolateAudioProxy ? (audioProxy ?? IsolateAudioProxy()) : null;
     _decks = DeckPair(_newPlayer);
@@ -415,6 +432,9 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   Future<void> _configureAudioSession() async {
     try {
+      // AutoMix mode must be on before the first stream configuration (it is what holds offload
+      // off, so ExoPlayer decodes to PCM the sink can see). Playback waits for this method.
+      if (_nativeMix) await NativeMixer.shared.setAutoMixMode(true);
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playback,
@@ -722,6 +742,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
     // A new window ends any transition in flight: both decks, gains restored.
     beforeTransport?.call();
+    _nativeClip = null; // whatever a native mix had put in the old window goes with it
     if (_audioPlayer.playing) {
       await _audioPlayer.stop();
     }
@@ -829,14 +850,25 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   Future<void> seekToNextInWindow() {
     beforeTransport?.call();
+    // A native mix has put a clipped copy of the next song in the window: it must not be what a
+    // skip lands on (it would start mid-song).
+    final restore = _nativeClip == null ? null : restoreNextAfterNativeMix();
+    if (restore != null) return restore.then((_) => _audioPlayer.seekToNext());
     return _audioPlayer.seekToNext();
   }
-
   Future<void> seekToPreviousInWindow() {
     beforeTransport?.call();
+    final restore = _nativeClip == null ? null : restoreNextAfterNativeMix();
+    if (restore != null) return restore.then((_) => _audioPlayer.seekToPrevious());
+    // "Previous" restarts the song when it is past the first few seconds; a song that a native
+    // mix resumed restarts from its real start, not from where the clip begins.
+    if (_nativeMix &&
+        _clipOffsetOf(_audioPlayer) > Duration.zero &&
+        activePosition > const Duration(seconds: 3)) {
+      return seekTo(Duration.zero);
+    }
     return _audioPlayer.seekToPrevious();
   }
-
   /// Applies the app's repeat mode to the player.
   ///
   /// Repeat-one is delegated so it becomes a gapless native loop rather than
@@ -860,6 +892,18 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   Future<void> seekTo(Duration position) async {
     beforeTransport?.call();
     try {
+      if (_nativeMix) {
+        if (_nativeClip != null) await restoreNextAfterNativeMix();
+        // A song resumed by a native mix is a clip: its clock starts where the clip does.
+        final offset = _clipOffsetOf(_audioPlayer);
+        if (offset > Duration.zero) {
+          if (position < offset) {
+            await _unclipCurrentAndSeek(position);
+            return;
+          }
+          position -= offset;
+        }
+      }
       await _audioPlayer.seek(position);
     } catch (e) {
       debugPrint('Error seeking audio: $e');
@@ -1139,7 +1183,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
         if (!_networkService.isConnected) continue;
 
-        final position = _audioPlayer.position;
+        final position = _audioPlayer.position + _clipOffsetOf(_audioPlayer);
 
         // CRITICAL: UA must match the client that signed the URL or
         // googlevideo returns 403. Re-derive from the URL itself, falling
@@ -1331,9 +1375,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     handler.publish(
       playing: p.playing,
       processing: p.processingState,
-      position: p.position,
-      buffered: p.bufferedPosition,
-      speed: p.speed,
+      position: _nativeMix ? p.position + _clipOffsetOf(p) : p.position,
+      buffered: _nativeMix ? p.bufferedPosition + _clipOffsetOf(p) : p.bufferedPosition,      speed: p.speed,
       queueIndex: p.currentIndex,
     );
   }
@@ -1349,7 +1392,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       return;
     }
     final tag = seq[i].tag;
-    handler.publishMedia(tag is MediaItem ? tag.copyWith(duration: p.duration) : null);
+    final duration = _nativeMix && p.duration != null ? p.duration! + _clipOffsetOf(p) : p.duration;
+    handler.publishMedia(tag is MediaItem ? tag.copyWith(duration: duration) : null);
   }
 
   void _publishQueue() {
@@ -1375,8 +1419,17 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// window. The engine sleeps between songs and wakes on this.
   VoidCallback? engineEvent;
 
-  Duration? get activeDuration => _audioPlayer.duration;
-  Duration get activePosition => _audioPlayer.position;
+  Duration? get activeDuration {
+    final d = _audioPlayer.duration;
+    return !_nativeMix || d == null ? d : d + _clipOffsetOf(_audioPlayer);
+  }
+
+  Duration get activePosition => _nativeMix
+      ? _audioPlayer.position + _clipOffsetOf(_audioPlayer)
+      : _audioPlayer.position;
+
+  /// The playing deck's Android audio session id (the native mixer's sink registers under it).
+  int? get audioSessionId => _audioPlayer.androidAudioSessionId;
   bool get activePlaying => _audioPlayer.playing;
 
   /// The tag id of the session deck's current item, or null.
@@ -1574,6 +1627,107 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
   }
 
+  // -- Native mix (AutoMix v2, AUTOMIX_NATIVE) ------------------------------------------------------
+  //
+  // One player. For a mix the native renderer takes over inside the sink while the outgoing song
+  // plays, and the song that follows in the window continues exactly where the renderer left it:
+  // that item is a ClippingAudioSource(B, start: resumeMs). Everything here is inert unless the
+  // flag is on.
+
+  /// The window's next item as the app built it, and the clipped copy standing in for it.
+  _NativeClip? _nativeClip;
+
+  /// How far into its song the player's current item starts. Only an item a native mix clipped
+  /// has an offset (nothing else in the app is a ClippingAudioSource), so the listener's clock
+  /// (position, duration, seeks) is the song's, not the clip's.
+  Duration _clipOffsetOf(AudioPlayer p) =>
+      _nativeMix ? clipOffsetOfSequence(p.sequence, p.currentIndex) : Duration.zero;
+
+  /// Replaces the item after the current one (which must be [nextId]) with [file] clipped to
+  /// start at [start]. [useLazyPreparation] keeps the new item unprepared until it is needed.
+  /// False when the window is not as expected; nothing is changed then.
+  Future<bool> clipNextForNativeMix({
+    required String nextId,
+    required String file,
+    required Duration start,
+  }) async {
+    if (!_nativeMix) return false;
+    if (_nativeClip != null) await restoreNextAfterNativeMix();
+    final p = _audioPlayer;
+    final i = p.currentIndex;
+    final seq = p.sequence;
+    if (i == null || i < 0 || i + 1 >= seq.length) return false;
+    final original = seq[i + 1];
+    final tag = original.tag;
+    if (tag is! MediaItem || tag.id != nextId) return false;
+    final clipped = ClippingAudioSource(
+      child: AudioSource.file(file),
+      start: start,
+      tag: tag,
+    );
+    // Recorded before the awaits: a skip during them must find it and put the original back.
+    _nativeClip = _NativeClip(original, clipped);
+    try {
+      await p.removeAudioSourceAt(i + 1);
+      await p.insertAudioSource(i + 1, clipped);
+      return true;
+    } catch (e) {
+      if (kDebugMode) debugPrint('AudioService: clipNext failed: $e');
+      await restoreNextAfterNativeMix();
+      return false;
+    }
+  }
+
+  /// Puts the original next item back in place of the clipped copy. A no-op when nothing was
+  /// clipped, or when the clipped item is the one playing (then it is the song, and stays).
+  Future<void> restoreNextAfterNativeMix() async {
+    final clip = _nativeClip;
+    _nativeClip = null;
+    if (clip == null) return;
+    final p = _audioPlayer;
+    final seq = p.sequence;
+    final cur = p.currentIndex;
+    final at = seq.indexWhere((s) => identical(s, clip.clipped));
+    if (at < 0) {
+      // clipNextForNativeMix failed between the removal and the insertion: the next item is
+      // missing. (A new window clears the record first, so this is the only way here.)
+      if (cur == null || cur + 1 > seq.length) return;
+      final next = cur + 1 < seq.length ? seq[cur + 1].tag : null;
+      final originalTag = clip.original.tag;
+      final present = next is MediaItem && originalTag is MediaItem && next.id == originalTag.id;
+      if (present) return;
+      try {
+        await p.insertAudioSource(cur + 1, clip.original);
+      } catch (_) {}
+      return;
+    }    if (cur == null || at != cur + 1) return;
+    try {
+      await p.removeAudioSourceAt(at);
+      await p.insertAudioSource(at, clip.original);
+    } catch (e) {
+      if (kDebugMode) debugPrint('AudioService: restoreNext failed: $e');
+    }
+  }
+
+  /// A seek to before the point where the current (clipped) item starts: the song's real start
+  /// is in the file the clip was cut from, so play that from [position] instead.
+  Future<void> _unclipCurrentAndSeek(Duration position) async {
+    final p = _audioPlayer;
+    final i = p.currentIndex;
+    final seq = p.sequence;
+    if (i == null || i < 0 || i >= seq.length || seq[i] is! ClippingAudioSource) {
+      await p.seek(position);
+      return;
+    }
+    final clip = seq[i] as ClippingAudioSource;
+    final full = AudioSource.uri(clip.child.uri, tag: clip.tag);
+    _windowTracks.insert(i.clamp(0, _windowTracks.length), null);
+    await p.insertAudioSource(i, full);
+    await p.seek(position, index: i);
+    final stale = (i + 1).clamp(0, _windowTracks.length - 1);
+    if (stale < _windowTracks.length) _windowTracks.removeAt(stale);
+    await p.removeAudioSourceAt(i + 1);
+  }
   void dispose() {
     // FIX: Cancel all subscriptions before disposing
     for (final sub in _subscriptions) {
@@ -1603,4 +1757,20 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   }
 }
 
+/// What a native mix swapped in the player's window: the item as the app built it, and the clipped
+/// copy that stands in for it until the mix has played.
+class _NativeClip {
+  _NativeClip(this.original, this.clipped);
 
+  final IndexedAudioSource original;
+  final ClippingAudioSource clipped;
+}
+
+/// Where the item at [index] of [sequence] starts in its song: the clip start of a
+/// ClippingAudioSource (only a native mix makes one), else zero.
+@visibleForTesting
+Duration clipOffsetOfSequence(List<IndexedAudioSource> sequence, int? index) {
+  if (index == null || index < 0 || index >= sequence.length) return Duration.zero;
+  final s = sequence[index];
+  return s is ClippingAudioSource ? (s.start ?? Duration.zero) : Duration.zero;
+}

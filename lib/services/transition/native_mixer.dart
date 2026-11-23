@@ -4,8 +4,10 @@
 // (MixerChannel.java) in front of the audio-sink hook that lives in the vendored
 // just_audio plugin (packages/just_audio, see PATCHES.md there).
 //
-// P1a only carries the switches and the liveness checks. The mix itself arrives
-// in P1b.
+// The channel carries the switches and liveness checks (P1a) and, from P1c, the mix itself:
+// [arm] decodes the incoming region and hands a renderer to the sink of the playing session,
+// [abort] takes it back, and [events] says what the sink did with it (started, handoff, done,
+// aborted) - the same moments the legacy engine's timers used to decide.
 //
 // Everything is guarded. Off Android, or when the host has no such channel, or
 // when the platform throws, a call does nothing and reads as "not available":
@@ -16,6 +18,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'mix_plan.dart';
 
 /// What `ping` reports.
 @immutable
@@ -71,19 +75,137 @@ class MixerInfo {
       'dump $dump, sessions $sessions)';
 }
 
+/// What an armed mix reports: where the incoming song continues, and the mix's length.
+@immutable
+class NativeArmResult {
+  const NativeArmResult({
+    required this.resumeMs,
+    required this.mixMs,
+    required this.handoffMs,
+    this.latencyFrames = 0,
+    this.mixFrames = 0,
+    this.sampleRate = 0,
+    this.decodeMs = 0,
+  });
+
+  /// Where the incoming song continues in its own file, ms: the clip start of the
+  /// item that follows the outgoing song in the player's window.
+  final double resumeMs;
+  final int mixMs;
+  final int handoffMs;
+  final int latencyFrames;
+  final int mixFrames;
+  final int sampleRate;
+  final int decodeMs;
+
+  static NativeArmResult? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final resume = raw['resumeMs'];
+    if (resume is! num) return null;
+    return NativeArmResult(
+      resumeMs: resume.toDouble(),
+      mixMs: (raw['mixMs'] as num?)?.toInt() ?? 0,
+      handoffMs: (raw['handoffMs'] as num?)?.toInt() ?? 0,
+      latencyFrames: (raw['latencyFrames'] as num?)?.toInt() ?? 0,
+      mixFrames: (raw['mixFrames'] as num?)?.toInt() ?? 0,
+      sampleRate: (raw['sampleRate'] as num?)?.toInt() ?? 0,
+      decodeMs: (raw['decodeMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  String toString() => 'NativeArmResult(resume ${resumeMs.toStringAsFixed(1)} ms, '
+      'mix $mixMs ms, handoff $handoffMs ms, decode $decodeMs ms)';
+}
+
+enum NativeMixEventType {
+  /// The renderer took over: the mix is audible from here.
+  started,
+
+  /// The mix reached the plan's handoff time.
+  handoff,
+
+  /// The stream is back in pass-through: the incoming song plays on its own.
+  done,
+
+  /// The mix was cut short ([NativeMixEvent.reason]).
+  aborted;
+
+  static NativeMixEventType? fromName(Object? name) {
+    for (final t in values) {
+      if (t.name == name) return t;
+    }
+    return null;
+  }
+}
+
+/// Something the sink did with the armed mix.
+@immutable
+class NativeMixEvent {
+  const NativeMixEvent({
+    required this.type,
+    required this.id,
+    this.sessionId,
+    this.reason,
+    this.info = const <String, Object?>{},
+  });
+
+  final NativeMixEventType type;
+
+  /// The plan's id, as armed.
+  final String id;
+  final int? sessionId;
+  final String? reason;
+
+  /// Numbers the sink logged for the mix (takeoverFrame, lagFrames, limiterDb, underruns, ...).
+  final Map<String, Object?> info;
+
+  static NativeMixEvent? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final type = NativeMixEventType.fromName(raw['type']);
+    if (type == null) return null;
+    final info = raw['info'];
+    return NativeMixEvent(
+      type: type,
+      id: (raw['id'] as String?) ?? '',
+      sessionId: (raw['sessionId'] as num?)?.toInt(),
+      reason: raw['reason'] as String?,
+      info: info is Map ? info.cast<String, Object?>() : const <String, Object?>{},
+    );
+  }
+
+  @override
+  String toString() => 'NativeMixEvent(${type.name} $id${reason == null ? '' : ' $reason'})';
+}
+
 class NativeMixer {
   /// [channel] and [isAndroid] are injectable for tests.
   NativeMixer({MethodChannel? channel, bool Function()? isAndroid})
       : _channel = channel ?? const MethodChannel('mine_music/mixer'),
         _isAndroid = isAndroid ?? _defaultIsAndroid;
 
+  /// The app's one mixer.
+  static final NativeMixer shared = NativeMixer();
+
   static bool _defaultIsAndroid() =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static const Duration _timeout = Duration(seconds: 4);
 
+  /// Arming decodes up to half a minute of audio: the native side gives up after its own
+  /// budget (1.5 s), this is only the guard against a channel that never answers.
+  static const Duration _armTimeout = Duration(seconds: 5);
+
+  /// How much of the incoming song beyond the mix the native side decodes (for the splice).
+  static const int regionSlackMs = 500;
+
   final MethodChannel _channel;
   final bool Function() _isAndroid;
+
+  StreamController<NativeMixEvent>? _events;
+
+  /// Why the last [arm] returned null (the native side's reason code, or `unavailable`).
+  String? lastArmFailure;
 
   /// Liveness and state of the native side; null when unavailable.
   Future<MixerInfo?> ping() async {
@@ -97,7 +219,8 @@ class NativeMixer {
   Future<bool> setAutoMixMode(bool enabled) =>
       _acknowledged('setAutoMixMode', {'enabled': enabled});
 
-  /// Debug: dump the PCM each sink receives to `<cache>/mixdump` (60 s per file).
+  /// Debug: dump the PCM each sink receives to `<cache>/mixdump` (60 s per file), and the
+  /// post-render PCM of each mix to `<cache>/mixdump/render`.
   /// Returns whether the native side acknowledged.
   Future<bool> setDump(bool enabled) =>
       _acknowledged('setDump', {'enabled': enabled});
@@ -109,6 +232,91 @@ class NativeMixer {
   /// Whether a [selfTest] report is a pass.
   static bool selfTestPassed(String? report) =>
       report != null && report.startsWith('ok');
+
+  /// How much of the incoming song the renderer needs for [plan]: what the mix consumes (the
+  /// integral of the plan's rate over the mix) plus [regionSlackMs].
+  static int regionMsFor(MixPlan plan) {
+    final end = plan.mixEndMs;
+    var consumed = 0.0;
+    if (plan.inRate.isEmpty) {
+      consumed = end;
+    } else {
+      const step = 0.5;
+      for (var t = 0.0; t < end; t += step) {
+        final dt = (end - t) < step ? end - t : step;
+        consumed += plan.inRate.valueAt(t + dt / 2, whenEmpty: 1.0) * dt;
+      }
+    }
+    return consumed.ceil() + regionSlackMs;
+  }
+
+  /// Arms [plan] on the sink of audio session [sessionId]: decodes the incoming region from
+  /// [inFile], opens the renderer and hands it over. Null when anything refused (see
+  /// [lastArmFailure]); the caller then uses the legacy engine for this transition.
+  Future<NativeArmResult?> arm(
+    MixPlan plan, {
+    required int sessionId,
+    required String inFile,
+  }) async {
+    lastArmFailure = 'unavailable';
+    if (!_isAndroid()) return null;
+    try {
+      final raw = await _channel.invokeMethod<Object?>('arm', <String, Object?>{
+        'sessionId': sessionId,
+        'id': plan.id,
+        'type': plan.type.code,
+        'plan': plan.encode(),
+        'inFile': inFile,
+        'takeoverMs': plan.takeoverMs,
+        'cueMs': plan.cueMs,
+        'handoffMs': plan.handoffMs,
+        'regionMs': regionMsFor(plan),
+      }).timeout(_armTimeout);
+      final result = NativeArmResult.fromMap(raw);
+      lastArmFailure = result == null ? 'reply' : null;
+      return result;
+    } on PlatformException catch (e) {
+      lastArmFailure = e.code;
+      _note('arm', '${e.code}: ${e.message}');
+      return null;
+    } catch (e) {
+      lastArmFailure = 'unavailable';
+      _note('arm', e);
+      return null;
+    }
+  }
+
+  /// Abandons the armed or running mix of [sessionId]. The sink ramps a mix that is audible out
+  /// over 120 ms; one that is not simply stops. Never throws.
+  Future<void> abort({required int sessionId, String reason = 'abort'}) async {
+    if (!_isAndroid()) return;
+    try {
+      await _channel.invokeMethod<void>('abort', <String, Object?>{
+        'sessionId': sessionId,
+        'reason': reason,
+      }).timeout(_timeout);
+    } catch (e) {
+      _note('abort', e);
+    }
+  }
+
+  /// What the sink does with an armed mix. Listening installs the channel's call handler (the
+  /// native side calls `event`); the stream is broadcast and never errors.
+  Stream<NativeMixEvent> get events {
+    var controller = _events;
+    if (controller == null) {
+      controller = _events = StreamController<NativeMixEvent>.broadcast();
+      _channel.setMethodCallHandler(_onCall);
+    }
+    return controller.stream;
+  }
+
+  Future<Object?> _onCall(MethodCall call) async {
+    if (call.method != 'event') return null;
+    final event = NativeMixEvent.fromMap(call.arguments);
+    if (event != null) _events?.add(event);
+    return null;
+  }
 
   Future<bool> _acknowledged(String method, Map<String, Object?> args) async {
     if (!_isAndroid()) return false;

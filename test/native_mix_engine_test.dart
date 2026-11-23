@@ -1,0 +1,463 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:music_streaming_app/services/transition/mix_plan.dart';
+import 'package:music_streaming_app/services/transition/native_mix_port.dart';
+import 'package:music_streaming_app/services/transition/native_mixer.dart';
+import 'package:music_streaming_app/services/transition/track_analysis.dart';
+import 'package:music_streaming_app/services/transition/transition_engine.dart';
+import 'package:music_streaming_app/services/transition/transition_settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// THE NATIVE PATH OF THE ENGINE (AutoMix v2, P1c).
+///
+/// With the native mixer on, the renderer in the audio sink does the mixing and the engine only
+/// arms it, watches it and keeps the UI's progress/handoff stream the legacy engine always made.
+/// The decks, the sink and the platform channel are fakes here, and time is a number, so every
+/// case the device would take minutes to reach runs in milliseconds: when it arms, what the UI is
+/// told, what a refusal does, what a skip does.
+///
+/// A 100 s song with the default plain crossfade of 6 s: the takeover is at 93.75 s.
+
+class _Decks implements TransitionDecks {
+  int pos = 0;
+  bool playing = true;
+  String? current = 'a';
+  final List<String> calls = <String>[];
+  int gainCalls = 0;
+  int swaps = 0;
+
+  @override
+  Duration? get activeDuration => const Duration(milliseconds: 100000);
+  @override
+  Duration get activePosition => Duration(milliseconds: pos);
+  @override
+  bool get activePlaying => playing;
+  @override
+  String? get currentId => current;
+  @override
+  double get userSpeed => 1.0;
+  @override
+  Duration get standbyPosition => Duration.zero;
+  @override
+  bool get standbyAlive => true;
+
+  @override
+  Future<void> prepareStandby(IndexedAudioSource source, {required Duration cue, required double rate}) async {
+    calls.add('prepare cue=${cue.inMilliseconds}');
+  }
+
+  @override
+  void playStandby() => calls.add('playStandby');
+  @override
+  void setGains({required double active, required double standby}) => gainCalls++;
+  @override
+  void mirror() => calls.add('mirror');
+  @override
+  Future<void> swap() async => swaps++;
+  @override
+  Future<void> retireStandby() async => calls.add('retire');
+  @override
+  Future<void> settleActive({bool resetSpeed = true}) async => calls.add('settle');
+  @override
+  Future<void> setActiveRate(double rate) async {}
+  @override
+  Future<void> setStandbyRate(double rate) async {}
+}
+
+class _Hooks implements TransitionHooks {
+  TransitionContext? ctx = const TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: 100000);
+  final List<bool> settled = <bool>[];
+  final List<String> handoffs = <String>[];
+
+  @override
+  TransitionContext? context() => ctx;
+  @override
+  bool get stopAfterTrack => false;
+  @override
+  Future<IndexedAudioSource?> buildIncoming(String trackId) async =>
+      AudioSource.uri(Uri.parse('https://example.com/$trackId.m4a'));
+  @override
+  TrackAnalysis? analysisFor(String trackId, int durationMs) => null;
+  @override
+  void requestAnalysis(String trackId) {}
+  @override
+  void onHandoff(String incomingId) => handoffs.add(incomingId);
+  @override
+  void onSettled({required bool completed}) => settled.add(completed);
+  @override
+  void onSleepFadeDone() {}
+}
+
+class _Native implements NativeMixPort {
+  bool on = true;
+  int? session = 7;
+  String? file = '/music/b.m4a';
+  NativeArmResult? armResult = const NativeArmResult(resumeMs: 9123.4, mixMs: 6000, handoffMs: 3000);
+  bool clipOk = true;
+  Completer<void>? armGate;
+
+  final List<String> calls = <String>[];
+  MixPlan? armedPlan;
+  Duration? clippedStart;
+  String? clippedFile;
+  final StreamController<NativeMixEvent> controller = StreamController<NativeMixEvent>.broadcast(sync: true);
+
+  void emit(NativeMixEventType type, {String? reason}) =>
+      controller.add(NativeMixEvent(type: type, id: 'a->b', reason: reason));
+
+  @override
+  bool get enabled => on;
+  @override
+  int? get sessionId => session;
+  @override
+  Future<String?> incomingFile(String trackId) async {
+    calls.add('incomingFile $trackId');
+    return file;
+  }
+
+  @override
+  Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile}) async {
+    calls.add('arm');
+    armedPlan = plan;
+    await armGate?.future;
+    return armResult;
+  }
+
+  @override
+  Future<void> abort({required int sessionId, String reason = 'abort'}) async => calls.add('abort $reason');
+  @override
+  Stream<NativeMixEvent> get events => controller.stream;
+
+  @override
+  Future<bool> clipNext({required String nextId, required String file, required Duration start}) async {
+    calls.add('clipNext $nextId');
+    clippedStart = start;
+    clippedFile = file;
+    return clipOk;
+  }
+
+  @override
+  Future<void> restoreNext() async => calls.add('restoreNext');
+}
+
+class _Rig {
+  _Rig(this.decks, this.hooks, this.native, this.engine);
+
+  final _Decks decks;
+  final _Hooks hooks;
+  final _Native native;
+  final TransitionEngine engine;
+  int clock = 0;
+
+  static Future<_Rig> make({_Native? native, bool withNative = true}) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final settings = TransitionSettings();
+    await settings.setEnabled(true);
+    await settings.setCrossfadeSeconds(6);
+    final decks = _Decks();
+    final hooks = _Hooks();
+    final fake = native ?? _Native();
+    late _Rig rig;
+    final engine = TransitionEngine(
+      decks: decks,
+      hooks: hooks,
+      settings: settings,
+      nowMs: () => rig.clock,
+      autoSchedule: false,
+      native: withNative ? fake : null,
+    );
+    rig = _Rig(decks, hooks, fake, engine);
+    return rig;
+  }
+
+  Future<void> seekTo(int pos) async {
+    decks.pos = pos;
+    engine.tick();
+    await pumpEventQueue();
+  }
+
+  Future<void> step(int ms) async {
+    clock += ms;
+    if (decks.playing) decks.pos += ms;
+    engine.tick();
+    await pumpEventQueue();
+  }
+
+  /// The sink raises an event. A running engine wakes itself for it; a hand-stepped one is stepped.
+  Future<void> emit(NativeMixEventType type, {String? reason}) async {
+    native.emit(type, reason: reason);
+    engine.tick();
+    await pumpEventQueue();
+  }
+}
+
+void main() {
+  group('the native path of the engine', () {
+    test('without a native port it is the engine it always was: arms the standby deck 4 s early', () async {
+      final r = await _Rig.make(withNative: false);
+      await r.seekTo(64000);
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'nothing to do 30 s early');
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.decks.calls.first, startsWith('prepare cue=0'));
+      expect(r.native.calls, isEmpty);
+    });
+
+    test('a native port that is switched off is not used', () async {
+      final r = await _Rig.make(native: _Native()..on = false);
+      await r.seekTo(64000);
+      expect(r.native.calls, isEmpty);
+      await r.seekTo(90000);
+      expect(r.decks.calls.first, startsWith('prepare'), reason: 'the legacy engine carries on');
+    });
+
+    test('arms about 30 s before the takeover, not before', () async {
+      final r = await _Rig.make();
+      await r.seekTo(60000); // 33.75 s to go
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.native.calls, isEmpty);
+
+      await r.seekTo(64000); // 29.75 s to go
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.native.calls, <String>['incomingFile b', 'arm', 'clipNext b']);
+      expect(r.native.armedPlan!.takeoverMs, 93750);
+      expect(r.native.armedPlan!.inFile, '/music/b.m4a', reason: 'the plan knows the file it renders from');
+      expect(r.decks.calls, isEmpty, reason: 'no standby deck: one player does it all');
+    });
+
+    test('the next window item becomes ClippingAudioSource(B, start: resumeMs) with the native resume point', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.native.clippedFile, '/music/b.m4a');
+      expect(r.native.clippedStart, const Duration(microseconds: 9123400),
+          reason: 'exactly what the native side said, to the microsecond');
+    });
+
+    test('the sink\'s events become the progress and handoff the UI already listens to', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.engine.ui.value.phase, TransitionPhase.arming);
+
+      // Time runs to the takeover; the sink says it began.
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      expect(r.engine.phase, TransitionPhase.fading);
+      expect(r.engine.ui.value.progress, 0.0);
+      expect(r.engine.ui.value.incomingId, 'b');
+      expect(r.engine.ui.value.outgoingId, 'a');
+      expect(r.engine.ui.value.handedOff, isFalse);
+      expect(r.engine.ui.value.spanMs, 6000, reason: 'the visual clock needs the overlap length');
+
+      await r.step(1500); // a quarter in
+      expect(r.engine.ui.value.progress, closeTo(0.25, 0.02));
+      expect(r.engine.ui.value.handedOff, isFalse);
+
+      await r.step(1500); // halfway
+      expect(r.engine.ui.value.progress, closeTo(0.5, 0.02));
+      expect(r.engine.ui.value.handedOff, isTrue, reason: 'the handoff at the midpoint, as before');
+      expect(r.engine.ui.value.isMix, isFalse, reason: 'a plain fade is not announced as a mix');
+
+      await r.emit(NativeMixEventType.done);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.engine.ui.value.phase, TransitionPhase.idle);
+      expect(r.hooks.settled, <bool>[true]);
+    });
+
+    test('no Dart volume ticks, no deck work, no swap in a native mix', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      for (var i = 0; i < 200; i++) {
+        await r.step(30);
+      }
+      await r.emit(NativeMixEventType.done);
+      expect(r.decks.gainCalls, 0);
+      expect(r.decks.calls, isEmpty);
+      expect(r.decks.swaps, 0);
+      expect(r.hooks.handoffs, isEmpty, reason: 'the window is intact: the player advances by itself');
+      expect(r.engine.lastMix.value, isNotNull);
+      expect(r.engine.lastMix.value!.completed, isTrue);
+    });
+
+    test('the native handoff event also marks the UI handoff', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(300);
+      expect(r.engine.ui.value.handedOff, isFalse);
+      await r.emit(NativeMixEventType.handoff);
+      await r.step(33);
+      expect(r.engine.ui.value.handedOff, isTrue);
+    });
+
+    test('progress comes from the player position: a pause freezes it', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(2000);
+      final p = r.engine.ui.value.progress;
+      r.decks.playing = false;
+      await r.step(5000);
+      expect(r.engine.ui.value.progress, p);
+    });
+  });
+
+  group('when the native mixer refuses, the legacy engine does the transition', () {
+    Future<void> expectLegacyTakesOver(_Rig r) async {
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'back to idle after the refusal');
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.decks.calls.first, startsWith('prepare cue=0'), reason: 'the standby deck is armed as it always was');
+    }
+
+    test('the arm fails', () async {
+      final r = await _Rig.make(native: _Native()..armResult = null);
+      await r.seekTo(64000);
+      expect(r.native.calls, contains('restoreNext'));
+      expect(r.native.calls, contains('abort refused'));
+      await expectLegacyTakesOver(r);
+      expect(r.native.calls.where((c) => c == 'arm').length, 1, reason: 'the same pair is not retried');
+    });
+
+    test('the song is only a stream', () async {
+      final r = await _Rig.make(native: _Native()..file = null);
+      await r.seekTo(64000);
+      expect(r.native.calls, isNot(contains('arm')));
+      await expectLegacyTakesOver(r);
+    });
+
+    test('the window is not as expected (the clip is refused)', () async {
+      final r = await _Rig.make(native: _Native()..clipOk = false);
+      await r.seekTo(64000);
+      expect(r.native.calls, contains('restoreNext'));
+      await expectLegacyTakesOver(r);
+    });
+
+    test('there is no audio session yet', () async {
+      final r = await _Rig.make(native: _Native()..session = null);
+      await r.seekTo(64000);
+      expect(r.native.calls, isNot(contains('arm')));
+      await expectLegacyTakesOver(r);
+    });
+
+    test('the sink aborts before it ever started', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.native.emit(NativeMixEventType.aborted, reason: 'late');
+      await r.step(250);
+      expect(r.native.calls, contains('restoreNext'));
+      await expectLegacyTakesOver(r);
+    });
+
+    test('armed, but the sink never starts the mix', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      await r.seekTo(97000); // past the takeover and its grace
+      expect(r.native.calls, contains('restoreNext'));
+      expect(r.engine.phase, TransitionPhase.idle);
+    });
+
+    test('too little time to arm: the legacy engine has the pair', () async {
+      final r = await _Rig.make();
+      await r.seekTo(92000); // 1.75 s to the takeover
+      expect(r.native.calls, isEmpty);
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.decks.calls.first, startsWith('prepare'));
+    });
+  });
+
+  group('a skip or a seek abandons a native mix', () {
+    test('while armed: the renderer is taken back', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.engine.bail();
+      await pumpEventQueue();
+      expect(r.native.calls, contains('abort bail'));
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.hooks.settled, <bool>[false]);
+      // A seek is not a refusal: the pair is armed again from the new position.
+      r.native.calls.clear();
+      await r.seekTo(70000);
+      expect(r.native.calls, contains('arm'));
+    });
+
+    test('mid-mix: aborted, the UI goes back to idle', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(1000);
+      expect(r.engine.phase, TransitionPhase.fading);
+
+      r.engine.bail();
+      await pumpEventQueue();
+      expect(r.native.calls, contains('abort bail'));
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.engine.ui.value.phase, TransitionPhase.idle);
+      expect(r.engine.lastMix.value!.completed, isFalse);
+      expect(r.decks.gainCalls, 0, reason: 'no legacy ramp: the sink ramps the renderer out itself');
+    });
+
+    test('the sink\'s own abort ends the UI mix too', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(500);
+      await r.emit(NativeMixEventType.aborted, reason: 'underrun');
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.hooks.settled.last, isFalse);
+      expect(r.native.calls, contains('restoreNext'));
+    });
+
+    test('a track change while armed gives the pair up', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.current = 'x';
+      await r.step(250);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.native.calls, contains('abort bail'));
+    });
+
+    test('a stale plan\'s events are ignored', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.native.controller.add(const NativeMixEvent(type: NativeMixEventType.started, id: 'old->new'));
+      await r.step(100);
+      expect(r.engine.phase, TransitionPhase.arming);
+    });
+  });
+
+  group('the region the native side decodes', () {
+    test('is what the mix consumes plus half a second', () {
+      const plan = MixPlan(
+        id: 'a->b',
+        type: MixType.crossfade,
+        outId: 'a',
+        inId: 'b',
+        takeoverMs: 0,
+        cueMs: 1000,
+        outGain: MixEnvelope([MixPoint(0, 1), MixPoint(6000, 0)]),
+        inGain: MixEnvelope([MixPoint(0, 0), MixPoint(6000, 1)]),
+      );
+      expect(NativeMixer.regionMsFor(plan), 6000 + 500);
+
+      // Stretched by 1.1 for 4 s and then back to 1.0 over 2 s: 4400 + (1.1 + 1.0) / 2 * 2000 = 6500 ms.
+      const stretched = MixPlan(
+        id: 'a->b',
+        type: MixType.beat,
+        outId: 'a',
+        inId: 'b',
+        takeoverMs: 0,
+        cueMs: 0,
+        inRate: MixEnvelope([MixPoint(0, 1.1), MixPoint(4000, 1.1), MixPoint(6000, 1.0)]),
+      );
+      expect(NativeMixer.regionMsFor(stretched), closeTo(6500 + 500, 2));
+    });
+  });
+}

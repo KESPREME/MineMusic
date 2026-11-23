@@ -42,6 +42,9 @@ import '../services/session/session_snapshot.dart';
 import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
+import '../services/transition/native_mix_host.dart';
+import '../services/transition/native_mix_port.dart' show kAutomixNative;
+import '../services/transition/native_mixer.dart';
 import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
 import '../services/transition/transition_settings.dart';
@@ -1663,7 +1666,31 @@ for (final track in releases)
           durationMs: _windowedTracks[id]?.durationMs ?? 0),
     ),
     settings: transitionSettings,
+    // AutoMix v2's native mixer, only in a build made with --dart-define=AUTOMIX_NATIVE=true.
+    native: kAutomixNative
+        ? NativeMixHost(
+            audio: _audioService,
+            mixer: NativeMixer.shared,
+            fileFor: _nativeFileFor,
+          )
+        : null,
   );
+
+  /// Where to read [trackId]'s audio for a native mix: a file on this device (downloaded, local,
+  /// or already cached by playback), never a stream. Null sends the pair to the legacy engine.
+  Future<String?> _nativeFileFor(String trackId) async {
+    final t = _windowedTracks[trackId];
+    if (t == null) return null;
+    try {
+      if (t.source == 'local' || await isTrackDownloaded(t.id)) {
+        final path = await _localFileFor(t);
+        return path == null || path.isEmpty ? null : path;
+      }
+      return await _audioService.cachedAudioFile(t.id);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// What AutoMix knows about songs: measured once, on this device, kept.
   late final AnalysisService analysisService = AnalysisService(

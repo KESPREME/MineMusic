@@ -35,6 +35,9 @@ import 'package:just_audio/just_audio.dart' show IndexedAudioSource;
 
 import 'fade_curves.dart';
 import 'level_plan.dart';
+import 'mix_plan.dart';
+import 'native_mix_port.dart';
+import 'native_mixer.dart';
 import 'phase_lock.dart';
 import 'track_analysis.dart';
 import 'transition_planner.dart';
@@ -287,11 +290,17 @@ class TransitionEngine {
     required this.settings,
     int Function()? nowMs,
     this.autoSchedule = true,
+    this.native,
   }) : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch) {
     settings.addListener(poke);
+    _nativeSub = native?.events.listen(_onNativeEvent);
   }
 
   final TransitionDecks decks;
+
+  /// AutoMix v2's native mixer, when this build has it (kAutomixNative) - null otherwise, and then
+  /// the engine is exactly the two-deck engine it always was.
+  final NativeMixPort? native;
   final TransitionHooks hooks;
   final TransitionSettings settings;
   final int Function() _nowMs;
@@ -421,6 +430,10 @@ class TransitionEngine {
     if (_disposed) return;
     _cancelEase(reset: true);
     _cancelRelease();
+    if (_nativeRun && (_phase == TransitionPhase.arming || _phase == TransitionPhase.fading)) {
+      _nativeBail();
+      return;
+    }
     switch (_phase) {
       case TransitionPhase.idle:
       case TransitionPhase.bailing:
@@ -452,6 +465,7 @@ class TransitionEngine {
 
   void dispose() {
     _disposed = true;
+    _nativeSub?.cancel();
     _timer?.cancel();
     _cancelAnalysisWait();
     _easeTimer?.cancel();
@@ -472,9 +486,9 @@ class TransitionEngine {
       case TransitionPhase.idle:
         next = _tickIdle();
       case TransitionPhase.arming:
-        next = _tickArming();
+        next = _nativeRun ? _tickNativeArming() : _tickArming();
       case TransitionPhase.fading:
-        next = _tickFading();
+        next = _nativeRun ? _tickNativeFading() : _tickFading();
       case TransitionPhase.bailing:
         next = _tickBailing();
       case TransitionPhase.sleepFade:
@@ -539,6 +553,11 @@ class TransitionEngine {
     final plan = _planFor(ctx, durMs);
     if (plan.isNone) return null;
 
+    if (_nativeOn) {
+      final nativeNext = _nativeIdle(ctx, durMs, pos, speed);
+      if (nativeNext != null) return nativeNext;
+    }
+
     final remainingWall = ((plan.startAtMs - pos) / speed).round();
     if (remainingWall > armLeadMs) {
       // Nothing to do until shortly before it is needed.
@@ -597,23 +616,28 @@ class TransitionEngine {
       _setUpcoming(_upcomingOf(ctx, durMs, _planCached!, outgoing, incoming));
       return _planCached!;
     }
-    final plan = TransitionPlanner.plan(PlanRequest(
-      durationMs: durMs,
-      nextDurationMs: ctx.nextDurationMs,
-      style: settings.style,
-      crossfadeMs: settings.crossfade.inMilliseconds,
-      crossfadeAlbums: settings.crossfadeAlbums,
-      matchTempo: settings.matchTempo,
-      albumSequential: ctx.albumSequential,
-      outgoing: outgoing,
-      incoming: incoming,
-    ));
+    final plan = TransitionPlanner.plan(_planRequestFor(ctx, durMs, outgoing, incoming));
+
     _planKey = key;
     _planCached = plan;
     _setUpcoming(_upcomingOf(ctx, durMs, plan, outgoing, incoming));
     if (kDebugMode) debugPrint('TransitionEngine: $plan');
     return plan;
   }
+
+  PlanRequest _planRequestFor(
+          TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) =>
+      PlanRequest(
+        durationMs: durMs,
+        nextDurationMs: ctx.nextDurationMs,
+        style: settings.style,
+        crossfadeMs: settings.crossfade.inMilliseconds,
+        crossfadeAlbums: settings.crossfadeAlbums,
+        matchTempo: settings.matchTempo,
+        albumSequential: ctx.albumSequential,
+        outgoing: outgoing,
+        incoming: incoming,
+      );
 
   UpcomingMix _upcomingOf(TransitionContext ctx, int durMs, TransitionPlan plan,
           TrackAnalysis? outgoing, TrackAnalysis? incoming) =>
@@ -1055,12 +1079,344 @@ class TransitionEngine {
             progress: progress,
             outgoingId: ctx?.currentId,
             incomingId: ctx?.nextId,
-            isMix: _plan?.isMix ?? false,
+            isMix: _nativeRun ? _nIsMix : (_plan?.isMix ?? false),
             handedOff: _handedOff,
             spanMs: phase == TransitionPhase.fading
                 ? (_fadeLen / (decks.userSpeed <= 0 ? 1.0 : decks.userSpeed))
                     .round()
                 : 0,
           );
+  }
+  // -- Native mix (AutoMix v2, kAutomixNative) -----------------------------------------------------
+  //
+  // With the native mixer on, the renderer inside the audio sink does the mixing, sample-exact, and
+  // this engine does not touch a volume or a deck: it ARMS ~30 s before the takeover (the native
+  // side decodes the incoming region and the next window item becomes ClippingAudioSource(B, start:
+  // resumeMs)), WATCHES (the sink's events say when the mix started, handed off, ended or was
+  // abandoned) and keeps the UI's progress/handoff stream the legacy engine always produced, from
+  // the same source: player positions. Any refusal, failure or abort hands the pair back to the
+  // legacy engine; a user's skip or seek abandons the mix like it abandons a legacy one.
+
+  /// Arm this long (wall clock) before the takeover. The region decode is budgeted at 1.5 s but a
+  /// refusal must leave the legacy engine its 4 s of arming time, so this is generous.
+  static const int nativeArmLeadMs = 30000;
+
+  /// When a song's analysis is not in yet the plan would be a plain fade; wait for it until this
+  /// close to the takeover.
+  static const int nativeAnalysisWaitMs = 12000;
+
+  /// Less than this before the takeover there is no time to arm: the legacy engine takes the pair.
+  static const int nativeMinArmMs = 2500;
+  static const int nativeTickMs = 250;
+
+  /// The sink did not start the mix this long after the planned takeover: give up on it.
+  static const int nativeStartGraceMs = 3000;
+
+  StreamSubscription<NativeMixEvent>? _nativeSub;
+  bool _nativeRun = false; // the mix in flight (arming or fading) is a native one
+  MixPlan? _nPlan;
+  NativeArmResult? _nResult;
+  bool _nArmed = false;
+  bool _nStarted = false;
+  bool _nHandoffEvent = false;
+  bool _nEnded = false; // the sink said done or aborted
+  bool _nCompleted = false;
+  String? _nReason;
+  bool _nIsMix = false;
+  String? _nBlockedPair; // the native mixer refused this pair: the legacy engine does it
+  int _nStartedAt = 0;
+
+  bool get _nativeOn => native != null && native!.enabled;
+
+  /// The native mixer's share of an idle tick: when to look again, or null when this pair is not
+  /// the native mixer's (the legacy engine carries on with it). Called only where the legacy plan
+  /// says the songs are mixed at all, so a gapless pair or a repeat-one song never gets here.
+  Duration? _nativeIdle(TransitionContext ctx, int durMs, int pos, double speed) {
+    final pair = '${ctx.currentId}>${ctx.nextId}';
+    if (_nBlockedPair == pair) return null;
+    final outgoing = hooks.analysisFor(ctx.currentId, durMs);
+    final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
+    final plan = MixPlanner.plan(MixPlanRequest(
+      request: _planRequestFor(ctx, durMs, outgoing, incoming),
+      outId: ctx.currentId,
+      inId: ctx.nextId,
+    ));
+    if (plan == null || plan.type == MixType.gapless) return null;
+
+    final remaining = ((plan.takeoverMs - pos) / speed).round();
+    // Both songs measured by the time we arm, or as close to the takeover as is safe: the plan is
+    // made once, and a plan made without the analysis is a plain fade.
+    final measured = outgoing != null && incoming != null;
+    final lead = settings.isAutomix && !measured ? nativeAnalysisWaitMs : nativeArmLeadMs;
+    if (remaining > lead) {
+      return Duration(milliseconds: (remaining - lead).clamp(250, 30000));
+    }
+    if (remaining < nativeMinArmMs) {
+      _nBlockedPair = pair;
+      return null;
+    }
+    _startNativeArming(ctx, plan);
+    return const Duration(milliseconds: nativeTickMs);
+  }
+
+  void _startNativeArming(TransitionContext ctx, MixPlan plan) {
+    _cancelEase(reset: true);
+    _phase = TransitionPhase.arming;
+    _nativeRun = true;
+    _ctx = ctx;
+    _plan = null;
+    _nPlan = plan;
+    _nResult = null;
+    _nArmed = false;
+    _nStarted = false;
+    _nHandoffEvent = false;
+    _nEnded = false;
+    _nCompleted = false;
+    _nReason = null;
+    _nIsMix = plan.type == MixType.beat || (upcoming.value?.isMix ?? false);
+    _handedOff = false;
+    _lastP = 0.0;
+    _armedAt = _nowMs();
+    final token = ++_token;
+    _publish(phase: TransitionPhase.arming);
+    unawaited(_nativePrepare(token, ctx, plan));
+  }
+
+  Future<void> _nativePrepare(int token, TransitionContext ctx, MixPlan unfiled) async {
+    final port = native!;
+    try {
+      final file = await port.incomingFile(ctx.nextId);
+      if (token != _token) return;
+      if (file == null || file.isEmpty) return _nativeRefused(token, 'stream-only');
+      final session = port.sessionId;
+      if (session == null) return _nativeRefused(token, 'no-session');
+      // The same plan, now knowing the file.
+      final plan = MixPlanner.plan(MixPlanRequest(
+        request: _planRequestFor(
+            ctx,
+            decks.activeDuration?.inMilliseconds ?? 0,
+            hooks.analysisFor(ctx.currentId, decks.activeDuration?.inMilliseconds ?? 0),
+            hooks.analysisFor(ctx.nextId, ctx.nextDurationMs)),
+        outId: ctx.currentId,
+        inId: ctx.nextId,
+        inFile: file,
+      ));
+      if (plan == null || plan.type == MixType.gapless || !plan.isValid) {
+        return _nativeRefused(token, 'no-plan');
+      }
+      final armed = await port.arm(plan, sessionId: session, inFile: file);
+      if (token != _token) {
+        if (armed != null) unawaited(port.abort(sessionId: session, reason: 'superseded'));
+        return;
+      }
+      if (armed == null) return _nativeRefused(token, 'arm');
+      final clipped = await port.clipNext(
+        nextId: ctx.nextId,
+        file: file,
+        start: Duration(microseconds: (armed.resumeMs * 1000).round()),
+      );
+      if (token != _token) {
+        unawaited(port.abort(sessionId: session, reason: 'superseded'));
+        unawaited(port.restoreNext());
+        return;
+      }
+      if (!clipped) return _nativeRefused(token, 'window');
+      _nPlan = plan;
+      _nResult = armed;
+      _nArmed = true;
+      _nIsMix = plan.type == MixType.beat || (upcoming.value?.isMix ?? false);
+      if (kDebugMode) debugPrint('TransitionEngine: native mix armed: $plan -> $armed');
+    } catch (e) {
+      if (kDebugMode) debugPrint('TransitionEngine: native arming failed: $e');
+      _nativeRefused(token, 'error');
+    }
+  }
+
+  /// The native mixer cannot do this pair: undo what was done and let the legacy engine have it.
+  void _nativeRefused(int token, String reason) {
+    if (token != _token) return;
+    if (kDebugMode) debugPrint('TransitionEngine: native mix refused ($reason), legacy engine takes the pair');
+    final ctx = _ctx;
+    if (ctx != null) _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+    _token++;
+    final port = native;
+    final session = port?.sessionId;
+    if (port != null) {
+      if (session != null) unawaited(port.abort(sessionId: session, reason: 'refused'));
+      unawaited(port.restoreNext());
+    }
+    _endNativeRun(completed: false);
+    poke();
+  }
+
+  Duration? _tickNativeArming() {
+    final ctx = _ctx;
+    final plan = _nPlan;
+    if (ctx == null || plan == null) {
+      _endNativeRun(completed: false);
+      return null;
+    }
+    if (decks.currentId != ctx.currentId) {
+      _nativeBail();
+      return null;
+    }
+    if (_nStarted) {
+      _startNativeFade();
+      return const Duration(milliseconds: fadeTickMs);
+    }
+    if (_nEnded) {
+      // Abandoned before it began (the sink refused the takeover as late, the stream changed...).
+      final reason = _nReason ?? 'aborted';
+      if (kDebugMode) debugPrint('TransitionEngine: native mix aborted before it started ($reason)');
+      _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+      unawaited(native?.restoreNext());
+      _endNativeRun(completed: false);
+      poke();
+      return null;
+    }
+    if (!_nArmed) {
+      if (_nowMs() - _armedAt > 12000) {
+        _nativeRefused(_token, 'arm-timeout');
+        return null;
+      }
+      return const Duration(milliseconds: nativeTickMs);
+    }
+    final pos = decks.activePosition.inMilliseconds;
+    if (pos > plan.takeoverMs + nativeStartGraceMs) {
+      // Armed, and the takeover has come and gone: the sink is not going to mix.
+      _nativeRefused(_token, 'no-start');
+      return null;
+    }
+    return const Duration(milliseconds: nativeTickMs);
+  }
+
+  void _startNativeFade() {
+    final plan = _nPlan!;
+    final pos = decks.activePosition.inMilliseconds;
+    _cancelRelease();
+    _fadeStartPos = plan.takeoverMs;
+    final overlap = plan.outGain.isNotEmpty ? plan.outGain.endMs : plan.mixEndMs;
+    _fadeLen = math.max(1000, overlap.round());
+    _handedOff = false;
+    _lastP = 0.0;
+    _startedLateMs = math.max(0, pos - plan.takeoverMs);
+    _ticks = 0;
+    _maxGapMs = 0;
+    _lastTickAt = _nowMs();
+    _nStartedAt = _lastTickAt;
+    _phase = TransitionPhase.fading;
+    _publish(phase: TransitionPhase.fading, progress: 0);
+  }
+
+  Duration? _tickNativeFading() {
+    if (_nEnded) {
+      unawaited(_nativeFinish());
+      return null;
+    }
+    final plan = _nPlan;
+    if (plan == null) {
+      _endNativeRun(completed: false);
+      return null;
+    }
+    final now = _nowMs();
+    final pos = decks.activePosition.inMilliseconds;
+    // The same number the legacy engine publishes: how far the outgoing song has come through
+    // the overlap, from where the player is (so a pause freezes it, and a stall cannot run it on).
+    final p = math.max(_lastP, ((pos - _fadeStartPos) / _fadeLen).clamp(0.0, 1.0));
+    _lastP = p;
+    if (!_handedOff && (p >= handoffAt || _nHandoffEvent)) {
+      _handedOff = true;
+      _setUpcoming(null); // it described the song that has just left
+    }
+    _publish(phase: TransitionPhase.fading, progress: p);
+    if (_ticks > 0) _maxGapMs = math.max(_maxGapMs, now - _lastTickAt);
+    _lastTickAt = now;
+    _ticks++;
+    // The sink always ends a mix with done or aborted; this is the guard against an event lost.
+    final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+    if (now - _nStartedAt > (plan.mixMs / speed).round() + 20000) {
+      _nEnded = true;
+      _nCompleted = false;
+      _nReason = 'no-end-event';
+    }
+    return const Duration(milliseconds: fadeTickMs);
+  }
+
+  Future<void> _nativeFinish() async {
+    final completed = _nCompleted;
+    if (kDebugMode) debugPrint('TransitionEngine: native mix ${completed ? 'done' : 'aborted ($_nReason)'}');
+    _recordNativeTrace(completed: completed);
+    if (!completed) unawaited(native?.restoreNext());
+    _endNativeRun(completed: completed);
+    poke();
+  }
+
+  /// The listener (or the app) is about to change what is playing: abandon the native mix.
+  void _nativeBail() {
+    final port = native;
+    final session = port?.sessionId;
+    _token++;
+    if (port != null && session != null) unawaited(port.abort(sessionId: session, reason: 'bail'));
+    if (_phase == TransitionPhase.fading) _recordNativeTrace(completed: false);
+    // The AudioService transport that raised this puts the original next item back before it moves.
+    _endNativeRun(completed: false);
+    poke();
+  }
+
+  /// Back to idle. [completed]: the mix played through (the session is on the incoming song).
+  void _endNativeRun({required bool completed}) {
+    _setUpcoming(null);
+    _nativeRun = false;
+    _nPlan = null;
+    _nResult = null;
+    _nArmed = false;
+    _phase = TransitionPhase.idle;
+    _publish(phase: TransitionPhase.idle);
+    hooks.onSettled(completed: completed);
+  }
+
+  void _onNativeEvent(NativeMixEvent e) {
+    final plan = _nPlan;
+    if (!_nativeRun || plan == null || e.id != plan.id) return;
+    switch (e.type) {
+      case NativeMixEventType.started:
+        _nStarted = true;
+      case NativeMixEventType.handoff:
+        _nHandoffEvent = true;
+      case NativeMixEventType.done:
+        _nEnded = true;
+        _nCompleted = true;
+      case NativeMixEventType.aborted:
+        _nEnded = true;
+        _nCompleted = false;
+        _nReason = e.reason;
+    }
+    if (kDebugMode) debugPrint('TransitionEngine: native event $e');
+    _reschedule(const Duration(milliseconds: 1));
+  }
+
+  /// The account of a native mix for the diagnostics card: the legacy trace's shape, filled from
+  /// what is known here (the sink's own numbers are in the log line it writes per mix).
+  void _recordNativeTrace({required bool completed}) {
+    final plan = _nPlan;
+    if (plan == null || _ticks == 0) return;
+    final rate = plan.inRate.isEmpty ? 1.0 : plan.inRate.points.first.value;
+    lastMix.value = MixTrace(
+      plan: TransitionPlan(
+        kind: plan.type == MixType.beat ? PlanKind.beatmatched : PlanKind.smart,
+        reason: 'native ${plan.type.code}, resumes at ${_nResult?.resumeMs.round()} ms',
+        startAtMs: plan.takeoverMs,
+        endAtMs: plan.outEndMs ?? plan.takeoverMs + _fadeLen,
+        cueMs: plan.cueMs,
+        incomingRate: rate,
+      ),
+      level: LevelPlan.none,
+      fadeMs: _fadeLen,
+      startedLateMs: _startedLateMs,
+      completed: completed,
+      ticks: _ticks,
+      maxTickGapMs: _maxGapMs,
+    );
+    if (!kReleaseMode) debugPrint('${lastMix.value}');
   }
 }
