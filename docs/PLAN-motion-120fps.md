@@ -368,7 +368,28 @@ Follows `.kiro/steering/workflow.md` and superpowers' `subagent-driven-developme
 - **Device:** no phone is connected over adb now. Wave 1–2 tasks are proven by unit and widget tests;
   wave 3 waits for your Phase 0 baseline.
 
-## 7. Decisions for you
+## 7. Decisions (made 2026-11-23, user delegated them)
+
+1. **Loops at ~30 fps on the ambient timer** for equalizer bars, the Library orb's idle drift and the
+   vinyl. They are small or slow, so 30 steps a second reads as continuous; each step at 120 Hz
+   forces a whole-scene frame, which is the heat. Direct manipulation (dragging the orb) runs at
+   display rate. Skeletons and the Explore mesh stay at display rate.
+2. **Route transition: horizontal slide with parallax** (incoming from the right, outgoing to −25%,
+   pop mirrors it, shorter). Transparent shell pages get the shell's baked ambient image painted
+   behind them inside the route while it animates, so the page looks identical to rest and never
+   shows the page underneath. Glass theme only.
+3. **Tab switch: instant.**
+4. **Approved:** one 600 ms track-change colour timing; state-change overshoots removed (the project's
+   own invariant 16); the lyrics morph's panel fade folded into the morph's own controller via an
+   `Interval`. The deck's slow idle hide (700 ms) is a different moment and stays.
+5. **Translation unfold on a vsync ticker: approved**, with identical duration and curve (parity
+   test). It changes how time is measured, not how it looks.
+6. **Haptics map: later.** It does not affect smoothness.
+7. **Phase 6 only after Phase 0 shows main-thread load.**
+8. **Waves 1–2 start now.** Each step is a confirmed mechanism with a test; wave 3 waits for the
+   device baseline.
+
+## 7a. Original options (kept for the record)
 
 1. Equalizer, orb and vinyl loops at ~30 fps on a timer (proposed; reverses the earlier "full rate"
    call), 40 fps (BitChord), or keep full rate. Skeletons and the Explore mesh stay at display rate.
