@@ -1100,6 +1100,15 @@ for (final track in releases)
     _currentTrack = track;
   }
 
+  /// Makes [tracks] the playing collection with [current] on screen, without
+  /// starting playback, for tests of what a song start prefetches.
+  @visibleForTesting
+  void debugSetPlaybackContext(List<Track> tracks, Track current) {
+    _setPlaybackContext(tracks);
+    _currentTrack = current;
+    _updateCurrentIndex();
+  }
+
   /// Whether a callback from lookup [generation] still describes the track on
   /// screen.
   bool _lyricsCurrent(int generation) =>
@@ -3727,6 +3736,7 @@ for (final track in releases)
     }
 
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
 
     // Resume audio service if it was stopped
     // await _audioService.resume(); // (Not needed, play() handles it)
@@ -4021,13 +4031,9 @@ for (final track in releases)
       }
       unawaited(_autoFillQueue(effectiveTrack, generation: gen));
 
-      // Prefetch Metadata (Artist & Album) for Instant Navigation (suppressed in Explore to save battery/data)
-      if (prefetchMetadata) {
-        this.prefetchMetadata(effectiveTrack);
-      }
-
-      // Lyrics prefetch for upcoming tracks
-      _prefetchUpcomingLyrics();
+      // Artist & album pages (suppressed in Explore to save battery/data) and
+      // the lyrics of upcoming tracks, once the player has opened.
+      schedulePlayPrefetch(effectiveTrack, metadata: prefetchMetadata);
 
       // Palette updated earlier in parallel
 
@@ -4808,6 +4814,23 @@ for (final track in releases)
         syncedOnly: _syncedLyricsEnabled,
       );
     }
+  }
+
+  /// Artist and album pages and the lyrics of the next songs are large
+  /// documents decoded on the UI isolate. Run the instant a song starts they
+  /// land inside the player opening and the track-change animations, so they
+  /// wait until those have settled. A newer play replaces the pending run, so
+  /// skipping through songs prefetches only for the one that stays.
+  Timer? _playPrefetchTimer;
+
+  @visibleForTesting
+  void schedulePlayPrefetch(Track track, {bool metadata = true}) {
+    _playPrefetchTimer?.cancel();
+    _playPrefetchTimer = Timer(const Duration(seconds: 2), () {
+      if (_disposed) return;
+      if (metadata) unawaited(prefetchMetadata(track));
+      _prefetchUpcomingLyrics();
+    });
   }
 
   // --- Internal Metadata Fetchers (with Caching) ---
@@ -7020,6 +7043,7 @@ for (final track in releases)
     _networkQualitySubscription?.cancel();
     _connectivityStatusSubscription?.cancel();
     _sleepTimer?.cancel();
+    _playPrefetchTimer?.cancel();
     _downloads.dispose();
     debugPrint('MusicProvider: Disposed.');
     super.dispose();
