@@ -1,11 +1,13 @@
 package com.example.music_streaming_app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.annotation.NonNull;
@@ -24,8 +26,9 @@ import io.flutter.plugin.common.MethodChannel;
 
 /**
  * The few host answers the Dart side cannot get for itself: the installed
- * version, the ABIs, "may this app install APKs", the install hand-off, and
- * moving the task to the background instead of finishing it.
+ * version, the ABIs, "may this app install APKs", the install hand-off, moving
+ * the task to the background instead of finishing it, and how hot the phone is
+ * ("thermalStatus", then "thermalChanged" pushed to Dart; see thermal_service.dart).
  *
  * Every method is defensive; nothing here is allowed to throw into Dart.
  */
@@ -36,13 +39,34 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
     private static final String UPDATES_DIR = "updates";
 
     private final Activity activity;
+    private final MethodChannel channel;
 
-    private AppChannel(Activity activity) {
+    /** Non-null while this activity listens to the OS for thermal changes. */
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
+
+    private AppChannel(Activity activity, MethodChannel channel) {
         this.activity = activity;
+        this.channel = channel;
     }
 
-    static void register(Activity activity, BinaryMessenger messenger) {
-        new MethodChannel(messenger, NAME).setMethodCallHandler(new AppChannel(activity));
+    static AppChannel register(Activity activity, BinaryMessenger messenger) {
+        MethodChannel channel = new MethodChannel(messenger, NAME);
+        AppChannel handler = new AppChannel(activity, channel);
+        channel.setMethodCallHandler(handler);
+        handler.watchThermalStatus();
+        return handler;
+    }
+
+    /** The activity is going away: stop listening, so nothing outlives it. */
+    void dispose() {
+        PowerManager.OnThermalStatusChangedListener listener = thermalListener;
+        thermalListener = null;
+        if (listener == null) return;
+        try {
+            PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+            if (power != null) power.removeThermalStatusListener(listener);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -54,6 +78,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                     break;
                 case "appInfo":
                     result.success(appInfo());
+                    break;
+                case "thermalStatus":
+                    result.success(thermalStatus());
                     break;
                 case "canInstall":
                     result.success(canInstall());
@@ -91,6 +118,44 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
         }
         m.put("abis", abis);
         return m;
+    }
+
+    /**
+     * PowerManager.THERMAL_STATUS_*: 0 (none) to 6 (shutdown). Android below 10
+     * has no such API, and "none" is the honest answer there.
+     */
+    private int thermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0;
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        return power == null ? 0 : power.getCurrentThermalStatus();
+    }
+
+    /**
+     * Pushes every change to Dart, and the current status once now: Dart reads
+     * the status itself when it starts, but it can outlive this activity (the
+     * audio service keeps the engine), and then this is how it catches up. The
+     * callbacks run on the main thread, which is where a channel call belongs.
+     */
+    private void watchThermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        try {
+            PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+            if (power == null) return;
+            thermalListener = this::pushThermalStatus;
+            power.addThermalStatusListener(activity.getMainExecutor(), thermalListener);
+            pushThermalStatus(power.getCurrentThermalStatus());
+        } catch (Throwable t) {
+            thermalListener = null;
+        }
+    }
+
+    private void pushThermalStatus(int status) {
+        if (thermalListener == null) return; // disposed while this was queued
+        try {
+            channel.invokeMethod("thermalChanged", status);
+        } catch (Throwable ignored) {
+            // The engine is gone; there is nobody to tell.
+        }
     }
 
     private boolean canInstall() {

@@ -43,6 +43,7 @@ public class MainActivity extends AudioServiceFragmentActivity {
 
     private AudioManager audioManager;
     private EventChannel.EventSink eventSink;
+    private AppChannel appChannel;
 
     /**
      * Re-applies the refresh-rate request when this activity's display changes
@@ -74,8 +75,9 @@ public class MainActivity extends AudioServiceFragmentActivity {
         super.configureFlutterEngine(flutterEngine);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
-        // Version, ABIs, install hand-off, move-to-background.
-        AppChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
+        // Version, ABIs, install hand-off, move-to-background, thermal status.
+        if (appChannel != null) appChannel.dispose();
+        appChannel = AppChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
         // Equalizer, bass boost, spatial widening, loudness: native audio effects.
         EqualizerChannel.register(audioManager, flutterEngine.getDartExecutor().getBinaryMessenger());
 
@@ -233,6 +235,10 @@ public class MainActivity extends AudioServiceFragmentActivity {
     @Override
     protected void onDestroy() {
         stopWatchingDisplay();
+        if (appChannel != null) {
+            appChannel.dispose();
+            appChannel = null;
+        }
         super.onDestroy();
     }
 

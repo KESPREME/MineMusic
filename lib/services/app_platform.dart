@@ -1,9 +1,10 @@
 // lib/services/app_platform.dart
 //
 // The few things only the host can answer: which version is installed, which
-// ABIs it runs, whether it may install an APK, and how to leave without being
-// killed. One channel (`mine_music/app`), every call guarded - on a desktop, in
-// a test, or before the engine is attached it degrades instead of throwing.
+// ABIs it runs, whether it may install an APK, how hot the phone is, and how to
+// leave without being killed. One channel (`mine_music/app`), every call
+// guarded - on a desktop, in a test, or before the engine is attached it
+// degrades instead of throwing.
 
 import 'dart:async';
 
@@ -120,6 +121,36 @@ class AppPlatform {
     try {
       await channel.invokeMethod<void>('openInstallSettings');
     } catch (_) {}
+  }
+
+  /// How hot the phone is: `PowerManager.THERMAL_STATUS_*`, 0 (none) to 6
+  /// (shutdown). Null when the host cannot say (not Android, no engine, an
+  /// error), which callers read as "cool". Android below 10 answers 0.
+  static Future<int?> thermalStatus() async {
+    try {
+      return await channel.invokeMethod<int>('thermalStatus');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Calls [listener] with the status each time the host reports a change
+  /// (`thermalChanged`), until it is replaced or cleared with null. The host
+  /// pushes nothing else on this channel, so this holds its one handler.
+  static void listenForThermalChanges(void Function(int status)? listener) {
+    try {
+      channel.setMethodCallHandler(listener == null
+          ? null
+          : (call) async {
+              final status = call.arguments;
+              if (call.method == 'thermalChanged' && status is int) {
+                listener(status);
+              }
+              return null;
+            });
+    } catch (_) {
+      // No binding yet (a plain test): there is no host to hear from.
+    }
   }
 
   /// Hands [path] to the system installer. Only files under the app's cache
