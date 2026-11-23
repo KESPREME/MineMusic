@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import '../design/tokens/motion.dart';
 import '../widgets/jelly_icon_button.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -456,7 +457,7 @@ class _StyleCard extends StatelessWidget {
                   AnimatedScale(
                     scale: selected ? 1 : 0.6,
                     duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutBack,
+                    curve: Motion.standard,
                     child: AnimatedOpacity(
                       opacity: selected ? 1 : 0,
                       duration: const Duration(milliseconds: 160),

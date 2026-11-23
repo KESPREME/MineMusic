@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'jelly_press.dart';
 import 'song_sheet_plan.dart';
 import '../theme/app_font.dart';
+import '../design/tokens/motion.dart';
 import '../utils/app_image_cache.dart';
 import 'package:flutter/services.dart';
 import 'package:palette_generator/palette_generator.dart';
@@ -947,6 +948,8 @@ class _Reveal extends StatelessWidget {
 }
 
 /// The like star: a jelly circle whose glyph morphs (a bounce into colour) when toggled.
+/// The glyph pops in with ONE small overshoot ([Motion.settle]): it acknowledges
+/// the press, it is not a value moving to a new resting place.
 class _LikeButton extends StatelessWidget {
   const _LikeButton({required this.liked, required this.accent, required this.onTap});
 
@@ -971,7 +974,7 @@ class _LikeButton extends StatelessWidget {
           child: Center(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 280),
-              switchInCurve: Curves.elasticOut,
+              switchInCurve: Motion.settle,
               switchOutCurve: Curves.easeIn,
               transitionBuilder: (child, anim) => ScaleTransition(
                 scale: anim,
@@ -1046,7 +1049,7 @@ class _QuickTile extends StatelessWidget {
             children: [
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOutBack,
+                switchInCurve: Motion.enter,
                 transitionBuilder: (c, a) => ScaleTransition(scale: a, child: FadeTransition(opacity: a, child: c)),
                 child: confirmed
                     ? Icon(Icons.check_rounded, key: const ValueKey('done'), size: 26, color: accent)

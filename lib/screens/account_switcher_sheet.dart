@@ -339,7 +339,7 @@ class _Trailing extends StatelessWidget {
     return AnimatedScale(
       scale: selected ? 1 : 0,
       duration: Motion.normal,
-      curve: Motion.springCurve,
+      curve: Motion.standard,
       child: Icon(Icons.check_rounded, color: theme.colorScheme.primary, size: 22),
     );
   }

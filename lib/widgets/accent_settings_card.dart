@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../providers/accent_controller.dart';
 import 'jelly_press.dart';
@@ -152,7 +153,7 @@ class _AccentDot extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutBack,
+        curve: Motion.standard,
         width: selected ? 38 : 32,
         height: selected ? 38 : 32,
         decoration: BoxDecoration(

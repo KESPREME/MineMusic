@@ -9,6 +9,7 @@ import '../../core/test_environment.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../services/canvas_resolution_service.dart';
 import '../../services/innertube/innertube_service.dart';
 import '../../services/explore/explore_engine.dart';
@@ -296,7 +297,7 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                   child: AnimatedScale(
                     scale: activePlaying ? 0.80 : 1.0,
                     duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutBack,
+                    curve: Motion.standard,
                     child: Semantics(
                       label: 'Play',
                       button: true,

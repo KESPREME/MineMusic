@@ -5,13 +5,14 @@
 // (Auto / 64 / 128 / 256 / 320), anything that used to be a dialog with radio
 // buttons. One tap instead of three, and the whole set stays visible.
 //
-// The thumb springs rather than snaps, each segment flexes under the finger like
-// the rest of the app's controls, and every segment is a real semantic button
-// with a selected state.
+// The thumb glides to the pick and stops on it (no overshoot: it is a state
+// change), each segment flexes under the finger like the rest of the app's
+// controls, and every segment is a real semantic button with a selected state.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
 
@@ -55,7 +56,7 @@ class SettingsSegmented<T> extends StatelessWidget {
           if (index >= 0)
             AnimatedAlign(
               duration: reduce ? Duration.zero : const Duration(milliseconds: 340),
-              curve: Curves.easeOutBack,
+              curve: Motion.standard,
               alignment: Alignment(n == 1 ? 0 : -1 + 2 * index / (n - 1), 0),
               child: FractionallySizedBox(
                 widthFactor: 1 / n,

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../services/app_platform.dart';
 import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
@@ -123,7 +124,7 @@ class UpdateActionButton extends StatelessWidget {
                 ),
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 240),
-                switchInCurve: Curves.easeOutBack,
+                switchInCurve: Motion.enter,
                 switchOutCurve: Curves.easeIn,
                 transitionBuilder: (child, anim) => FadeTransition(
                   opacity: anim,

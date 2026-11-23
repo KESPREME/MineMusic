@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../design/tokens/motion.dart';
+
 /// Liquid-glass toggle. Track is a frosted pill; when ON an ink-drop
 /// radial accent bloom diffuses from the thumb side. Thumb is a white
-/// glass circle that slides with a spring.
+/// glass circle that glides to its side and stops on it (a state change never
+/// overshoots, invariant 16).
 ///
 /// Touch: the thumb stretches along the track while the finger is down (the
 /// way an iOS switch does) and springs back past its rest width on release, so
@@ -115,7 +118,7 @@ class _LiquidSwitchState extends State<LiquidSwitch> {
           children: [
             AnimatedAlign(
               duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutBack,
+              curve: Motion.standard,
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: AnimatedContainer(
                 // Out quickly on touch, back with a hair of overshoot: the same

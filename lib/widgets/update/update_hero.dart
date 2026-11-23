@@ -16,6 +16,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../services/update/update_models.dart';
 import 'update_copy.dart';
 
@@ -217,7 +218,7 @@ class _Badge extends StatelessWidget {
     };
     return AnimatedScale(
       duration: const Duration(milliseconds: 380),
-      curve: Curves.easeOutBack,
+      curve: Motion.standard,
       scale: icon == null ? 0 : 1,
       child: Container(
         width: 36,
