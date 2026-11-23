@@ -11,11 +11,11 @@ import '../design/motion/ambient_loop.dart';
 /// pixels of bars - and, because it sat in the queue row's layer, dirtied the
 /// row around it too. Now a tick repaints only this icon.
 ///
-/// The loop is on the shared ~30 Hz [AmbientLoop], not a repeating
+/// The loop is on the shared ~40 Hz [AmbientLoop], not a repeating
 /// AnimationController. On Impeller a running Ticker submits a whole-scene frame
 /// on every vsync (glass lenses included) however small the thing it repaints,
 /// so a playing icon used to hold its whole page at the display rate for the
-/// length of the song. Here it asks for one frame per 33 ms, and for none while
+/// length of the song. Here it asks for one frame per 25 ms, and for none while
 /// the track is paused, the page is covered, or reduced motion is on.
 class AnimatedEqualizerIcon extends StatefulWidget {
   final bool isPlaying;
@@ -35,7 +35,7 @@ class AnimatedEqualizerIcon extends StatefulWidget {
 
 class _AnimatedEqualizerIconState extends State<AnimatedEqualizerIcon>
     with AmbientLoopStateMixin<AnimatedEqualizerIcon> {
-  final AmbientLoop _loop = AmbientLoop(period: AmbientPeriod.equalizer);
+  final AmbientLoop _loop = AmbientLoop(period: AmbientPeriod.equalizerIcon);
 
   @override
   AmbientLoop get ambientLoop => _loop;
@@ -73,10 +73,18 @@ class EqualizerBarsPainter extends CustomPainter {
   final bool isPlaying;
   final Color color;
 
+  /// How many of the original 900 ms passes one loop covers (see
+  /// [AmbientPeriod.equalizerIcon]). The bars' sines run a fractional number of
+  /// cycles per pass (1.6, 2.3, 1.9) and a whole number (16, 23, 19) per ten.
+  static const double _passesPerLoop = 10;
+
   /// Bar heights as a fraction of the icon size at animation value [value].
+  /// For any elapsed time these are the heights the 900 ms loop gave, until
+  /// that loop would have wrapped; the wrap now happens ten passes later, where
+  /// every bar is back at its start.
   static List<double> heightsAt(double value, bool isPlaying) {
     if (!isPlaying) return const [0.45, 0.75, 0.35];
-    final t = value * 2 * pi;
+    final t = value * _passesPerLoop * 2 * pi;
     return [
       0.35 + 0.60 * ((sin(t * 1.6) + 1) / 2),
       0.45 + 0.55 * ((sin(t * 2.3 + 1.2) + 1) / 2),

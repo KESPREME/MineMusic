@@ -4,8 +4,15 @@ import 'ambient_clock.dart';
 
 /// Loop periods shared by more than one widget (or too slow to name inline).
 abstract final class AmbientPeriod {
-  /// Three-bar equalizer icons ([AnimatedEqualizerIcon], CollectionEqualizer).
+  /// [CollectionEqualizer]'s three bars. Its waves repeat exactly once per
+  /// loop, so the loop wraps without a jump.
   static const Duration equalizer = Duration(milliseconds: 900);
+
+  /// [AnimatedEqualizerIcon]'s three bars. Their sines run 1.6, 2.3 and 1.9
+  /// cycles per 900 ms, so a 900 ms loop would snap at its wrap. Ten times that
+  /// is 16, 23 and 19 whole cycles, so every bar is back at its start where the
+  /// loop restarts. `EqualizerBarsPainter` rescales its phase by the same ten.
+  static const Duration equalizerIcon = Duration(milliseconds: 9000);
 
   /// The Liquid Orb's idle float and breathing.
   static const Duration orbIdle = Duration(milliseconds: 3500);
