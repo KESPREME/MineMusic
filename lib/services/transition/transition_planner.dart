@@ -23,6 +23,8 @@
 
 import 'dart:math' as math;
 
+import 'loudness.dart';
+import 'mix_plan.dart';
 import 'track_analysis.dart';
 import 'transition_settings.dart';
 
@@ -306,4 +308,416 @@ class _BarAlignment {
   final int endAt;
   final int cue;
   final double rate;
+}
+
+// -- AutoMix v2 mix plans ---------------------------------------------------
+
+/// Everything [MixPlanner] needs: the legacy [PlanRequest] (analysis of both songs,
+/// the listener's settings) plus the ids and file the native mixer works with.
+class MixPlanRequest {
+  const MixPlanRequest({
+    required this.request,
+    required this.outId,
+    required this.inId,
+    this.inFile = '',
+    this.continuous = false,
+  });
+
+  final PlanRequest request;
+  final String outId;
+  final String inId;
+
+  /// The incoming song's file, for the native region decoder.
+  final String inFile;
+
+  /// True for a pair that is meant to run on without a seam although it is not an
+  /// album pair: the outgoing ends loud (no tail) and the incoming starts loud. Decided
+  /// by the caller from the song edges; the analysis does not carry it yet.
+  final bool continuous;
+}
+
+/// Turns today's plan inputs into a [MixPlan] for the native renderer: types G (gapless),
+/// B (beat-matched blend) and X (smart crossfade). Pure and deterministic, like
+/// [TransitionPlanner], whose legacy [TransitionPlan] path it leaves untouched.
+///
+/// Numbers are docs/PLAN-automix-v2.md section 2; the ones taken from BitChord (bass swap
+/// position, glide step) are starting points to be re-fitted on a listening set.
+class MixPlanner {
+  const MixPlanner._();
+
+  /// Grid confidence needed to beat-match; a bar-snapped start needs only [alignConfidence].
+  static const double beatConfidence = TransitionPlanner.minBeatConfidence;
+  static const double alignConfidence = 0.3;
+
+  /// Incoming speed that still counts as one tempo: slowing smears less than speeding up.
+  static const double minRate = 0.92;
+  static const double maxRate = 1.12;
+
+  /// Beats of overlap, and the length it is clamped to.
+  static const int overlapBeats = 16;
+  static const int shortOverlapBeats = 8;
+  static const double shortOverlapRateDeviation = 0.07;
+  static const int minOverlapMs = 4000;
+  static const int maxOverlapMs = 16000;
+
+  /// An 8- or 4-bar phrase boundary is used only while it throws away at most this much
+  /// of the outgoing song's end.
+  static const int maxDiscardedMs = 12000;
+
+  static const double beatSwapFraction = 0.65;
+  static const double beatSwapDb = -18.0;
+  static const double crossfadeSwapFraction = 0.6;
+  static const double crossfadeSwapDb = -12.0;
+  static const int fallbackSwapWidthMs = 500;
+
+  /// The incoming song's speed returns to 1.0 at most this much per beat (0.75 %), once
+  /// the outgoing song is this far down.
+  static const double glideStepPerBeat = 0.0075;
+  static const double glideAfterOutgoingDb = -10.0;
+
+  /// The glide may run past the end of the overlap by this much (the renderer plays the
+  /// extra frames); a pair that needs longer is not beat-matched.
+  static const int maxGlideOverrunMs = 8000;
+
+  /// Loudness balancing: under this the ear hears no mismatch; the incoming song is
+  /// boosted by at most [maxBoostDb] (peaks under the limiter) and cut by at most
+  /// [maxCutDb], then released to its own level over [levelReleaseMs].
+  static const double levelDeadbandDb = 1.5;
+  static const double maxBoostDb = 6.0;
+  static const double maxCutDb = 12.0;
+  static const int levelReleaseMs = 8000;
+
+  /// Points per equal-power gain curve (linear segments: max error 3e-4 against sin/cos).
+  static const int gainSegments = 32;
+
+  /// The plan for this pair, or null when the pair is not mixed at all (a song under
+  /// [TransitionPlanner.minTrackMs]).
+  static MixPlan? plan(MixPlanRequest r) {
+    final q = r.request;
+    if (q.durationMs < TransitionPlanner.minTrackMs) return null;
+    if ((q.albumSequential && !q.crossfadeAlbums) || r.continuous) {
+      return _gapless(r);
+    }
+    if (q.style == TransitionStyle.automix) {
+      return _beat(r) ?? _smartCrossfade(r) ?? _plainCrossfade(r);
+    }
+    return _plainCrossfade(r);
+  }
+
+  // -- G: the record plays on ------------------------------------------------
+
+  static MixPlan _gapless(MixPlanRequest r) => MixPlan(
+        id: _id(r),
+        type: MixType.gapless,
+        outId: r.outId,
+        inId: r.inId,
+        inFile: r.inFile,
+        takeoverMs: r.request.durationMs,
+        cueMs: 0,
+      );
+
+  // -- B: beat-matched blend -------------------------------------------------
+
+  static MixPlan? _beat(MixPlanRequest r) {
+    final q = r.request;
+    final out = q.outgoing;
+    final inc = q.incoming;
+    if (!_analysed(q, out, inc)) return null;
+    if (!out!.hasBeats || !inc!.hasBeats) return null;
+    if (out.beatConfidence < beatConfidence || inc.beatConfidence < beatConfidence) {
+      return null;
+    }
+    if (out.downbeatsMs.isEmpty || inc.downbeatsMs.isEmpty) return null;
+
+    final rate = out.bpm / TransitionPlanner.alignTempoOctave(out.bpm, inc.bpm);
+    if (rate < minRate || rate > maxRate) return null;
+    // Without permission to stretch, only tempos that already agree are blended on the grid.
+    if (!q.matchTempo && (rate - 1).abs() > 0.01) return null;
+    final stretch = (rate - 1).abs() < 0.0005 ? 1.0 : _round(rate, 10000);
+
+    final contentEnd = _contentEnd(q, out);
+    if (contentEnd == null) return null;
+
+    final beatMs = 60000.0 / out.bpm;
+    final barMs = beatMs * 4;
+    var beats = (stretch - 1).abs() > shortOverlapRateDeviation
+        ? shortOverlapBeats
+        : overlapBeats;
+    beats = math.max(beats, (minOverlapMs / beatMs).ceil());
+    beats = math.min(beats, (maxOverlapMs / beatMs).floor());
+    final overlap = _round1(beats * beatMs);
+
+    final start = _phraseStart(out, contentEnd - overlap, barMs);
+    if (start == null || start < q.durationMs * 0.3) return null;
+
+    // The incoming song enters on its first bar line after the dead air.
+    final audible = math.max(0, math.min(inc.audibleStartMs, TransitionPlanner.maxSkippedLeadInMs));
+    final incBarMs = 4 * 60000.0 / inc.bpm;
+    int? cue;
+    for (final d in inc.downbeatsMs) {
+      if (d >= audible) {
+        cue = d;
+        break;
+      }
+    }
+    if (cue == null || cue > TransitionPlanner.maxSkippedLeadInMs + 4 * incBarMs) {
+      return null;
+    }
+
+    // Tempo: B starts at `stretch` and glides back to 1.0 once the outgoing is under -10 dB.
+    var inRate = MixEnvelope.empty;
+    var rateEnd = 0.0;
+    if (stretch != 1.0) {
+      final glideStart = _round1(
+          math.acos(math.pow(10, glideAfterOutgoingDb / 20)) / (math.pi / 2) * overlap);
+      final glideEnd =
+          _round1(glideStart + (1 - stretch).abs() / glideStepPerBeat * beatMs);
+      if (glideEnd - overlap > maxGlideOverrunMs) return null;
+      inRate = MixEnvelope(<MixPoint>[
+        MixPoint(0, stretch),
+        MixPoint(glideStart, stretch),
+        MixPoint(glideEnd, 1.0),
+      ]);
+      rateEnd = glideEnd;
+    }
+
+    var swap = (beatSwapFraction * overlap / barMs).round() * barMs;
+    if (swap < barMs) swap = barMs;
+    while (swap + beatMs > overlap && swap > barMs) {
+      swap -= barMs;
+    }
+    swap = _round1(swap);
+
+    return _build(
+      r,
+      type: MixType.beat,
+      takeoverMs: start,
+      overlapMs: overlap,
+      cueMs: cue,
+      swapAtMs: swap,
+      swapWidthMs: _round1(beatMs),
+      swapDb: beatSwapDb,
+      inRate: inRate,
+      rateEnd: rateEnd,
+      rateForLevel: stretch,
+    );
+  }
+
+  /// The latest outgoing bar line at or before [latestStart] that opens an 8-bar phrase,
+  /// else a 4-bar one, else any bar line. Phrases are counted from the first bar of the
+  /// music (the first bar line after the dead air). An 8- or 4-bar boundary is skipped
+  /// when it would throw away more than [maxDiscardedMs] of the song's end; a plain bar
+  /// line must be within 1.5 bars (the legacy rule).
+  static int? _phraseStart(TrackAnalysis out, double latestStart, double barMs) {
+    final db = out.downbeatsMs;
+    var first = 0;
+    while (first < db.length && db[first] < out.audibleStartMs) {
+      first++;
+    }
+    for (final bars in const <int>[8, 4, 1]) {
+      int? best;
+      for (var i = first; i < db.length; i++) {
+        if (db[i] > latestStart) break;
+        if ((i - first) % bars == 0) best = db[i];
+      }
+      if (best == null) continue;
+      final discarded = latestStart - best;
+      final cap = bars == 1 ? barMs * 1.5 : maxDiscardedMs.toDouble();
+      if (discarded <= cap) return best;
+    }
+    return null;
+  }
+
+  // -- X: smart crossfade ------------------------------------------------------
+
+  /// X with analysis: the fade sits over the outgoing song's own outro, starts on a bar
+  /// line when the grid is at all trusted, and the incoming song enters on a bar line too.
+  static MixPlan? _smartCrossfade(MixPlanRequest r) {
+    final q = r.request;
+    final out = q.outgoing;
+    final inc = q.incoming;
+    if (!_analysed(q, out, inc)) return null;
+    final contentEnd = _contentEnd(q, out!);
+    if (contentEnd == null) return null;
+
+    final outroMs = out.outroStartMs > 0 ? contentEnd - out.outroStartMs : 0;
+    var fade = outroMs >= TransitionPlanner.smartMinFadeMs
+        ? outroMs.clamp(TransitionPlanner.smartMinFadeMs, TransitionPlanner.smartMaxFadeMs)
+        : q.crossfadeMs.clamp(TransitionPlanner.smartMinFadeMs, TransitionPlanner.smartMaxFadeMs);
+    fade = math.min(fade, _shorterThird(q));
+
+    var cue = math.max(0, math.min(inc!.audibleStartMs, TransitionPlanner.maxSkippedLeadInMs));
+    var start = contentEnd - fade;
+
+    // Bar-snapped start: the latest outgoing bar line at or before it, if close.
+    if (out.hasBeats &&
+        out.beatConfidence >= alignConfidence &&
+        out.downbeatsMs.isNotEmpty) {
+      final barMs = 4 * 60000.0 / out.bpm;
+      int? bar;
+      for (final d in out.downbeatsMs) {
+        if (d <= start) bar = d;
+        if (d > start) break;
+      }
+      if (bar != null && start - bar <= barMs * 1.5) start = bar;
+    }
+    // The incoming song enters on its first bar line after the dead air, if close.
+    if (inc.hasBeats && inc.beatConfidence >= alignConfidence && inc.downbeatsMs.isNotEmpty) {
+      final barMs = 4 * 60000.0 / inc.bpm;
+      for (final d in inc.downbeatsMs) {
+        if (d >= cue) {
+          if (d - cue <= barMs * 1.5) cue = d;
+          break;
+        }
+      }
+    }
+    if (start < q.durationMs * 0.3) return null; // never mid-song
+
+    final tempoKnown = out.hasBeats && out.bpm > 0;
+    return _build(
+      r,
+      type: MixType.crossfade,
+      takeoverMs: start,
+      overlapMs: fade.toDouble(),
+      cueMs: cue,
+      swapAtMs: _round1(crossfadeSwapFraction * fade),
+      swapWidthMs: tempoKnown ? _round1(60000.0 / out.bpm) : fallbackSwapWidthMs.toDouble(),
+      swapDb: crossfadeSwapDb,
+    );
+  }
+
+  /// X with no evidence: the listener's length, ending 250 ms before the file does.
+  static MixPlan _plainCrossfade(MixPlanRequest r) {
+    final q = r.request;
+    final fade = TransitionPlanner._boundedFade(q.crossfadeMs, q.durationMs);
+    final end = q.durationMs - TransitionPlanner.tailGuardMs;
+    return _build(
+      r,
+      type: MixType.crossfade,
+      takeoverMs: end - fade,
+      overlapMs: fade.toDouble(),
+      cueMs: 0,
+      swapAtMs: _round1(crossfadeSwapFraction * fade),
+      swapWidthMs: fallbackSwapWidthMs.toDouble(),
+      swapDb: crossfadeSwapDb,
+    );
+  }
+
+  // -- shared ---------------------------------------------------------------------
+
+  static String _id(MixPlanRequest r) => '${r.outId}->${r.inId}';
+
+  /// Both analyses exist, are current, and describe these songs.
+  static bool _analysed(PlanRequest q, TrackAnalysis? out, TrackAnalysis? inc) {
+    if (out == null || inc == null) return false;
+    if (!out.isUsable || !inc.isUsable) return false;
+    if (!out.matchesDuration(q.durationMs)) return false;
+    if (q.nextDurationMs > 0 && !inc.matchesDuration(q.nextDurationMs)) return false;
+    return true;
+  }
+
+  /// Where the outgoing song stops being music; null when its analysis is not believed.
+  static int? _contentEnd(PlanRequest q, TrackAnalysis out) {
+    var end = q.durationMs - TransitionPlanner.tailGuardMs;
+    if (out.contentEndMs > 0) {
+      if (out.contentEndMs < q.durationMs * TransitionPlanner.minTrustedContentFraction) {
+        return null;
+      }
+      end = math.min(end, out.contentEndMs);
+    }
+    return end;
+  }
+
+  /// A fade never swallows more than a third of the shorter of the two songs.
+  static int _shorterThird(PlanRequest q) {
+    final shorter = q.nextDurationMs > 0 ? math.min(q.durationMs, q.nextDurationMs) : q.durationMs;
+    return (shorter * TransitionPlanner.maxFadeFraction).floor();
+  }
+
+  /// The incoming song's level against the outgoing one's over the middle half of the
+  /// overlap, as the gain the incoming needs (dB), or 0 inside the dead band or unmeasured.
+  static double _levelDb(
+    PlanRequest q,
+    int startMs,
+    double overlapMs,
+    int cueMs,
+    double rate,
+  ) {
+    final out = q.outgoing;
+    final inc = q.incoming;
+    if (out == null || inc == null || !out.hasLoudness || !inc.hasLoudness) return 0;
+    final o = overlapMs.round();
+    final outLevel = out.lufsBetween(startMs + o ~/ 4, startMs + o * 3 ~/ 4);
+    final span = (o * rate).round();
+    final inLevel = inc.lufsBetween(cueMs + span ~/ 4, cueMs + span * 3 ~/ 4);
+    if (outLevel <= LoudnessProfile.silent || inLevel <= LoudnessProfile.silent) {
+      return 0;
+    }
+    final delta = outLevel - inLevel;
+    if (delta.abs() < levelDeadbandDb) return 0;
+    return _round(delta.clamp(-maxCutDb, maxBoostDb).toDouble(), 10);
+  }
+
+  /// Equal-power gains over [overlapMs], the bass swap, the level release and the tempo
+  /// glide, as one plan.
+  static MixPlan _build(
+    MixPlanRequest r, {
+    required MixType type,
+    required int takeoverMs,
+    required double overlapMs,
+    required int cueMs,
+    required double swapAtMs,
+    required double swapWidthMs,
+    required double swapDb,
+    MixEnvelope inRate = MixEnvelope.empty,
+    double rateEnd = 0,
+    double rateForLevel = 1.0,
+  }) {
+    final q = r.request;
+    final levelDb = _levelDb(q, takeoverMs, overlapMs, cueMs, rateForLevel);
+
+    final outGain = <MixPoint>[];
+    final inGain = <MixPoint>[];
+    for (var i = 0; i <= gainSegments; i++) {
+      final u = i / gainSegments;
+      final t = i == gainSegments ? overlapMs : _round1(u * overlapMs);
+      outGain.add(MixPoint(t, _round(math.cos(u * math.pi / 2), 100000)));
+      inGain.add(MixPoint(t, _round(math.sin(u * math.pi / 2), 100000)));
+    }
+    if (levelDb != 0) {
+      // The static level on the incoming song is released back to unity after the overlap.
+      final end = overlapMs + levelReleaseMs;
+      inGain.add(MixPoint(end, _round(math.pow(10, -levelDb / 20).toDouble(), 100000), MixCurve.exp));
+    }
+
+    final swapEnd = _round1(swapAtMs + swapWidthMs);
+    return MixPlan(
+      id: _id(r),
+      type: type,
+      outId: r.outId,
+      inId: r.inId,
+      inFile: r.inFile,
+      takeoverMs: takeoverMs,
+      outEndMs: takeoverMs + overlapMs.round(),
+      cueMs: cueMs,
+      levelDb: levelDb,
+      handoffMs: (overlapMs / 2).round(),
+      outGain: MixEnvelope(List<MixPoint>.unmodifiable(outGain)),
+      inGain: MixEnvelope(List<MixPoint>.unmodifiable(inGain)),
+      outLowDb: MixEnvelope(<MixPoint>[
+        const MixPoint(0, 0),
+        MixPoint(swapAtMs, 0),
+        MixPoint(swapEnd, swapDb),
+      ]),
+      inLowDb: MixEnvelope(<MixPoint>[
+        MixPoint(0, swapDb),
+        MixPoint(swapAtMs, swapDb),
+        MixPoint(swapEnd, 0),
+      ]),
+      inRate: inRate,
+    );
+  }
+
+  static double _round1(double v) => (v * 10).round() / 10;
+  static double _round(double v, int scale) => (v * scale).round() / scale;
 }
