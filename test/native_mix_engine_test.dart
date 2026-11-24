@@ -823,8 +823,8 @@ void main() {
 
   group('AM2: the mix starts at the outgoing song\'s mix-out cue, not at its end', () {
     // A 100 s song, 120 BPM, music to 97 s, a cue at 70 s (bar 35); the incoming one the same
-    // tempo. Balanced is 16 beats = 8 s, so the takeover is 70 s (it was 80 s, the latest
-    // 8-bar line that fits before 89 s).
+    // tempo. Balanced is 8 bars = 16 s (AM5-B; it was 8 s), the takeover is 70 s (the cue, 10 s
+    // before the 8-bar phrase start at 80 s) and the overlap ends at 86 s.
     TrackAnalysis outgoing({int mixOutMs = 70000, int songMs = 100000}) => fixtureAnalysis('a',
         durationMs: songMs,
         outroStartMs: songMs - 10000,
@@ -852,8 +852,8 @@ void main() {
       expect(r.engine.phase, TransitionPhase.arming);
       expect(r.native.armedPlan!.takeoverMs, 70000);
       expect(r.native.armedPlan!.type, MixType.beat);
-      expect(r.native.armedPlan!.outEndMs, 78000);
-      expect(r.native.armedPlan!.handoffMs, 4000, reason: 'the title switches at the middle of the overlap');
+      expect(r.native.armedPlan!.outEndMs, 86000);
+      expect(r.native.armedPlan!.handoffMs, 8000, reason: 'the title switches at the middle of the overlap');
     });
 
     test('the incoming song is fetched 120 s before the cue', () async {
@@ -868,7 +868,7 @@ void main() {
       final r = await rig();
       await r.engine.settings.setMixLength(MixLength.quick);
       await r.seekTo(41000);
-      expect(r.native.armedPlan!.outEndMs! - r.native.armedPlan!.takeoverMs, 4000);
+      expect(r.native.armedPlan!.outEndMs! - r.native.armedPlan!.takeoverMs, 8000, reason: 'Quick: 4 bars = 8 s');
     });
 
     test('an analysis that arrives with the cue still 25 s ahead is used', () async {
@@ -927,7 +927,7 @@ void main() {
       expect(r.engine.phase, TransitionPhase.arming);
       expect(r.decks.calls.first, startsWith('prepare cue=3000'));
       expect(r.engine.upcoming.value!.startAtMs, 70000);
-      expect(r.engine.upcoming.value!.endAtMs, 78000);
+      expect(r.engine.upcoming.value!.endAtMs, 86000);
     });
 
     test('without a cue nothing changes: the takeover is where it was', () async {

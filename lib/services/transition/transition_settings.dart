@@ -21,40 +21,49 @@ enum TransitionStyle {
   automix,
 }
 
-/// How long an AutoMix overlap lasts. In beats when the songs have a trusted
-/// grid (so it is a phrase), in seconds when they do not.
+/// How long an AutoMix overlap lasts: [bars] of the outgoing song's grid (a phrase of it) when the
+/// grid is trusted, seconds when it is not. Apple's mixes run 19-21 s and more, so these are long:
+/// the incoming song is audible well before the title switches at the middle.
 ///
-///   quick     8 beats, or 4-6 s
-///   balanced  16 beats, or 8-12 s (the default)
-///   long      32 beats, or 12-20 s - only when both songs are instrumental
-///             enough at the join, else it is balanced
+///   quick     4 bars (16 beats), about  8 s at 120 BPM; rails 6-10 s
+///   balanced  8 bars (32 beats), about 16 s at 120 BPM; rails 12-24 s (the default)
+///   long      16 bars (64 beats), about 32 s at 120 BPM; rails 20-40 s - only when both
+///             songs are instrumental enough at the join and in near keys, else it is balanced
+///
+/// The rails (minMs..maxMs) keep an extreme tempo honest: a length whose bars run past its rail
+/// does not fit and the planner steps down to the next shorter one (see
+/// TransitionPlanner.placeMix); one that runs under it gets extra whole bars. With no grid the
+/// overlap is the middle of the rails ([gridlessMs]).
 enum MixLength {
-  quick(beats: 8, minMs: 4000, maxMs: 6000, gridMinMs: 4000, gridMaxMs: 8000),
-  balanced(beats: 16, minMs: 8000, maxMs: 12000, gridMinMs: 4000, gridMaxMs: 16000),
-  long(beats: 32, minMs: 12000, maxMs: 20000, gridMinMs: 12000, gridMaxMs: 20000);
+  quick(bars: 4, minMs: 6000, maxMs: 10000),
+  balanced(bars: 8, minMs: 12000, maxMs: 24000),
+  long(bars: 16, minMs: 20000, maxMs: 40000);
 
   const MixLength({
-    required this.beats,
+    required this.bars,
     required this.minMs,
     required this.maxMs,
-    required this.gridMinMs,
-    required this.gridMaxMs,
   });
 
-  /// The overlap, in beats of the outgoing song, when its grid is trusted.
-  final int beats;
+  /// The overlap, in bars of the outgoing song, when its grid is trusted.
+  final int bars;
 
-  /// The overlap in ms with no grid: the range, the planner takes its middle.
+  /// The same in beats (4/4).
+  int get beats => bars * 4;
+
+  /// The shortest and the longest the overlap may run, ms.
   final int minMs;
   final int maxMs;
 
-  /// The shortest and the longest an overlap in beats may run, ms (a fast song would make 8
-  /// beats a blink; a slow one would make 32 a minute).
-  final int gridMinMs;
-  final int gridMaxMs;
-
-  /// The overlap with no grid, ms: the middle of the range.
+  /// The overlap with no grid, ms: the middle of the rails (Quick 8 s, Balanced 18 s, Long 30 s).
   int get gridlessMs => (minMs + maxMs) ~/ 2;
+
+  /// The next shorter length, null for [quick] (nothing is mixed shorter than Quick).
+  MixLength? get stepDown => switch (this) {
+        MixLength.quick => null,
+        MixLength.balanced => MixLength.quick,
+        MixLength.long => MixLength.balanced,
+      };
 
   String get label => switch (this) {
         MixLength.quick => 'Quick',

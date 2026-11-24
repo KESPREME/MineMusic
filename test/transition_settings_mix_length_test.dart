@@ -60,11 +60,17 @@ void main() {
       expect(s.planVersion, isNot(before));
     });
 
-    test('the lengths are 8, 16 and 32 beats, and seconds when there is no grid', () {
-      expect([for (final l in MixLength.values) l.beats], [8, 16, 32]);
-      expect(MixLength.quick.gridlessMs, inInclusiveRange(4000, 6000));
-      expect(MixLength.balanced.gridlessMs, inInclusiveRange(8000, 12000));
-      expect(MixLength.long.gridlessMs, inInclusiveRange(12000, 20000));
+    test('the lengths are 4, 8 and 16 bars (16, 32, 64 beats), and the middle of the rails when there is no grid', () {
+      expect([for (final l in MixLength.values) l.bars], [4, 8, 16]);
+      expect([for (final l in MixLength.values) l.beats], [16, 32, 64]);
+      expect([for (final l in MixLength.values) (l.minMs, l.maxMs)], [(6000, 10000), (12000, 24000), (20000, 40000)]);
+      expect([for (final l in MixLength.values) l.gridlessMs], [8000, 18000, 30000]);
+    });
+
+    test('each length steps down to the next shorter one, never below Quick', () {
+      expect(MixLength.long.stepDown, MixLength.balanced);
+      expect(MixLength.balanced.stepDown, MixLength.quick);
+      expect(MixLength.quick.stepDown, isNull);
     });
   });
 }

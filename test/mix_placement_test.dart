@@ -9,11 +9,13 @@ import 'mix_planner_fixtures.dart';
 
 /// AM2: THE MIX STARTS WHERE A DJ WOULD LEAVE THE SONG, NOT AT ITS VERY END.
 ///
-/// The analysis carries `mixOutMs` (see audio_analyzer_mix_cue_test.dart). Both planners now
-/// begin the overlap there and let it run for the chosen length (Quick / Balanced / Long),
-/// pulled back only when the overlap would run past the last audible moment. Every fixture
-/// song here is the standing one of mix_planner_fixtures.dart: 200 s long, music until 197 s,
-/// an outro from 190 s, and now a mix-out cue at 170 s (an 85th bar line at 120 BPM).
+/// The analysis carries `mixOutMs` (see audio_analyzer_mix_cue_test.dart). Both planners
+/// begin the overlap there when it is earlier than the phrase-aligned start and let it run for
+/// the chosen length (Quick / Balanced / Long: 4 / 8 / 16 bars since AM5-B), pulled back only when
+/// the overlap would run past the last audible moment or the cue would skip more than
+/// min(35 %, 45 s) of the outgoing song. Every fixture song here is the standing one of
+/// mix_planner_fixtures.dart: 200 s long, music until 197 s, an outro from 190 s, and a mix-out
+/// cue at 170 s (an 85th bar line at 120 BPM).
 
 const int _mixOut = 170000;
 
@@ -73,53 +75,56 @@ void main() {
   group('MixPlanner: B (beat-matched) starts at the mix-out cue', () {
     final cases = <(String, MixPlanRequest, String)>[
       (
-        // 120 -> 120, Balanced: 16 beats = 8 s. The cue is bar line 85, so that is the start;
-        // the old rule put it at 184000 (14 s later). Swap: bar nearest 0.65 * 8 s = 3 bars.
-        'Balanced: 16 beats from the cue',
+        // 120 -> 120, Balanced: 8 bars = 16 s. The cue is bar line 85, 6 s before the 8-bar
+        // phrase start (176000), so that is the start (the 16 s are kept; the outgoing song's last
+        // 11 s are skipped, inside the 45 s cap). Swap: bar nearest 0.55 * 16 s = 4 bars.
+        'Balanced: 8 bars from the cue',
         _beatPair(),
-        'B take=170000 cue=3000 outEnd=178000 mix=8000 swap=6000.0 level=0.0 handoff=4000'
+        'B take=170000 cue=3000 outEnd=186000 mix=16000 swap=8000.0 level=0.0 handoff=8000'
       ),
       (
-        'Quick: 8 beats = 4 s',
+        'Quick: 4 bars = 8 s',
         _beatPair(length: MixLength.quick),
-        'B take=170000 cue=3000 outEnd=174000 mix=4000 swap=2000.0 level=0.0 handoff=2000'
+        'B take=170000 cue=3000 outEnd=178000 mix=8000 swap=4000.0 level=0.0 handoff=4000'
       ),
       (
         // Long needs both sides instrumental enough, and nothing here is measured: Balanced.
         'Long with no loudness to say the songs are instrumental: Balanced',
         _beatPair(length: MixLength.long),
-        'B take=170000 cue=3000 outEnd=178000 mix=8000 swap=6000.0 level=0.0 handoff=4000'
+        'B take=170000 cue=3000 outEnd=186000 mix=16000 swap=8000.0 level=0.0 handoff=8000'
       ),
       (
-        // The cue is 192 s: 192 + 8 passes the last audible moment (197 s), so this is the old
-        // placement (latest 4-bar line that fits), not a start 3 s from the end.
-        'a cue too close to the end gives today\'s placement',
+        // The cue is 192 s: 192 + 16 passes the last audible moment (197 s), so the cue is not
+        // used and the mix is not shortened: the phrase start (176 s), not a start 3 s from the end.
+        'a cue too close to the end gives the phrase placement, not a shorter mix',
         fixtureRequest(
           outgoing: outgoingSong(mixOutMs: 192000),
           incoming: incomingSong(bpm: 120),
         ),
-        'B take=184000 cue=3000 outEnd=192000 mix=8000 swap=6000.0 level=0.0 handoff=4000'
+        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=8000.0 level=0.0 handoff=8000'
       ),
       (
-        'mixEarly off (analysis too late to use) is today\'s placement',
+        'mixEarly off (analysis too late to use) is the phrase placement',
         _beatPair(early: false),
-        'B take=184000 cue=3000 outEnd=192000 mix=8000 swap=6000.0 level=0.0 handoff=4000'
+        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=8000.0 level=0.0 handoff=8000'
       ),
       (
-        'a song without a cue still gets the chosen length, ending at its last audible moment',
+        // Quick's latest start is 189 s; the 8-bar boundary 176 s would throw away 13 s (over
+        // 12 s), the 4-bar one is 184 s.
+        'a song without a cue still gets the chosen length, ending on a bar line at its last audible moment',
         fixtureRequest(
           mixLength: MixLength.quick,
           outgoing: outgoingSong(),
           incoming: incomingSong(bpm: 120),
         ),
-        'B take=192000 cue=3000 outEnd=196000 mix=4000 swap=2000.0 level=0.0 handoff=2000'
+        'B take=184000 cue=3000 outEnd=192000 mix=8000 swap=4000.0 level=0.0 handoff=4000'
       ),
     ];
     for (final c in cases) {
       test(c.$1, () => expect(_summary(MixPlanner.plan(c.$2)), c.$3));
     }
 
-    test('Long: 32 beats = 16 s when the outro and the intro are both quiet', () {
+    test('Long: 64 beats = 32 s when the outro and the intro are both quiet', () {
       // The outgoing song's last 30 s sit 6 dB under its body, the incoming one's first 20 s
       // 6 dB under its own: no lead vocal on either side of the join.
       final r = fixtureRequest(
@@ -129,8 +134,10 @@ void main() {
         incoming: incomingSong(
             bpm: 120, lufs: -14, levelsLufs: _introLevels(-14, 20, -20)),
       );
+      // 160 s is the 8-bar boundary under the latest start (165 s); the cue (170 s) is later, so
+      // it does not shorten the mix. The 8 s level release (-2.2 dB) follows the overlap.
       expect(_summary(MixPlanner.plan(r)),
-          'B take=170000 cue=3000 outEnd=186000 mix=16000 swap=10000.0 level=0.0 handoff=8000');
+          'B take=160000 cue=3000 outEnd=192000 mix=40000 swap=18000.0 level=-2.2 handoff=16000');
     });
 
     test('Long falls back to Balanced when the incoming song opens at full voice', () {
@@ -141,46 +148,45 @@ void main() {
         incoming: incomingSong(bpm: 120, lufs: -14, levelsLufs: _levels(-14, 999, -14)),
       );
       final p = MixPlanner.plan(r)!;
-      expect(p.outEndMs! - p.takeoverMs, 8000,
-          reason: 'the overlap; mixMs also counts the level release after it');
+      expect(p.outEndMs! - p.takeoverMs, 16000,
+          reason: 'Balanced, 8 bars; mixMs also counts the level release after it');
     });
   });
 
   group('MixPlanner: X (smart crossfade) starts at the mix-out cue', () {
     final cases = <(String, MixPlanRequest, String)>[
       (
-        // No grid: Balanced is 8-12 s, the middle, 10 s. Before: take=190000 (the outro's own
-        // length, ending at the last audible moment).
-        'Balanced, no grid: 10 s from the cue',
+        // No grid: Balanced is 12-24 s, the middle, 18 s. Before AM5-B: 10 s (8-12 s).
+        'Balanced, no grid: 18 s from the cue',
         _plainPair(),
-        'X take=170000 cue=1200 outEnd=180000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
+        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=10800.0 level=0.0 handoff=9000'
       ),
       (
-        'Quick, no grid: 5 s',
+        'Quick, no grid: 8 s (the middle of 6-10 s)',
         _plainPair(length: MixLength.quick),
-        'X take=170000 cue=1200 outEnd=175000 mix=5000 swap=3000.0 level=0.0 handoff=2500'
+        'X take=170000 cue=1200 outEnd=178000 mix=8000 swap=4800.0 level=0.0 handoff=4000'
       ),
       (
         'Long, no grid and nothing known about the voice: Balanced',
         _plainPair(length: MixLength.long),
-        'X take=170000 cue=1200 outEnd=180000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
+        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=10800.0 level=0.0 handoff=9000'
       ),
       (
         'a cue so late that the overlap would pass the music: it ends at the last audible ms',
         _plainPair(mixOutMs: 192000),
-        'X take=187000 cue=1200 outEnd=197000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
+        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=10800.0 level=0.0 handoff=9000'
       ),
       (
         // Before AM4-B the fade here was the outro's own length (190 s -> 197 s = 7 s); the
-        // length is now the Mix length (10 s) whether or not the song has a cue.
-        'mixEarly off: the Mix length, ending at the last audible ms (10 s)',
+        // length is the Mix length (10 s, 18 s since AM5-B) whether or not the song has a cue.
+        'mixEarly off: the Mix length, ending at the last audible ms (18 s)',
         _plainPair(early: false),
-        'X take=187000 cue=1200 outEnd=197000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
+        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=10800.0 level=0.0 handoff=9000'
       ),
       (
         'the incoming song enters at its mix-in cue when the analysis has one',
         _plainPair(mixInMs: 2500),
-        'X take=170000 cue=2500 outEnd=180000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
+        'X take=170000 cue=2500 outEnd=188000 mix=18000 swap=10800.0 level=0.0 handoff=9000'
       ),
     ];
     for (final c in cases) {
@@ -188,25 +194,27 @@ void main() {
     }
 
     test('F takes the same placement when the outgoing song still has music at the join', () {
-      // A grid trusted only to 0.4: the filter blend, 12 beats of 120 BPM = 6 s from the cue's
-      // bar line (it was an 8 s X of 16 beats before AM4-B).
+      // A grid trusted only to 0.4: the filter blend, 8 bars of 120 BPM = 16 s from the cue's
+      // bar line (it was 6 s before AM5-B, an 8 s X before AM4-B).
       final r = fixtureRequest(
         outgoing: outgoingSong(confidence: 0.4, mixOutMs: _mixOut),
         incoming: incomingSong(confidence: 0.4),
       );
       expect(_summary(MixPlanner.plan(r)),
-          'F take=170000 cue=2905 outEnd=176000 mix=6000 swap=3000.0 level=0.0 handoff=3000');
+          'F take=170000 cue=2905 outEnd=186000 mix=16000 swap=8000.0 level=0.0 handoff=8000');
     });
 
-    test('Long: 16 s when the outro and the intro are both quiet', () {
-      // Both ends sit 21 dB under their songs' body: bare enough for Long, too quiet for F.
+    test('Long: 30 s when the outro and the intro are both quiet', () {
+      // Both ends sit 21 dB under their songs' body: bare enough for Long, too quiet for F. The
+      // overlap (30 s, the middle of 20-40 s) starts at 167 s, before the cue, so the quiet
+      // stretch has to cover it: it starts at 160 s.
       final r = _plainPair(
         length: MixLength.long,
-        outLevels: _levels(-14, 170, -35),
-        inLevels: _introLevels(-14, 20, -35),
+        outLevels: _levels(-14, 160, -35),
+        inLevels: _introLevels(-14, 40, -35),
       );
       expect(_summary(MixPlanner.plan(r)),
-          'X take=170000 cue=1200 outEnd=186000 mix=16000 swap=9600.0 level=0.0 handoff=8000');
+          'X take=167000 cue=1200 outEnd=197000 mix=30000 swap=18000.0 level=0.0 handoff=15000');
     });
   });
 
@@ -232,10 +240,18 @@ void main() {
             // after that is never heard alone), and the incoming one is at full level.
             expect(p.outGain.points.last.value, 0);
             expect(p.inGain.points.firstWhere((q) => q.tMs >= p.outEndMs! - p.takeoverMs).value, 1);
-            // A cue is honoured when it leaves room for the overlap (to the bar line at or
-            // before it, with a grid), and one within 3 s of the end is not a cue at all.
-            if (cue > 0 && cue < 194000 && cue + (p.outEndMs! - p.takeoverMs) <= 197000) {
-              expect(p.takeoverMs, beats ? inInclusiveRange(cue - 3000, cue) : cue);
+            // The outgoing song's rest after the overlap (never heard) is at most 45 s.
+            expect(197000 - p.outEndMs!, lessThanOrEqualTo(45000));
+            // A cue is honoured when it is earlier than the phrase start, leaves room for the
+            // overlap and would skip no more than min(35 %, 45 s) of the rest (to the bar line at
+            // or before it, with a grid); a cue within 3 s of the end is not a cue at all. A cue
+            // later than the phrase start never moves the mix later.
+            final overlap = p.outEndMs! - p.takeoverMs;
+            if (cue >= 200000 * 0.3 && cue < 194000 && cue + overlap <= 197000 && 197000 - (cue + overlap) <= 45000) {
+              expect(p.takeoverMs, lessThanOrEqualTo(cue));
+              if (p.takeoverMs > cue - 3000) {
+                expect(p.takeoverMs, beats ? inInclusiveRange(cue - 3000, cue) : cue);
+              }
             }
           });
         }
@@ -269,25 +285,26 @@ void main() {
         inc: incomingSong(bpm: 0, confidence: 0),
       ));
       expect(p.kind, PlanKind.smart);
-      expect([p.startAtMs, p.endAtMs, p.cueMs], [170000, 180000, 1200]);
+      expect([p.startAtMs, p.endAtMs, p.cueMs], [170000, 188000, 1200]);
     });
 
-    test('smart: Quick is 5 s, a late cue ends at the last audible moment', () {
+    test('smart: Quick is 8 s, a late cue ends at the last audible moment', () {
       final quick = TransitionPlanner.plan(request(
         length: MixLength.quick,
         out: outgoingSong(bpm: 0, confidence: 0, mixOutMs: _mixOut),
         inc: incomingSong(bpm: 0, confidence: 0),
       ));
-      expect(quick.fadeMs, 5000);
+      expect(quick.fadeMs, 8000);
       final late = TransitionPlanner.plan(request(
         out: outgoingSong(bpm: 0, confidence: 0, mixOutMs: 192000),
         inc: incomingSong(bpm: 0, confidence: 0),
       ));
-      expect([late.startAtMs, late.endAtMs], [187000, 197000]);
+      expect([late.startAtMs, late.endAtMs], [179000, 197000]);
     });
 
     test('smart: without a cue, or with mixEarly off, the fade ends at the last audible moment', () {
-      // Before AM4-B this was the outro's own length (7 s); it is the Mix length now (10 s).
+      // Before AM4-B this was the outro's own length (7 s); the Mix length (10 s) until AM5-B,
+      // now 18 s (the middle of Balanced's 12-24 s rails).
       for (final p in [
         TransitionPlanner.plan(request(
           out: outgoingSong(bpm: 0, confidence: 0),
@@ -299,7 +316,7 @@ void main() {
           inc: incomingSong(bpm: 0, confidence: 0),
         )),
       ]) {
-        expect([p.startAtMs, p.endAtMs], [187000, 197000]);
+        expect([p.startAtMs, p.endAtMs], [179000, 197000]);
       }
     });
 
@@ -310,28 +327,28 @@ void main() {
       ));
       expect(p.kind, PlanKind.beatmatched);
       expect(p.startAtMs, 170000);
-      expect(p.fadeMs, 8000, reason: '16 beats of a 120 BPM song = 4 bars');
+      expect(p.fadeMs, 16000, reason: '32 beats of a 120 BPM song = 8 bars');
     });
 
-    test('beat-matched: Long is 8 bars when both sides are quiet at the join', () {
+    test('beat-matched: Long is 16 bars when both sides are quiet at the join', () {
       final p = TransitionPlanner.plan(request(
         length: MixLength.long,
         out: outgoingSong(mixOutMs: _mixOut, lufs: -14, levelsLufs: _levels(-14, 170, -20)),
         inc: incomingSong(bpm: 121, lufs: -14, levelsLufs: _introLevels(-14, 20, -20)),
       ));
-      expect([p.startAtMs, p.fadeMs], [170000, 16000]);
+      expect([p.startAtMs, p.fadeMs], [160000, 32000]);
     });
   });
 
   group('how much earlier (the point of AM2)', () {
     int takeover(MixPlanRequest r) => MixPlanner.plan(r)!.takeoverMs;
 
-    test('B 120 -> 120: 14 s earlier', () {
-      expect(takeover(_beatPair(early: false)) - takeover(_beatPair()), 14000);
+    test('B 120 -> 120: 6 s earlier than the phrase start (the cue is a phrase before it)', () {
+      expect(takeover(_beatPair(early: false)) - takeover(_beatPair()), 6000);
     });
 
-    test('X without an outro rule: 17 s earlier (the fade is the Mix length, 10 s, not the outro)', () {
-      expect(takeover(_plainPair(early: false)) - takeover(_plainPair()), 17000);
+    test('X without an outro rule: 9 s earlier (the fade is the Mix length, 18 s, not the outro)', () {
+      expect(takeover(_plainPair(early: false)) - takeover(_plainPair()), 9000);
     });
 
     test('the overlap is longer than before, never shorter than 4 s', () {
