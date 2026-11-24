@@ -21,6 +21,48 @@ enum TransitionStyle {
   automix,
 }
 
+/// How long an AutoMix overlap lasts. In beats when the songs have a trusted
+/// grid (so it is a phrase), in seconds when they do not.
+///
+///   quick     8 beats, or 4-6 s
+///   balanced  16 beats, or 8-12 s (the default)
+///   long      32 beats, or 12-20 s - only when both songs are instrumental
+///             enough at the join, else it is balanced
+enum MixLength {
+  quick(beats: 8, minMs: 4000, maxMs: 6000, gridMinMs: 4000, gridMaxMs: 8000),
+  balanced(beats: 16, minMs: 8000, maxMs: 12000, gridMinMs: 4000, gridMaxMs: 16000),
+  long(beats: 32, minMs: 12000, maxMs: 20000, gridMinMs: 12000, gridMaxMs: 20000);
+
+  const MixLength({
+    required this.beats,
+    required this.minMs,
+    required this.maxMs,
+    required this.gridMinMs,
+    required this.gridMaxMs,
+  });
+
+  /// The overlap, in beats of the outgoing song, when its grid is trusted.
+  final int beats;
+
+  /// The overlap in ms with no grid: the range, the planner takes its middle.
+  final int minMs;
+  final int maxMs;
+
+  /// The shortest and the longest an overlap in beats may run, ms (a fast song would make 8
+  /// beats a blink; a slow one would make 32 a minute).
+  final int gridMinMs;
+  final int gridMaxMs;
+
+  /// The overlap with no grid, ms: the middle of the range.
+  int get gridlessMs => (minMs + maxMs) ~/ 2;
+
+  String get label => switch (this) {
+        MixLength.quick => 'Quick',
+        MixLength.balanced => 'Balanced',
+        MixLength.long => 'Long',
+      };
+}
+
 class TransitionSettings extends ChangeNotifier {
   TransitionSettings({SharedPreferences? preferences}) : _prefs = preferences;
 
@@ -38,6 +80,7 @@ class TransitionSettings extends ChangeNotifier {
   static const String keyAnalyzeCellular = 'transitions_analyze_cellular';
   static const String keyLevelMatching = 'transitions_level_matching';
   static const String keyTipSeen = 'transitions_tip_seen';
+  static const String keyMixLength = 'transitions_mix_length';
 
   static const int minSeconds = 1;
   static const int maxSeconds = 12;
@@ -54,6 +97,7 @@ class TransitionSettings extends ChangeNotifier {
   bool _matchTempo = true;
   bool _levelMatching = true;
   bool _tipSeen = false;
+  MixLength _mixLength = MixLength.balanced;
   bool _sleepFade = true;
   bool _skipSilence = false;
   bool _analyzeOnCellular = false;
@@ -68,6 +112,9 @@ class TransitionSettings extends ChangeNotifier {
   /// nothing better to say (a song with a hard ending, or not yet analysed).
   int get crossfadeSeconds => _crossfadeSeconds;
   Duration get crossfade => Duration(seconds: _crossfadeSeconds);
+
+  /// AutoMix only: how long the two songs overlap (see [MixLength]).
+  MixLength get mixLength => _mixLength;
 
   /// Whether consecutive tracks of one album are crossfaded. Off: they stay
   /// gapless, because live and concept albums are written to run into each
@@ -114,6 +161,13 @@ class TransitionSettings extends ChangeNotifier {
     final p = _prefs ??= await SharedPreferences.getInstance();
     _enabled = p.getBool(keyEnabled) ?? false;
     final style = p.getString(keyStyle);
+    // Nobody has chosen a length yet (or the value is not one we know): Balanced, which is what
+    // AutoMix did before the choice existed, more or less.
+    final length = p.getString(keyMixLength);
+    _mixLength = MixLength.values.firstWhere(
+      (l) => l.name == length,
+      orElse: () => MixLength.balanced,
+    );
     _style = TransitionStyle.values.firstWhere(
       (s) => s.name == style,
       orElse: () => TransitionStyle.crossfade,
@@ -141,6 +195,21 @@ class TransitionSettings extends ChangeNotifier {
     final v = value.clamp(minSeconds, maxSeconds);
     return _set(v, _crossfadeSeconds, (x) => _crossfadeSeconds = x,
         (p) => p.setInt(keyCrossfadeSeconds, v));
+  }
+
+  Future<void> setMixLength(MixLength value) => _set(value, _mixLength,
+      (v) => _mixLength = v, (p) => p.setString(keyMixLength, value.name));
+
+  /// The queue's AutoMix switch, on the same setting as this screen's: on makes AutoMix the
+  /// style and turns transitions on; off turns transitions off and leaves the style (so the
+  /// queue chip and Settings agree, and turning it back on finds AutoMix where it was).
+  Future<void> setAutomix(bool on) async {
+    if (on) {
+      await setStyle(TransitionStyle.automix);
+      await setEnabled(true);
+    } else {
+      await setEnabled(false);
+    }
   }
 
   Future<void> setCrossfadeAlbums(bool value) => _set(value, _crossfadeAlbums,
@@ -183,5 +252,5 @@ class TransitionSettings extends ChangeNotifier {
   /// A value that changes whenever anything that changes a PLAN changes. The
   /// engine caches plans against it.
   int get planVersion => Object.hash(_enabled, _style, _crossfadeSeconds,
-      _crossfadeAlbums, _matchTempo, _levelMatching);
+      _crossfadeAlbums, _matchTempo, _levelMatching, _mixLength);
 }
