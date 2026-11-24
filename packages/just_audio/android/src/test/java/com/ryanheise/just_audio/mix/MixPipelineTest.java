@@ -67,6 +67,19 @@ public class MixPipelineTest {
         int flushes;
         Object lastBuffer;
 
+        // DefaultAudioSink's own timestamp bookkeeping (media3 1.x handleBuffer): the first buffer
+        // after a flush sets the media clock; every later one is checked against "where the frames
+        // submitted so far end", and a jump over 200 ms is an UnexpectedDiscontinuityException unless
+        // handleDiscontinuity() asked for a re-sync since the last buffer.
+        boolean keepBytes = true;
+        boolean needsInit = true;
+        boolean needsSync;
+        long startMediaUs;
+        long submittedFrames;
+        int discontinuityErrors;
+        int resyncs;
+        long worstDriftUs;
+
         final AudioSink sink = (AudioSink) Proxy.newProxyInstance(
                 AudioSink.class.getClassLoader(), new Class<?>[] {AudioSink.class}, new InvocationHandler() {
                     @Override
@@ -75,20 +88,50 @@ public class MixPipelineTest {
                             case "configure":
                                 configured.add((Format) args[0]);
                                 return null;
+                            case "handleDiscontinuity":
+                                needsSync = true;
+                                return null;
                             case "handleBuffer": {
                                 final ByteBuffer b = (ByteBuffer) args[0];
                                 handleCalls++;
                                 lastBuffer = b;
-                                if (b.position() == 0) ptsOfFirstCall.add((Long) args[1]);
+                                if (b.position() == 0) {
+                                    final long pts = (Long) args[1];
+                                    ptsOfFirstCall.add(pts);
+                                    final long frameBytes = floatPcm ? 8 : 4;
+                                    if (needsInit) {
+                                        startMediaUs = Math.max(0, pts);
+                                        needsInit = false;
+                                    }
+                                    final long expected = startMediaUs + submittedFrames * 1_000_000L / RATE;
+                                    worstDriftUs = Math.max(worstDriftUs, Math.abs(expected - pts));
+                                    if (!needsSync && Math.abs(expected - pts) > 200_000) {
+                                        discontinuityErrors++;
+                                        needsSync = true;
+                                    }
+                                    if (needsSync) {
+                                        startMediaUs += pts - expected;
+                                        needsSync = false;
+                                        resyncs++;
+                                    }
+                                    submittedFrames += b.remaining() / frameBytes;
+                                }
                                 final int n = Math.min(b.remaining(), acceptPerCall);
-                                final byte[] chunk = new byte[n];
-                                b.get(chunk);
-                                bytes.write(chunk, 0, n);
+                                if (keepBytes) {
+                                    final byte[] chunk = new byte[n];
+                                    b.get(chunk);
+                                    bytes.write(chunk, 0, n);
+                                } else {
+                                    b.position(b.position() + n);
+                                }
                                 return !b.hasRemaining();
                             }
                             case "flush":
                                 flushes++;
                                 bytes.reset();
+                                needsInit = true;
+                                needsSync = false;
+                                submittedFrames = 0;
                                 return null;
                             case "isEnded":
                                 return ended;
@@ -788,6 +831,15 @@ public class MixPipelineTest {
      * media clock for it is B's file clock, which is the song's clock.
      */
     private void firstMixThenClippedB() throws Exception {
+        firstMixThenClippedB(false);
+    }
+
+    /**
+     * @param aEndsEarly the outgoing song ends before the renderer is done (the real-time shape of a
+     *     mix over a song's last seconds): ExoPlayer announces the next item while the end of the mix is
+     *     still being written, so the delegate's re-sync request comes well before the jump it is for.
+     */
+    private void firstMixThenClippedB(boolean aEndsEarly) throws Exception {
         open(true);
         final long takeoverMs = 500;
         final long t = takeoverIdx(takeoverMs);
@@ -795,7 +847,7 @@ public class MixPipelineTest {
         final long cueIdx = 200_000;
         final FakeRenderer r = arm(m, cueIdx, takeoverMs);
         final long resumeIdx = cueIdx + m;
-        feedA(0, t + L + m + 4096 + 960 + 4000);
+        feedA(0, aEndsEarly ? t + 2500 : t + L + m + 4096 + 960 + 4000);
         sink.setOutputStreamOffsetUs(OFFSET_B);
         sink.handleDiscontinuity();
         feed(k -> bFull(resumeIdx + k), 0, 12000, OFFSET_B + CLIP_START_US, 0);
@@ -843,5 +895,118 @@ public class MixPipelineTest {
         assertEquals("late", late.reason);
         final long frame = ((Number) late.info.get("takeoverFrame")).longValue();
         assertTrue("its own takeover frame (" + frame + "), 15 s before the stream's start", frame < 0);
+    }
+
+    // ---- the delegate must never see a timestamp that does not follow its own frames ---------------
+
+    @Test
+    public void theSpliceMovesTheTimeline_andTheDelegateIsToldAtThatMoment() throws Exception {
+        // The outgoing song ends while the end of the mix is still being written. ExoPlayer announces
+        // the next item then: the sink forwards that at once, the delegate re-syncs on the very next
+        // buffer (the mix's own, which is consistent) and the real jump, B's first timestamp at the
+        // splice, reaches DefaultAudioSink as an UnexpectedDiscontinuityException (device run 2, T1).
+        firstMixThenClippedB(true);
+        assertEquals("no discontinuity error at the splice", 0, delegate.discontinuityErrors);
+        assertTrue("the jump was announced and the delegate re-synced on it", delegate.resyncs >= 2);
+    }
+
+    @Test
+    public void aStreamWithNoJump_isNeverAnnounced() throws Exception {
+        open(true);
+        feedA(0, 30000);
+        sink.playToEndOfStream();
+        assertEquals(0, delegate.discontinuityErrors);
+        assertEquals("only the first buffer sets the clock, and that is not a re-sync", 0, delegate.resyncs);
+    }
+
+    /** 44.1 kHz in, 48 kHz out by linear interpolation (the shape of the native converter, not its quality). */
+    private static RateConverter.Factory linearConverter() {
+        return (src, dst) -> new RateConverter() {
+            private final double step = (double) src / dst; // input frames per output frame
+            private double pos = 0; // next output position, in input frames from the last block's first frame
+            private float prevL, prevR;
+            private boolean havePrev;
+
+            @Override
+            public int maxOutputFrames(int in) {
+                return (int) Math.ceil(in * (double) dst / src) + 4;
+            }
+
+            @Override
+            public int process(ByteBuffer in, int n, ByteBuffer out, int cap) {
+                int o = 0;
+                for (int i = 0; i < n; i++) {
+                    final float l = in.getFloat(8 * i);
+                    final float r = in.getFloat(8 * i + 4);
+                    if (!havePrev) {
+                        prevL = l;
+                        prevR = r;
+                        havePrev = true;
+                    }
+                    // Output positions in [i - 1, i) lie between the previous input frame and this one.
+                    while (pos < i && o < cap) {
+                        final double f = pos - (i - 1);
+                        out.putFloat(8 * o, (float) (prevL + (l - prevL) * f));
+                        out.putFloat(8 * o + 4, (float) (prevR + (r - prevR) * f));
+                        o++;
+                        pos += step;
+                    }
+                    prevL = l;
+                    prevR = r;
+                }
+                pos -= n; // the next block's frame 0 is this one's frame n
+                return o;
+            }
+
+            @Override
+            public int flush(ByteBuffer out, int cap) {
+                return 0;
+            }
+
+            @Override
+            public int latencyInputFrames() {
+                return 0;
+            }
+
+            @Override
+            public void reset() {
+                pos = 0;
+                havePrev = false;
+            }
+
+            @Override
+            public void close() {}
+        };
+    }
+
+    @Test
+    public void fiveMinutesAt44100ThroughThe48kPipeline_neverDriftFromTheDelegatesExpectedPts() throws Exception {
+        delegate.keepBytes = false;
+        sink = new MixAudioSink(delegate.sink, null, RATE, linearConverter());
+        sink.setAudioSessionId(77);
+        sink.configure(format(44100, true), 0, null);
+        sink.setOutputStreamOffsetUs(OFFSET_A);
+        floatPcm = true;
+        final int chunk = 4096;
+        final long total = 300L * 44100;
+        final ByteBuffer b = ByteBuffer.allocate(chunk * 8).order(ByteOrder.LITTLE_ENDIAN);
+        for (long s = 0; s < total; s += chunk) {
+            final int n = (int) Math.min(chunk, total - s);
+            b.clear();
+            for (int i = 0; i < n; i++) {
+                final float v = (float) (0.3 * Math.sin(2 * Math.PI * 440.0 * (s + i) / 44100));
+                b.putFloat(v);
+                b.putFloat(v);
+            }
+            b.flip();
+            assertTrue(sink.handleBuffer(b, OFFSET_A + s * 1_000_000L / 44100, 1));
+        }
+        sink.playToEndOfStream();
+        assertEquals(0, delegate.discontinuityErrors);
+        assertTrue("the converter wrote about 5 minutes at 48 kHz: " + delegate.submittedFrames,
+                Math.abs(delegate.submittedFrames - 300L * RATE) < 4096);
+        final long oneBufferUs = chunk * 1_000_000L / 44100;
+        assertTrue("the delegate's expected timestamp stayed within one buffer of the stream's: "
+                + delegate.worstDriftUs + " us", delegate.worstDriftUs <= oneBufferUs);
     }
 }

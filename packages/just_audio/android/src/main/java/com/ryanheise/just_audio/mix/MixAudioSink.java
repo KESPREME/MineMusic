@@ -113,7 +113,10 @@ public final class MixAudioSink extends ForwardingAudioSink {
     private long emitIdx;
     private long anchorEmitIdx;
     private long anchorPtsUs;
-
+    /** Where the frames offered to the delegate so far end, on the timestamps it was given; unset after a flush. */
+    private long writtenEndUs = C.TIME_UNSET;
+    /** A timestamp this far from {@link #writtenEndUs} is a jump (the delegate's own limit is 200 ms). */
+    static final long JUMP_US = 100_000;
     // ---- the stream ----------------------------------------------------------------------------
     private float[] fifo = new float[0];
     private int fifoCount;
@@ -342,6 +345,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
             if (pendingActive || staged.position() > 0) {
                 if (!tryWrite()) return false;
             }
+            writtenEndUs = C.TIME_UNSET; // the delegate is fed directly now: its own clock rules
             if (!MixControl.isDump()) {
                 return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount);
             }
@@ -995,6 +999,22 @@ public final class MixAudioSink extends ForwardingAudioSink {
         return pendingActive || staged.position() > 0;
     }
 
+    /**
+     * The delegate checks every buffer's timestamp against where the frames it was given so far end,
+     * and a jump over 200 ms is an UnexpectedDiscontinuityException (non-fatal, but it is an error in
+     * the log) unless it was told {@link AudioSink#handleDiscontinuity()} since the last buffer. ExoPlayer
+     * says that when the next item starts, which is when its first buffer reaches this sink, but the
+     * sink's output runs behind its input (the mix's tail, the incoming song's collected head), so the
+     * jump reaches the delegate later and the notice has been spent on a buffer that was not the jump.
+     * So the jump is announced here, right before the first buffer after it.
+     */
+    private void announceJump(int bytes) {
+        if (writtenEndUs != C.TIME_UNSET && Math.abs(pendingPtsUs - writtenEndUs) > JUMP_US) {
+            super.handleDiscontinuity();
+        }
+        writtenEndUs = pendingPtsUs + framesToUs(bytes / (floatPcm ? 8 : 4));
+    }
+
     /** Offers staged output to the delegate. True when nothing is owed any more. */
     private boolean tryWrite() throws InitializationException, WriteException {
         for (;;) {
@@ -1015,6 +1035,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
                 pending = ready;
                 pendingPtsUs = stagedPtsUs;
                 pendingActive = true;
+                announceJump(ready.remaining());
             }
             final int start = pending.position();
             super.handleBuffer(pending, pendingPtsUs, 1);
@@ -1132,6 +1153,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
         emitIdx = 0;
         anchorEmitIdx = 0;
         anchorPtsUs = 0;
+        writtenEndUs = C.TIME_UNSET;
         needBase = true;
         endFlushed = false;
         aEnded = false;
