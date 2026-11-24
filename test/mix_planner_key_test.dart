@@ -9,15 +9,16 @@ import 'mix_planner_fixtures.dart';
 /// AM3: THE KEY OF THE TWO SONGS SHAPES THE OVERLAP.
 ///
 /// Two rules, nothing else in the planner moves:
-///   * keys at least 4 steps apart on the Camelot wheel: a beat-matched overlap is at most 8 beats
-///     (a clash is heard for a shorter time)
-///   * Mix length Long (32 beats) only when the keys are 0 or 1 step apart, on top of the rule
+///   * keys at least 4 steps apart on the Camelot wheel: a beat-matched overlap steps down one
+///     length (Long -> Balanced -> Quick; AM5-B, it was a cap of 8 beats: a clash is heard for a
+///     shorter time)
+///   * Mix length Long (64 beats) only when the keys are 0 or 1 step apart, on top of the rule
 ///     that both songs are instrumental at the join
 /// A key that was not measured, or is too weak to believe, takes no part: the planner then does
 /// exactly what it did before keys existed.
 ///
 /// Fixture songs are the standing ones of mix_planner_fixtures.dart (200 s, a mix-out cue at 170 s,
-/// 120 BPM, 16 beats = 8 s at Balanced).
+/// 120 BPM, 32 beats = 16 s at Balanced, 8 s at Quick, 32 s at Long).
 
 const int _mixOut = 170000;
 
@@ -61,32 +62,32 @@ MixPlanRequest _pair(
     );
 
 void main() {
-  group('MixPlanner B: keys 4 or more steps apart cap the overlap at 8 beats', () {
-    test('no key, or the same key: 16 beats as before', () {
-      expect(_overlap(MixPlanner.plan(_pair('', ''))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '8A'))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '9A'))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '11A'))), 8000, reason: '3 steps still mix');
+  group('MixPlanner B: keys 4 or more steps apart step the length down one', () {
+    test('no key, or the same key: 32 beats = 16 s as before', () {
+      expect(_overlap(MixPlanner.plan(_pair('', ''))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '8A'))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '9A'))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '11A'))), 16000, reason: '3 steps still mix');
     });
 
-    test('4 steps and further: 8 beats = 4 s at 120 BPM', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', '12A'))), 4000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '2A'))), 4000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '2B'))), 4000);
-      expect(_overlap(MixPlanner.plan(_pair('1A', '7A'))), 4000);
+    test('4 steps and further: Balanced steps down to Quick, 16 beats = 8 s at 120 BPM (not 8 beats)', () {
+      expect(_overlap(MixPlanner.plan(_pair('8A', '12A'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '2A'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '2B'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('1A', '7A'))), 8000);
       final p = MixPlanner.plan(_pair('8A', '12A'))!;
       expect(p.type, MixType.beat, reason: 'a clash shortens the mix, it does not refuse it');
     });
 
-    test('the cap is the same wherever the clash lies, in either direction', () {
-      expect(_overlap(MixPlanner.plan(_pair('12A', '8A'))), 4000);
-      expect(_overlap(MixPlanner.plan(_pair('12B', '4B'))), 4000);
-      expect(_overlap(MixPlanner.plan(_pair('3B', '9A'))), 4000, reason: '6 numbers apart and another letter');
+    test('the step is the same wherever the clash lies, in either direction', () {
+      expect(_overlap(MixPlanner.plan(_pair('12A', '8A'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('12B', '4B'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('3B', '9A'))), 8000, reason: '6 numbers apart and another letter');
     });
 
     test('a key that is only on one side, or too weak to believe, is no clash', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', ''))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('', '2A'))), 8000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', ''))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('', '2A'))), 16000);
       final weak = fixtureRequest(
         outgoing: fixtureAnalysis('a',
             outroStartMs: 190000,
@@ -104,10 +105,10 @@ void main() {
             key: '2A',
             keyConf: 0.3),
       );
-      expect(_overlap(MixPlanner.plan(weak)), 8000);
+      expect(_overlap(MixPlanner.plan(weak)), 16000);
     });
 
-    test('Quick (8 beats already) is unchanged by a clash', () {
+    test('Quick (the shortest length) is unchanged by a clash', () {
       final clash = _pair('8A', '2A', length: MixLength.quick);
       final plain = _pair('', '', length: MixLength.quick);
       expect(_overlap(MixPlanner.plan(clash)), _overlap(MixPlanner.plan(plain)));
@@ -115,50 +116,50 @@ void main() {
   });
 
   group('Long only when the keys are 0 or 1 step apart', () {
-    test('B, both songs bare: Long with the same key and with a neighbour', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', '8A', length: MixLength.long, quiet: true))), 16000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '9A', length: MixLength.long, quiet: true))), 16000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '8B', length: MixLength.long, quiet: true))), 16000);
+    test('B, both songs bare: Long (64 beats = 32 s) with the same key and with a neighbour', () {
+      expect(_overlap(MixPlanner.plan(_pair('8A', '8A', length: MixLength.long, quiet: true))), 32000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '9A', length: MixLength.long, quiet: true))), 32000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '8B', length: MixLength.long, quiet: true))), 32000);
     });
 
-    test('B, both songs bare: 2 or 3 steps is Balanced, 4 and more is Balanced capped at 8 beats', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', '10A', length: MixLength.long, quiet: true))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '9B', length: MixLength.long, quiet: true))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '11A', length: MixLength.long, quiet: true))), 8000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '12A', length: MixLength.long, quiet: true))), 4000);
+    test('B, both songs bare: 2 or 3 steps is Balanced, 4 and more is Balanced too (one step down from Long)', () {
+      expect(_overlap(MixPlanner.plan(_pair('8A', '10A', length: MixLength.long, quiet: true))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '9B', length: MixLength.long, quiet: true))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '11A', length: MixLength.long, quiet: true))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '12A', length: MixLength.long, quiet: true))), 16000);
     });
 
     test('no key known: Long as before (the keys take no part)', () {
-      expect(_overlap(MixPlanner.plan(_pair('', '', length: MixLength.long, quiet: true))), 16000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '', length: MixLength.long, quiet: true))), 16000);
+      expect(_overlap(MixPlanner.plan(_pair('', '', length: MixLength.long, quiet: true))), 32000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '', length: MixLength.long, quiet: true))), 32000);
     });
 
-    test('X (no grid): 16 s only for near keys, else Balanced 10 s; no 8-beat cap without a grid', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', '9A', length: MixLength.long, grid: false, quiet: true))), 16000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '10A', length: MixLength.long, grid: false, quiet: true))), 10000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.long, grid: false, quiet: true))), 10000);
-      expect(_overlap(MixPlanner.plan(_pair('', '', length: MixLength.long, grid: false, quiet: true))), 16000);
+    test('X (no grid): 30 s only for near keys, else Balanced 18 s; the clash step is B\'s alone', () {
+      expect(_overlap(MixPlanner.plan(_pair('8A', '9A', length: MixLength.long, grid: false, quiet: true))), 30000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '10A', length: MixLength.long, grid: false, quiet: true))), 18000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.long, grid: false, quiet: true))), 18000);
+      expect(_overlap(MixPlanner.plan(_pair('', '', length: MixLength.long, grid: false, quiet: true))), 30000);
     });
 
-    test('Balanced and Quick never depend on the key beyond the 8-beat cap', () {
-      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.balanced, grid: false))), 10000);
-      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.quick, grid: false))), 5000);
+    test('Balanced and Quick on X never depend on the key', () {
+      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.balanced, grid: false))), 18000);
+      expect(_overlap(MixPlanner.plan(_pair('8A', '2A', length: MixLength.quick, grid: false))), 8000);
     });
   });
 
   group('the legacy planner follows the same two rules', () {
     int fade(MixPlanRequest r) => TransitionPlanner.plan(r.request).fadeMs;
 
-    test('beat-matched: 4 steps shortens 16 beats (8 s) to 8 beats (4 s)', () {
-      expect(fade(_pair('8A', '8A')), 8000);
-      expect(fade(_pair('', '')), 8000);
-      expect(fade(_pair('8A', '12A')), 4000);
+    test('beat-matched: 4 steps steps 32 beats (16 s) down to 16 beats (8 s)', () {
+      expect(fade(_pair('8A', '8A')), 16000);
+      expect(fade(_pair('', '')), 16000);
+      expect(fade(_pair('8A', '12A')), 8000);
       expect(TransitionPlanner.plan(_pair('8A', '12A').request).kind, PlanKind.beatmatched);
     });
 
     test('Long needs near keys', () {
-      expect(fade(_pair('8A', '9A', length: MixLength.long, quiet: true)), 16000);
-      expect(fade(_pair('8A', '10A', length: MixLength.long, quiet: true)), 8000);
+      expect(fade(_pair('8A', '9A', length: MixLength.long, quiet: true)), 32000);
+      expect(fade(_pair('8A', '10A', length: MixLength.long, quiet: true)), 16000);
     });
   });
 

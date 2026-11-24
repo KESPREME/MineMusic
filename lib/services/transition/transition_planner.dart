@@ -204,7 +204,8 @@ class TransitionPlanner {
       final length = chooseLength(r.mixLength, out, inc,
           fromMs: early ? out.mixOutMs : contentEnd - instrumentalWindowMs,
           contentEnd: contentEnd,
-          cue: enter);
+          cue: enter,
+          keyClash: gate != null);
       return placeMix(
         request: r,
         out: out,
@@ -311,9 +312,10 @@ class TransitionPlanner {
         : MixLength.balanced;
   }
 
-  /// The Mix length for this pair: the listener's choice, one step shorter when the keys clash
-  /// ([clashKeyDistance] steps or more apart on the Camelot wheel), and [MixLength.long] only where
-  /// [effectiveMixLength] allows it. Never below [MixLength.quick].
+  /// The Mix length for this pair: the listener's choice, one step shorter when [keyClash] is set
+  /// (a beat-matched blend) and the keys clash ([clashKeyDistance] steps or more apart on the
+  /// Camelot wheel), and [MixLength.long] only where [effectiveMixLength] allows it. Never below
+  /// [MixLength.quick].
   static MixLength chooseLength(
     MixLength wanted,
     TrackAnalysis out,
@@ -321,10 +323,11 @@ class TransitionPlanner {
     required int fromMs,
     required int contentEnd,
     required int cue,
+    bool keyClash = false,
   }) {
     var length = wanted;
     final keys = keyDistance(out, inc);
-    if (keys != null && keys >= clashKeyDistance) length = length.stepDown ?? length;
+    if (keyClash && keys != null && keys >= clashKeyDistance) length = length.stepDown ?? length;
     return effectiveMixLength(length, out, inc, fromMs: fromMs, contentEnd: contentEnd, cue: cue);
   }
 
@@ -834,7 +837,8 @@ class MixPlanner {
     var length = TransitionPlanner.chooseLength(q.mixLength, out, inc,
         fromMs: early ? out.mixOutMs : contentEnd - TransitionPlanner.instrumentalWindowMs,
         contentEnd: contentEnd,
-        cue: cue);
+        cue: cue,
+        keyClash: true);
     if ((stretch - 1).abs() > shortOverlapRateDeviation) length = length.stepDown ?? length;
 
     // Two voices over each other smear: when both songs sing through the overlap the length steps
