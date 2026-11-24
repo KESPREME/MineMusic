@@ -1791,6 +1791,8 @@ child: Transform.scale(
               offset: const Offset(0, -9.0),
               child: Stack(
                 alignment: Alignment.center,
+                // The Mixing label's glow reaches a few dp past the line.
+                clipBehavior: Clip.none,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -17,7 +17,16 @@ class TransitionGlyph extends StatelessWidget {
 }
 
 class TransitionGlyphPainter extends CustomPainter {
-  TransitionGlyphPainter(this.color, {this.overlap = 1.0});
+  /// [overlapOf], when given, is read at paint time in place of [overlap], and [repaint] (the
+  /// listenable it follows) repaints the glyph without rebuilding anything. [blurSigma] above 0
+  /// paints a blurred copy (a glow); 0 is the crisp glyph.
+  TransitionGlyphPainter(
+    this.color, {
+    this.overlap = 1.0,
+    this.overlapOf,
+    this.blurSigma = 0.0,
+    super.repaint,
+  });
 
   final Color color;
 
@@ -25,11 +34,18 @@ class TransitionGlyphPainter extends CustomPainter {
   /// the Now Playing badge animates it with the mix.
   final double overlap;
 
+  /// Where the overlap comes from when it moves with something (the mix's progress); wins over
+  /// [overlap].
+  final double Function()? overlapOf;
+
+  /// The blur of a glow copy, in logical pixels; 0 for the glyph itself.
+  final double blurSigma;
+
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final r = w * 0.27;
-    final apart = w * (0.46 - 0.12 * overlap.clamp(0.0, 1.0));
+    final apart = w * (0.46 - 0.12 * (overlapOf?.call() ?? overlap).clamp(0.0, 1.0));
     final cy = size.height / 2;
     final left = Offset(w / 2 - apart / 2, cy);
     final right = Offset(w / 2 + apart / 2, cy);
@@ -38,23 +54,29 @@ class TransitionGlyphPainter extends CustomPainter {
     final b = Path()..addOval(Rect.fromCircle(center: right, radius: r));
     final lens = Path.combine(PathOperation.intersect, a, b);
 
+    final blur = blurSigma > 0 ? MaskFilter.blur(BlurStyle.normal, blurSigma) : null;
     canvas.drawPath(
       lens,
       Paint()
         ..color = color.withValues(alpha: 0.38)
         ..style = PaintingStyle.fill
-        ..isAntiAlias = true,
+        ..isAntiAlias = true
+        ..maskFilter = blur,
     );
     final ring = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = w * 0.09
-      ..isAntiAlias = true;
+      ..isAntiAlias = true
+      ..maskFilter = blur;
     canvas.drawPath(a, ring);
     canvas.drawPath(b, ring);
   }
 
   @override
   bool shouldRepaint(TransitionGlyphPainter old) =>
-      old.color != color || old.overlap != overlap;
+      old.color != color ||
+      old.overlap != overlap ||
+      old.overlapOf != overlapOf ||
+      old.blurSigma != blurSigma;
 }
