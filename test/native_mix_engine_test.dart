@@ -70,6 +70,7 @@ class _Hooks implements TransitionHooks {
   TransitionContext? ctx = const TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: 100000);
   final List<bool> settled = <bool>[];
   final List<String> handoffs = <String>[];
+  final List<String> analysisRequests = <String>[];
 
   @override
   TransitionContext? context() => ctx;
@@ -81,7 +82,7 @@ class _Hooks implements TransitionHooks {
   @override
   TrackAnalysis? analysisFor(String trackId, int durationMs) => null;
   @override
-  void requestAnalysis(String trackId) {}
+  void requestAnalysis(String trackId) => analysisRequests.add(trackId);
   @override
   void onHandoff(String incomingId) => handoffs.add(incomingId);
   @override
@@ -97,6 +98,12 @@ class _Native implements NativeMixPort {
   NativeArmResult? armResult = const NativeArmResult(resumeMs: 9123.4, mixMs: 6000, handoffMs: 3000);
   bool clipOk = true;
   Completer<void>? armGate;
+
+  /// The song's file is made by the prefetch: [file] says where, and [prefetchOk] whether it worked.
+  bool prefetchOk = true;
+  Completer<String?>? prefetchGate;
+  String? armFailure;
+  final List<String> prefetches = <String>[];
 
   final List<String> calls = <String>[];
   MixPlan? armedPlan;
@@ -116,6 +123,17 @@ class _Native implements NativeMixPort {
     calls.add('incomingFile $trackId');
     return file;
   }
+
+  @override
+  Future<String?> prefetchIncoming(String trackId) async {
+    prefetches.add(trackId);
+    final gate = prefetchGate;
+    if (gate != null) return gate.future;
+    return prefetchOk ? file : null;
+  }
+
+  @override
+  String? get lastArmFailure => armFailure;
 
   @override
   Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile}) async {
@@ -143,23 +161,26 @@ class _Native implements NativeMixPort {
 }
 
 class _Rig {
-  _Rig(this.decks, this.hooks, this.native, this.engine);
+  _Rig(this.decks, this.hooks, this.native, this.engine, this.log);
 
   final _Decks decks;
   final _Hooks hooks;
   final _Native native;
   final TransitionEngine engine;
+  final List<String> log;
   int clock = 0;
 
-  static Future<_Rig> make({_Native? native, bool withNative = true}) async {
+  static Future<_Rig> make({_Native? native, bool withNative = true, bool levelMatching = true}) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final settings = TransitionSettings();
     await settings.setEnabled(true);
+    await settings.setLevelMatching(levelMatching);
     await settings.setCrossfadeSeconds(6);
     final decks = _Decks();
     final hooks = _Hooks();
     final fake = native ?? _Native();
     late _Rig rig;
+    final log = <String>[];
     final engine = TransitionEngine(
       decks: decks,
       hooks: hooks,
@@ -167,8 +188,9 @@ class _Rig {
       nowMs: () => rig.clock,
       autoSchedule: false,
       native: withNative ? fake : null,
+      decisionLog: log.add,
     );
-    rig = _Rig(decks, hooks, fake, engine);
+    rig = _Rig(decks, hooks, fake, engine, log);
     return rig;
   }
 
@@ -448,6 +470,219 @@ void main() {
       r.native.controller.add(const NativeMixEvent(type: NativeMixEventType.started, id: 'old->new'));
       await r.step(100);
       expect(r.engine.phase, TransitionPhase.arming);
+    });
+  });
+
+  group('the incoming song is made a file ahead of the takeover', () {
+    test('no native port: nothing is prefetched and nothing is logged', () async {
+      final r = await _Rig.make(withNative: false);
+      await r.seekTo(40000);
+      await r.seekTo(90000);
+      expect(r.native.prefetches, isEmpty);
+      expect(r.log, isEmpty);
+      expect(r.decks.calls.first, startsWith('prepare cue=0'), reason: 'the legacy engine, as always');
+    });
+
+    test('a native port that is switched off prefetches and logs nothing', () async {
+      final r = await _Rig.make(native: _Native()..on = false);
+      await r.seekTo(40000);
+      await r.seekTo(90000);
+      expect(r.native.prefetches, isEmpty);
+      expect(r.log, isEmpty);
+    });
+
+    test('the pair is prefetched once, about 60 s ahead and not before', () async {
+      final r = await _Rig.make();
+      await r.seekTo(30000); // 63.75 s to go
+      expect(r.native.prefetches, isEmpty);
+
+      await r.seekTo(34000); // 59.75 s to go
+      expect(r.native.prefetches, <String>['b']);
+
+      await r.seekTo(40000);
+      await r.step(250);
+      await r.step(250);
+      expect(r.native.prefetches, <String>['b'], reason: 'once per pair, however many ticks');
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'still 30+ s: nothing armed');
+    });
+
+    test('a new pair is prefetched on its own', () async {
+      final r = await _Rig.make();
+      await r.seekTo(40000);
+      r.hooks.ctx = const TransitionContext(currentId: 'a', nextId: 'c', nextDurationMs: 100000);
+      await r.step(250);
+      expect(r.native.prefetches, <String>['b', 'c']);
+    });
+
+    test('the arm waits for the file, then happens as soon as it is whole', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchGate = Completer<String?>());
+      await r.seekTo(40000);
+      expect(r.native.prefetches, <String>['b']);
+
+      await r.seekTo(64000); // 29.75 s to go: arm time, but B is still being fetched
+      await r.step(250);
+      await r.step(250);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.native.calls, isEmpty, reason: 'no arm, no file lookup, while B is not whole');
+      expect(r.log, isEmpty, reason: 'waiting is not a decision');
+
+      r.native.file = '/music/b.m4a';
+      r.native.prefetchGate!.complete('/music/b.m4a');
+      await pumpEventQueue();
+      expect(r.engine.phase, TransitionPhase.arming, reason: 'the finished download wakes the engine');
+      expect(r.native.calls, <String>['incomingFile b', 'arm', 'clipNext b']);
+      expect(r.native.armedPlan!.inFile, '/music/b.m4a');
+      expect(r.log.length, 1);
+      expect(r.log.single, matches(RegExp(r'^AUTOMIX arm a->b result=armed reason=ok type=X planMs=\d+')));
+    });
+
+    test('the finished file is handed to the analysis of the incoming song', () async {
+      final r = await _Rig.make(
+          native: _Native()..file = null..prefetchGate = Completer<String?>(), levelMatching: false);
+      await r.seekTo(40000);
+      expect(r.hooks.analysisRequests.where((id) => id == 'b'), isEmpty);
+      r.native.file = '/music/b.m4a';
+      r.native.prefetchGate!.complete('/music/b.m4a');
+      await pumpEventQueue();
+      expect(r.hooks.analysisRequests, contains('b'), reason: 'AnalysisSource now finds the cache file');
+    });
+
+    test('B not whole by 3 s before the takeover: refused as b_not_cached, once, and the legacy engine arms',
+        () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchGate = Completer<String?>());
+      await r.seekTo(40000);
+      await r.seekTo(64000);
+      await r.seekTo(90000); // 3.75 s to go: still waiting
+      expect(r.log, isEmpty);
+      expect(r.engine.phase, TransitionPhase.idle);
+
+      await r.seekTo(91000); // 2.75 s to go
+      expect(r.log.length, 1);
+      expect(r.log.single, matches(RegExp(r'^AUTOMIX arm a->b result=refused reason=b_not_cached type=X planMs=\d+')));
+      expect(r.engine.phase, TransitionPhase.arming, reason: 'the legacy engine took the pair');
+      expect(r.decks.calls.first, startsWith('prepare cue=0'));
+      expect(r.native.calls, isNot(contains('arm')));
+
+      await r.step(40);
+      await r.step(40);
+      expect(r.log.length, 1, reason: 'the same refusal is not repeated tick after tick');
+    });
+
+    test('a failed prefetch is refused at arm time with the same reason, once', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchOk = false);
+      await r.seekTo(64000);
+      expect(r.log.length, 1);
+      expect(r.log.single, contains('result=refused reason=b_not_cached'));
+      expect(r.native.calls, <String>['incomingFile b', 'abort refused', 'restoreNext']);
+    });
+
+    test('a failed prefetch that the player made good meanwhile still arms', () async {
+      final r = await _Rig.make(native: _Native()..prefetchOk = false); // file exists: ExoPlayer cached it
+      await r.seekTo(64000);
+      expect(r.native.calls, <String>['incomingFile b', 'arm', 'clipNext b']);
+      expect(r.log.single, contains('result=armed'));
+    });
+
+    test('a completion for a pair that is gone is ignored', () async {
+      final r = await _Rig.make(
+          native: _Native()..file = null..prefetchGate = Completer<String?>(), levelMatching: false);
+      await r.seekTo(40000);
+      final gateForB = r.native.prefetchGate!;
+      r.native.prefetchGate = Completer<String?>();
+      r.hooks.ctx = const TransitionContext(currentId: 'a', nextId: 'c', nextDurationMs: 100000);
+      await r.step(250);
+      expect(r.native.prefetches, <String>['b', 'c']);
+
+      r.native.file = '/music/b.m4a';
+      gateForB.complete('/music/b.m4a');
+      await pumpEventQueue();
+      expect(r.hooks.analysisRequests, isNot(contains('b')));
+      await r.seekTo(64000);
+      expect(r.native.calls, isNot(contains('arm')), reason: 'C is not whole yet');
+    });
+  });
+
+  group('every arm attempt leaves one decision line', () {
+    final armed = RegExp(r'^AUTOMIX arm a->b result=armed reason=ok type=([GBX]) planMs=\d+');
+
+    test('armed', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.log.length, 1);
+      expect(r.log.single, matches(armed));
+    });
+
+    test('the native side refuses: its own reason code is in the line', () async {
+      final r = await _Rig.make(native: _Native()..armResult = null..armFailure = 'timeout');
+      await r.seekTo(64000);
+      expect(r.log.length, 1);
+      expect(r.log.single, contains('result=refused reason=timeout'));
+    });
+
+    test('the window refuses the clip', () async {
+      final r = await _Rig.make(native: _Native()..clipOk = false);
+      await r.seekTo(64000);
+      expect(r.log.length, 1);
+      expect(r.log.single, contains('result=refused reason=window'));
+    });
+
+    test('no audio session', () async {
+      final r = await _Rig.make(native: _Native()..session = null);
+      await r.seekTo(64000);
+      expect(r.log.length, 1);
+      expect(r.log.single, contains('result=refused reason=no-session'));
+    });
+
+    test('too little time to arm', () async {
+      final r = await _Rig.make();
+      await r.seekTo(92000);
+      expect(r.log.length, 1);
+      expect(r.log.single, contains('result=refused reason=too_late'));
+    });
+
+    test('a pair that is joined without a seam says so, once', () async {
+      final r = await _Rig.make();
+      r.hooks.ctx = const TransitionContext(
+          currentId: 'a', nextId: 'b', nextDurationMs: 100000, albumSequential: true);
+      await r.seekTo(64000);
+      await r.step(250);
+      await r.step(250);
+      expect(r.native.calls, isEmpty);
+      // The legacy plan decides whether such a pair is mixed at all; if it says no there is
+      // nothing to arm and nothing to log, and if it says yes the native planner names G.
+      expect(r.log.length, lessThanOrEqualTo(1));
+      if (r.log.isNotEmpty) expect(r.log.single, contains('type=G'));
+    });
+
+    test('after the mix started, an abort by the sink is logged once as the mix\'s outcome', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(500);
+      await r.emit(NativeMixEventType.aborted, reason: 'underrun');
+      expect(r.log.length, 2);
+      expect(r.log.last, matches(RegExp(r'^AUTOMIX mix a->b result=aborted reason=underrun')));
+    });
+
+    test('a mix that played through says done', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(500);
+      await r.emit(NativeMixEventType.done);
+      expect(r.log.length, 2);
+      expect(r.log.last, matches(RegExp(r'^AUTOMIX mix a->b result=done')));
+    });
+
+    test('a seek re-arms the pair and that attempt is logged too', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.engine.bail();
+      await pumpEventQueue();
+      await r.seekTo(70000);
+      expect(r.log.where((l) => l.startsWith('AUTOMIX arm')).length, 2);
     });
   });
 

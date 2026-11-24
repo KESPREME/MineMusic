@@ -30,6 +30,15 @@ abstract class NativeMixPort {
   /// (plan risk R11: such a pair uses the legacy engine).
   Future<String?> incomingFile(String trackId);
 
+  /// Makes [trackId]'s file exist now (a streamed song is downloaded through the audio proxy
+  /// instead of waiting for the player to prepare it) and completes with its path once it is
+  /// whole, or null when it could not be (metered or offline, a hot phone, a failed download).
+  /// Called once per pair, well before the arm.
+  Future<String?> prefetchIncoming(String trackId);
+
+  /// Why the last [arm] returned null (the native side's reason code), for the decision log.
+  String? get lastArmFailure => null;
+
   /// Arms [plan] on the sink; null when anything refused.
   Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile});
 

@@ -291,7 +291,9 @@ class TransitionEngine {
     int Function()? nowMs,
     this.autoSchedule = true,
     this.native,
-  }) : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    void Function(String line)? decisionLog,
+  })  : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch),
+        _decisionLog = decisionLog ?? _printDecision {
     settings.addListener(poke);
     _nativeSub = native?.events.listen(_onNativeEvent);
   }
@@ -301,6 +303,9 @@ class TransitionEngine {
   /// AutoMix v2's native mixer, when this build has it (kAutomixNative) - null otherwise, and then
   /// the engine is exactly the two-deck engine it always was.
   final NativeMixPort? native;
+
+  /// Where the native path's decision lines go (see [_logArm]): `print` in the app, a list in tests.
+  final void Function(String line) _decisionLog;
   final TransitionHooks hooks;
   final TransitionSettings settings;
   final int Function() _nowMs;
@@ -1126,8 +1131,29 @@ class TransitionEngine {
   String? _nBlockedPair; // the native mixer refused this pair: the legacy engine does it
   int _nStartedAt = 0;
 
+  /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
+  /// whole, as it would for the player, instead of when ExoPlayer prepares the next item).
+  static const int nativePrefetchLeadMs = 60000;
+
+  /// Still waiting for the incoming song's file this close to the takeover: refused as
+  /// `b_not_cached`, and the legacy engine (its own arming lead is 4 s) has the pair.
+  static const int nativeNoFileMs = 3000;
+
   /// A wait of [ms] milliseconds (the one place the native path spells a Duration out).
   static Duration _ms(int ms) => Duration(milliseconds: ms);
+
+  // The prefetch of the incoming song: for which pair, and whether it is still running.
+  String? _nPrefetchPair;
+  bool _nPrefetching = false;
+
+  // Decision log bookkeeping: one arm line and one mix line per attempt, one refusal line per
+  // pair and reason for a pair that never got as far as an attempt.
+  bool _nAttemptLogged = false;
+  bool _nOutcomeLogged = false;
+  String? _nIdleLogged;
+
+  // ignore: avoid_print
+  static void _printDecision(String line) => print(line);
 
   bool get _nativeOn => native != null && native!.enabled;
 
@@ -1144,9 +1170,23 @@ class TransitionEngine {
       outId: ctx.currentId,
       inId: ctx.nextId,
     ));
-    if (plan == null || plan.type == MixType.gapless) return null;
+    if (plan == null || plan.type == MixType.gapless) {
+      _logIdleRefusal(pair, ctx, 'gapless', MixType.gapless);
+      return null;
+    }
 
     final remaining = ((plan.takeoverMs - pos) / speed).round();
+    // Not enough time left to arm at all: the legacy engine takes the pair.
+    if (remaining < nativeMinArmMs) {
+      _nativeBlock(ctx, plan, 'too_late');
+      return null;
+    }
+    // The incoming song is fetched whole well ahead: ExoPlayer would only start on it when it
+    // prepares the next item, too late for the arm (the region decoder reads a file).
+    if (remaining > nativePrefetchLeadMs) {
+      return _ms((remaining - nativePrefetchLeadMs).clamp(250, 30000));
+    }
+    _nativePrefetch(ctx);
     // Both songs measured by the time we arm, or as close to the takeover as is safe: the plan is
     // made once, and a plan made without the analysis is a plain fade.
     final measured = outgoing != null && incoming != null;
@@ -1154,12 +1194,91 @@ class TransitionEngine {
     if (remaining > lead) {
       return _ms((remaining - lead).clamp(250, 30000));
     }
-    if (remaining < nativeMinArmMs) {
-      _nBlockedPair = pair;
-      return null;
+    if (_nPrefetchPair == pair && _nPrefetching) {
+      // The file is still arriving. The finished download ticks the engine; at the last moment
+      // that leaves the legacy engine its time, the pair is given up.
+      if (remaining < nativeNoFileMs) {
+        _nativeBlock(ctx, plan, 'b_not_cached');
+        return null;
+      }
+      return _ms(nativeTickMs);
     }
     _startNativeArming(ctx, plan);
     return _ms(nativeTickMs);
+  }
+
+  /// Starts making the incoming song a complete file, once per pair. When it lands the engine is
+  /// ticked (it may be the moment to arm) and the song's analysis is asked for again: the locator
+  /// now finds the cache file instead of a stream.
+  void _nativePrefetch(TransitionContext ctx) {
+    final pair = '${ctx.currentId}>${ctx.nextId}';
+    if (_nPrefetchPair == pair) return;
+    _nPrefetchPair = pair;
+    _nPrefetching = true;
+    final next = ctx.nextId;
+    final nextDurationMs = ctx.nextDurationMs;
+    unawaited(native!
+        .prefetchIncoming(next)
+        .then<String?>((file) => file, onError: (Object _) => null)
+        .then((file) {
+      if (_disposed || _nPrefetchPair != pair) return;
+      _nPrefetching = false;
+      if (file != null && hooks.analysisFor(next, nextDurationMs) == null) {
+        hooks.requestAnalysis(next);
+      }
+      if (_phase == TransitionPhase.idle) tick();
+    }));
+  }
+
+  /// The native mixer will not do this pair (the legacy engine does): said once, never retried.
+  void _nativeBlock(TransitionContext ctx, MixPlan plan, String reason) {
+    _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+    _logIdleRefusal(_nBlockedPair!, ctx, reason, plan.type);
+  }
+
+  // -- The decision log ------------------------------------------------------------------------------
+  //
+  // Profile and release builds strip debugPrint, so what the native path decided could not be seen
+  // on a phone. With the native path on, every arm attempt leaves ONE line in all build modes:
+  //
+  //   AUTOMIX arm <outId>-><inId> result=<armed|refused> reason=<why> type=<G|B|X> planMs=<ms>
+  //
+  // planMs is how long the attempt took (0 for a pair refused before it was tried), and the
+  // mix's own outcome follows as AUTOMIX mix <outId>-><inId> result=<done|aborted> reason=<why>.
+  // Nothing is logged without a native port.
+
+  void _logLine(String line) {
+    if (native == null || _disposed) return;
+    _decisionLog(line);
+  }
+
+  /// A refusal before an attempt began, once per pair and reason.
+  void _logIdleRefusal(String pair, TransitionContext ctx, String reason, MixType type) {
+    final key = '$pair|$reason';
+    if (_nIdleLogged == key) return;
+    _nIdleLogged = key;
+    _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=refused reason=$reason '
+        'type=${type.code} planMs=0');
+  }
+
+  /// The outcome of the attempt in flight, once.
+  void _logArm({required bool armed, required String reason}) {
+    if (_nAttemptLogged) return;
+    final ctx = _ctx;
+    if (ctx == null) return;
+    _nAttemptLogged = true;
+    _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=${armed ? 'armed' : 'refused'} '
+        'reason=$reason type=${_nPlan?.type.code ?? '?'} planMs=${_nowMs() - _armedAt}');
+  }
+
+  /// What became of an armed mix, once.
+  void _logMix({required bool done, required String reason}) {
+    if (_nOutcomeLogged) return;
+    final ctx = _ctx;
+    if (ctx == null) return;
+    _nOutcomeLogged = true;
+    _logLine('AUTOMIX mix ${ctx.currentId}->${ctx.nextId} result=${done ? 'done' : 'aborted'} '
+        'reason=$reason type=${_nPlan?.type.code ?? '?'}');
   }
 
   void _startNativeArming(TransitionContext ctx, MixPlan plan) {
@@ -1180,6 +1299,8 @@ class TransitionEngine {
     _handedOff = false;
     _lastP = 0.0;
     _armedAt = _nowMs();
+    _nAttemptLogged = false;
+    _nOutcomeLogged = false;
     final token = ++_token;
     _publish(phase: TransitionPhase.arming);
     unawaited(_nativePrepare(token, ctx, plan));
@@ -1190,7 +1311,7 @@ class TransitionEngine {
     try {
       final file = await port.incomingFile(ctx.nextId);
       if (token != _token) return;
-      if (file == null || file.isEmpty) return _nativeRefused(token, 'stream-only');
+      if (file == null || file.isEmpty) return _nativeRefused(token, 'b_not_cached');
       final session = port.sessionId;
       if (session == null) return _nativeRefused(token, 'no-session');
       // The same plan, now knowing the file.
@@ -1212,7 +1333,7 @@ class TransitionEngine {
         if (armed != null) unawaited(port.abort(sessionId: session, reason: 'superseded'));
         return;
       }
-      if (armed == null) return _nativeRefused(token, 'arm');
+      if (armed == null) return _nativeRefused(token, port.lastArmFailure ?? 'arm');
       final clipped = await port.clipNext(
         nextId: ctx.nextId,
         file: file,
@@ -1228,6 +1349,7 @@ class TransitionEngine {
       _nResult = armed;
       _nArmed = true;
       _nIsMix = plan.type == MixType.beat || (upcoming.value?.isMix ?? false);
+      _logArm(armed: true, reason: 'ok');
       if (kDebugMode) debugPrint('TransitionEngine: native mix armed: $plan -> $armed');
     } catch (e) {
       if (kDebugMode) debugPrint('TransitionEngine: native arming failed: $e');
@@ -1238,6 +1360,11 @@ class TransitionEngine {
   /// The native mixer cannot do this pair: undo what was done and let the legacy engine have it.
   void _nativeRefused(int token, String reason) {
     if (token != _token) return;
+    if (_nArmed) {
+      _logMix(done: false, reason: reason);
+    } else {
+      _logArm(armed: false, reason: reason);
+    }
     if (kDebugMode) debugPrint('TransitionEngine: native mix refused ($reason), legacy engine takes the pair');
     final ctx = _ctx;
     if (ctx != null) _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
@@ -1274,6 +1401,7 @@ class TransitionEngine {
     if (_nEnded) {
       // Abandoned before it began (the sink refused the takeover as late, the stream changed...).
       final reason = _nReason ?? 'aborted';
+      _logMix(done: false, reason: reason);
       if (kDebugMode) debugPrint('TransitionEngine: native mix aborted before it started ($reason)');
       _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
       unawaited(native?.restoreNext());
@@ -1351,6 +1479,7 @@ class TransitionEngine {
 
   Future<void> _nativeFinish() async {
     final completed = _nCompleted;
+    _logMix(done: completed, reason: completed ? 'ok' : (_nReason ?? 'aborted'));
     if (kDebugMode) debugPrint('TransitionEngine: native mix ${completed ? 'done' : 'aborted ($_nReason)'}');
     _recordNativeTrace(completed: completed);
     if (!completed) unawaited(native?.restoreNext());
@@ -1363,6 +1492,11 @@ class TransitionEngine {
     final port = native;
     final session = port?.sessionId;
     _token++;
+    if (!_nAttemptLogged) {
+      _logArm(armed: false, reason: 'bail');
+    } else if (_nArmed || _phase == TransitionPhase.fading) {
+      _logMix(done: false, reason: 'bail');
+    }
     if (port != null && session != null) unawaited(port.abort(sessionId: session, reason: 'bail'));
     if (_phase == TransitionPhase.fading) _recordNativeTrace(completed: false);
     // The AudioService transport that raised this puts the original next item back before it moves.

@@ -16,13 +16,16 @@ class NativeMixHost implements NativeMixPort {
     required AudioService audio,
     required NativeMixer mixer,
     required Future<String?> Function(String trackId) fileFor,
+    required Future<String?> Function(String trackId) prefetchFor,
   })  : _audio = audio,
         _mixer = mixer,
-        _fileFor = fileFor;
+        _fileFor = fileFor,
+        _prefetchFor = prefetchFor;
 
   final AudioService _audio;
   final NativeMixer _mixer;
   final Future<String?> Function(String trackId) _fileFor;
+  final Future<String?> Function(String trackId) _prefetchFor;
 
   /// The flag, on Android (the sink hook and the renderer are Android's).
   @override
@@ -34,6 +37,12 @@ class NativeMixHost implements NativeMixPort {
 
   @override
   Future<String?> incomingFile(String trackId) => _fileFor(trackId);
+
+  @override
+  Future<String?> prefetchIncoming(String trackId) => _prefetchFor(trackId);
+
+  @override
+  String? get lastArmFailure => _mixer.lastArmFailure;
 
   @override
   Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile}) =>

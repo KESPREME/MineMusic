@@ -30,6 +30,7 @@ import '../models/bitchord_page_models.dart';
 
 // Your Project Service Imports
 import '../services/audio_service.dart'; // Your audio player wrapper
+import '../services/thermal_service.dart';
 import '../services/spotify_service.dart';
 import '../services/local_music_service.dart';
 import '../services/network_service.dart';
@@ -1672,6 +1673,7 @@ for (final track in releases)
             audio: _audioService,
             mixer: NativeMixer.shared,
             fileFor: _nativeFileFor,
+            prefetchFor: _nativePrefetchFor,
           )
         : null,
   );
@@ -1687,6 +1689,30 @@ for (final track in releases)
         return path == null || path.isEmpty ? null : path;
       }
       return await _audioService.cachedAudioFile(t.id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Makes the next song of a native mix a complete file on this device, ahead of the takeover: ExoPlayer
+  /// only prepares the next queue item late (lazy preparation), so a streamed song would never be a cache
+  /// file in time. A streamed song is downloaded through the audio proxy, the download the player's own
+  /// request would have started, under the analysis's own rules: not offline, not in low-data mode, not
+  /// over a metered link unless the listener allowed it, and not on a phone at THERMAL_STATUS_SEVERE.
+  /// Null (the player may still cache it by itself) when a rule says no or the download did not finish.
+  Future<String?> _nativePrefetchFor(String trackId) async {
+    final have = await _nativeFileFor(trackId);
+    if (have != null) return have;
+    final t = _windowedTracks[trackId];
+    if (t == null || t.source == 'local') return null;
+    try {
+      if (_disposed || _isOfflineMode || _isLowDataMode) return null;
+      if (!await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular)) {
+        return null;
+      }
+      await ThermalService.instance.refresh();
+      if (ThermalService.instance.status.value.isSevere) return null;
+      return await _audioService.prefetchAudio(t.id);
     } catch (_) {
       return null;
     }
