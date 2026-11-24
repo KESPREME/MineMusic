@@ -616,7 +616,8 @@ class TransitionEngine {
     final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
     final key = '${ctx.currentId}>${ctx.nextId}|$durMs|${ctx.nextDurationMs}'
         '|${settings.planVersion}|${ctx.albumSequential}'
-        '|${identityHashCode(outgoing)}|${identityHashCode(incoming)}';
+        '|${identityHashCode(outgoing)}|${identityHashCode(incoming)}'
+        '|${_mixEarlyFor(ctx, durMs, outgoing, incoming)}';
     if (key == _planKey && _planCached != null) {
       _setUpcoming(_upcomingOf(ctx, durMs, _planCached!, outgoing, incoming));
       return _planCached!;
@@ -632,6 +633,12 @@ class TransitionEngine {
 
   PlanRequest _planRequestFor(
           TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) =>
+      _rawRequestFor(ctx, durMs, outgoing, incoming,
+          mixEarly: _mixEarlyFor(ctx, durMs, outgoing, incoming));
+
+  PlanRequest _rawRequestFor(
+          TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming,
+          {required bool mixEarly}) =>
       PlanRequest(
         durationMs: durMs,
         nextDurationMs: ctx.nextDurationMs,
@@ -640,9 +647,46 @@ class TransitionEngine {
         crossfadeAlbums: settings.crossfadeAlbums,
         matchTempo: settings.matchTempo,
         albumSequential: ctx.albumSequential,
+        mixLength: settings.mixLength,
+        mixEarly: mixEarly,
         outgoing: outgoing,
         incoming: incoming,
       );
+
+  /// A pair whose analysis comes in after its mix-out cue is already too close (or behind us)
+  /// is mixed where it always was, at the end of the song: arming needs time (the incoming song's
+  /// download, its region decode), and a mix that started "late" in the middle of a song would be
+  /// worse than one at the end. Decided ONCE per pair and analysis, when the analysis is first
+  /// seen, so the plan cannot flip as the playhead nears the cue.
+  static const int earlyMinLeadMs = 20000;
+
+  String? _earlyKey;
+  bool _earlyOk = true;
+  int _earlyAtMs = 0;
+
+  bool _mixEarlyFor(
+      TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) {
+    if (outgoing == null || incoming == null) return true; // nothing to place yet
+    final key = '${ctx.currentId}>${ctx.nextId}|$durMs|${ctx.nextDurationMs}'
+        '|${settings.planVersion}|${identityHashCode(outgoing)}|${identityHashCode(incoming)}';
+    final pos = decks.activePosition.inMilliseconds;
+    // The same pair played again, or a seek back: the decision is made afresh.
+    if (key == _earlyKey && pos + 2000 >= _earlyAtMs) return _earlyOk;
+    final early = TransitionPlanner.plan(
+        _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: true));
+    final late = TransitionPlanner.plan(
+        _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: false));
+    final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+    final leadMs = (early.startAtMs - pos) / speed;
+    _earlyKey = key;
+    _earlyAtMs = pos;
+    _earlyOk = early.startAtMs == late.startAtMs || leadMs >= earlyMinLeadMs;
+    if (!_earlyOk && kDebugMode) {
+      debugPrint('TransitionEngine: analysis came too late for the mix-out cue '
+          '(${leadMs.round()} ms ahead): mixing at the end');
+    }
+    return _earlyOk;
+  }
 
   UpcomingMix _upcomingOf(TransitionContext ctx, int durMs, TransitionPlan plan,
           TrackAnalysis? outgoing, TrackAnalysis? incoming) =>

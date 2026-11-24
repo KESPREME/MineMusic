@@ -816,4 +816,121 @@ void main() {
       expect(NativeMixer.regionMsFor(stretched), closeTo(6500 + 500, 2));
     });
   });
+
+  group('AM2: the mix starts at the outgoing song\'s mix-out cue, not at its end', () {
+    // A 100 s song, 120 BPM, music to 97 s, a cue at 70 s (bar 35); the incoming one the same
+    // tempo. Balanced is 16 beats = 8 s, so the takeover is 70 s (it was 80 s, the latest
+    // 8-bar line that fits before 89 s).
+    TrackAnalysis outgoing({int mixOutMs = 70000, int songMs = 100000}) => fixtureAnalysis('a',
+        durationMs: songMs,
+        outroStartMs: songMs - 10000,
+        contentEndMs: songMs - 3000,
+        mixOutMs: mixOutMs,
+        bpm: 120,
+        confidence: 0.9);
+    TrackAnalysis incoming({int songMs = 100000}) => fixtureAnalysis('b',
+        durationMs: songMs, audibleStartMs: 1200, bpm: 120, confidence: 0.9, firstBeatMs: 1000);
+
+    Future<_Rig> rig({bool withNative = true, int songMs = 100000, int mixOutMs = 70000}) async {
+      final r = await _Rig.make(automix: true, withNative: withNative, songMs: songMs);
+      r.hooks.analyses['a'] = outgoing(mixOutMs: mixOutMs, songMs: songMs);
+      r.hooks.analyses['b'] = incoming(songMs: songMs);
+      return r;
+    }
+
+    test('the native arm is 30 s before the CUE, and the plan takes over at the cue', () async {
+      final r = await rig();
+      await r.seekTo(39000); // 31 s to the cue
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'the old takeover (80 s) would arm at 50 s; this one at 40 s');
+      expect(r.native.armedPlan, isNull);
+
+      await r.seekTo(41000); // 29 s to the cue
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.native.armedPlan!.takeoverMs, 70000);
+      expect(r.native.armedPlan!.type, MixType.beat);
+      expect(r.native.armedPlan!.outEndMs, 78000);
+      expect(r.native.armedPlan!.handoffMs, 4000, reason: 'the title switches at the middle of the overlap');
+    });
+
+    test('the incoming song is fetched 120 s before the cue', () async {
+      final r = await rig(songMs: 300000, mixOutMs: 256000);
+      await r.seekTo(130000); // 126 s to the cue
+      expect(r.native.prefetches, isEmpty);
+      await r.seekTo(137000); // 119 s to the cue
+      expect(r.native.prefetches, <String>['b']);
+    });
+
+    test('the mix length setting reaches the plan', () async {
+      final r = await rig();
+      await r.engine.settings.setMixLength(MixLength.quick);
+      await r.seekTo(41000);
+      expect(r.native.armedPlan!.outEndMs! - r.native.armedPlan!.takeoverMs, 4000);
+    });
+
+    test('an analysis that arrives with the cue still 25 s ahead is used', () async {
+      final r = await _Rig.make(automix: true);
+      await r.seekTo(45000);
+      expect(r.native.armedPlan, isNull, reason: 'unmeasured: the plain fade at the end, 12 s ahead of it');
+      r.hooks.analyses['a'] = outgoing();
+      r.hooks.analyses['b'] = incoming();
+      await r.seekTo(46000);
+      expect(r.native.armedPlan!.takeoverMs, 70000);
+    });
+
+    test('an analysis that arrives with the cue 10 s ahead is too late: the end placement', () async {
+      final r = await _Rig.make(automix: true);
+      await r.seekTo(60000);
+      r.hooks.analyses['a'] = outgoing();
+      r.hooks.analyses['b'] = incoming();
+      await r.seekTo(61000);
+      expect(r.native.armedPlan!.takeoverMs, 80000, reason: 'where it was before AM2: the 8-bar line before 89 s');
+      expect(r.native.armedPlan!.takeoverMs, isNot(70000));
+    });
+
+    test('and the decision is kept as the playhead passes the old cue', () async {
+      final r = await _Rig.make(automix: true);
+      await r.seekTo(60000);
+      r.hooks.analyses['a'] = outgoing();
+      r.hooks.analyses['b'] = incoming();
+      await r.seekTo(61000);
+      r.engine.bail();
+      await pumpEventQueue();
+      await r.seekTo(69000);
+      expect(r.native.armedPlan!.takeoverMs, 80000, reason: 'it does not flip to 70 s on the way');
+    });
+
+    test('a seek back before the cue makes the decision afresh', () async {
+      final r = await _Rig.make(automix: true);
+      await r.seekTo(60000);
+      r.hooks.analyses['a'] = outgoing();
+      r.hooks.analyses['b'] = incoming();
+      await r.seekTo(61000);
+      expect(r.native.armedPlan!.takeoverMs, 80000);
+      r.engine.bail();
+      await pumpEventQueue();
+      r.native.armedPlan = null;
+      await r.seekTo(10000);
+      await r.seekTo(41000);
+      expect(r.native.armedPlan!.takeoverMs, 70000);
+    });
+
+    test('the two-deck engine arms 4 s before the cue and cues the incoming song on its bar line', () async {
+      final r = await rig(withNative: false);
+      await r.seekTo(30000);
+      await r.seekTo(60000);
+      expect(r.engine.phase, TransitionPhase.idle);
+      await r.seekTo(66500); // 3.5 s to the cue
+      expect(r.engine.phase, TransitionPhase.arming);
+      expect(r.decks.calls.first, startsWith('prepare cue=3000'));
+      expect(r.engine.upcoming.value!.startAtMs, 70000);
+      expect(r.engine.upcoming.value!.endAtMs, 78000);
+    });
+
+    test('without a cue nothing changes: the takeover is where it was', () async {
+      final r = await rig(mixOutMs: 0);
+      await r.seekTo(40000);
+      await r.seekTo(60000);
+      expect(r.native.armedPlan!.takeoverMs, 80000);
+    });
+  });
 }
