@@ -106,6 +106,31 @@ void main() {
     expect((again! as UriAudioSource).uri.scheme, 'file');
   });
 
+  test('prefetchAudio downloads a registered song with no reader, and the player\'s later request shares it',
+      () async {
+    final svc = AudioService();
+    addTearDown(svc.dispose);
+    final source = await build(svc);
+    final cache = File('${cacheDir.path}/audio_abc12345678.m4a');
+    expect(cache.existsSync(), isFalse);
+
+    final file = await svc.prefetchAudio('abc12345678');
+
+    expect(file, cache.path);
+    expect(cache.readAsBytesSync(), body);
+    expect((await getBytes(source.uri)).bytes, body, reason: 'served from the finished file');
+    expect(upstream.seen.length, 1, reason: 'one download, the prefetch\'s');
+    expect(await svc.prefetchAudio('abc12345678'), cache.path, reason: 'already cached: nothing to do');
+  });
+
+  test('prefetchAudio of a song the window never registered is null', () async {
+    final svc = AudioService();
+    addTearDown(svc.dispose);
+
+    expect(await svc.prefetchAudio('neverbuilt1'), isNull);
+    expect(upstream.seen, isEmpty);
+  });
+
   test('a finished cache plays from the file, with nothing registered',
       () async {
     cacheDir.createSync(recursive: true);

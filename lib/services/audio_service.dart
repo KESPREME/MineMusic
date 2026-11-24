@@ -97,6 +97,23 @@ class AudioService {
     }
   }
 
+  /// Downloads [id]'s song into the cache file now, through the byte proxy, instead of
+  /// when the player first asks for it (ExoPlayer prepares the next queue item late). The
+  /// song must be one the player's window already holds. Returns the finished file, or
+  /// null when the song is not registered, the proxy is off, or it did not finish within
+  /// [timeout]. A download that outlives the timeout still completes: it is the same one
+  /// the player's request would have started.
+  Future<String?> prefetchAudio(String id,
+      {Duration timeout = const Duration(seconds: 40)}) async {
+    final done = await cachedAudioFile(id);
+    if (done != null) return done;
+    final proxy = _proxy;
+    final path = await audioCachePathFor(id);
+    if (proxy == null || path == null) return null;
+    final ok = await proxy.prefetch(path).timeout(timeout, onTimeout: () => false);
+    return ok ? cachedAudioFile(id) : null;
+  }
+
   DateTime? _lastAudioPrune;
   Future<void> _pruneAudioCacheIfNeeded() async {
     final now = DateTime.now();
