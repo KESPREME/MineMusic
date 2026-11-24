@@ -697,7 +697,7 @@ void main() {
       r.decks.standbyStartLagMs = lag;
       r.hooks.analyses['a'] = grid('a', outBpm);
       r.hooks.analyses['b'] = grid('b', inBpm);
-      await r.seekTo(87000); // inside the arming lead of a bar-aligned start at 90 s (4 bars: the Mix length)
+      await r.seekTo(77000); // inside the arming lead of a bar-aligned start at 80 s (8 bars = 16 s: the Mix length; 90 s before AM5-B)
       return r;
     }
 
