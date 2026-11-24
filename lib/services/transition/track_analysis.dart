@@ -14,6 +14,8 @@ class TrackAnalysis {
     this.audibleStartMs = 0,
     this.outroStartMs = 0,
     this.contentEndMs = 0,
+    this.mixOutMs = 0,
+    this.mixInMs = 0,
     this.bpm = 0,
     this.beatConfidence = 0,
     this.beatsMs = const <int>[],
@@ -27,7 +29,11 @@ class TrackAnalysis {
   ///
   /// 2: loudness (integrated and per second) was added; a version-1 result has
   /// no level to match, so it is measured again.
-  static const int currentVersion = 2;
+  ///
+  /// 3: the mix cues ([mixOutMs], [mixInMs]) were added. A version-2 row still
+  /// reads (the keys default to 0) but is not usable, so the song is measured
+  /// again, lazily, the next time AutoMix wants it.
+  static const int currentVersion = 3;
 
   final String trackId;
 
@@ -44,6 +50,16 @@ class TrackAnalysis {
 
   /// The last audible moment, ms. 0 when unknown (callers use the duration).
   final int contentEndMs;
+
+  /// Where a DJ would start to leave this song, ms: the start of its outro or
+  /// final fade, on a phrase when the grid is trusted. 0 when the song has no
+  /// outro worth leaving early (it is mixed out at its end, as before).
+  final int mixOutMs;
+
+  /// Where this song is best entered, ms: its first bar line at or after the
+  /// first audible moment when the grid is trusted, else the first audible
+  /// moment. 0 when not measured.
+  final int mixInMs;
 
   /// Tempo, beats per minute. 0 when no reliable tempo was found.
   final double bpm;
@@ -92,6 +108,8 @@ class TrackAnalysis {
         'as': audibleStartMs,
         'os': outroStartMs,
         'ce': contentEndMs,
+        'mo': mixOutMs,
+        'mi': mixInMs,
         'bpm': bpm,
         'bc': beatConfidence,
         'b': beatsMs,
@@ -113,6 +131,8 @@ class TrackAnalysis {
         audibleStartMs: (m['as'] as num?)?.toInt() ?? 0,
         outroStartMs: (m['os'] as num?)?.toInt() ?? 0,
         contentEndMs: (m['ce'] as num?)?.toInt() ?? 0,
+        mixOutMs: (m['mo'] as num?)?.toInt() ?? 0,
+        mixInMs: (m['mi'] as num?)?.toInt() ?? 0,
         bpm: (m['bpm'] as num?)?.toDouble() ?? 0,
         beatConfidence: (m['bc'] as num?)?.toDouble() ?? 0,
         beatsMs: ((m['b'] as List?) ?? const <Object>[])

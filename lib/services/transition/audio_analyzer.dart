@@ -123,6 +123,21 @@ class AudioAnalyzer {
       audibleStartMs: shape.audibleStartMs,
       outroStartMs: shape.outroStartMs,
       contentEndMs: shape.contentEndMs,
+      mixOutMs: mixOutCue(
+        levels,
+        audibleStartMs: shape.audibleStartMs,
+        contentEndMs: shape.contentEndMs,
+        durationMs: durationMs,
+        downbeatsMs: downbeats,
+        bpm: bpm,
+        beatConfidence: confidence,
+      ),
+      mixInMs: mixInCue(
+        audibleStartMs: shape.audibleStartMs,
+        downbeatsMs: downbeats,
+        bpm: bpm,
+        beatConfidence: confidence,
+      ),
       bpm: bpm,
       beatConfidence: confidence,
       beatsMs: beats,
@@ -207,6 +222,223 @@ class AudioAnalyzer {
       outroStartMs: outroStart,
       contentEndMs: (last + 1) * levelHopMs,
     );
+  }
+
+  // ── Mix cues ──────────────────────────────────────────────────────────────
+
+  /// Grid confidence from which a cue is put on a bar line (the planner's own bar-snap bar).
+  static const double cueGridConfidence = 0.3;
+
+  /// A drop in short-term loudness (3 s windows) of at least this, that lasts to the end of the
+  /// song, is an outro.
+  static const double outroDropDb = 4.0;
+
+  /// An outro shorter than this is the song ending, not a part to leave early.
+  static const int minOutroSeconds = 8;
+
+  /// A final fade is a steady decay of at least this much...
+  static const double fadeDecayDb = 6.0;
+
+  /// ...over at least this long, and at most this long.
+  static const int minFadeSeconds = 4;
+  static const int maxFadeSeconds = 30;
+
+  /// (c): a window within this of the song's loud level still counts as full energy.
+  static const double denseMarginDb = 4.0;
+
+  /// The last section at full energy must end at least this long before the music does for it
+  /// to be worth leaving at.
+  static const int minDenseTailSeconds = 12;
+
+  /// A song is never left earlier than this share of itself (and never more than
+  /// [maxMixOutSkipMs]) before its last audible moment.
+  static const double maxMixOutSkipFraction = 0.35;
+  static const int maxMixOutSkipMs = 45000;
+
+  /// Where a DJ would start to leave this song, ms, from its level curve ([levelsDb]: dBFS per
+  /// [levelHopMs] hop, as [_levels] makes it). 0 when there is no outro worth leaving early:
+  /// the song is then mixed out at its end, as before.
+  ///
+  /// Three candidates, each scored 0..1, best wins (the earlier on a tie):
+  ///   (a) the start of the OUTRO: the earliest second after which short-term loudness (3 s
+  ///       windows) stays at least [outroDropDb] under the 12 s that came before it, to the end;
+  ///   (b) the start of a final FADE: the longest closing stretch whose level only goes down
+  ///       (within 1 dB of noise), by at least [fadeDecayDb], spread over the stretch (a step
+  ///       followed by a flat ending is not a fade);
+  ///   (c) the end of the last full-energy section, when neither of those exists: the last
+  ///       3 s window within [denseMarginDb] of the song's loud level (its 75th percentile).
+  /// The cue never skips more than min(35 % of the song, 45 s) of the end, and with a trusted
+  /// grid (confidence >= [cueGridConfidence]) it is snapped to the nearest 8-bar line (within two
+  /// bars), else 4-bar (within one and a half), else the nearest bar line.
+  static int mixOutCue(
+    List<double> levelsDb, {
+    required int audibleStartMs,
+    required int contentEndMs,
+    required int durationMs,
+    List<int> downbeatsMs = const <int>[],
+    double bpm = 0,
+    double beatConfidence = 0,
+  }) {
+    const perSecond = 1000 ~/ levelHopMs;
+    final n = math.min(contentEndMs ~/ 1000, levelsDb.length ~/ perSecond);
+    if (n < 20 || durationMs <= 0) return 0;
+
+    // One second at a time, as power.
+    final power = List<double>.generate(n, (k) {
+      var s = 0.0;
+      for (var i = 0; i < perSecond; i++) {
+        s += math.pow(10, levelsDb[k * perSecond + i] / 10);
+      }
+      return s / perSecond;
+    });
+    double db(double p) => p <= 1e-12 ? -120.0 : 10 * math.log(p) / math.ln10;
+    final s1 = [for (final p in power) db(p)];
+    // Short-term loudness: 3 s windows, one per second.
+    final m = n - 2;
+    final st = List<double>.generate(m, (k) => db((power[k] + power[k + 1] + power[k + 2]) / 3));
+
+    final cap = math.min(durationMs * maxMixOutSkipFraction, maxMixOutSkipMs.toDouble());
+    final earliestMs = math.max(audibleStartMs, (contentEndMs - cap).ceil());
+
+    // The song's loud level: loud enough that one quiet verse does not lower it.
+    final sorted = [for (final v in st) if (v > -70) v]..sort();
+    if (sorted.isEmpty) return 0;
+    final loud = sorted[((sorted.length - 1) * 0.75).floor()];
+
+    int? at;
+    var best = 0.0;
+    void offer(int ms, double score) {
+      if (score <= 0) return;
+      if (at == null || score > best + 1e-9 || (score >= best - 1e-9 && ms < at!)) {
+        at = ms;
+        best = score;
+      }
+    }
+
+    // (a) the outro.
+    final sufMax = List<double>.filled(m, -200.0);
+    var run = -200.0;
+    for (var k = m - 1; k >= 0; k--) {
+      run = math.max(run, st[k]);
+      sufMax[k] = run;
+    }
+    for (var t = 6; t <= n - minOutroSeconds; t++) {
+      if (t * 1000 < audibleStartMs + 6000) continue;
+      final from = math.max(0, t - 12);
+      var p = 0.0;
+      for (var k = from; k < t; k++) {
+        p += power[k];
+      }
+      final before = db(p / (t - from));
+      final drop = before - sufMax[t];
+      if (drop >= outroDropDb) {
+        offer(t * 1000, (drop / 10).clamp(0.0, 1.0) * ((n - t) / 20).clamp(0.3, 1.0));
+        break;
+      }
+    }
+
+    // (b) the final fade: the longest closing stretch that only goes down.
+    final lastSec = n - 1;
+    for (var len = maxFadeSeconds; len >= minFadeSeconds; len--) {
+      final first = lastSec - len + 1;
+      if (first < 1 || first * 1000 < audibleStartMs) continue;
+      var steady = true;
+      var biggestStep = 0.0;
+      for (var k = first; k < lastSec; k++) {
+        if (s1[k + 1] > s1[k] + 1.0) {
+          steady = false;
+          break;
+        }
+        biggestStep = math.max(biggestStep, s1[k] - s1[k + 1]);
+      }
+      if (!steady) continue;
+      final decay = s1[first] - s1[lastSec];
+      if (decay < fadeDecayDb) continue;
+      // A fade is a ramp: no single second gives up most of it (that is a step).
+      if (biggestStep > 0.5 * decay) continue;
+      // Spread over the stretch: each third gives up a share of it.
+      var spread = true;
+      for (var third = 0; third < 3; third++) {
+        final a = first + (len - 1) * third ~/ 3;
+        final b = first + (len - 1) * (third + 1) ~/ 3;
+        if (s1[a] - s1[b] < 0.15 * decay) spread = false;
+      }
+      if (!spread) continue;
+      // The fade begins where the level last was near the stretch's loudest.
+      var peak = -200.0;
+      for (var k = first; k <= lastSec; k++) {
+        peak = math.max(peak, s1[k]);
+      }
+      var start = first;
+      for (var k = first; k <= lastSec; k++) {
+        if (s1[k] >= peak - 1.5) start = k;
+      }
+      offer(start * 1000,
+          (decay / 12).clamp(0.0, 1.0) * ((lastSec - start + 1) / 8).clamp(0.25, 1.0));
+      break;
+    }
+
+    // (c) the end of the last full-energy section.
+    if (at == null) {
+      for (var k = m - 1; k >= 0; k--) {
+        if (st[k] >= loud - denseMarginDb) {
+          final endMs = (k + 3) * 1000;
+          if (contentEndMs - endMs >= minDenseTailSeconds * 1000) offer(endMs, 0.2);
+          break;
+        }
+      }
+    }
+
+    final found = at;
+    if (found == null) return 0;
+    var cue = math.max(found, earliestMs);
+    if (beatConfidence >= cueGridConfidence && bpm > 0 && downbeatsMs.isNotEmpty) {
+      cue = _snapToPhrase(cue, downbeatsMs, audibleStartMs, 4 * 60000.0 / bpm, earliestMs);
+    }
+    // Too close to the end to be a place to leave from.
+    if (contentEndMs - cue < 3000) return 0;
+    return cue;
+  }
+
+  /// The nearest 8-bar line within two bars of [ms], else 4-bar within one and a half, else the
+  /// nearest bar line - none earlier than [minMs]. Phrases are counted from the first bar line
+  /// after [audibleStartMs]. [ms] itself when no bar line qualifies.
+  static int _snapToPhrase(
+      int ms, List<int> downbeats, int audibleStartMs, double barMs, int minMs) {
+    var first = 0;
+    while (first < downbeats.length && downbeats[first] < audibleStartMs) {
+      first++;
+    }
+    for (final (bars, tolerance) in const <(int, double)>[(8, 2.0), (4, 1.5), (1, 1e9)]) {
+      int? nearest;
+      for (var i = first; i < downbeats.length; i++) {
+        if ((i - first) % bars != 0 || downbeats[i] < minMs) continue;
+        if (nearest == null || (downbeats[i] - ms).abs() < (nearest - ms).abs()) {
+          nearest = downbeats[i];
+        }
+        if (downbeats[i] > ms + barMs * 8) break;
+      }
+      if (nearest != null && (nearest - ms).abs() <= tolerance * barMs) return nearest;
+    }
+    return ms;
+  }
+
+  /// Where this song is best entered, ms: its first bar line at or after the first sound when the
+  /// grid is trusted and the bar line is within two bars, else the first sound.
+  static int mixInCue({
+    required int audibleStartMs,
+    List<int> downbeatsMs = const <int>[],
+    double bpm = 0,
+    double beatConfidence = 0,
+  }) {
+    if (beatConfidence < cueGridConfidence || bpm <= 0) return audibleStartMs;
+    final barMs = 4 * 60000.0 / bpm;
+    for (final d in downbeatsMs) {
+      if (d >= audibleStartMs) {
+        return d - audibleStartMs <= 2 * barMs ? d : audibleStartMs;
+      }
+    }
+    return audibleStartMs;
   }
 
   // ── Onsets ────────────────────────────────────────────────────────────────
