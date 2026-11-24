@@ -990,4 +990,55 @@ void main() {
       await r.seekTo(64000);
       expect(r.native.calls, contains('arm'));
     });
+  });
+  group('the session moves to the incoming song at the native handoff (AM5-A bug 2)', () {
+    test('nothing is published before the handoff, then the incoming clock at the midpoint', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.engine.nativeHandoff.value, isNull);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(1500); // a quarter in
+      expect(r.engine.nativeHandoff.value, isNull, reason: 'the outgoing song is still the song');
+
+      await r.step(1500); // halfway: HANDOFF
+      final h = r.engine.nativeHandoff.value!;
+      expect(h.outgoingId, 'a');
+      expect(h.incomingId, 'b');
+      expect(h.takeoverMs, 93750);
+      expect(h.cueMs, 0);
+      expect(h.resumeMs, 9123);
+      expect(h.mixMs, 6000);
+      expect(h.incomingDurationMs, 100000);
+      // The incoming song's real position now: cue + elapsed overlap, ending at the resume point.
+      expect(h.incomingPosition(const Duration(milliseconds: 96750)).inMilliseconds, closeTo(4562, 2));
+      expect(h.incomingPosition(const Duration(milliseconds: 99750)).inMilliseconds, 9123);
+    });
+
+    test('the sink\'s handoff event publishes it early', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(300);
+      expect(r.engine.nativeHandoff.value, isNull);
+      await r.emit(NativeMixEventType.handoff);
+      await r.step(33);
+      expect(r.engine.nativeHandoff.value, isNotNull);
+    });
+
+    test('it is dropped when the next native mix arms', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(3500);
+      expect(r.engine.nativeHandoff.value, isNotNull);
+      await r.emit(NativeMixEventType.done);
+      r.hooks.ctx = const TransitionContext(currentId: 'b', nextId: 'c', nextDurationMs: 100000);
+      r.decks.current = 'b';
+      r.decks.pos = 0;
+      await r.seekTo(64000);
+      expect(r.engine.nativeHandoff.value, isNull);
+    });
   });}

@@ -36,6 +36,7 @@ import 'package:just_audio/just_audio.dart' show IndexedAudioSource;
 import 'fade_curves.dart';
 import 'level_plan.dart';
 import 'mix_plan.dart';
+import 'native_handoff.dart';
 import 'native_mix_port.dart';
 import 'native_mixer.dart';
 import 'phase_lock.dart';
@@ -322,6 +323,11 @@ class TransitionEngine {
   /// What will happen when the playing song ends (null: nothing, or unknown).
   final ValueNotifier<UpcomingMix?> upcoming = ValueNotifier<UpcomingMix?>(null);
 
+  /// Set when a NATIVE mix reaches its handoff (the session moves to the incoming song, as the
+  /// two-deck engine does by swapping decks); null before the next native arm. The player itself
+  /// stays on the outgoing item until it ends, so the app shows this clock meanwhile.
+  final ValueNotifier<NativeHandoff?> nativeHandoff = ValueNotifier<NativeHandoff?>(null);
+
   // Timings (ms).
   static const int armLeadMs = 4000;
   static const int armTimeoutMs = 12000;
@@ -499,6 +505,7 @@ class TransitionEngine {
     ui.dispose();
     lastMix.dispose();
     upcoming.dispose();
+    nativeHandoff.dispose();
   }
 
   // ── The step ──────────────────────────────────────────────────────────────
@@ -1736,6 +1743,7 @@ class TransitionEngine {
     _nReason = null;
     _nIsMix = plan.type == MixType.beat || (upcoming.value?.isMix ?? false);
     _handedOff = false;
+    nativeHandoff.value = null;
     _lastP = 0.0;
     _armedAt = _nowMs();
     _nAttemptLogged = false;
@@ -1966,6 +1974,7 @@ class TransitionEngine {
     if (!_handedOff && (p >= handoffAt || _nHandoffEvent)) {
       _handedOff = true;
       _setUpcoming(null); // it described the song that has just left
+      _publishNativeHandoff();
     }
     _publish(phase: TransitionPhase.fading, progress: p);
     if (_ticks > 0) {
@@ -1985,6 +1994,24 @@ class TransitionEngine {
       _nReason = 'no-end-event';
     }
     return _ms(fadeTickMs);
+  }
+
+  /// Tells the app the session is on the incoming song now (see [nativeHandoff]).
+  void _publishNativeHandoff() {
+    final ctx = _ctx;
+    final plan = _nPlan;
+    if (ctx == null || plan == null) return;
+    final armed = _nResult;
+    final mixMs = armed != null && armed.mixMs > 0 ? armed.mixMs : plan.mixMs;
+    nativeHandoff.value = NativeHandoff(
+      outgoingId: ctx.currentId,
+      incomingId: ctx.nextId,
+      takeoverMs: plan.takeoverMs,
+      cueMs: plan.cueMs,
+      resumeMs: armed?.resumeMs.round() ?? plan.cueMs + mixMs,
+      mixMs: mixMs,
+      incomingDurationMs: ctx.nextDurationMs,
+    );
   }
 
   Future<void> _nativeFinish() async {

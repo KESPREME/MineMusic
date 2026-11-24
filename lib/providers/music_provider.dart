@@ -44,6 +44,7 @@ import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
 import '../services/transition/beat_models.dart';
+import '../services/transition/native_handoff.dart';
 import '../services/transition/native_mix_host.dart';
 import '../services/transition/native_mix_port.dart' show kAutomixNative, NativeFetch, NativePrefetch;
 import '../services/transition/native_mixer.dart';
@@ -1611,7 +1612,70 @@ for (final track in releases)
   );
   LofiController get lofi => _lofi;
   bool get isLofiEnabled => _lofi.enabled;
-  Stream<Duration> get positionStream => _audioService.onPositionChanged;
+  Stream<Duration> get positionStream =>
+      _audioService.onPositionChanged.map(_presentPosition);
+
+  // --- A native mix between its handoff and the player's own splice ---
+  //
+  // The sink renders the incoming song inside the outgoing item's tail; the player only moves to
+  // the clipped incoming item when the outgoing one ends. From the handoff (TransitionEngine.handoffAt)
+  // the title, times and scrubber show the incoming song and its real position instead of an
+  // outgoing item that runs into -0:00. See native_handoff.dart.
+  final NativeHandoffView _nativeView = NativeHandoffView();
+
+  /// The window item the player is on; tests stand in for the player.
+  @visibleForTesting
+  String? Function()? debugPlayerWindowId;
+  String? _playerWindowId() => debugPlayerWindowId != null
+      ? debugPlayerWindowId!()
+      : _audioService.currentWindowId;
+
+  Duration _presentPosition(Duration raw) => _nativeView.position(raw, _playerWindowId());
+
+  /// The player reported [raw] as its position (the audio service's clock, mapped through the handoff).
+  void _onPlayerPosition(Duration raw) {
+    // FIX: Skip position updates when not playing to save battery
+    if (!_isPlaying) return;
+    final pos = _presentPosition(raw);
+    if (_position != pos) {
+      _position = pos;
+      if (pos > const Duration(seconds: 2)) {
+        _hasPlayedCurrentTrack = true;
+      }
+    }
+  }
+
+  @visibleForTesting
+  void debugOnPlayerPosition(Duration raw) => _onPlayerPosition(raw);
+
+  @visibleForTesting
+  void debugSetPlaying(bool playing) => _isPlaying = playing;
+
+  @visibleForTesting
+  void debugRegisterWindowed(Track t) => _rememberWindowedTrack(t);
+
+  /// The engine reported the native handoff: the session moves to the incoming song now.
+  void _onNativeHandoff() {
+    final h = transitions.nativeHandoff.value;
+    if (h == null || _disposed) return;
+    if (_currentTrack?.id != h.outgoingId || _windowedTracks[h.incomingId] == null) return;
+    _position = h.incomingPosition(_position);
+    if (h.incomingDurationMs > 0) _duration = Duration(milliseconds: h.incomingDurationMs);
+    _nativeView.begin(h);
+    unawaited(_onPlayerAdvancedTo(h.incomingId));
+  }
+
+  /// Puts the player on the song the screen already shows, before a seek or skip acts on it: while
+  /// the handoff is in force the player is still on the outgoing item.
+  Future<void> _landNativeHandoff() async {
+    final h = _nativeView.handoff;
+    if (h == null) return;
+    final onOutgoing = _nativeView.active(_playerWindowId());
+    _nativeView.clear();
+    if (!onOutgoing) return;
+    _position = Duration.zero;
+    await _audioService.seekToNextInWindow();
+  }
 
   /// Every seek the APP makes (a scrub, a line tap, skip-to-start), as the
   /// position it landed on.
@@ -1904,6 +1968,7 @@ for (final track in releases)
   void _bindTransitions() {
     _audioService.beforeTransport = transitions.bail;
     _audioService.engineEvent = transitions.poke;
+    transitions.nativeHandoff.addListener(_onNativeHandoff);
     transitionSettings.addListener(_applyTransitionPrefs);
     unawaited(() async {
       try {
@@ -2154,22 +2219,14 @@ for (final track in releases)
 
     // FIX: Store all subscriptions for proper cleanup
     // Position stream
-    _audioSubscriptions.add(_audioService.onPositionChanged.listen((pos) {
-      // FIX: Skip position updates when not playing to save battery
-      if (!_isPlaying) return;
-
-      if (_position != pos) {
-        _position = pos;
-        if (pos > const Duration(seconds: 2)) {
-          _hasPlayedCurrentTrack = true;
-        }
-      }
-    }, onError: (e) {
+    _audioSubscriptions.add(_audioService.onPositionChanged.listen(_onPlayerPosition, onError: (e) {
       if (kDebugMode) debugPrint("MusicProvider: Position stream error: $e");
     }));
 
     // Duration stream
     _audioSubscriptions.add(_audioService.onDurationChanged.listen((dur) {
+      // The outgoing item's length is not the song on screen between the handoff and the splice.
+      if (_nativeView.active(_playerWindowId())) return;
       if ((_duration - dur).abs() > const Duration(milliseconds: 500) &&
           dur > Duration.zero) {
         if (kDebugMode) debugPrint('MusicProvider: Duration updated: $dur');
@@ -3748,6 +3805,7 @@ for (final track in releases)
     debugPrint('MusicProvider: SkipNext requested.');
     _playbackGeneration++; // invalidate stale async continuations
     if (_currentTrack == null) return;
+    await _landNativeHandoff();
 
     // The window holds user picks, then the collection, then the station, in
     // the order they will actually play. If the player has a next item, that
@@ -3812,6 +3870,7 @@ for (final track in releases)
     debugPrint('SkipPrevious requested.');
     _playbackGeneration++;
     if (_currentTrack == null) return;
+    await _landNativeHandoff();
     if (_position > const Duration(seconds: 3)) {
       await seekTo(Duration.zero);
       if (!_isPlaying) await resumeTrack();
@@ -3919,6 +3978,7 @@ for (final track in releases)
     }
 
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
     _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
 
     // Resume audio service if it was stopped
@@ -4297,6 +4357,7 @@ for (final track in releases)
       List<Track>? contextList,
       bool recordHistory = true}) async {
     _clearError();
+    _nativeView.clear();
 
     // Record playback history before changing track
     if (recordHistory && _currentTrack != null && _currentTrack!.id != track.id) {
@@ -4594,6 +4655,7 @@ for (final track in releases)
       return;
     }
     if (_currentTrack == null) return;
+    await _landNativeHandoff();
     final dur = _duration;
     final clamped = position.isNegative
         ? Duration.zero
@@ -4612,7 +4674,7 @@ for (final track in releases)
   Future<void> stopTrack() async {
     if (_isStopping) return;
     _isStopping = true;
-
+    _nativeView.clear();
     if (_isCasting) {
       await _castService.stop();
       _isPlaying = false;
@@ -7203,6 +7265,7 @@ for (final track in releases)
     transitionSettings.removeListener(_applyTransitionPrefs);
     _audioService.beforeTransport = null;
     _audioService.engineEvent = null;
+    transitions.nativeHandoff.removeListener(_onNativeHandoff);
     transitions.dispose();
     analysisService.dispose();
     beatModels.dispose();
