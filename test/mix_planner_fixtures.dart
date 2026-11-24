@@ -13,10 +13,13 @@ TrackAnalysis fixtureAnalysis(
   int audibleStartMs = 0,
   int outroStartMs = 0,
   int contentEndMs = 0,
+  int mixOutMs = 0,
+  int mixInMs = 0,
   double bpm = 0,
   double confidence = 0,
   int firstBeatMs = 0,
   double? lufs,
+  List<double>? levelsLufs,
 }) {
   final beats = <int>[];
   final downbeats = <int>[];
@@ -34,14 +37,17 @@ TrackAnalysis fixtureAnalysis(
     audibleStartMs: audibleStartMs,
     outroStartMs: outroStartMs,
     contentEndMs: contentEndMs,
+    mixOutMs: mixOutMs,
+    mixInMs: mixInMs,
     bpm: bpm,
     beatConfidence: confidence,
     beatsMs: beats,
     downbeatsMs: downbeats,
     integratedLufs: lufs ?? LoudnessProfile.silent,
-    levelsLufs: lufs == null
-        ? const <double>[]
-        : List<double>.filled((durationMs / 1000).ceil(), lufs),
+    levelsLufs: levelsLufs ??
+        (lufs == null
+            ? const <double>[]
+            : List<double>.filled((durationMs / 1000).ceil(), lufs)),
   );
 }
 
@@ -54,6 +60,8 @@ MixPlanRequest fixtureRequest({
   bool matchTempo = true,
   bool albumSequential = false,
   bool continuous = false,
+  MixLength mixLength = MixLength.balanced,
+  bool mixEarly = true,
   TrackAnalysis? outgoing,
   TrackAnalysis? incoming,
 }) =>
@@ -70,6 +78,8 @@ MixPlanRequest fixtureRequest({
         crossfadeAlbums: crossfadeAlbums,
         matchTempo: matchTempo,
         albumSequential: albumSequential,
+        mixLength: mixLength,
+        mixEarly: mixEarly,
         outgoing: outgoing,
         incoming: incoming,
       ),
@@ -81,24 +91,32 @@ TrackAnalysis outgoingSong({
   double confidence = 0.9,
   double? lufs,
   int firstBeatMs = 0,
+  int mixOutMs = 0,
+  List<double>? levelsLufs,
 }) =>
     fixtureAnalysis('a',
         outroStartMs: 190000,
         contentEndMs: 197000,
+        mixOutMs: mixOutMs,
         bpm: bpm,
         confidence: confidence,
         firstBeatMs: firstBeatMs,
-        lufs: lufs);
+        lufs: lufs,
+        levelsLufs: levelsLufs);
 
 /// A song whose music starts 1.2 s in, first beat at 1.0 s.
 TrackAnalysis incomingSong({
   double bpm = 126,
   double confidence = 0.9,
   double? lufs,
+  int mixInMs = 0,
+  List<double>? levelsLufs,
 }) =>
     fixtureAnalysis('b',
         audibleStartMs: 1200,
+        mixInMs: mixInMs,
         bpm: bpm,
         confidence: confidence,
         firstBeatMs: 1000,
-        lufs: lufs);
+        lufs: lufs,
+        levelsLufs: levelsLufs);
