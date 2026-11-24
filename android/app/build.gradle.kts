@@ -54,6 +54,31 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // ONNX Runtime ships its own .so for four ABIs (36 + 26 + 43 + 45 MB, stored uncompressed and
+        // 16 KB aligned in the APK), and the Flutter plugin's ABI list is always arm, arm64 and x64, even
+        // for `flutter build apk --target-platform android-arm64`. Follow that switch here, so the arm64
+        // APK carries the arm64 runtime and nothing else. (A build with no target-platform keeps all three.)
+        val wanted = (project.findProperty("target-platform") as String?)
+            ?.split(",")
+            ?.mapNotNull {
+                when (it.trim()) {
+                    "android-arm" -> "armeabi-v7a"
+                    "android-arm64" -> "arm64-v8a"
+                    "android-x64" -> "x86_64"
+                    else -> null
+                }
+            }
+            .orEmpty()
+        // (With --split-per-abi the Flutter plugin splits by ABI itself; abiFilters would conflict with that.)
+        val splitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() ?: false
+        if (wanted.isNotEmpty() && !splitPerAbi) {
+            ndk {
+                // The Flutter plugin has set its own list (arm, arm64, x64) by now; this narrows it.
+                abiFilters.clear()
+                abiFilters.addAll(wanted)
+            }
+        }
     }
 
     signingConfigs {
