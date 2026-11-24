@@ -43,7 +43,7 @@ import 'package:music_streaming_app/widgets/global_music_overlay.dart';
 /// counting cache manager: one `load` is one decode the engine pays for.
 
 const _art = 'https://lh3.googleusercontent.com/hero-art=w60-h60';
-const _incomingArt = 'https://lh3.googleusercontent.com/incoming-art=w60-h60';
+const _outgoingArt = 'https://lh3.googleusercontent.com/outgoing-art=w60-h60';
 
 // A 1x1 PNG: the smallest thing the engine will decode.
 final _png = base64Decode(
@@ -95,7 +95,8 @@ class _Provider extends MusicProvider {
   final ValueNotifier<TransitionUiState> mix =
       ValueNotifier<TransitionUiState>(TransitionUiState.idle);
 
-  Track? incoming;
+  /// The song a mix is leaving: its art is laid over the hero, fading away, after the handoff.
+  Track? outgoing;
 
   @override
   Track? get currentTrack => _track;
@@ -104,7 +105,7 @@ class _Provider extends MusicProvider {
   ValueListenable<TransitionUiState> get transitionState => mix;
 
   @override
-  Track? windowedTrack(String id) => id == incoming?.id ? incoming : null;
+  Track? windowedTrack(String id) => id == outgoing?.id ? outgoing : null;
 
   @override
   bool get isPlaying => true;
@@ -137,7 +138,7 @@ Track _track({String art = _art, String id = 'track1234567'}) => Track(
 final _heroBox = find.byKey(const ValueKey('now_playing_album_art'));
 
 /// The images the hero box holds right now (its own artwork and, during a mix,
-/// the incoming one dissolving over it).
+/// the outgoing one fading away over it once the session has moved on).
 Finder get _heroImages =>
     find.descendant(of: _heroBox, matching: find.byType(Image));
 
@@ -331,23 +332,27 @@ void main() {
       await _finish(tester, provider);
     });
 
-    testWidgets('the incoming mix artwork keeps the hero decode too',
+    testWidgets('the outgoing mix artwork keeps the hero decode too',
         (tester) async {
+      // The moment after the handoff: the hero already shows the incoming song, and the song
+      // that left is laid over it, fading away.
       final provider = await _provider(tester, _track())
-        ..incoming = _track(art: _incomingArt, id: 'incoming1234');
+        ..outgoing = _track(art: _outgoingArt, id: 'outgoing1234');
       await tester.pumpWidget(player(provider));
       await _loadHero(tester);
 
       provider.mix.value = const TransitionUiState(
         phase: TransitionPhase.fading,
-        progress: 0.4,
-        outgoingId: 'track1234567',
-        incomingId: 'incoming1234',
+        progress: 0.6,
+        outgoingId: 'outgoing1234',
+        incomingId: 'track1234567',
         isMix: true,
+        handedOff: true,
+        spanMs: 8000,
       );
       await tester.pump();
       expect(_decodeWidths(tester), hasLength(2),
-          reason: 'the hero and the incoming artwork');
+          reason: 'the hero and the outgoing artwork');
       expect(_decodeWidths(tester).toSet(), {AppImageCache.heroMemCache});
 
       await tester.tap(_heroBox);
@@ -355,7 +360,7 @@ void main() {
       for (var i = 0; i < 22; i++) {
         await tester.pump(const Duration(milliseconds: 35));
         expect(_decodeWidths(tester).toSet(), {AppImageCache.heroMemCache},
-            reason: 'frame $i: the incoming art changed size mid-flight');
+            reason: 'frame $i: the outgoing art changed size mid-flight');
       }
       await _finish(tester, provider);
     });
