@@ -19,6 +19,11 @@ import 'mix_plan.dart';
 /// Whether this build routes transitions through the native mixer when it can.
 const bool kAutomixNative = bool.fromEnvironment('AUTOMIX_NATIVE');
 
+/// Whether this build turns the native PCM dump on at startup (`--dart-define=AUTOMIX_DUMP=true`): the
+/// PCM each sink receives goes to `<cache>/mixdump`, the rendered mixes to `<cache>/mixdump/render`.
+/// No UI, off by default; it is for the device runs that analyse a mix.
+const bool kAutomixDump = bool.fromEnvironment('AUTOMIX_DUMP');
+
 abstract class NativeMixPort {
   /// The native path is switched on, and the platform and the sink are there for it.
   bool get enabled;

@@ -153,4 +153,29 @@ void main() {
       expect(calls, isEmpty);
     });
   });
+
+  group('the AUTOMIX_* defines at startup', () {
+    test('AutoMix mode alone: the dump stays off', () async {
+      mockReply((_) async => null);
+      await applyAutomixDefines(mixer(), nativeMix: true, dump: false);
+      expect(calls.map((c) => c.method), <String>['setAutoMixMode']);
+    });
+
+    test('AUTOMIX_DUMP switches the dump on, with or without the native mixer', () async {
+      mockReply((_) async => null);
+      await applyAutomixDefines(mixer(), nativeMix: true, dump: true);
+      expect(calls.map((c) => c.method), <String>['setAutoMixMode', 'setDump']);
+      expect((calls.last.arguments as Map)['enabled'], isTrue);
+
+      calls.clear();
+      await applyAutomixDefines(mixer(), nativeMix: false, dump: true);
+      expect(calls.map((c) => c.method), <String>['setDump']);
+    });
+
+    test('with neither define nothing is sent (the defaults are off)', () async {
+      mockReply((_) async => null);
+      await applyAutomixDefines(mixer(), nativeMix: false, dump: false);
+      expect(calls, isEmpty);
+    });
+  });
 }

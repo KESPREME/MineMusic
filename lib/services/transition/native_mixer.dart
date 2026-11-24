@@ -178,6 +178,17 @@ class NativeMixEvent {
   String toString() => 'NativeMixEvent(${type.name} $id${reason == null ? '' : ' $reason'})';
 }
 
+/// The startup switches a build's `AUTOMIX_*` defines ask for, applied before the first stream
+/// configuration: AutoMix mode (holds offload off so the sink sees PCM) and the debug PCM dump.
+Future<void> applyAutomixDefines(
+  NativeMixer mixer, {
+  required bool nativeMix,
+  required bool dump,
+}) async {
+  if (nativeMix) await mixer.setAutoMixMode(true);
+  if (dump) await mixer.setDump(true);
+}
+
 class NativeMixer {
   /// [channel] and [isAndroid] are injectable for tests.
   NativeMixer({MethodChannel? channel, bool Function()? isAndroid})

@@ -6,7 +6,7 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'equalizer_service.dart';
 import 'playback/decks.dart';
 import 'playback/mine_audio_handler.dart';
-import 'transition/native_mix_port.dart' show kAutomixNative;
+import 'transition/native_mix_port.dart' show kAutomixNative, kAutomixDump;
 import 'transition/native_mixer.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:path_provider/path_provider.dart';
@@ -453,7 +453,9 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     try {
       // AutoMix mode must be on before the first stream configuration (it is what holds offload
       // off, so ExoPlayer decodes to PCM the sink can see). Playback waits for this method.
-      if (_nativeMix) await NativeMixer.shared.setAutoMixMode(true);
+      if (_nativeMix || kAutomixDump) {
+        await applyAutomixDefines(NativeMixer.shared, nativeMix: _nativeMix, dump: kAutomixDump);
+      }
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playback,
