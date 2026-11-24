@@ -478,6 +478,25 @@ class MixPlanner {
     return _plainCrossfade(r);
   }
 
+  /// The legacy engine's plan for what [mix] placed: the same start, end, cue and tempo, so the
+  /// two engines can never put one pair in different places (the native path hands pairs to the
+  /// legacy engine, and an overlap that starts somewhere else would be late by the difference).
+  /// [legacy] only lends what [mix] does not carry: whether an X had analysis behind it (smart)
+  /// or was the listener's plain fade, and the reason.
+  static TransitionPlan fromMix(MixPlan mix, TransitionPlan legacy) {
+    final kind = mix.type == MixType.beat
+        ? PlanKind.beatmatched
+        : (legacy.kind == PlanKind.crossfade ? PlanKind.crossfade : PlanKind.smart);
+    return TransitionPlan(
+      kind: kind,
+      reason: legacy.reason,
+      startAtMs: mix.takeoverMs,
+      endAtMs: mix.outEndMs ?? mix.takeoverMs + mix.mixMs,
+      cueMs: mix.cueMs,
+      incomingRate: mix.inRate.isEmpty ? 1.0 : mix.inRate.points.first.value,
+    );
+  }
+
   /// Why this pair is not beat-matched, for the decision log: the first check [_beat] failed, as
   /// a short code with its numbers (`no_analysis out`, `low_conf 0.42/0.61`, `tempo_ratio 1.31`).
   /// Empty when the pair is beat-matched, or when this style never tries.

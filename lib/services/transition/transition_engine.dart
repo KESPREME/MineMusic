@@ -325,6 +325,12 @@ class TransitionEngine {
   // Timings (ms).
   static const int armLeadMs = 4000;
   static const int armTimeoutMs = 12000;
+
+  /// What the legacy engine is given to load the incoming song on its second deck once it has
+  /// the pair (a cold stream lookup plus a first buffer; [armTimeoutMs] is where it gives up).
+  /// With [armLeadMs] this is how early before a mix's start the native path must have decided:
+  /// armed, or given the pair up (see [nativeDecideByMs]).
+  static const int legacyArmBudgetMs = 10000;
   static const int armTickMs = 40;
   static const int fadeTickMs = 30;
   static const int bailMs = 120;
@@ -353,6 +359,19 @@ class TransitionEngine {
   String? _planKey;
   TransitionPlan? _planCached;
   String? _blockedPair;
+  String? _blockedSong; // the playing song the block belongs to: a new song starts fresh
+
+  /// A pair whose planned overlap was missed (a late hand-over, a slow deck): its mix is placed at
+  /// the end of the song from then on, as for an analysis that comes too late for the cue.
+  String? _atEndPair;
+
+  /// Why the legacy engine has this pair rather than the native mixer (the AUTOMIX pair line).
+  String? _legacyWhy;
+
+  /// The wall-clock time the legacy engine had between getting the pair and its start.
+  int _legacyLeadMs = 0;
+  bool _legacyAtEnd = false;
+  String? _skipLogged;
 
   // The mix in flight.
   TransitionPlan? _plan;
@@ -543,9 +562,17 @@ class TransitionEngine {
     }
     if (ctx.repeatOne || ctx.casting) {
       _setUpcoming(null);
+      _logSkipped(ctx, 'none', 'X', durMs, pos, speed, ctx.repeatOne ? 'repeat_one' : 'casting');
       return null;
     }
-    if (_blockedPair == '${ctx.currentId}>${ctx.nextId}') {
+    final pair = '${ctx.currentId}>${ctx.nextId}';
+    if (_blockedSong != null && _blockedSong != ctx.currentId) {
+      // A block is for the song it was made in: the pair gets its attempt when the song comes round.
+      _blockedPair = null;
+      _blockedSong = null;
+      _atEndPair = null;
+    }
+    if (_blockedPair == pair) {
       _setUpcoming(null);
       return null;
     }
@@ -555,12 +582,28 @@ class TransitionEngine {
     if (settings.isAutomix || settings.levelMatching) {
       _requestAnalyses(ctx, dur, speed);
     }
-    final plan = _planFor(ctx, durMs);
-    if (plan.isNone) return null;
+    var plan = _planFor(ctx, durMs);
+    if (plan.isNone) {
+      _logSkipped(ctx, 'gapless', 'G', durMs, pos, speed,
+          plan.reason == 'album-gapless' ? 'album_gapless' : plan.reason.replaceAll('-', '_'));
+      return null;
+    }
 
     if (_nativeOn) {
       final nativeNext = _nativeIdle(ctx, durMs, pos, speed);
       if (nativeNext != null) return nativeNext;
+    }
+
+    // The planned overlap is already over (the native path handed the pair over late, or this
+    // deck was slow): the same mix at the end of the song, or a plain fade there. Never nothing.
+    if (pos >= plan.endAtMs - tooLateMs) {
+      final late = _atTheEnd(ctx, durMs, pos);
+      if (late == null) {
+        _logNone(ctx, plan, pos, speed, 'no_time_left');
+        _block(ctx);
+        return null;
+      }
+      plan = late;
     }
 
     final remainingWall = ((plan.startAtMs - pos) / speed).round();
@@ -569,6 +612,7 @@ class TransitionEngine {
       return Duration(
           milliseconds: (remainingWall - armLeadMs).clamp(250, 30000));
     }
+    _legacyLeadMs = remainingWall;
     _startArming(plan, ctx);
     return const Duration(milliseconds: armTickMs);
   }
@@ -615,20 +659,37 @@ class TransitionEngine {
     final outgoing = hooks.analysisFor(ctx.currentId, durMs);
     final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
     final key = '${ctx.currentId}>${ctx.nextId}|$durMs|${ctx.nextDurationMs}'
-        '|${settings.planVersion}|${ctx.albumSequential}'
+        '|${settings.planVersion}|${ctx.albumSequential}|$_nativeOn'
         '|${identityHashCode(outgoing)}|${identityHashCode(incoming)}'
         '|${_mixEarlyFor(ctx, durMs, outgoing, incoming)}';
     if (key == _planKey && _planCached != null) {
       _setUpcoming(_upcomingOf(ctx, durMs, _planCached!, outgoing, incoming));
       return _planCached!;
     }
-    final plan = TransitionPlanner.plan(_planRequestFor(ctx, durMs, outgoing, incoming));
+    final plan = _placed(ctx, durMs, outgoing, incoming);
 
     _planKey = key;
     _planCached = plan;
     _setUpcoming(_upcomingOf(ctx, durMs, plan, outgoing, incoming));
     if (kDebugMode) debugPrint('TransitionEngine: $plan');
     return plan;
+  }
+
+  /// The plan for this pair. With the native mixer on, [MixPlanner] is the one place that puts a
+  /// pair on the timeline: the legacy engine runs the very start, end, cue and tempo it chose
+  /// ([MixPlanner.fromMix]), so a pair the native path hands over starts where it would have.
+  /// (The two planners place a pair differently: bar snapping of a smart fade, beat-matching
+  /// without a cue, the 8-bar phrase rule.) Whether the pair is mixed at all stays the legacy
+  /// planner's say (too short, album-gapless).
+  TransitionPlan _placed(
+      TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) {
+    final request = _planRequestFor(ctx, durMs, outgoing, incoming);
+    final legacy = TransitionPlanner.plan(request);
+    if (!_nativeOn || legacy.isNone) return legacy;
+    final mix = MixPlanner.plan(
+        MixPlanRequest(request: request, outId: ctx.currentId, inId: ctx.nextId));
+    if (mix == null || mix.type == MixType.gapless) return legacy;
+    return MixPlanner.fromMix(mix, legacy);
   }
 
   PlanRequest _planRequestFor(
@@ -667,6 +728,7 @@ class TransitionEngine {
   bool _mixEarlyFor(
       TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) {
     if (outgoing == null || incoming == null) return true; // nothing to place yet
+    if (_atEndPair == '${ctx.currentId}>${ctx.nextId}') return false; // its cue was missed
     final key = '${ctx.currentId}>${ctx.nextId}|$durMs|${ctx.nextDurationMs}'
         '|${settings.planVersion}|${identityHashCode(outgoing)}|${identityHashCode(incoming)}';
     final pos = decks.activePosition.inMilliseconds;
@@ -726,6 +788,92 @@ class TransitionEngine {
     _planFor(ctx, dur.inMilliseconds);
   }
 
+  // ── A pair that must not be dropped ───────────────────────────────────────
+
+  /// The legacy engine gives up a fade it cannot make this close to the end of the planned overlap.
+  static const int tooLateMs = 1000;
+
+  /// Less than this left of the song and a fade is not worth arming a deck for.
+  static const int rescueMinMs = 2000;
+
+  /// Where the mix goes when the planned overlap (a mix-out cue in the middle of the song) is
+  /// already over: the same mix placed at the end of the song, as for an analysis that comes too
+  /// late for the cue; a fade that starts late is shortened by the deck, never skipped. Null when
+  /// the song has too little left for any fade.
+  TransitionPlan? _atTheEnd(TransitionContext ctx, int durMs, int pos) {
+    _atEndPair = '${ctx.currentId}>${ctx.nextId}';
+    final plan = _planFor(ctx, durMs);
+    if (plan.isNone || plan.endAtMs - pos < rescueMinMs) return null;
+    _legacyAtEnd = true;
+    return plan;
+  }
+
+  /// This pair is not retried for this song (see [_tickIdle]).
+  void _block(TransitionContext ctx) {
+    _blockedPair = '${ctx.currentId}>${ctx.nextId}';
+    _blockedSong = ctx.currentId;
+  }
+
+  static String _typeOf(TransitionPlan? plan) => switch (plan?.kind) {
+        PlanKind.beatmatched => 'B',
+        PlanKind.smart => 'smart',
+        PlanKind.crossfade => 'X',
+        _ => 'none',
+      };
+
+  String _legacyReason() {
+    final why = _legacyWhy ??
+        (native == null || !native!.enabled ? 'native_off' : 'native_not_armed');
+    return _legacyAtEnd ? '$why+end_of_song' : why;
+  }
+
+  /// One line per transition, in all build modes, written when the engine commits to how the
+  /// pair is joined:
+  ///
+  ///     AUTOMIX pair OUT->IN engine=native|legacy|gapless|none type=B|X|G|smart|none
+  ///         startMs=N endMs=N lead=N reason=WHY
+  /// wall-clock time between that commitment and the start of the overlap (negative: the start
+  /// was already behind). `engine=none` is a pair that could NOT be joined: the listener's setting
+  /// (repeat one, casting) or a song with nothing left to fade in. Nothing is logged without a
+  /// native port.
+  void _logPairLine(TransitionContext ctx,
+      {required String engine,
+      required String type,
+      required int startMs,
+      required int endMs,
+      required int leadMs,
+      required String reason}) {
+    _logLine('AUTOMIX pair ${ctx.currentId}->${ctx.nextId} engine=$engine type=$type '
+        'startMs=$startMs endMs=$endMs lead=$leadMs reason=${reason.replaceAll(RegExp(r'\s+'), '_')}');
+  }
+
+  /// A pair that is not mixed by design (gapless, repeat one, casting), said once while it lasts.
+  void _logSkipped(TransitionContext ctx, String engine, String type, int durMs, int pos,
+      double speed, String reason) {
+    if (native == null) return;
+    final key = '${ctx.currentId}>${ctx.nextId}|$engine|$reason';
+    if (_skipLogged == key) return;
+    _skipLogged = key;
+    _logPairLine(ctx,
+        engine: engine,
+        type: type,
+        startMs: durMs,
+        endMs: durMs,
+        leadMs: ((durMs - pos) / speed).round(),
+        reason: reason);
+  }
+
+  /// A pair that should have been mixed and could not be.
+  void _logNone(TransitionContext ctx, TransitionPlan? plan, int pos, double speed, String reason) {
+    _logPairLine(ctx,
+        engine: 'none',
+        type: _typeOf(plan),
+        startMs: plan?.startAtMs ?? 0,
+        endMs: plan?.endAtMs ?? 0,
+        leadMs: plan == null ? 0 : ((plan.startAtMs - pos) / speed).round(),
+        reason: reason);
+  }
+
   // ── Arming ────────────────────────────────────────────────────────────────
 
   void _startArming(TransitionPlan plan, TransitionContext ctx) {
@@ -766,7 +914,9 @@ class TransitionEngine {
   Duration? _tickArming() {
     final ctx = _ctx!;
     final plan = _plan!;
-    if (_failed || _nowMs() - _armedAt > armTimeoutMs) {
+    // The deck gets [armTimeoutMs] to load; once it is ready it waits for its start as long as
+    // that takes (a re-placed mix at the end of the song starts much later than the arm).
+    if (_failed || (!_ready && _nowMs() - _armedAt > armTimeoutMs)) {
       _abort('arm-failed');
       return null;
     }
@@ -777,7 +927,21 @@ class TransitionEngine {
     if (!_ready) return const Duration(milliseconds: armTickMs);
 
     final pos = decks.activePosition.inMilliseconds;
-    if (pos >= plan.endAtMs - 1000) {
+    if (pos >= plan.endAtMs - tooLateMs) {
+      // The deck was ready only after the planned overlap was over. The song is not given up on:
+      // the same mix at its end, or a plain fade there (see [_atTheEnd]).
+      final durMs = decks.activeDuration?.inMilliseconds ?? 0;
+      final late = _atTheEnd(ctx, durMs, pos);
+      if (late != null && late.endAtMs > plan.endAtMs) {
+        final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+        _legacyLeadMs = ((late.startAtMs - pos) / speed).round();
+        if (late.cueMs == plan.cueMs && late.incomingRate == plan.incomingRate) {
+          _plan = late; // the deck that is ready is cued right for it
+        } else {
+          _startArming(late, ctx);
+        }
+        return const Duration(milliseconds: armTickMs);
+      }
       _abort('too-late');
       return null;
     }
@@ -813,6 +977,14 @@ class TransitionEngine {
     // Loudness balance, from what is known NOW (analysis may have landed since
     // the engine armed), and the lock that keeps a beat-matched mix on the beat.
     final ctx = _ctx!;
+    _logPairLine(ctx,
+        engine: 'legacy',
+        type: _typeOf(plan),
+        startMs: plan.startAtMs,
+        endMs: plan.endAtMs,
+        leadMs: _legacyLeadMs,
+        reason: _legacyReason());
+    _skipLogged = null;
     _level = settings.levelMatching
         ? LevelPlanner.plan(
             mix: plan,
@@ -922,6 +1094,10 @@ class TransitionEngine {
     final level = _level;
     _phase = TransitionPhase.idle;
     _blockedPair = null;
+    _blockedSong = null;
+    _atEndPair = null;
+    _legacyAtEnd = false;
+    _legacyWhy = null;
     _plan = null;
     _lock = null;
     _publish(phase: TransitionPhase.idle);
@@ -1039,8 +1215,20 @@ class TransitionEngine {
     final ctx = _ctx;
     if (reason != 'bail' && ctx != null) {
       // Do not retry the same pair on every tick.
-      _blockedPair = '${ctx.currentId}>${ctx.nextId}';
+      _block(ctx);
+      // The listener's own skip is not a missed mix; a pair that could not be mixed is said once.
+      if (reason != 'track-changed') {
+        final plan = _plan;
+        final why = switch (reason) {
+          'arm-failed' => 'incoming_unavailable',
+          'too-late' => 'no_time_left',
+          _ => reason,
+        };
+        _logNone(ctx, plan, decks.activePosition.inMilliseconds,
+            decks.userSpeed <= 0 ? 1.0 : decks.userSpeed, why);
+      }
     }
+    _legacyAtEnd = false;
     _phase = TransitionPhase.idle;
     _plan = null;
     _publish(phase: TransitionPhase.idle);
@@ -1151,8 +1339,22 @@ class TransitionEngine {
   static const int nativeArmLeadMs = 30000;
 
   /// When a song's analysis is not in yet the plan would be a plain fade; wait for it until this
-  /// close to the takeover.
-  static const int nativeAnalysisWaitMs = 12000;
+  /// close to the takeover: early enough that an arm attempt ([nativeArmBudgetMs]) still ends by
+  /// [nativeDecideByMs].
+  static const int nativeAnalysisWaitMs = nativeDecideByMs + nativeArmBudgetMs;
+
+  /// THE NATIVE PATH DECIDES EARLY ENOUGH FOR THE LEGACY ENGINE TO HAVE THE PAIR: this long before
+  /// the takeover it has armed, or has given the pair up (the file is not whole, the arm is not
+  /// done). The legacy engine starts its own arm [armLeadMs] before the same start (both use the
+  /// native plan's placement, see [MixPlanner.fromMix]) and is given [legacyArmBudgetMs] to load the
+  /// incoming song. The engine looks every [nativeTickMs], hence one tick of slack. A pair first
+  /// seen later than this has nothing better to wait for than the old limits ([nativeNoFileMs],
+  /// [nativeArmBudgetMs]).
+  static const int nativeDecideByMs = armLeadMs + legacyArmBudgetMs + nativeTickMs;
+
+  /// An arm attempt (file lookup, region decode, the window clip) that starts too late to end by
+  /// [nativeDecideByMs] is given this long.
+  static const int nativeArmBudgetMs = 3000;
 
   /// Less than this before the takeover there is no time to arm: the legacy engine takes the pair.
   static const int nativeMinArmMs = 2500;
@@ -1173,6 +1375,8 @@ class TransitionEngine {
   String? _nReason;
   bool _nIsMix = false;
   String? _nBlockedPair; // the native mixer refused this pair: the legacy engine does it
+  int _nArmDueMs = 0; // the attempt in flight is refused when less than this is left to the takeover
+  int _nLeadMs = 0; // the time the native decision had: takeover minus the moment it was armed
   int _nStartedAt = 0;
 
   /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
@@ -1182,8 +1386,14 @@ class TransitionEngine {
   static const int nativePrefetchLeadMs = 120000;
 
   /// Still waiting for the incoming song's file this close to the takeover: refused as
-  /// `b_not_cached`, and the legacy engine (its own arming lead is 4 s) has the pair.
+  /// `b_not_cached`, and the legacy engine has the pair. Only for a pair first seen too late to
+  /// wait until [nativeDecideByMs] (see [_fileGiveUpMs]); the legacy engine's own arming lead is 4 s.
   static const int nativeNoFileMs = 3000;
+
+  /// How close to the takeover a download that is still running is given up on, for a pair that
+  /// was first seen with [firstSeenMs] left: [nativeDecideByMs], unless that leaves no time to wait.
+  static int _fileGiveUpMs(int firstSeenMs) =>
+      firstSeenMs > nativeAnalysisWaitMs ? nativeDecideByMs : nativeNoFileMs;
 
   /// A wait of [ms] milliseconds (the one place the native path spells a Duration out).
   static Duration _ms(int ms) => Duration(milliseconds: ms);
@@ -1195,6 +1405,7 @@ class TransitionEngine {
   String _nPrefetchStatus = 'none';
   int _nPrefetchStartedAt = 0;
   int _nPrefetchMs = 0;
+  int _nPrefetchFirstSeenMs = 0; // wall ms to the takeover when the prefetch began
 
   // Decision log bookkeeping: one arm line and one mix line per attempt, one refusal line per
   // pair and reason for a pair that never got as far as an attempt.
@@ -1221,6 +1432,7 @@ class TransitionEngine {
       _nIdleLogged = null;
       _nPrefetchPair = null;
       _nPrefetching = false;
+      _legacyWhy = null;
     }
     if (_nBlockedPair == pair) return null;
     final outgoing = hooks.analysisFor(ctx.currentId, durMs);
@@ -1257,7 +1469,7 @@ class TransitionEngine {
     if (_nPrefetchPair == pair && _nPrefetching) {
       // The file is still arriving. The finished download ticks the engine; at the last moment
       // that leaves the legacy engine its time, the pair is given up.
-      if (remaining < nativeNoFileMs) {
+      if (remaining < _fileGiveUpMs(_nPrefetchFirstSeenMs)) {
         _nativeBlock(ctx, plan, 'b_not_cached');
         return null;
       }
@@ -1269,7 +1481,7 @@ class TransitionEngine {
 
   /// Starts making the incoming song a complete file, once per pair. When it lands the engine is
   /// ticked (it may be the moment to arm) and the song's analysis is asked for again: the locator
-  /// now finds the cache file instead of a stream. The download may take until [nativeNoFileMs]
+  /// now finds the cache file instead of a stream. The download may take until [nativeDecideByMs]
   /// before the takeover; what it came to is in the AUTOMIX line ([_prefetchTag]).
   void _nativePrefetch(TransitionContext ctx, int remainingMs) {
     final pair = '${ctx.currentId}>${ctx.nextId}';
@@ -1279,10 +1491,11 @@ class TransitionEngine {
     _nPrefetchStatus = 'started';
     _nPrefetchStartedAt = _nowMs();
     _nPrefetchMs = 0;
+    _nPrefetchFirstSeenMs = remainingMs;
     final next = ctx.nextId;
     final nextDurationMs = ctx.nextDurationMs;
     unawaited(native!
-        .prefetchIncoming(next, timeout: _ms(math.max(5000, remainingMs - nativeNoFileMs)))
+        .prefetchIncoming(next, timeout: _ms(math.max(5000, remainingMs - _fileGiveUpMs(remainingMs))))
         .then<NativePrefetch>((r) => r, onError: (Object _) => const NativePrefetch(null, 'error'))
         .then((r) {
       if (_disposed || _nPrefetchPair != pair) return;
@@ -1323,6 +1536,7 @@ class TransitionEngine {
   /// The native mixer will not do this pair (the legacy engine does): said once, never retried.
   void _nativeBlock(TransitionContext ctx, MixPlan plan, String reason) {
     _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+    _legacyWhy = reason;
     _logIdleRefusal(_nBlockedPair!, ctx, reason, plan.type);
   }
 
@@ -1378,6 +1592,14 @@ class TransitionEngine {
 
   void _startNativeArming(TransitionContext ctx, MixPlan plan) {
     _cancelEase(reset: true);
+    final pos0 = decks.activePosition.inMilliseconds;
+    final speed0 = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+    final left0 = ((plan.takeoverMs - pos0) / speed0).round();
+    // Over by [nativeDecideByMs] when there is time for that; else it gets [nativeArmBudgetMs],
+    // but never past [nativeMinArmMs] before the takeover.
+    _nArmDueMs = left0 > nativeDecideByMs + nativeArmBudgetMs
+        ? nativeDecideByMs
+        : math.max(nativeMinArmMs, left0 - nativeArmBudgetMs);
     _phase = TransitionPhase.arming;
     _nativeRun = true;
     _ctx = ctx;
@@ -1445,6 +1667,8 @@ class TransitionEngine {
       _nArmed = true;
       _nIsMix = plan.type == MixType.beat || (upcoming.value?.isMix ?? false);
       _logArm(armed: true, reason: 'ok');
+      final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+      _nLeadMs = ((plan.takeoverMs - decks.activePosition.inMilliseconds) / speed).round();
       if (kDebugMode) debugPrint('TransitionEngine: native mix armed: $plan -> $armed');
     } catch (e) {
       if (kDebugMode) debugPrint('TransitionEngine: native arming failed: $e');
@@ -1463,6 +1687,7 @@ class TransitionEngine {
     if (kDebugMode) debugPrint('TransitionEngine: native mix refused ($reason), legacy engine takes the pair');
     final ctx = _ctx;
     if (ctx != null) _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+    _legacyWhy = reason;
     _token++;
     final port = native;
     final session = port?.sessionId;
@@ -1499,13 +1724,20 @@ class TransitionEngine {
       _logMix(done: false, reason: reason);
       if (kDebugMode) debugPrint('TransitionEngine: native mix aborted before it started ($reason)');
       _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+      _legacyWhy = reason;
       unawaited(native?.restoreNext());
       _endNativeRun(completed: false);
       poke();
       return null;
     }
     if (!_nArmed) {
-      if (_nowMs() - _armedAt > 12000) {
+      // An attempt that began early must be over by [nativeDecideByMs] so the legacy engine has
+      // its time; one that began late is given [nativeArmBudgetMs]; none outlives the takeover
+      // by being slower than [nativeMinArmMs] allows. (12 s of wall clock is the paused-player
+      // backstop, as before.)
+      final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+      final left = ((plan.takeoverMs - decks.activePosition.inMilliseconds) / speed).round();
+      if (left < _nArmDueMs || _nowMs() - _armedAt > 12000) {
         _nativeRefused(_token, 'arm-timeout');
         return null;
       }
@@ -1534,6 +1766,17 @@ class TransitionEngine {
     _maxGapMs = 0;
     _lastTickAt = _nowMs();
     _nStartedAt = _lastTickAt;
+    final ctx = _ctx;
+    if (ctx != null) {
+      _logPairLine(ctx,
+          engine: 'native',
+          type: plan.type.code,
+          startMs: plan.takeoverMs,
+          endMs: plan.outEndMs ?? plan.takeoverMs + overlap.round(),
+          leadMs: _nLeadMs,
+          reason: 'ok');
+    }
+    _skipLogged = null;
     _phase = TransitionPhase.fading;
     _publish(phase: TransitionPhase.fading, progress: 0);
   }
@@ -1577,7 +1820,17 @@ class TransitionEngine {
     _logMix(done: completed, reason: completed ? 'ok' : (_nReason ?? 'aborted'));
     if (kDebugMode) debugPrint('TransitionEngine: native mix ${completed ? 'done' : 'aborted ($_nReason)'}');
     _recordNativeTrace(completed: completed);
-    if (!completed) unawaited(native?.restoreNext());
+    if (!completed) {
+      unawaited(native?.restoreNext());
+      // The sink gave the mix up after it began: the legacy engine does not repeat it from the
+      // same place, it joins the pair at the end of the song if there is still time for that.
+      final ctx = _ctx;
+      if (ctx != null) {
+        _nBlockedPair = '${ctx.currentId}>${ctx.nextId}';
+        _atEndPair = _nBlockedPair;
+        _legacyWhy = _nReason ?? 'aborted';
+      }
+    }
     _endNativeRun(completed: completed);
     poke();
   }

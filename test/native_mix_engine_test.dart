@@ -517,8 +517,9 @@ void main() {
 
       await r.seekTo(174000); // 119.75 s to go
       expect(r.native.prefetches, <String>['b']);
-      expect(r.native.prefetchTimeouts.single, const Duration(milliseconds: 116750),
-          reason: 'the download may take until 3 s before the takeover, not a fixed 40 s');
+      expect(r.native.prefetchTimeouts.single, const Duration(milliseconds: 105500),
+          reason: 'the download may take until the legacy engine would have to take the pair '
+              '(its 4 s arm lead + 10 s to load + one tick) before the takeover, not a fixed 40 s');
 
       await r.seekTo(180000);
       await r.step(250);
@@ -568,21 +569,23 @@ void main() {
       expect(r.hooks.analysisRequests, contains('b'), reason: 'AnalysisSource now finds the cache file');
     });
 
-    test('B not whole by 3 s before the takeover: refused as b_not_cached, once, and the legacy engine arms',
+    test('B not whole 14.25 s before the takeover: refused as b_not_cached, once, and the legacy engine has the pair',
         () async {
       final r = await _Rig.make(native: _Native()..file = null..prefetchGate = Completer<String?>());
       await r.seekTo(40000);
       await r.seekTo(64000);
-      await r.seekTo(90000); // 3.75 s to go: still waiting
+      await r.seekTo(79000); // 14.75 s to go: still waiting
       expect(r.log, isEmpty);
       expect(r.engine.phase, TransitionPhase.idle);
 
-      await r.seekTo(91000); // 2.75 s to go
+      await r.seekTo(80000); // 13.75 s to go: the legacy engine needs its 4 s lead and 10 s to load
       expect(r.log.length, 1);
       expect(r.log.single, matches(RegExp(r'^AUTOMIX arm a->b result=refused reason=b_not_cached type=X planMs=\d+')));
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'the legacy engine arms 4 s before its start');
+      expect(r.native.calls, isNot(contains('arm')));
+      await r.seekTo(90000);
       expect(r.engine.phase, TransitionPhase.arming, reason: 'the legacy engine took the pair');
       expect(r.decks.calls.first, startsWith('prepare cue=0'));
-      expect(r.native.calls, isNot(contains('arm')));
 
       await r.step(40);
       await r.step(40);
@@ -682,7 +685,8 @@ void main() {
       await r.emit(NativeMixEventType.started);
       await r.step(500);
       await r.emit(NativeMixEventType.aborted, reason: 'underrun');
-      expect(r.log.length, 2);
+      expect(r.log.length, 3, reason: 'arm, pair, mix');
+      expect(r.log[1], startsWith('AUTOMIX pair a->b engine=native type=X'));
       expect(r.log.last, matches(RegExp(r'^AUTOMIX mix a->b result=aborted reason=underrun')));
     });
 
@@ -693,7 +697,7 @@ void main() {
       await r.emit(NativeMixEventType.started);
       await r.step(500);
       await r.emit(NativeMixEventType.done);
-      expect(r.log.length, 2);
+      expect(r.log.length, 3, reason: 'arm, pair, mix');
       expect(r.log.last, matches(RegExp(r'^AUTOMIX mix a->b result=done')));
     });
 
