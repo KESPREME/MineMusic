@@ -37,14 +37,17 @@ class NativeHandoff {
   /// The incoming song's length, ms (0 when unknown).
   final int incomingDurationMs;
 
+  /// The incoming song's length, or zero when unknown.
+  Duration get incomingDuration => _songTime(incomingDurationMs);
+
   /// The incoming song's position when the outgoing item is at [outgoing]: cue to resume across
   /// the mix, then on at normal speed through the outgoing item's trailing frames.
   Duration incomingPosition(Duration outgoing) {
     final t = outgoing.inMilliseconds - takeoverMs;
-    if (t <= 0) return Duration(milliseconds: cueMs);
-    if (mixMs <= 0) return Duration(milliseconds: resumeMs + t);
-    if (t >= mixMs) return Duration(milliseconds: resumeMs + t - mixMs);
-    return Duration(milliseconds: cueMs + ((resumeMs - cueMs) * t / mixMs).round());
+    if (t <= 0) return _songTime(cueMs);
+    if (mixMs <= 0) return _songTime(resumeMs + t);
+    if (t >= mixMs) return _songTime(resumeMs + t - mixMs);
+    return _songTime(cueMs + ((resumeMs - cueMs) * t / mixMs).round());
   }
 }
 
@@ -76,3 +79,5 @@ class NativeHandoffView {
   Duration position(Duration raw, String? playerId) =>
       active(playerId) ? _handoff!.incomingPosition(raw) : raw;
 }
+
+Duration _songTime(int ms) => Duration(microseconds: ms * Duration.microsecondsPerMillisecond);

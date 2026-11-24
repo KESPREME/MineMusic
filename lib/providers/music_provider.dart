@@ -76,6 +76,7 @@ import '../services/recommendation/quick_picks_engine.dart';
 import '../services/recommendation/section_engines_v2.dart';
 import '../models/lyrics_entry.dart'; // Lyrics data model
 import '../services/metadata/track_metadata_enricher.dart';
+import '../services/recommendation/autoplay_fill_runner.dart';
 import '../services/recommendation/queue_builder.dart';
 import '../services/listening_stats.dart';
 import '../services/innertube/library_playlists_parser.dart';
@@ -870,7 +871,7 @@ for (final track in releases)
   final SpotifyService _spotifyService = SpotifyService();
   final LocalMusicService _localMusicService = LocalMusicService();
   final NetworkService _networkService = NetworkService();
-  final InnerTubeService _innerTubeService = InnerTubeService.instance;
+  final InnerTubeService _innerTubeService;
   final StreamResolutionService _streamResolution =
       StreamResolutionService.instance;
   final CastService _castService = CastService(); // Cast Service Instance
@@ -1582,6 +1583,10 @@ for (final track in releases)
   /// The radio station in running order, for the sheet's Autoplay section.
   List<Track> get autoplayQueue => List.unmodifiable(_autoplayQueue);
 
+  /// Asks for the station of [seed] as the player does when a song starts, for tests.
+  @visibleForTesting
+  Future<void> debugAutoFill(Track seed) => _autoFillQueue(seed);
+
   /// The collection tracks still ahead of the current one, for the sheet's
   /// "Playing Next" section. Empty when there is no ordered context, which is
   /// itself the honest answer - not every tap has a collection behind it.
@@ -1660,7 +1665,7 @@ for (final track in releases)
     if (h == null || _disposed) return;
     if (_currentTrack?.id != h.outgoingId || _windowedTracks[h.incomingId] == null) return;
     _position = h.incomingPosition(_position);
-    if (h.incomingDurationMs > 0) _duration = Duration(milliseconds: h.incomingDurationMs);
+    if (h.incomingDurationMs > 0) _duration = h.incomingDuration;
     _nativeView.begin(h);
     unawaited(_onPlayerAdvancedTo(h.incomingId));
   }
@@ -1695,7 +1700,9 @@ for (final track in releases)
     @visibleForTesting LyricsService? lyricsService,
     @visibleForTesting TransitionSettings? transitionSettings,
     @visibleForTesting SessionStore? sessionStore,
+    @visibleForTesting InnerTubeService? innerTubeService,
   })  : _accentController = accentController,
+        _innerTubeService = innerTubeService ?? InnerTubeService.instance,
         _sessionStore = sessionStore ?? SessionStore.instance,
         _lyricsService = lyricsService ?? LyricsService(),
         transitionSettings = transitionSettings ?? TransitionSettings.shared {
@@ -3018,21 +3025,22 @@ for (final track in releases)
   /// wraps around does not replay what the listener just heard.
   final Set<String> _autoplaySessionHistory = {};
 
-  /// The track the in-flight radio request was seeded with.
+  /// The track the station was last filled for.
   ///
-  /// One queue edit fires several player callbacks, so without this a single
-  /// refill would be requested repeatedly. Released again when the response
-  /// comes back empty — an empty or failed response is exactly the case where
-  /// a latched seed would leave the toggle on with nothing to play.
+  /// One queue edit fires several player callbacks, so without this a song
+  /// that already has its station would ask again for every one of them.
+  /// Released when the fill finds nothing (an empty or failed response is
+  /// exactly the case where a latched seed would leave the toggle on with
+  /// nothing to play) and by [_rearmAutoplay].
   String? _autoplaySeed;
 
-  /// Retry delay before re-arming an empty station.
-  static const Duration _autoplayEmptyRetryDelay = Duration(seconds: 2);
+  /// One radio fill at a time, retried with backoff while the song plays.
+  /// See [AutoplayFillRunner] for the hang this replaced.
+  final AutoplayFillRunner _autoplayRunner = AutoplayFillRunner();
 
-  bool _autoplayEmptyRetried = false;
-
-  /// Guarded by [_playbackGeneration]; only one radio request at a time.
-  Future<void>? _autoplayFillJob;
+  /// Shortens the waits between radio retries, for tests.
+  @visibleForTesting
+  set debugAutoplayBackoff(List<Duration> waits) => _autoplayRunner.backoff = waits;
 
   /// Whether the station has enough queued ahead of the current track.
   bool _autoplayStationIsFull() => _autoplayQueueLength >= _autoplayQueueTarget;
@@ -3040,11 +3048,14 @@ for (final track in releases)
   /// Releases the seed latch so the next request re-arms the station.
   void _rearmAutoplay() {
     _autoplaySeed = null;
-    _autoplayEmptyRetried = false;
   }
 
   /// Automatically populates the queue with the best and related tracks
   /// using InnerTube's official RDAMVM radio mix and BitChord's QueueBuilder algorithm.
+  ///
+  /// Completes when the station has tracks or the retries are used up. A call for a song whose fill
+  /// is already running joins it, so a caller that needs the result (the end of the song) waits for
+  /// it rather than reading an empty station.
   Future<void> _autoFillQueue(Track seedTrack, {int? generation}) async {
     final gen = generation ?? _playbackGeneration;
     if (kDebugMode) {
@@ -3061,26 +3072,19 @@ for (final track in releases)
 
     // The seed latch: several callbacks from one queue edit must not each
     // start a request.
-    if (_autoplaySeed == seedTrack.id) return;
-    _autoplaySeed = seedTrack.id;
-    _autoplayEmptyRetried = false;
+    if (_autoplaySeed == seedTrack.id && !_autoplayRunner.isRunning) return;
 
-    // One request at a time. A newer caller wins; the older one is dropped.
-    final running = _autoplayFillJob;
-    if (running != null) await running;
-
-    final job = _fillAutoplayQueue(seedTrack, gen);
-    _autoplayFillJob = job;
-    try {
-      await job;
-    } finally {
-      if (identical(_autoplayFillJob, job)) _autoplayFillJob = null;
-    }
+    final found = await _autoplayRunner.run(
+      seedTrack.id,
+      () => _fillAutoplayQueue(seedTrack),
+      stillWanted: () => !_disposed && _autoplayEnabled && gen == _playbackGeneration,
+    );
+    _autoplaySeed = found ? seedTrack.id : null;
   }
 
-  /// The actual radio request and insert. Split from [_autoFillQueue] so the
-  /// latch and the single-flight guard above have a Future to hand around.
-  Future<void> _fillAutoplayQueue(Track seedTrack, int gen) async {
+  /// One radio request and insert; true when the station has tracks after it. Split from
+  /// [_autoFillQueue] so [AutoplayFillRunner] has an attempt to repeat.
+  Future<bool> _fillAutoplayQueue(Track seedTrack) async {
     try {
       List<Track> recommendations;
       if (seedTrack.id.length == 11 && seedTrack.source != 'local') {
@@ -3119,10 +3123,7 @@ for (final track in releases)
         ].where((t) => _isPlayableAutoplayCandidate(t) && seen.add(t.id)).toList();
       }
 
-      if (filtered.isEmpty) {
-        await _retryEmptyAutoplay(seedTrack, gen);
-        return;
-      }
+      if (filtered.isEmpty) return false;
 
       // Apply BitChord QueueBuilder: deduplicate recordings and enforce artist diversity caps
       final existingTracks = <Track>[
@@ -3134,14 +3135,11 @@ for (final track in releases)
       ]..removeWhere((t) => t.id == seedTrack.id);
 
       final needed = _autoplayQueueTarget - _autoplayQueueLength;
-      if (needed <= 0) return;
+      if (needed <= 0) return true;
 
       final extended =
           QueueBuilder.extend(existingTracks, filtered, limit: needed);
-      if (extended.isEmpty) {
-        await _retryEmptyAutoplay(seedTrack, gen);
-        return;
-      }
+      if (extended.isEmpty) return false;
 
       // Deliberately NOT gated on the current track or the playback generation.
       //
@@ -3172,25 +3170,11 @@ for (final track in releases)
         debugPrint(
             'MusicProvider: Auto-filled queue with ${extended.length} BitChord-curated tracks for ${seedTrack.trackName}');
       }
+      return true;
     } catch (e) {
       if (kDebugMode) debugPrint('MusicProvider: Auto-fill queue error: $e');
-      await _retryEmptyAutoplay(seedTrack, gen);
+      return false;
     }
-  }
-
-  /// Re-arms an empty station once.
-  ///
-  /// An empty radio response would otherwise leave the toggle on with nothing
-  /// to play: the seed stays latched, so nothing ever asks again. One delayed
-  /// retry heals a flaky response without hammering the endpoint.
-  Future<void> _retryEmptyAutoplay(Track seedTrack, int gen) async {
-    if (_autoplayEmptyRetried) return;
-    _autoplayEmptyRetried = true;
-    _autoplaySeed = null;
-    await Future<void>.delayed(_autoplayEmptyRetryDelay);
-    if (gen != _playbackGeneration) return;
-    if (!_autoplayEnabled || _autoplayStationIsFull()) return;
-    await _autoFillQueue(seedTrack, generation: gen);
   }
 
   int get _autoplayQueueLength => _autoplayQueue.length;
