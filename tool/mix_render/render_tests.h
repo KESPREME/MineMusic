@@ -1,4 +1,4 @@
-// The offline render tests T0-T10 (docs/PLAN-automix-v2.md section 4, T9-T10 from AM4-B), run by
+// The offline render tests T0-T11 (docs/PLAN-automix-v2.md section 4, T9-T10 from AM4-B, T11 from AM5-B), run by
 // `mix_render --test`. Synthetic signals only: nothing is read from disk.
 #pragma once
 

@@ -160,12 +160,12 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('mix_render_host_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  test('the C++ render tests T0-T10 pass', () async {
+  test('the C++ render tests T0-T11 pass', () async {
     final r = await Process.run(_cli!, <String>['--test']);
     // ignore: avoid_print
     if (r.exitCode != 0) print('${r.stdout}\n${r.stderr}');
     expect(r.exitCode, 0);
-    expect(r.stdout, contains('10 of 10 render tests passed'));
+    expect(r.stdout, contains('11 of 11 render tests passed'));
   }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 100)));
 
   test('the resampler tests R1-R5 pass', () async {
@@ -184,8 +184,8 @@ void main() {
   }, skip: _skip.isEmpty ? false : _skip);
 
   group('plans from the Dart planner render to the planned length', () {
-    final aSong = _song(220, 120, 12000);
-    final bSong = _song(330, 126, 16000, amp: 0.2);
+    final aSong = _song(220, 120, 24000);
+    final bSong = _song(330, 126, 30000, amp: 0.2);
 
     MixPlan beat() => MixPlanner.plan(fixtureRequest(
           outgoing: outgoingSong(),
@@ -232,7 +232,47 @@ void main() {
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
-      expect(plan.mixMs, 8000 + MixPlanner.levelReleaseMs);
+      expect(plan.mixMs, 18000 + MixPlanner.levelReleaseMs, reason: 'no grid: the middle of the Balanced rails, then the release');
+    });
+
+    test('the real 32-beat B (8 bars = 16 s) renders: planned length, stretch held for the whole overlap, finite, under the ceiling', () async {
+      final plan = beat();
+      expect(plan.type, MixType.beat);
+      expect(plan.outEndMs! - plan.takeoverMs, 16000);
+      // The stretch is held to the end of the overlap, then glides back.
+      expect(plan.inRate.points[1].tMs, 16000);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      final wav = _readWav(run.out);
+      expect(wav.frames, (plan.mixEndMs * _rate / 1000).round());
+      var peak = 0.0;
+      for (final v in wav.samples) {
+        expect(v.isFinite, isTrue);
+        peak = math.max(peak, v.abs());
+      }
+      expect(peak, lessThan(0.9), reason: 'the -1 dBTP limiter ceiling');
+      // The planner's gains are the shaped equal-power curve the C++ test T11 builds.
+      for (var i = 0; i <= 200; i++) {
+        final u = i / 200;
+        final angle = (u - math.sin(2 * math.pi * u) / (2 * math.pi)) * math.pi / 2;
+        expect(plan.outGain.valueAt(u * 16000), closeTo(math.cos(angle), 0.003), reason: 'at $u');
+        expect(plan.inGain.valueAt(u * 16000), closeTo(math.sin(angle), 0.003), reason: 'at $u');
+      }
+    });
+
+    test('the real 8-bar F (110 BPM = 17.5 s, no beat match) renders: planned length, sweeps over all of it, finite', () async {
+      final plan = MixPlanner.plan(fixtureRequest(
+        outgoing: outgoingSong(bpm: 110, confidence: 0.4),
+        incoming: incomingSong(bpm: 110),
+      ))!;
+      expect(plan.type, MixType.filter);
+      expect(plan.outEndMs! - plan.takeoverMs, closeTo(17455, 1));
+      expect(plan.outLpHz.endMs, closeTo(plan.outGain.endMs, 0.2), reason: 'the sweep runs over the whole overlap');
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      final wav = _readWav(run.out);
+      expect(wav.frames, (plan.mixEndMs * _rate / 1000).round());
+      expect(wav.samples.every((v) => v.isFinite), isTrue);
     });
 
     test('type X (no analysis: the Mix length) renders to the planned length', () async {

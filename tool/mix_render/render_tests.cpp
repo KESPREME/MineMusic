@@ -1,5 +1,5 @@
-// Offline render tests T0-T10 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4; T9 is the
-// F filter blend and T10 the S phrase segue).
+// Offline render tests T0-T11 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4; T9 is the
+// F filter blend, T10 the S phrase segue and T11 the Apple-length B and F of AM5-B).
 //
 // Synthetic signals only; every measurement uses code that is independent of the renderer
 // (test_dsp.h). Each test prints the numbers it measured next to the limit, so a green run is
@@ -90,11 +90,17 @@ void pushPoint(Envelope& e, double t, double v, Curve c = Curve::kLinear) {
 }
 
 // Equal-power gains over [0, durMs] as 33 linear points: max error 3e-4 against sin/cos.
-void equalPower(MixPlanData& p, double durMs, int segments = 32) {
+// `shaped` is the AutoMix curve of the Dart planner (AM5-B, MixPlanner.gainShape): the quarter
+// circle is walked at u - sin(2 pi u) / 2 pi, so the outgoing song stays near full for the first
+// 40 % and the incoming one arrives under it; out^2 + in^2 is 1 everywhere, as with plain sin/cos.
+double gainShape(double u) { return u - std::sin(2 * kPi * u) / (2 * kPi); }
+
+void equalPower(MixPlanData& p, double durMs, int segments = 32, bool shaped = false) {
   for (int i = 0; i <= segments; ++i) {
     const double u = static_cast<double>(i) / segments;
-    pushPoint(p.outGain, u * durMs, std::cos(u * kPi / 2));
-    pushPoint(p.inGain, u * durMs, std::sin(u * kPi / 2));
+    const double a = (shaped ? gainShape(u) : u) * kPi / 2;
+    pushPoint(p.outGain, u * durMs, std::cos(a));
+    pushPoint(p.inGain, u * durMs, std::sin(a));
   }
 }
 
@@ -116,7 +122,10 @@ struct BeatPlan {
 // Type B, as docs/PLAN-automix-v2.md section 2: `beats` of overlap at the outgoing tempo,
 // equal power, bass swap at the bar nearest 0.65, one beat wide, 18 dB; incoming stretched by
 // rate0 from the start, gliding to 1.0 at 0.75 %/beat once the outgoing is under -10 dB.
-BeatPlan makeBeatPlan(double bpmA, double rate0, int beats = 16, double cueMs = 0) {
+// `apple` is the AM5-B form the Dart planner builds for the long overlaps (32 beats and up): shaped
+// gains, the bass swap at the bar nearest 0.55, and the stretch held for the whole overlap with the
+// glide back after it.
+BeatPlan makeBeatPlan(double bpmA, double rate0, int beats = 16, double cueMs = 0, bool apple = false) {
   BeatPlan r;
   r.beatMs = 60000.0 / bpmA;
   r.barMs = 4 * r.beatMs;
@@ -125,15 +134,15 @@ BeatPlan makeBeatPlan(double bpmA, double rate0, int beats = 16, double cueMs = 
   p = basePlan(MixType::kBeat);
   p.cueMs = cueMs;
   p.handoffMs = std::round(r.overlapMs / 2);
-  equalPower(p, r.overlapMs);
-  double bar = std::round(0.65 * r.overlapMs / r.barMs) * r.barMs;
+  equalPower(p, r.overlapMs, 32, apple);
+  double bar = std::round((apple ? 0.55 : 0.65) * r.overlapMs / r.barMs) * r.barMs;
   if (bar < r.barMs) bar = r.barMs;
   while (bar + r.beatMs > r.overlapMs && bar > r.barMs) bar -= r.barMs;
   r.swapStartMs = bar;
   r.swapEndMs = bar + r.beatMs;
   bassSwap(p, r.swapStartMs, r.beatMs, -18.0);
   const double pg = std::acos(std::pow(10.0, -10.0 / 20.0)) / (kPi / 2);
-  r.glideStartMs = std::round(pg * r.overlapMs);
+  r.glideStartMs = apple ? r.overlapMs : std::round(pg * r.overlapMs);
   r.glideEndMs = r.glideStartMs + std::fabs(1.0 - rate0) / 0.0075 * r.beatMs;
   pushPoint(p.inRate, 0, rate0);
   pushPoint(p.inRate, r.glideStartMs, rate0);
@@ -255,14 +264,16 @@ bool testT0() {
 // ---- T1: beat alignment -----------------------------------------------------------------------
 
 // One tempo pair: A at bpmA, B at bpmB stretched by bpmA / bpmB to meet it.
-void t1Case(Check& c, const char* label, double bpmA, double bpmB) {
+// eats > 16 with pple is the long AM5-B form (see makeBeatPlan); its limit is the 5 ms of the brief.
+void t1Case(Check& c, const char* label, double bpmA, double bpmB, int beats = 16, bool apple = false, double maxOffsetMs = 3.0) {
   c.note("%s", label);
   const double rate0 = bpmA / bpmB;
-  BeatPlan bp = makeBeatPlan(bpmA, rate0);
+  BeatPlan bp = makeBeatPlan(bpmA, rate0, beats, 0, apple);
   // Hold rate 1.0 for 2.5 s after the glide so there is something to measure "after the glide".
   pushPoint(bp.plan.inRate, bp.glideEndMs + 2500, 1.0);
-  const Buf A = clickTrack(bpmA, 0, 20000);
-  const Buf B = clickTrack(bpmB, 0, 20000);
+  const double trackMs = std::max(20000.0, bp.glideEndMs + 6000.0);
+  const Buf A = clickTrack(bpmA, 0, trackMs);
+  const Buf B = clickTrack(bpmB, 0, trackMs);
   Buf outA, outB;
   std::string err;
   RenderStats stats;
@@ -278,7 +289,7 @@ void t1Case(Check& c, const char* label, double bpmA, double bpmB) {
   const double bias = detectClickMs(B, 3 * srcBeat, 40) - 3 * srcBeat;
 
   std::vector<double> offsets;
-  for (int k = 1; k < 40; ++k) {
+  for (int k = 1; k < 160; ++k) {
     const double s = k * srcBeat;
     const double e = oracle.outputAt(s);
     if (e > bp.glideStartMs - 40 || e > mixMs - 300) break;
@@ -297,13 +308,13 @@ void t1Case(Check& c, const char* label, double bpmA, double bpmB) {
   for (double o : offsets) mx = std::max(mx, o);
   const double med = median(offsets);
   c.expect(offsets.size() >= 6, "%zu click pairs measured in the audible overlap (both gains >= 0.05, before the glide)", offsets.size());
-  c.expect(mx <= 3.0, "max A/B click offset %.3f ms (limit 3.0)", mx);
+  c.expect(mx <= maxOffsetMs, "max A/B click offset %.3f ms (limit %.1f)", mx, maxOffsetMs);
   c.expect(med <= 1.5, "median A/B click offset %.3f ms (limit 1.5)", med);
 
   // After the glide B is on its own grid: rate 1.0, clicks every srcBeat, where the integral says.
   std::vector<double> late, spacing;
   double prev = -1;
-  for (int k = 1; k < 80; ++k) {
+  for (int k = 1; k < 200; ++k) {
     const double e = oracle.outputAt(k * srcBeat);
     if (e < bp.glideEndMs + 400 || e > mixMs - 300) continue;
     const double d = detectClickMs(outB, e, 40);
@@ -773,12 +784,12 @@ struct FilterPlan {
 // the outgoing song's low-pass sweeps 7 kHz -> 300 Hz (slow start: 4.8 kHz at 35 %); the incoming
 // song's high-pass opens 1.2 kHz -> 20 Hz over the first 60 %, or holds at 700 Hz until
 // `holdUntilMs` (the outgoing vocal ends) and then opens; bass swap at 0.5, one beat wide, -30 dB.
-FilterPlan makeFilterPlan(double fadeMs, double beatMs = 500.0, double holdUntilMs = 0.0) {
+FilterPlan makeFilterPlan(double fadeMs, double beatMs = 500.0, double holdUntilMs = 0.0, bool shaped = false) {
   FilterPlan f;
   f.fadeMs = fadeMs;
   f.plan = basePlan(MixType::kFilter);
   f.plan.handoffMs = std::round(fadeMs / 2);
-  equalPower(f.plan, fadeMs);
+  equalPower(f.plan, fadeMs, 32, shaped);
   f.swapStartMs = 0.5 * fadeMs;
   f.swapEndMs = f.swapStartMs + beatMs;
   bassSwap(f.plan, f.swapStartMs, beatMs, -30.0);
@@ -1077,6 +1088,87 @@ bool testT10() {
   return c.ok;
 }
 
+// ---- T11: Apple-length overlaps (AM5-B) -----------------------------------------------------------
+
+// The long forms the Dart planner builds since AM5-B: a 32-beat B (8 bars = 16 s at 120 BPM) and an F of
+// 8 bars (17.5 s at 110 BPM), both with the shaped equal-power gains (the outgoing song near full for the
+// first 40 %, the incoming one under it until 0.5). The same four checks as the short forms: beat error,
+// loudness within +-1 LU, true peak, no click.
+bool testT11() {
+  Check c;
+  std::string err;
+
+  // Beat error: a 32-beat B at both stretch directions, 5 ms (the shorter forms hold 3 ms in T1).
+  t1Case(c, "32-beat B: 120 BPM into 126 BPM (0.952), the stretch held for the whole 16 s", 120, 126, 32, true, 5.0);
+  t1Case(c, "32-beat B: 126 BPM into 120 BPM (1.050), the stretch held for the whole 15 s", 126, 120, 32, true, 5.0);
+
+  // Loudness: both songs at -14 LUFS, the mix stays within +-1 LU through the overlap.
+  const BeatPlan bp = makeBeatPlan(120, 120.0 / 126.0, 32, 0, true);
+  const double beatMs = 60000.0 / 110.0;
+  const FilterPlan fp = makeFilterPlan(8 * 4 * beatMs, beatMs, 0.0, true);
+  struct Long {
+    const char* name;
+    const MixPlanData* plan;
+    double overlapMs;
+  } longs[] = {{"32-beat B", &bp.plan, bp.overlapMs}, {"8-bar F", &fp.plan, fp.fadeMs}};
+  for (const Long& l : longs) {
+    Buf A = programmeNoise(51, l.overlapMs + 12000, 1.0), B = programmeNoise(53, l.overlapMs + 12000, 1.0);
+    normaliseLufs(A, -14);
+    normaliseLufs(B, -14);
+    Buf mix;
+    if (!render(*l.plan, &A, &B, &mix, &err)) {
+      c.expect(false, "%s: render failed: %s", l.name, err.c_str());
+      continue;
+    }
+    const Momentary m = momentary(mix);
+    double worst = 0, lo = 99, hi = -99;
+    int blocks = 0;
+    for (size_t i = 0; i < m.lufs.size(); ++i) {
+      if (m.startMs[i] + 400.0 > l.overlapMs) break;
+      ++blocks;
+      worst = std::max(worst, std::fabs(m.lufs[i] + 14.0));
+      lo = std::min(lo, m.lufs[i]);
+      hi = std::max(hi, m.lufs[i]);
+    }
+    c.expect(blocks > 100 && worst <= 1.0, "%s: %d momentary blocks over the %.1f s overlap, %.2f..%.2f LUFS, worst %.2f LU from -14 (limit 1.0)",
+             l.name, blocks, l.overlapMs / 1000, lo, hi, worst);
+
+    // True peak and finiteness on hot material (-0.1 dBFS inputs): the limiter holds -1 dBTP.
+    const Buf hotA = hotSignal(7, l.overlapMs + 8000), hotB = hotSignal(11, l.overlapMs + 8000);
+    Buf out;
+    bool ok = render(*l.plan, &hotA, &hotB, &out, &err);
+    for (float v : out) ok = ok && std::isfinite(v);
+    const double tp = truePeakLinear(out);
+    c.expect(ok && tp <= dbToLin(-1.0), "%s: hot inputs, true peak %.3f dBTP (limit -1.0), all samples finite", l.name, linToDb(tp));
+
+    // No click: two tones through the whole overlap; the second difference stays at the inputs'.
+    const Buf sa = sine(440.0, 0.5, l.overlapMs + 8000), sb = sine(660.0, 0.5, l.overlapMs + 8000);
+    Buf tone;
+    if (render(*l.plan, &sa, &sb, &tone, &err)) {
+      const int64_t n = frames(tone), from = 96;
+      const double sdIn = std::max(maxSecondDifference(sa, from, n), maxSecondDifference(sb, from, n));
+      const double sdOut = maxSecondDifference(tone, from, n);
+      c.expect(sdOut <= 1.2 * sdIn, "%s: second difference %.6f vs inputs %.6f = %.3fx (limit 1.2x)", l.name, sdOut, sdIn, sdOut / sdIn);
+    } else {
+      c.expect(false, "%s: render failed: %s", l.name, err.c_str());
+    }
+  }
+
+  // The shaped gains do what the planner says: out >= 0.85 and in < out through the first 40 %, equal at 0.5.
+  {
+    const MixPlanData& p = bp.plan;
+    double minOut = 1, worstGap = 1;
+    for (double u = 0.0; u <= 0.4001; u += 0.01) minOut = std::min(minOut, envelopeValue(p.outGain, u * bp.overlapMs, 1.0));
+    for (double u = 0.02; u < 0.49; u += 0.01) {
+      worstGap = std::min(worstGap, envelopeValue(p.outGain, u * bp.overlapMs, 1.0) - envelopeValue(p.inGain, u * bp.overlapMs, 0.0));
+    }
+    const double mid = std::fabs(envelopeValue(p.outGain, 0.5 * bp.overlapMs, 1.0) - envelopeValue(p.inGain, 0.5 * bp.overlapMs, 0.0));
+    c.expect(minOut >= 0.88 && worstGap > 0 && mid < 0.01, "shaped gains: outgoing never under %.3f in the first 40 %% (limit 0.88), the incoming under it until 0.5 (gap %.3f), meeting at 0.5 (diff %.4f)",
+             minOut, worstGap, mid);
+  }
+  return c.ok;
+}
+
 struct Entry {
   const char* id;
   const char* name;
@@ -1097,6 +1189,7 @@ int runAll(const std::vector<std::string>& only) {
       {"T8", "speed, allocation, determinism", testT8},
       {"T9", "F filter blend: sweeps, bass, loudness, peak, clicks", testT9},
       {"T10", "S phrase segue: no gap, no click", testT10},
+      {"T11", "Apple-length B and F (32 beats / 8 bars): beat error, loudness, true peak, no click", testT11},
   };
   int failed = 0, ran = 0;
   for (const Entry& t : tests) {
