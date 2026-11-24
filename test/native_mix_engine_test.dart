@@ -937,4 +937,57 @@ void main() {
       expect(r.native.armedPlan!.takeoverMs, 80000);
     });
   });
-}
+
+  group('a mix that finished is settled for that song (AM5-A bug 3)', () {
+    test('after done, the next tick with the same pair logs no second arm and no pair line', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(6000);
+      await r.emit(NativeMixEventType.done);
+      expect(r.log.where((l) => l.startsWith('AUTOMIX mix a->b result=done')), hasLength(1));
+      final before = List<String>.of(r.log);
+
+      // The engine ticks again while the context still says a->b (the player has not moved on yet).
+      await r.step(7);
+      await r.step(250);
+      await r.step(250);
+
+      expect(r.log, before, reason: 'a finished pair is not armed, refused or logged again');
+      expect(r.engine.phase, TransitionPhase.idle);
+    });
+
+    test('a mix that was handed off and then aborted is settled too', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(3500); // past the 0.5 handoff
+      await r.emit(NativeMixEventType.aborted, reason: 'stream');
+      final before = List<String>.of(r.log);
+      await r.step(250);
+      await r.step(250);
+      expect(r.log, before);
+      expect(r.decks.calls, isNot(contains(startsWith('prepare'))),
+          reason: 'the legacy engine does not mix the pair again at the end of the song');
+    });
+
+    test('the same pair is armed again once the song has come round again', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      r.decks.pos = 93750;
+      await r.emit(NativeMixEventType.started);
+      await r.step(6000);
+      await r.emit(NativeMixEventType.done);
+      r.hooks.ctx = const TransitionContext(currentId: 'b', nextId: 'c', nextDurationMs: 100000);
+      r.decks.current = 'b';
+      await r.step(250);
+      r.hooks.ctx = const TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: 100000);
+      r.decks.current = 'a';
+      r.native.calls.clear();
+      await r.seekTo(10000);
+      await r.seekTo(64000);
+      expect(r.native.calls, contains('arm'));
+    });
+  });}

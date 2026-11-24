@@ -1992,6 +1992,13 @@ class TransitionEngine {
     _logMix(done: completed, reason: completed ? 'ok' : (_nReason ?? 'aborted'));
     if (kDebugMode) debugPrint('TransitionEngine: native mix ${completed ? 'done' : 'aborted ($_nReason)'}');
     _recordNativeTrace(completed: completed);
+    final settledCtx = _ctx;
+    if (settledCtx != null && (completed || _handedOff)) {
+      // The pair is over: the UI is on the incoming song (or past the halfway where it switches). The
+      // player has not moved its own index yet, so the context still says A->B for a tick or two; without
+      // this that tick found "no time left" and logged a second arm and a pair line for the finished mix.
+      _block(settledCtx);
+    }
     if (!completed) {
       unawaited(native?.restoreNext());
       // The sink gave the mix up after it began: the legacy engine does not repeat it from the
