@@ -4,6 +4,7 @@
 // can be produced by any analyser (and by tests) and stored by the app.
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'loudness.dart';
 import 'musical_key.dart';
@@ -26,6 +27,9 @@ class TrackAnalysis {
     this.src = srcDsp,
     this.key = '',
     this.keyConf = 0,
+    this.vocal = const <int>[],
+    this.vocalFromMs = 0,
+    this.hardEnd = false,
     this.version = currentVersion,
   });
 
@@ -104,7 +108,52 @@ class TrackAnalysis {
   /// 0..1: how far [key] can be trusted (its correlation with the key profile).
   final double keyConf;
 
+  /// How much each consecutive second, from [vocalFromMs], looks like a voice, 0..100
+  /// ([VocalPresence]: a heuristic that cannot tell a voice from another tonal mid-band
+  /// instrument; unmeasured on real music). Empty when not measured (a row from before it
+  /// existed): nothing then counts as vocal.
+  final List<int> vocal;
+
+  /// Where [vocal] starts in the song, ms (0 unless only a region of the song was analysed).
+  final int vocalFromMs;
+
+  /// The music stops dead at [contentEndMs]: it is loud right up to it, there is no fade, and it
+  /// falls more than 20 dB within 100 ms ([AudioAnalyzer.hardEnding]). False when not measured.
+  final bool hardEnd;
+
   final int version;
+
+  /// A second at or over this counts as vocal.
+  static const int vocalThreshold = 50;
+
+  /// Whether at least [fraction] of the seconds of [fromMs, toMs) that the curve covers are vocal.
+  bool vocalDense(int fromMs, int toMs, {double fraction = 0.5}) {
+    final r = _vocalSpan(fromMs, toMs);
+    if (r == null) return false;
+    var n = 0;
+    for (var s = r.$1; s < r.$2; s++) {
+      if (vocal[s] >= vocalThreshold) n++;
+    }
+    return n >= (r.$2 - r.$1) * fraction;
+  }
+
+  /// The end (ms in the song) of the last vocal second inside [fromMs, toMs), or null when none.
+  int? lastVocalMs(int fromMs, int toMs) {
+    final r = _vocalSpan(fromMs, toMs);
+    if (r == null) return null;
+    for (var s = r.$2 - 1; s >= r.$1; s--) {
+      if (vocal[s] >= vocalThreshold) return math.min(toMs, vocalFromMs + (s + 1) * 1000);
+    }
+    return null;
+  }
+
+  /// The curve's seconds [from, to) that overlap the window, or null when none do.
+  (int, int)? _vocalSpan(int fromMs, int toMs) {
+    if (vocal.isEmpty || toMs <= fromMs) return null;
+    final a = math.max(0, (fromMs - vocalFromMs) ~/ 1000);
+    final b = math.min(vocal.length, (toMs - vocalFromMs + 999) ~/ 1000);
+    return b > a ? (a, b) : null;
+  }
 
   bool get fromBeatModel => src == srcBeatThis;
 
@@ -153,6 +202,10 @@ class TrackAnalysis {
         'src': src,
         if (key.isNotEmpty) 'k': key,
         if (key.isNotEmpty) 'kc': double.parse(keyConf.toStringAsFixed(3)),
+        // One base-36 digit per second (0..35 for 0..100): a minute is 60 characters.
+        if (vocal.isNotEmpty) 'vc': [for (final v in vocal) (v.clamp(0, 100) * 35 / 100).round().toRadixString(36)].join(),
+        if (vocal.isNotEmpty && vocalFromMs != 0) 'vf': vocalFromMs,
+        if (hardEnd) 'he': 1,
       };
 
   String encode() => jsonEncode(toJson());
@@ -185,9 +238,23 @@ class TrackAnalysis {
         src: m['src'] == srcBeatThis ? srcBeatThis : srcDsp,
         key: (m['k'] as String?) ?? '',
         keyConf: (m['kc'] as num?)?.toDouble() ?? 0,
+        vocal: _decodeVocal(m['vc']),
+        vocalFromMs: (m['vf'] as num?)?.toInt() ?? 0,
+        hardEnd: m['he'] == 1,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  static List<int> _decodeVocal(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const <int>[];
+    final out = <int>[];
+    for (final unit in raw.codeUnits) {
+      final q = int.tryParse(String.fromCharCode(unit), radix: 36);
+      if (q == null) return const <int>[];
+      out.add((q * 100 / 35).round());
+    }
+    return List<int>.unmodifiable(out);
   }
 }

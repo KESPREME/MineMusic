@@ -32,6 +32,7 @@ import 'fft.dart';
 import 'loudness.dart';
 import 'musical_key.dart';
 import 'track_analysis.dart';
+import 'vocal_presence.dart';
 
 /// Everything the analyser needs to know about the signal it is given.
 class AnalysisInput {
@@ -173,6 +174,14 @@ class AudioAnalyzer {
       src: src,
       key: key?.camelot ?? '',
       keyConf: key?.strength ?? 0,
+      vocal: VocalPresence.curve(pcm, sampleRate),
+      hardEnd: hardEnding(
+        pcm,
+        sampleRate,
+        contentEndMs: shape.contentEndMs,
+        outroStartMs: shape.outroStartMs,
+        levelsDb: levels,
+      ),
     );
   }
 
@@ -251,6 +260,84 @@ class AudioAnalyzer {
       outroStartMs: outroStart,
       contentEndMs: (last + 1) * levelHopMs,
     );
+  }
+
+  // ── Hard ending ───────────────────────────────────────────────────────────
+
+  /// A block of 25 ms.
+  static const int endBlockMs = 25;
+
+  /// The last block still within this of the song's loud level is "the music".
+  static const double endLoudMarginDb = 12.0;
+
+  /// The level must fall at least this far, within [endDropWithinMs], and stay down.
+  static const double endDropDb = 20.0;
+  static const int endDropWithinMs = 100;
+
+  /// Whether the music stops dead (docs/PLAN-automix-v2.md, E and S): loud right up to its last
+  /// block, no closing fade ([outroStartMs] is 0 and the second before the cut is not already
+  /// going down), and from that block the level falls [endDropDb] within [endDropWithinMs] and
+  /// stays down to the end of the signal. A file that is still loud at its last sample counts
+  /// (whatever follows it is silence). [levelsDb] is [_levels]' output; the loud level is its
+  /// 90th percentile, as in [_shape].
+  static bool hardEnding(
+    Int16List pcm,
+    int rate, {
+    required int contentEndMs,
+    required int outroStartMs,
+    required List<double> levelsDb,
+  }) {
+    if (outroStartMs > 0 || contentEndMs <= 0) return false;
+    final audible = levelsDb.where((v) => v > -70).toList()..sort();
+    if (audible.isEmpty) return false;
+    final loud = audible[(audible.length * 0.9).floor().clamp(0, audible.length - 1)];
+
+    final block = rate * endBlockMs ~/ 1000;
+    final endBlock = math.min(pcm.length ~/ block, contentEndMs * rate ~/ (1000 * block) + 8);
+    final startBlock = math.max(0, contentEndMs * rate ~/ (1000 * block) - 2000 ~/ endBlockMs);
+    if (endBlock - startBlock < 8) return false;
+    final db = List<double>.generate(endBlock - startBlock, (i) {
+      var sum = 0.0;
+      final from = (startBlock + i) * block;
+      for (var k = 0; k < block; k++) {
+        final v = pcm[from + k] / 32768.0;
+        sum += v * v;
+      }
+      final rms = math.sqrt(sum / block);
+      return rms < 1e-6 ? -120.0 : 20 * math.log(rms) / math.ln10;
+    });
+
+    // The last block that is still the music.
+    var last = -1;
+    for (var i = db.length - 1; i >= 0; i--) {
+      if (db[i] >= loud - endLoudMarginDb) {
+        last = i;
+        break;
+      }
+    }
+    if (last < 0) return false;
+
+    // After it the level is gone within 100 ms and stays gone. Past the end of the signal is silence.
+    final within = endDropWithinMs ~/ endBlockMs;
+    var lowest = 0.0;
+    for (var k = 1; k <= within; k++) {
+      final v = last + k < db.length ? db[last + k] : -120.0;
+      if (k == 1 || v < lowest) lowest = v;
+    }
+    if (lowest > db[last] - endDropDb) return false;
+    for (var i = last + 1; i < db.length; i++) {
+      if (db[i] > db[last] - endDropDb) return false;
+    }
+
+    // No fade into the cut: the second before it is not already well above it.
+    final lead = math.max(0, last - 1000 ~/ endBlockMs);
+    if (last - lead < 8) return true;
+    var before = 0.0;
+    for (var i = lead; i < last; i++) {
+      before += math.pow(10, db[i] / 10);
+    }
+    final beforeDb = 10 * math.log(before / (last - lead) + 1e-12) / math.ln10;
+    return db[last] >= beforeDb - 6.0;
   }
 
   // ── Mix cues ──────────────────────────────────────────────────────────────
