@@ -63,6 +63,18 @@ public final class MixChannel {
     public static Result arm(int sessionId, String id, String type, String planJson, String inFile,
                              long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs)
             throws ArmException {
+        try {
+            return armUnlogged(sessionId, id, type, planJson, inFile, takeoverMs, cueMs, handoffMs, regionMs, budgetMs);
+        } catch (ArmException e) {
+            // Log.i, not Log.d: some OEM builds drop debug lines, and a refusal is what a tester looks for.
+            Log.i(TAG, "arm refused " + id + " type=" + type + " reason=" + e.reason + " (" + e.getMessage() + ")");
+            throw e;
+        }
+    }
+
+    private static Result armUnlogged(int sessionId, String id, String type, String planJson, String inFile,
+                                      long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs)
+            throws ArmException {
         if (!MixNative.isLoaded()) throw new ArmException("native", "libminemix is not loaded");
         if (regionMs <= 0 || regionMs > 120_000) throw new ArmException("plan", "region of " + regionMs + " ms");
         final long start = System.nanoTime();

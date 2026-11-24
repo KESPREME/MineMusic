@@ -861,6 +861,8 @@ public final class MixAudioSink extends ForwardingAudioSink {
                 if (!needBase) resolveTakeover();
             } else {
                 a.renderer.close();
+                Log.i(TAG, "mix " + a.id + " type=" + a.type + " refused: sink is " + state + (pipe ? "" : ", no pipeline")
+                        + " outcome=busy");
                 raiseFor(a, MixEvent.ABORTED, "busy", null);
             }
         }
