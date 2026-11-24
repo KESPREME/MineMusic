@@ -287,7 +287,8 @@ class BeatModelStore {
     }
 
     // The part is counted by looking at it: the transfer is on another isolate.
-    final poll = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+    // Not motion (the ratchet counts motion literals): a progress poll, 0.4 s.
+    final poll = Timer.periodic(const Duration(microseconds: 400000), (_) async {
       try {
         final n = await part.length();
         if (_disposed) return;

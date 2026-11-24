@@ -16,7 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// `lib/design/` (the tokens themselves), the lyric engine
 /// (`lib/services/lyrics/`, `lib/widgets/lyric_line/`) and Material You files.
 const int _durationLiteralBaseline = 276;
-const int _curvesLiteralBaseline = 126;
+const int _curvesLiteralBaseline = 122;
 
 final RegExp _durationLiteral = RegExp(r'Duration\(\s*milliseconds\s*:');
 final RegExp _curvesLiteral = RegExp(r'\bCurves\.');
