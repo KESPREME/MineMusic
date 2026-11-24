@@ -4,6 +4,11 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+/// How a prefetch ended: the song is whole on disk, nothing was registered under that cache path
+/// (never registered, or the registration was pruned and its cache forgotten), the download
+/// failed (upstream error, a short song, the server closed), or there is no proxy to ask.
+enum PrefetchOutcome { done, unregistered, failed, unavailable }
+
 /// The HTTP server that sits between ExoPlayer and the stream host, and the
 /// disk cache it fills on the way. It runs inside the proxy isolate (see
 /// `isolate_audio_proxy.dart`) and is plain `dart:io`, so nothing here may
@@ -75,14 +80,18 @@ class AudioProxyServer {
   /// registered, the upstream failed, the server closed). The download is the
   /// one a player's request would have started, so a request that arrives
   /// meanwhile shares it, and one that arrives after is served from the file.
-  Future<bool> prefetch(String cachePath) async {
-    if (_closed) return false;
+  Future<bool> prefetch(String cachePath) async =>
+      await prefetchOutcome(cachePath) == PrefetchOutcome.done;
+
+  /// [prefetch], saying why it did not finish.
+  Future<PrefetchOutcome> prefetchOutcome(String cachePath) async {
+    if (_closed) return PrefetchOutcome.failed;
     final cache = _caches[cachePath];
-    if (cache == null) return false;
-    if (await cache.finalFile.exists()) return true;
+    if (cache == null) return PrefetchOutcome.unregistered;
+    if (await cache.finalFile.exists()) return PrefetchOutcome.done;
     final download = cache.download ?? _startDownload(cache);
     await download.finished.future;
-    return download.done;
+    return download.done ? PrefetchOutcome.done : PrefetchOutcome.failed;
   }
 
   /// Stops serving [token] and hangs up on whoever is reading it. A download it

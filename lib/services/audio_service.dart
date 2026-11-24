@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import '../services/network_service.dart';
 import '../utils/network_config.dart';
 import '../core/constants/user_agents.dart';
+import 'audio_proxy/audio_proxy_server.dart' show PrefetchOutcome;
 import 'audio_proxy/isolate_audio_proxy.dart';
 import 'innertube/innertube_service.dart';
 import 'dart:math';
@@ -104,14 +105,53 @@ class AudioService {
   /// [timeout]. A download that outlives the timeout still completes: it is the same one
   /// the player's request would have started.
   Future<String?> prefetchAudio(String id,
-      {Duration timeout = const Duration(seconds: 40)}) async {
+          {Duration timeout = const Duration(seconds: 40)}) async =>
+      (await prefetchAudioDetailed(id, timeout: timeout)).file;
+
+  /// [prefetchAudio], saying how it ended ([AudioPrefetch.why]: `cached`, `done`, `unregistered`,
+  /// `failed`, `timeout`, `no_proxy`). A song the proxy has no registration for (the window has not
+  /// built it, or the registration was pruned) is registered from [resolveUpstream] (the url and
+  /// headers the window would have resolved) and fetched anyway, when that is given.
+  Future<AudioPrefetch> prefetchAudioDetailed(
+    String id, {
+    Duration timeout = const Duration(seconds: 40),
+    Future<({String url, Map<String, String>? headers})?> Function()? resolveUpstream,
+  }) async {
     final done = await cachedAudioFile(id);
-    if (done != null) return done;
+    if (done != null) return AudioPrefetch(done, 'cached');
     final proxy = _proxy;
     final path = await audioCachePathFor(id);
-    if (proxy == null || path == null) return null;
-    final ok = await proxy.prefetch(path).timeout(timeout, onTimeout: () => false);
-    return ok ? cachedAudioFile(id) : null;
+    if (proxy == null || path == null) return const AudioPrefetch(null, 'no_proxy');
+    final clock = Stopwatch()..start();
+
+    // null: the time ran out (the download goes on, and the player's request would share it).
+    Future<PrefetchOutcome?> once() => proxy
+        .prefetchOutcome(path)
+        .then<PrefetchOutcome?>((o) => o)
+        .timeout(
+          timeout > clock.elapsed ? timeout - clock.elapsed : Duration.zero,
+          onTimeout: () => null,
+        );
+
+    var outcome = await once();
+    if (outcome == PrefetchOutcome.unregistered && resolveUpstream != null) {
+      final upstream = await resolveUpstream();
+      if (upstream == null || upstream.url.isEmpty) return const AudioPrefetch(null, 'unregistered');
+      final registered = await proxy.register(
+        url: upstream.url,
+        headers: _upstreamHeaders(upstream.url, upstream.headers),
+        cachePath: path,
+      );
+      if (registered == null) return const AudioPrefetch(null, 'no_proxy');
+      outcome = await once();
+    }
+    return switch (outcome) {
+      PrefetchOutcome.done => AudioPrefetch(await cachedAudioFile(id), 'done'),
+      PrefetchOutcome.unregistered => const AudioPrefetch(null, 'unregistered'),
+      PrefetchOutcome.unavailable => const AudioPrefetch(null, 'no_proxy'),
+      PrefetchOutcome.failed => const AudioPrefetch(null, 'failed'),
+      null => const AudioPrefetch(null, 'timeout'),
+    };
   }
 
   DateTime? _lastAudioPrune;
@@ -579,6 +619,25 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
   }
 
+  /// The request headers for [url]: [headers] first, else the user agent of the client that signed
+  /// it (googlevideo rejects a stream whose UA does not match).
+  static Map<String, String> _upstreamHeaders(String url, Map<String, String>? headers) {
+    final resolved = <String, String>{
+      'Accept-Encoding': 'gzip',
+      if (headers != null) ...headers,
+    };
+    if (!resolved.containsKey('User-Agent')) {
+      if (url.contains('c=ANDROID')) {
+        resolved['User-Agent'] =
+            'com.google.android.youtube/17.31.35 (Linux; U; Android 11) gzip';
+      } else if (url.contains('c=IOS')) {
+        resolved['User-Agent'] =
+            'com.google.ios.youtube/19.29.1 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X)';
+      }
+    }
+    return resolved;
+  }
+
   /// Builds a tagged, cache-backed [AudioSource] for one resolved track.
   ///
   /// Every source produced here MUST carry a [MediaItem] tag. The background
@@ -618,19 +677,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     // derives) take precedence; otherwise sniff legacy client params from the
     // URL. googlevideo rejects playback when the UA does not match the client
     // that signed the URL.
-    final resolvedHeaders = <String, String>{
-      'Accept-Encoding': 'gzip',
-      if (headers != null) ...headers,
-    };
-    if (!resolvedHeaders.containsKey('User-Agent')) {
-      if (url.contains('c=ANDROID')) {
-        resolvedHeaders['User-Agent'] =
-            'com.google.android.youtube/17.31.35 (Linux; U; Android 11) gzip';
-      } else if (url.contains('c=IOS')) {
-        resolvedHeaders['User-Agent'] =
-            'com.google.ios.youtube/19.29.1 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X)';
-      }
-    }
+    final resolvedHeaders = _upstreamHeaders(url, headers);
 
     // Never null: the cast above is unchecked, so a missing title would
     // produce a null tag and break the media session.
@@ -1782,6 +1829,19 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     _onSkipToPreviousController.close();
     _onPlaybackErrorController.close();
   }
+}
+
+/// How a prefetch of a window song's cache file ended: the file (null unless it is whole) and why.
+@immutable
+class AudioPrefetch {
+  const AudioPrefetch(this.file, this.why);
+
+  final String? file;
+
+  /// `cached` (it was already whole), `done` (downloaded now), or why not: `unregistered` (the
+  /// proxy has nothing under that cache path), `failed` (the download did not finish),
+  /// `timeout` (it was still arriving when the time given ran out), `no_proxy`.
+  final String why;
 }
 
 /// What a native mix swapped in the player's window: the item as the app built it, and the clipped

@@ -44,7 +44,7 @@ import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
 import '../services/transition/native_mix_host.dart';
-import '../services/transition/native_mix_port.dart' show kAutomixNative;
+import '../services/transition/native_mix_port.dart' show kAutomixNative, NativePrefetch;
 import '../services/transition/native_mixer.dart';
 import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
@@ -1673,7 +1673,7 @@ for (final track in releases)
             audio: _audioService,
             mixer: NativeMixer.shared,
             fileFor: _nativeFileFor,
-            prefetchFor: _nativePrefetchFor,
+            prefetchFor: (id, timeout) => _nativePrefetchFor(id, timeout: timeout),
           )
         : null,
   );
@@ -1699,22 +1699,42 @@ for (final track in releases)
   /// file in time. A streamed song is downloaded through the audio proxy, the download the player's own
   /// request would have started, under the analysis's own rules: not offline, not in low-data mode, not
   /// over a metered link unless the listener allowed it, and not on a phone at THERMAL_STATUS_SEVERE.
-  /// Null (the player may still cache it by itself) when a rule says no or the download did not finish.
-  Future<String?> _nativePrefetchFor(String trackId) async {
+  /// Null (the player may still cache it by itself) when a rule says no or the download did not finish;
+  /// [NativePrefetch.why] says which, for the AUTOMIX log line.
+  Future<NativePrefetch> _nativePrefetchFor(String trackId, {Duration? timeout}) async {
     final have = await _nativeFileFor(trackId);
-    if (have != null) return have;
+    if (have != null) return NativePrefetch(have, 'cached');
     final t = _windowedTracks[trackId];
-    if (t == null || t.source == 'local') return null;
+    if (t == null) return const NativePrefetch(null, 'no_track');
+    if (t.source == 'local') return const NativePrefetch(null, 'no_file');
     try {
-      if (_disposed || _isOfflineMode || _isLowDataMode) return null;
+      if (_disposed) return const NativePrefetch(null, 'disposed');
+      if (_isOfflineMode) return const NativePrefetch(null, 'offline');
+      if (_isLowDataMode) return const NativePrefetch(null, 'low_data');
       if (!await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular)) {
-        return null;
+        return const NativePrefetch(null, 'network');
       }
       await ThermalService.instance.refresh();
-      if (ThermalService.instance.status.value.isSevere) return null;
-      return await _audioService.prefetchAudio(t.id);
+      if (ThermalService.instance.status.value.isSevere) return const NativePrefetch(null, 'thermal');
+      final got = await _audioService.prefetchAudioDetailed(
+        t.id,
+        timeout: timeout ?? const Duration(seconds: 40),
+        // The window has not built this song (or its registration was pruned): the same url and
+        // headers the window would have resolved for it.
+        resolveUpstream: () async {
+          final r = await _streamResolution.resolve(ResolveRequest(
+            videoId: t.id,
+            title: t.trackName,
+            artist: t.artistName,
+            durationMs: t.durationMs,
+          ));
+          if (r == null || r.url.isEmpty) return null;
+          return (url: r.url, headers: r.userAgent == null ? null : <String, String>{'User-Agent': r.userAgent!});
+        },
+      );
+      return NativePrefetch(got.file, got.why);
     } catch (_) {
-      return null;
+      return const NativePrefetch(null, 'error');
     }
   }
 

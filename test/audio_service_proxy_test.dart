@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -121,6 +122,41 @@ void main() {
     expect((await getBytes(source.uri)).bytes, body, reason: 'served from the finished file');
     expect(upstream.seen.length, 1, reason: 'one download, the prefetch\'s');
     expect(await svc.prefetchAudio('abc12345678'), cache.path, reason: 'already cached: nothing to do');
+  });
+
+  test('prefetchAudioDetailed says why a prefetch did not give a file', () async {
+    final svc = AudioService();
+    addTearDown(svc.dispose);
+
+    final none = await svc.prefetchAudioDetailed('neverbuilt1');
+    expect(none.file, isNull);
+    expect(none.why, 'unregistered', reason: 'the proxy has nothing under that cache path');
+
+    // A song that is still arriving when the time given runs out.
+    upstream.holdAfter = 100 * 1024;
+    upstream.gate = Completer<void>();
+    await build(svc, id: 'slowsong123');
+    final slow = await svc.prefetchAudioDetailed('slowsong123', timeout: const Duration(milliseconds: 300));
+    expect(slow.file, isNull);
+    expect(slow.why, 'timeout');
+    upstream.gate!.complete();
+  });
+
+  test('a song the window never registered is registered from the pair and fetched', () async {
+    final svc = AudioService();
+    addTearDown(svc.dispose);
+    final cache = File('${cacheDir.path}/audio_neverbuilt1.m4a');
+
+    final got = await svc.prefetchAudioDetailed(
+      'neverbuilt1',
+      resolveUpstream: () async => (url: upstream.url.toString(), headers: <String, String>{'User-Agent': 'MineTest/1'}),
+    );
+
+    expect(got.why, 'done');
+    expect(got.file, cache.path);
+    expect(cache.readAsBytesSync(), body);
+    expect(upstream.seen.single.value(HttpHeaders.userAgentHeader), 'MineTest/1');
+    expect((await svc.prefetchAudioDetailed('neverbuilt1')).why, 'cached');
   });
 
   test('prefetchAudio of a song the window never registered is null', () async {

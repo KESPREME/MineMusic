@@ -75,17 +75,23 @@ class IsolateAudioProxy {
   /// the player to ask for it, and completes when its cache file is whole (true).
   /// False when the song was not registered, the download failed, or the proxy is
   /// not available. A player request for the same song shares the download.
-  Future<bool> prefetch(String cachePath) async {
+  Future<bool> prefetch(String cachePath) async =>
+      await prefetchOutcome(cachePath) == PrefetchOutcome.done;
+
+  /// [prefetch], saying why it did not finish.
+  Future<PrefetchOutcome> prefetchOutcome(String cachePath) async {
     final link = await _ensureStarted();
-    if (link == null || _disposed) return false;
+    if (link == null || _disposed) return PrefetchOutcome.unavailable;
     final reply = ReceivePort();
     try {
       link.commands.send(<Object?>[_prefetch, cachePath, reply.sendPort]);
       final answer = await Future.any<Object?>([
         reply.first,
-        link.exited.future.then((_) => false),
+        link.exited.future.then((_) => null),
       ]);
-      return answer == true;
+      return answer is int && answer >= 0 && answer < PrefetchOutcome.values.length
+          ? PrefetchOutcome.values[answer]
+          : PrefetchOutcome.failed;
     } finally {
       reply.close();
     }
@@ -244,7 +250,7 @@ Future<void> _serverMain(SendPort ready) async {
         server.unregister(m[1]! as String);
       case _prefetch:
         final reply = m[2]! as SendPort;
-        unawaited(server.prefetch(m[1]! as String).then(reply.send));
+        unawaited(server.prefetchOutcome(m[1]! as String).then((o) => reply.send(o.index)));
       case _close:
         commands.close();
     }

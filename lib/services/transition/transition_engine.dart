@@ -1132,8 +1132,10 @@ class TransitionEngine {
   int _nStartedAt = 0;
 
   /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
-  /// whole, as it would for the player, instead of when ExoPlayer prepares the next item).
-  static const int nativePrefetchLeadMs = 60000;
+  /// whole, as it would for the player, instead of when ExoPlayer prepares the next item). A host
+  /// throttles a plain download to a small multiple of the song's own length, so a song that is only
+  /// started a minute ahead may not be whole in time (device run 2: 3 of 7 pairs).
+  static const int nativePrefetchLeadMs = 120000;
 
   /// Still waiting for the incoming song's file this close to the takeover: refused as
   /// `b_not_cached`, and the legacy engine (its own arming lead is 4 s) has the pair.
@@ -1142,15 +1144,20 @@ class TransitionEngine {
   /// A wait of [ms] milliseconds (the one place the native path spells a Duration out).
   static Duration _ms(int ms) => Duration(milliseconds: ms);
 
-  // The prefetch of the incoming song: for which pair, and whether it is still running.
+  // The prefetch of the incoming song: for which pair, whether it is still running, and how it went
+  // (the status and duration the AUTOMIX line reports).
   String? _nPrefetchPair;
   bool _nPrefetching = false;
+  String _nPrefetchStatus = 'none';
+  int _nPrefetchStartedAt = 0;
+  int _nPrefetchMs = 0;
 
   // Decision log bookkeeping: one arm line and one mix line per attempt, one refusal line per
   // pair and reason for a pair that never got as far as an attempt.
   bool _nAttemptLogged = false;
   bool _nOutcomeLogged = false;
   String? _nIdleLogged;
+  String? _nSongId; // the playing song the bookkeeping above belongs to
 
   // ignore: avoid_print
   static void _printDecision(String line) => print(line);
@@ -1162,6 +1169,15 @@ class TransitionEngine {
   /// says the songs are mixed at all, so a gapless pair or a repeat-one song never gets here.
   Duration? _nativeIdle(TransitionContext ctx, int durMs, int pos, double speed) {
     final pair = '${ctx.currentId}>${ctx.nextId}';
+    if (_nSongId != ctx.currentId) {
+      // A new song: what was decided about earlier pairs (a refusal, a line already written) must
+      // not silence the same pair when it comes round again.
+      _nSongId = ctx.currentId;
+      _nBlockedPair = null;
+      _nIdleLogged = null;
+      _nPrefetchPair = null;
+      _nPrefetching = false;
+    }
     if (_nBlockedPair == pair) return null;
     final outgoing = hooks.analysisFor(ctx.currentId, durMs);
     final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
@@ -1186,7 +1202,7 @@ class TransitionEngine {
     if (remaining > nativePrefetchLeadMs) {
       return _ms((remaining - nativePrefetchLeadMs).clamp(250, 30000));
     }
-    _nativePrefetch(ctx);
+    _nativePrefetch(ctx, remaining);
     // Both songs measured by the time we arm, or as close to the takeover as is safe: the plan is
     // made once, and a plan made without the analysis is a plain fade.
     final measured = outgoing != null && incoming != null;
@@ -1209,25 +1225,55 @@ class TransitionEngine {
 
   /// Starts making the incoming song a complete file, once per pair. When it lands the engine is
   /// ticked (it may be the moment to arm) and the song's analysis is asked for again: the locator
-  /// now finds the cache file instead of a stream.
-  void _nativePrefetch(TransitionContext ctx) {
+  /// now finds the cache file instead of a stream. The download may take until [nativeNoFileMs]
+  /// before the takeover; what it came to is in the AUTOMIX line ([_prefetchTag]).
+  void _nativePrefetch(TransitionContext ctx, int remainingMs) {
     final pair = '${ctx.currentId}>${ctx.nextId}';
     if (_nPrefetchPair == pair) return;
     _nPrefetchPair = pair;
     _nPrefetching = true;
+    _nPrefetchStatus = 'started';
+    _nPrefetchStartedAt = _nowMs();
+    _nPrefetchMs = 0;
     final next = ctx.nextId;
     final nextDurationMs = ctx.nextDurationMs;
     unawaited(native!
-        .prefetchIncoming(next)
-        .then<String?>((file) => file, onError: (Object _) => null)
-        .then((file) {
+        .prefetchIncoming(next, timeout: _ms(math.max(5000, remainingMs - nativeNoFileMs)))
+        .then<NativePrefetch>((r) => r, onError: (Object _) => const NativePrefetch(null, 'error'))
+        .then((r) {
       if (_disposed || _nPrefetchPair != pair) return;
       _nPrefetching = false;
-      if (file != null && hooks.analysisFor(next, nextDurationMs) == null) {
+      _nPrefetchMs = _nowMs() - _nPrefetchStartedAt;
+      _nPrefetchStatus = r.file != null
+          ? (r.why == 'cached' ? 'cached' : 'done')
+          : (r.why == 'unregistered' ? 'unregistered' : 'failed(${r.why})');
+      if (r.file != null && hooks.analysisFor(next, nextDurationMs) == null) {
         hooks.requestAnalysis(next);
       }
       if (_phase == TransitionPhase.idle) tick();
     }));
+  }
+
+  /// `prefetch=<none|started|cached|done|unregistered|failed(<why>)> prefetchMs=<ms>` for [pair]:
+  /// how the incoming song's download stands (it may still be running) and how long it ran.
+  String _prefetchTag(String pair) {
+    if (_nPrefetchPair != pair) return 'prefetch=none';
+    final ms = _nPrefetching ? _nowMs() - _nPrefetchStartedAt : _nPrefetchMs;
+    return 'prefetch=$_nPrefetchStatus prefetchMs=$ms';
+  }
+
+  /// ` noB=<why>` when the plan is not beat-matched and the planner can say why (no analysis, a
+  /// grid it does not trust, tempos too far apart...): nothing otherwise.
+  String _noBTag(TransitionContext ctx, MixType? type) {
+    if (type == null || type == MixType.beat || type == MixType.gapless) return '';
+    final durMs = decks.activeDuration?.inMilliseconds ?? 0;
+    final why = MixPlanner.beatRefusal(MixPlanRequest(
+      request: _planRequestFor(ctx, durMs, hooks.analysisFor(ctx.currentId, durMs),
+          hooks.analysisFor(ctx.nextId, ctx.nextDurationMs)),
+      outId: ctx.currentId,
+      inId: ctx.nextId,
+    ));
+    return why.isEmpty ? '' : ' noB=$why';
   }
 
   /// The native mixer will not do this pair (the legacy engine does): said once, never retried.
@@ -1242,8 +1288,11 @@ class TransitionEngine {
   // on a phone. With the native path on, every arm attempt leaves ONE line in all build modes:
   //
   //   AUTOMIX arm <outId>-><inId> result=<armed|refused> reason=<why> type=<G|B|X> planMs=<ms>
+  //       prefetch=<none|started|cached|done|unregistered|failed(<why>)> prefetchMs=<ms> [noB=<why>]
   //
-  // planMs is how long the attempt took (0 for a pair refused before it was tried), and the
+  // planMs is how long the attempt took (0 for a pair refused before it was tried), prefetch is
+  // how the incoming song's download stood when the line was written and prefetchMs how long it
+  // had run, noB (only when the plan is not beat-matched) is what kept the pair from being B, and the
   // mix's own outcome follows as AUTOMIX mix <outId>-><inId> result=<done|aborted> reason=<why>.
   // Nothing is logged without a native port.
 
@@ -1258,7 +1307,7 @@ class TransitionEngine {
     if (_nIdleLogged == key) return;
     _nIdleLogged = key;
     _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=refused reason=$reason '
-        'type=${type.code} planMs=0');
+        'type=${type.code} planMs=0 ${_prefetchTag(pair)}${_noBTag(ctx, type)}');
   }
 
   /// The outcome of the attempt in flight, once.
@@ -1267,8 +1316,10 @@ class TransitionEngine {
     final ctx = _ctx;
     if (ctx == null) return;
     _nAttemptLogged = true;
+    final pair = '${ctx.currentId}>${ctx.nextId}';
     _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=${armed ? 'armed' : 'refused'} '
-        'reason=$reason type=${_nPlan?.type.code ?? '?'} planMs=${_nowMs() - _armedAt}');
+        'reason=$reason type=${_nPlan?.type.code ?? '?'} planMs=${_nowMs() - _armedAt} '
+        '${_prefetchTag(pair)}${_noBTag(ctx, _nPlan?.type)}');
   }
 
   /// What became of an armed mix, once.

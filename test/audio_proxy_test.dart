@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/audio_proxy/audio_proxy_server.dart' show PrefetchOutcome;
 import 'package:music_streaming_app/services/audio_proxy/isolate_audio_proxy.dart';
 
 import 'support/audio_upstream.dart';
@@ -469,6 +470,20 @@ void main() {
       addTearDown(broken.dispose);
 
       expect(await broken.prefetch(cachePath), isFalse);
+      expect(await broken.prefetchOutcome(cachePath), PrefetchOutcome.unavailable);
+    });
+
+    test('the outcome says why it did not finish', () async {
+      await register();
+      expect(await proxy.prefetchOutcome('${dir.path}/audio_unknown.m4a'),
+          PrefetchOutcome.unregistered,
+          reason: 'nothing is registered under that path (never, or pruned)');
+
+      upstream.failWith = 403;
+      expect(await proxy.prefetchOutcome(cachePath), PrefetchOutcome.failed);
+
+      upstream.failWith = null;
+      expect(await proxy.prefetchOutcome(cachePath), PrefetchOutcome.done);
     });
   });
 

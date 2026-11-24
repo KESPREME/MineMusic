@@ -10,6 +10,8 @@ import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'mix_planner_fixtures.dart' show fixtureAnalysis;
+
 /// THE NATIVE PATH OF THE ENGINE (AutoMix v2, P1c).
 ///
 /// With the native mixer on, the renderer in the audio sink does the mixing and the engine only
@@ -28,8 +30,11 @@ class _Decks implements TransitionDecks {
   int gainCalls = 0;
   int swaps = 0;
 
+  /// The playing song's length (the takeover of the default plain crossfade is 6.25 s before it).
+  int songMs = 100000;
+
   @override
-  Duration? get activeDuration => const Duration(milliseconds: 100000);
+  Duration? get activeDuration => Duration(milliseconds: songMs);
   @override
   Duration get activePosition => Duration(milliseconds: pos);
   @override
@@ -79,8 +84,11 @@ class _Hooks implements TransitionHooks {
   @override
   Future<IndexedAudioSource?> buildIncoming(String trackId) async =>
       AudioSource.uri(Uri.parse('https://example.com/$trackId.m4a'));
+  /// What the analysis store knows (by song id); nothing by default.
+  final Map<String, TrackAnalysis> analyses = <String, TrackAnalysis>{};
+
   @override
-  TrackAnalysis? analysisFor(String trackId, int durationMs) => null;
+  TrackAnalysis? analysisFor(String trackId, int durationMs) => analyses[trackId];
   @override
   void requestAnalysis(String trackId) => analysisRequests.add(trackId);
   @override
@@ -102,8 +110,10 @@ class _Native implements NativeMixPort {
   /// The song's file is made by the prefetch: [file] says where, and [prefetchOk] whether it worked.
   bool prefetchOk = true;
   Completer<String?>? prefetchGate;
+  String prefetchWhy = 'timeout';
   String? armFailure;
   final List<String> prefetches = <String>[];
+  final List<Duration?> prefetchTimeouts = <Duration?>[];
 
   final List<String> calls = <String>[];
   MixPlan? armedPlan;
@@ -125,11 +135,12 @@ class _Native implements NativeMixPort {
   }
 
   @override
-  Future<String?> prefetchIncoming(String trackId) async {
+  Future<NativePrefetch> prefetchIncoming(String trackId, {Duration? timeout}) async {
     prefetches.add(trackId);
+    prefetchTimeouts.add(timeout);
     final gate = prefetchGate;
-    if (gate != null) return gate.future;
-    return prefetchOk ? file : null;
+    final got = gate != null ? await gate.future : (prefetchOk ? file : null);
+    return NativePrefetch(got, got != null ? 'done' : prefetchWhy);
   }
 
   @override
@@ -170,14 +181,22 @@ class _Rig {
   final List<String> log;
   int clock = 0;
 
-  static Future<_Rig> make({_Native? native, bool withNative = true, bool levelMatching = true}) async {
+  static Future<_Rig> make({
+    _Native? native,
+    bool withNative = true,
+    bool levelMatching = true,
+    int songMs = 100000,
+    bool automix = false,
+  }) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final settings = TransitionSettings();
     await settings.setEnabled(true);
     await settings.setLevelMatching(levelMatching);
     await settings.setCrossfadeSeconds(6);
-    final decks = _Decks();
+    if (automix) await settings.setStyle(TransitionStyle.automix);
+    final decks = _Decks()..songMs = songMs;
     final hooks = _Hooks();
+    hooks.ctx = TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: songMs);
     final fake = native ?? _Native();
     late _Rig rig;
     final log = <String>[];
@@ -491,19 +510,21 @@ void main() {
       expect(r.log, isEmpty);
     });
 
-    test('the pair is prefetched once, about 60 s ahead and not before', () async {
-      final r = await _Rig.make();
-      await r.seekTo(30000); // 63.75 s to go
+    test('the pair is prefetched once, about 120 s ahead and not before', () async {
+      final r = await _Rig.make(songMs: 300000); // the takeover is at 293.75 s
+      await r.seekTo(170000); // 123.75 s to go
       expect(r.native.prefetches, isEmpty);
 
-      await r.seekTo(34000); // 59.75 s to go
+      await r.seekTo(174000); // 119.75 s to go
       expect(r.native.prefetches, <String>['b']);
+      expect(r.native.prefetchTimeouts.single, const Duration(milliseconds: 116750),
+          reason: 'the download may take until 3 s before the takeover, not a fixed 40 s');
 
-      await r.seekTo(40000);
+      await r.seekTo(180000);
       await r.step(250);
       await r.step(250);
       expect(r.native.prefetches, <String>['b'], reason: 'once per pair, however many ticks');
-      expect(r.engine.phase, TransitionPhase.idle, reason: 'still 30+ s: nothing armed');
+      expect(r.engine.phase, TransitionPhase.idle, reason: 'still 100+ s: nothing armed');
     });
 
     test('a new pair is prefetched on its own', () async {
@@ -683,6 +704,88 @@ void main() {
       await pumpEventQueue();
       await r.seekTo(70000);
       expect(r.log.where((l) => l.startsWith('AUTOMIX arm')).length, 2);
+    });
+  });
+
+  group('what the AUTOMIX arm line says about the download and about B', () {
+    test('a download that finished: done, with how long it took', () async {
+      final r = await _Rig.make();
+      await r.seekTo(64000);
+      expect(r.log.single, matches(RegExp(r'^AUTOMIX arm a->b result=armed reason=ok type=X planMs=\d+ prefetch=done prefetchMs=\d+')));
+    });
+
+    test('a download that failed says why', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchOk = false..prefetchWhy = 'timeout');
+      await r.seekTo(64000);
+      expect(r.log.single, contains('result=refused reason=b_not_cached'));
+      expect(r.log.single, contains('prefetch=failed(timeout) prefetchMs='));
+    });
+
+    test('a song the proxy never had is unregistered', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchOk = false..prefetchWhy = 'unregistered');
+      await r.seekTo(64000);
+      expect(r.log.single, contains('prefetch=unregistered prefetchMs='));
+    });
+
+    test('a download still running at the last moment is started, with its time so far', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchGate = Completer<String?>());
+      await r.seekTo(40000);
+      await r.seekTo(64000);
+      await r.seekTo(91000); // 2.75 s to go
+      expect(r.log.single, contains('reason=b_not_cached'));
+      expect(r.log.single, matches(RegExp(r'prefetch=started prefetchMs=\d+')));
+    });
+
+    test('a pair refused before any download began says none', () async {
+      final r = await _Rig.make(songMs: 300000);
+      await r.seekTo(297000); // 0.25 s... too late to arm, long past any prefetch window
+      expect(r.log.single, contains('reason=too_late'));
+      expect(r.log.single, contains('prefetch=none'));
+    });
+
+    test('noB names what kept the pair from being beat-matched', () async {
+      final r = await _Rig.make(automix: true);
+      await r.seekTo(88000); // unmeasured: arms 12 s ahead, not 30
+      expect(r.log.single, contains(' noB=no_analysis both'));
+
+      final low = await _Rig.make(automix: true);
+      low.hooks.analyses['a'] = fixtureAnalysis('a',
+          durationMs: 100000, outroStartMs: 90000, contentEndMs: 97000, bpm: 120, confidence: 0.5);
+      low.hooks.analyses['b'] = fixtureAnalysis('b',
+          durationMs: 100000, audibleStartMs: 1200, bpm: 126, confidence: 0.9, firstBeatMs: 1000);
+      await low.seekTo(64000);
+      expect(low.log.single, contains('noB=low_conf 0.50/0.90'));
+    });
+
+    test('a beat-matched pair has no noB', () async {
+      final r = await _Rig.make(automix: true);
+      r.hooks.analyses['a'] = fixtureAnalysis('a',
+          durationMs: 100000, outroStartMs: 90000, contentEndMs: 97000, bpm: 120, confidence: 0.9);
+      r.hooks.analyses['b'] = fixtureAnalysis('b',
+          durationMs: 100000, audibleStartMs: 1200, bpm: 120, confidence: 0.9, firstBeatMs: 1000);
+      await r.seekTo(60000);
+      expect(r.log.single, contains('type=B'));
+      expect(r.log.single, isNot(contains('noB=')));
+    });
+
+    test('a pair that comes round again is decided and logged again', () async {
+      final r = await _Rig.make(native: _Native()..file = null..prefetchOk = false);
+      await r.seekTo(64000);
+      expect(r.log.where((l) => l.startsWith('AUTOMIX arm a->b')).length, 1);
+      expect(r.native.prefetches, <String>['b']);
+
+      // The listener goes elsewhere and the playlist comes back to the same two songs.
+      r.decks.pos = 0;
+      r.decks.current = 'c';
+      r.hooks.ctx = const TransitionContext(currentId: 'c', nextId: 'd', nextDurationMs: 100000);
+      await r.step(250);
+      r.decks.current = 'a';
+      r.hooks.ctx = const TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: 100000);
+      await r.seekTo(64000);
+
+      expect(r.log.where((l) => l.startsWith('AUTOMIX arm a->b')).length, 2,
+          reason: 'an earlier refusal must not silence the same pair for the rest of the session');
+      expect(r.native.prefetches, <String>['b', 'd', 'b'], reason: 'the pair is fetched again (c>d is 100 s songs, so inside the lead)');
     });
   });
 
