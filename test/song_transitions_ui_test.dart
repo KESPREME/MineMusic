@@ -6,7 +6,6 @@ import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/screens/song_transitions_screen.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
-import 'package:music_streaming_app/widgets/liquid_glass_pill.dart';
 import 'package:music_streaming_app/widgets/liquid_switch.dart';
 import 'package:music_streaming_app/widgets/mix_overlays.dart';
 import 'package:music_streaming_app/widgets/thin_slider.dart';
@@ -211,118 +210,6 @@ void main() {
     });
   });
 
-  group('the queue\'s AutoMix switch', () {
-    test('is a fourth segment, only when asked for', () async {
-      final s = await _settings();
-      List<GlassSegment> segments({TransitionSettings? automix}) => queueControlSegments(
-            shuffleActive: false,
-            repeatActive: false,
-            repeatOne: false,
-            autoplayActive: false,
-            onShuffle: () {},
-            onRepeat: () {},
-            onAutoplay: () {},
-            automix: automix,
-          );
-      expect(segments().map((g) => g.semanticLabel), ['Shuffle', 'Repeat', 'Autoplay']);
-      expect(segments(automix: s).map((g) => g.semanticLabel),
-          ['Shuffle', 'Repeat', 'Autoplay', 'AutoMix']);
-    });
-
-    test('reads and writes the Song Transitions setting, nothing else', () async {
-      final s = await _settings();
-      List<GlassSegment> segments() => queueControlSegments(
-            shuffleActive: false,
-            repeatActive: false,
-            repeatOne: false,
-            autoplayActive: false,
-            onShuffle: () {},
-            onRepeat: () {},
-            onAutoplay: () {},
-            automix: s,
-          );
-      expect(segments().last.isActive, isFalse);
-
-      segments().last.onTap();
-      await pumpEventQueue();
-      expect(s.isAutomix, isTrue);
-      expect(segments().last.isActive, isTrue, reason: 'it reads the same setting back');
-      final p = await SharedPreferences.getInstance();
-      expect(p.getBool(TransitionSettings.keyEnabled), isTrue);
-      expect(p.getString(TransitionSettings.keyStyle), 'automix');
-
-      segments().last.onTap();
-      await pumpEventQueue();
-      expect(s.isAutomix, isFalse);
-      expect(s.enabled, isFalse);
-    });
-
-    test('Settings and the queue agree whichever changes it', () async {
-      final s = await _settings(enabled: true, style: TransitionStyle.automix);
-      final seg = queueControlSegments(
-        shuffleActive: false,
-        repeatActive: false,
-        repeatOne: false,
-        autoplayActive: false,
-        onShuffle: () {},
-        onRepeat: () {},
-        onAutoplay: () {},
-        automix: s,
-      ).last;
-      expect(seg.isActive, isTrue, reason: 'AutoMix chosen in Settings shows in the queue');
-      await s.setStyle(TransitionStyle.crossfade);
-      final after = queueControlSegments(
-        shuffleActive: false,
-        repeatActive: false,
-        repeatOne: false,
-        autoplayActive: false,
-        onShuffle: () {},
-        onRepeat: () {},
-        onAutoplay: () {},
-        automix: s,
-      ).last;
-      expect(after.isActive, isFalse);
-    });
-
-    testWidgets('tapping it in the pill toggles AutoMix and the pill follows', (tester) async {
-      final s = await _settings();
-      await tester.pumpWidget(_app(Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 320,
-            child: ListenableBuilder(
-              listenable: s,
-              builder: (context, _) => LiquidGlassSegmented(
-                height: 44,
-                segments: queueControlSegments(
-                  shuffleActive: false,
-                  repeatActive: false,
-                  repeatOne: false,
-                  autoplayActive: false,
-                  onShuffle: () {},
-                  onRepeat: () {},
-                  onAutoplay: () {},
-                  automix: s,
-                ),
-              ),
-            ),
-          ),
-        ),
-      )));
-      final label = find.bySemanticsLabel('AutoMix');
-      expect(label, findsOneWidget);
-      final before = tester.getSize(find.byType(LiquidGlassSegmented));
-
-      await tester.tap(label);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(s.isAutomix, isTrue);
-      expect(tester.getSize(find.byType(LiquidGlassSegmented)), before, reason: 'no layout shift');
-
-      await tester.tap(label);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(s.isAutomix, isFalse);
-    });
-  });
   group('the preview', () {
     testWidgets('sweeps only while transitions are on', (tester) async {
       Widget diagram(bool enabled) => _app(Scaffold(

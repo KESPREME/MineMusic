@@ -200,18 +200,6 @@ class TransitionSettings extends ChangeNotifier {
   Future<void> setMixLength(MixLength value) => _set(value, _mixLength,
       (v) => _mixLength = v, (p) => p.setString(keyMixLength, value.name));
 
-  /// The queue's AutoMix switch, on the same setting as this screen's: on makes AutoMix the
-  /// style and turns transitions on; off turns transitions off and leaves the style (so the
-  /// queue chip and Settings agree, and turning it back on finds AutoMix where it was).
-  Future<void> setAutomix(bool on) async {
-    if (on) {
-      await setStyle(TransitionStyle.automix);
-      await setEnabled(true);
-    } else {
-      await setEnabled(false);
-    }
-  }
-
   Future<void> setCrossfadeAlbums(bool value) => _set(value, _crossfadeAlbums,
       (v) => _crossfadeAlbums = v, (p) => p.setBool(keyAlbums, value));
 

@@ -224,21 +224,15 @@ class QueueScreen extends StatelessWidget {
     BuildContext context,
     MusicProvider musicProvider,
   ) {
-    final settings = musicProvider.transitionSettings;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
-      // AutoMix is the Song Transitions setting itself, so the pill follows it when Settings or
-      // the chip above changes it.
-      child: ListenableBuilder(
-        listenable: settings,
-        builder: (context, _) => LiquidGlassSegmented(
+      child: LiquidGlassSegmented(
         height: 44,
         segments: queueControlSegments(
           shuffleActive: musicProvider.shuffleEnabled,
           repeatActive: musicProvider.repeatMode != RepeatMode.off,
           repeatOne: musicProvider.repeatMode == RepeatMode.one,
           autoplayActive: musicProvider.autoplayEnabled,
-          automix: settings,
           onShuffle: () {
             HapticFeedback.selectionClick();
             musicProvider.toggleShuffle();
@@ -251,7 +245,6 @@ class QueueScreen extends StatelessWidget {
             HapticFeedback.selectionClick();
             musicProvider.toggleAutoplay();
           },
-        ),
         ),
       ),
     );

@@ -2436,10 +2436,8 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                 );
               },
               child: onQueuePage
-                  ? ListenableBuilder(
+                  ? LiquidGlassSegmented(
                       key: const ValueKey('controls'),
-                      listenable: musicProvider.transitionSettings,
-                      builder: (context, _) => LiquidGlassSegmented(
                       flatWhileDocking: true,
                       segments: queueControlSegments(
                         shuffleActive: musicProvider.shuffleEnabled,
@@ -2448,7 +2446,6 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                         repeatOne:
                             musicProvider.repeatMode == RepeatMode.one,
                         autoplayActive: musicProvider.autoplayEnabled,
-                        automix: musicProvider.transitionSettings,
                         onShuffle: () {
                           HapticFeedback.selectionClick();
                           musicProvider.toggleShuffle();
@@ -2461,7 +2458,6 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                           HapticFeedback.selectionClick();
                           musicProvider.toggleAutoplay();
                         },
-                      ),
                       ),
                     )
                   : LiquidGlassSegmented(
