@@ -263,7 +263,9 @@ class NativeMixer {
 
   /// Arms [plan] on the sink of audio session [sessionId]: decodes the incoming region from
   /// [inFile], opens the renderer and hands it over. Null when anything refused (see
-  /// [lastArmFailure]); the caller then uses the legacy engine for this transition.
+  /// [lastArmFailure]); the caller then uses the legacy engine for this transition. [partial]: [inFile]
+  /// holds only the first bytes of the song (a head file): a region that runs past its end is refused
+  /// as `b_short`.
   ///
   /// The takeover is the plan's own, on the song's clock. That is also the sink's clock, even when
   /// the playing item is a clip an earlier native mix resumed: ExoPlayer stamps a clipped item's
@@ -274,6 +276,7 @@ class NativeMixer {
     MixPlan plan, {
     required int sessionId,
     required String inFile,
+    bool partial = false,
   }) async {
     lastArmFailure = 'unavailable';
     if (!_isAndroid()) return null;
@@ -288,6 +291,7 @@ class NativeMixer {
         'cueMs': plan.cueMs,
         'handoffMs': plan.handoffMs,
         'regionMs': regionMsFor(plan),
+        'partial': partial,
       }).timeout(_armTimeout);
       final result = NativeArmResult.fromMap(raw);
       lastArmFailure = result == null ? 'reply' : null;

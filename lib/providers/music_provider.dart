@@ -45,7 +45,7 @@ import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
 import '../services/transition/beat_models.dart';
 import '../services/transition/native_mix_host.dart';
-import '../services/transition/native_mix_port.dart' show kAutomixNative, NativePrefetch;
+import '../services/transition/native_mix_port.dart' show kAutomixNative, NativeFetch, NativePrefetch;
 import '../services/transition/native_mixer.dart';
 import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
@@ -1677,6 +1677,7 @@ for (final track in releases)
             mixer: NativeMixer.shared,
             fileFor: _nativeFileFor,
             prefetchFor: (id, timeout) => _nativePrefetchFor(id, timeout: timeout),
+            prefetchHeadFor: _nativePrefetchHeadFor,
           )
         : null,
   );
@@ -1706,39 +1707,109 @@ for (final track in releases)
   /// [NativePrefetch.why] says which, for the AUTOMIX log line.
   Future<NativePrefetch> _nativePrefetchFor(String trackId, {Duration? timeout}) async {
     final have = await _nativeFileFor(trackId);
-    if (have != null) return NativePrefetch(have, 'cached');
+    if (have != null) return NativePrefetch(have, 'cached', fetch: const NativeFetch(kind: 'cached'));
     final t = _windowedTracks[trackId];
     if (t == null) return const NativePrefetch(null, 'no_track');
     if (t.source == 'local') return const NativePrefetch(null, 'no_file');
     try {
-      if (_disposed) return const NativePrefetch(null, 'disposed');
-      if (_isOfflineMode) return const NativePrefetch(null, 'offline');
-      if (_isLowDataMode) return const NativePrefetch(null, 'low_data');
-      if (!await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular)) {
-        return const NativePrefetch(null, 'network');
-      }
-      await ThermalService.instance.refresh();
-      if (ThermalService.instance.status.value.isSevere) return const NativePrefetch(null, 'thermal');
+      final refused = await _nativeFetchRefusal();
+      if (refused != null) return NativePrefetch(null, refused);
+      final clock = Stopwatch()..start();
       final got = await _audioService.prefetchAudioDetailed(
         t.id,
         timeout: timeout ?? const Duration(seconds: 40),
         // The window has not built this song (or its registration was pruned): the same url and
         // headers the window would have resolved for it.
-        resolveUpstream: () async {
-          final r = await _streamResolution.resolve(ResolveRequest(
-            videoId: t.id,
-            title: t.trackName,
-            artist: t.artistName,
-            durationMs: t.durationMs,
-          ));
-          if (r == null || r.url.isEmpty) return null;
-          return (url: r.url, headers: r.userAgent == null ? null : <String, String>{'User-Agent': r.userAgent!});
-        },
+        resolveUpstream: () => _nativeUpstreamFor(t),
       );
-      return NativePrefetch(got.file, got.why);
+      final file = got.file;
+      return NativePrefetch(
+        file,
+        got.why,
+        fetch: NativeFetch(
+          kind: 'full',
+          bytes: file == null ? 0 : await File(file).length(),
+          ms: clock.elapsedMilliseconds,
+          chunks: 1,
+          coverMs: t.durationMs ?? 0,
+        ),
+      );
     } catch (_) {
       return const NativePrefetch(null, 'error');
     }
+  }
+
+  /// The first [wantMs] of the next song as a file of its own, fetched with Range requests (a few
+  /// hundred KB, not the song), under the same data rules as [_nativePrefetchFor]. A song whose complete file is
+  /// on the device answers with that. `no_range` (the host ignores Range) and every other why with a null file send
+  /// the engine to the whole-file path.
+  Future<NativePrefetch> _nativePrefetchHeadFor(String trackId, int wantMs, Duration? timeout) async {
+    final have = await _nativeFileFor(trackId);
+    if (have != null) return NativePrefetch(have, 'cached', fetch: const NativeFetch(kind: 'cached'));
+    final t = _windowedTracks[trackId];
+    if (t == null) return const NativePrefetch(null, 'no_track');
+    if (t.source == 'local') return const NativePrefetch(null, 'no_file');
+    try {
+      final refused = await _nativeFetchRefusal();
+      if (refused != null) return NativePrefetch(null, refused);
+      final durationMs = t.durationMs ?? 0;
+      final got = await _audioService.prefetchHeadDetailed(
+        t.id,
+        wantMs: wantMs,
+        durationMs: durationMs,
+        timeout: timeout ?? const Duration(seconds: 40),
+        resolveUpstream: () => _nativeUpstreamFor(t),
+      );
+      final f = got.fetch;
+      final file = got.file;
+      if (file == null || f == null) return NativePrefetch(null, got.why);
+      if (got.why == 'whole') return NativePrefetch(file, 'cached', fetch: const NativeFetch(kind: 'cached'));
+      // What the head covers: its share of the song, less the container's header it also carries.
+      final payload = f.bytes - 64 * 1024;
+      final coverMs = f.total <= 0 || durationMs <= 0
+          ? 0
+          : (f.bytes >= f.total ? durationMs : (payload * durationMs / f.total).floor().clamp(0, durationMs));
+      return NativePrefetch(
+        file,
+        'done',
+        fetch: NativeFetch(
+          kind: 'head',
+          bytes: f.bytes,
+          ms: f.ms,
+          ttfbMs: f.ttfbMs,
+          ranged: f.ranged,
+          chunks: f.chunks,
+          coverMs: coverMs,
+        ),
+      );
+    } catch (_) {
+      return const NativePrefetch(null, 'error');
+    }
+  }
+
+  /// Why the next song may not be fetched now (the analysis's own rules: not offline, not in low-data mode, not
+  /// over a metered link unless the listener allowed it, not on a phone at THERMAL_STATUS_SEVERE), or null.
+  Future<String?> _nativeFetchRefusal() async {
+    if (_disposed) return 'disposed';
+    if (_isOfflineMode) return 'offline';
+    if (_isLowDataMode) return 'low_data';
+    if (!await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular)) {
+      return 'network';
+    }
+    await ThermalService.instance.refresh();
+    if (ThermalService.instance.status.value.isSevere) return 'thermal';
+    return null;
+  }
+
+  Future<({String url, Map<String, String>? headers})?> _nativeUpstreamFor(Track t) async {
+    final r = await _streamResolution.resolve(ResolveRequest(
+      videoId: t.id,
+      title: t.trackName,
+      artist: t.artistName,
+      durationMs: t.durationMs,
+    ));
+    if (r == null || r.url.isEmpty) return null;
+    return (url: r.url, headers: r.userAgent == null ? null : <String, String>{'User-Agent': r.userAgent!});
   }
 
   /// The Beat This! beat tracker: the model (fetched on first use of AutoMix, under the analysis's own

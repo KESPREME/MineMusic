@@ -69,10 +69,23 @@ public final class MixChannel {
     public static Result arm(int sessionId, String id, String type, String planJson, String inFile,
                              long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs)
             throws ArmException {
+        return arm(sessionId, id, type, planJson, inFile, takeoverMs, cueMs, handoffMs, regionMs, budgetMs, false);
+    }
+
+    /**
+     * @param partial {@code inFile} is only the first bytes of the song (a head fetched with Range requests):
+     *     a region that ends before the mix's does is refused as {@code b_short}, early, instead of being
+     *     mixed with silence where the song's audio would have been
+     */
+    public static Result arm(int sessionId, String id, String type, String planJson, String inFile,
+                             long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs,
+                             boolean partial)
+            throws ArmException {
         // Counted while the region is decoded and the renderer opened: the beat analysis stays out of it.
         MixControl.armingStarted();
         try {
-            return armUnlogged(sessionId, id, type, planJson, inFile, takeoverMs, cueMs, handoffMs, regionMs, budgetMs);
+            return armUnlogged(sessionId, id, type, planJson, inFile, takeoverMs, cueMs, handoffMs, regionMs, budgetMs,
+                    partial);
         } catch (ArmException e) {
             // Log.i, not Log.d: some OEM builds drop debug lines, and a refusal is what a tester looks for.
             Log.i(TAG, "arm refused " + id + " type=" + type + " reason=" + e.reason + " (" + e.getMessage() + ")");
@@ -82,8 +95,19 @@ public final class MixChannel {
         }
     }
 
+    /**
+     * Whether a decoded region of {@code frames} frames ends before the {@code regionMs} the mix needs, by more
+     * than the sample-rate converter's rounding: the file it came from ran out (a head that does not reach).
+     */
+    static boolean isShort(int frames, long regionMs, int outRate) {
+        final long target = Math.round(regionMs * outRate / 1000.0);
+        final long tolerance = Math.max(64, outRate / 50); // 20 ms
+        return frames + tolerance < target;
+    }
+
     private static Result armUnlogged(int sessionId, String id, String type, String planJson, String inFile,
-                                      long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs)
+                                      long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs,
+                                      boolean partial)
             throws ArmException {
         if (!MixNative.isLoaded()) throw new ArmException("native", "libminemix is not loaded");
         if (regionMs <= 0 || regionMs > 120_000) throw new ArmException("plan", "region of " + regionMs + " ms");
@@ -109,6 +133,10 @@ public final class MixChannel {
             throw new ArmException("decode", String.valueOf(e));
         }
         final long decodeMs = (System.nanoTime() - start) / 1_000_000L;
+        if (partial && isShort(region.frames, regionMs, target.sampleRate)) {
+            throw new ArmException("b_short", "the head file ends after " + region.frames + " frames, the mix needs "
+                    + Math.round(regionMs * target.sampleRate / 1000.0));
+        }
 
         final double[] info = new double[4];
         final long handle = MixNative.open(planJson, region.buffer, region.frames, target.sampleRate, target.pcm16, info);

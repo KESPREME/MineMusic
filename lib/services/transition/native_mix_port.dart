@@ -28,13 +28,72 @@ const bool kAutomixDump = bool.fromEnvironment('AUTOMIX_DUMP');
 
 /// How [NativeMixPort.prefetchIncoming] ended: the file when it is whole, and why (or why not):
 /// `cached`, `done`, `unregistered`, `failed`, `timeout`, `no_proxy`, `no_track`, `offline`,
-/// `low_data`, `network`, `thermal`, `error`.
+/// `low_data`, `network`, `thermal`, `error`. [fetch] says what the download did (null when nothing
+/// was fetched: a file that was already there).
 @immutable
 class NativePrefetch {
-  const NativePrefetch(this.file, this.why);
+  const NativePrefetch(this.file, this.why, {this.fetch});
 
   final String? file;
   final String why;
+  final NativeFetch? fetch;
+}
+
+/// What a fetch of the incoming song did, as the AUTOMIX lines print it:
+/// `fetch=head|full|cached bytes= kbps= ttfbMs= ranged=y|n chunks=`. [coverMs] is how much of the song a head file covers (the whole
+/// song for a full one), the number a mix's region is checked against.
+@immutable
+class NativeFetch {
+  const NativeFetch({
+    required this.kind,
+    this.bytes = 0,
+    this.ms = 0,
+    this.ttfbMs = -1,
+    this.ranged = false,
+    this.chunks = 0,
+    this.coverMs = 0,
+  });
+
+  /// `head`, `full` or `cached`.
+  final String kind;
+  final int bytes;
+
+  /// Wall time of the fetch, ms.
+  final int ms;
+  final int ttfbMs;
+  final bool ranged;
+  final int chunks;
+  final int coverMs;
+
+  bool get isHead => kind == 'head';
+  int get kbps => ms <= 0 ? 0 : (bytes * 8 / ms).round();
+
+  String get tag => 'fetch=$kind bytes=$bytes kbps=$kbps ttfbMs=$ttfbMs '
+      'ranged=${ranged ? 'y' : 'n'} chunks=$chunks';
+}
+
+/// How much of the incoming song the head fetch asks for: the mix's region ends at the cue plus the
+/// overlap plus a margin, and a cue is rarely past 20 s, so this covers every plan the planner makes
+/// (a longer one is refused as `b_short`, early).
+const int kHeadMs = 45000;
+
+/// What a native mix port can do beyond the whole-file path: fetch only the incoming song's HEAD, and
+/// continue the window's next item from the song's stream. Optional (a port without it is the whole-file
+/// port it always was): the engine asks `native is NativeHeadPort`.
+abstract class NativeHeadPort {
+  /// The first [wantMs] of [trackId] as a file of its own, with Range requests. [NativePrefetch.file] is that
+  /// head file (or the song's complete file when it is already on the device); null with a `why` when the
+  /// song cannot be fetched that way (`no_range`: the host ignores Range, `offline`, `thermal`, ...). The caller
+  /// then fetches the whole file.
+  Future<NativePrefetch> prefetchHead(String trackId, {required int wantMs, Duration? timeout});
+
+  /// [NativeMixPort.arm] for a head file: a region that runs past the file's end is refused as `b_short`
+  /// ([NativeMixPort.lastArmFailure]) instead of being mixed with silence.
+  Future<NativeArmResult?> armFromHead(MixPlan plan, {required int sessionId, required String headFile});
+
+  /// [NativeMixPort.clipNext] for a mix rendered from a head file: the clipped item plays the song's own
+  /// stream from [start], not the (short) head file.
+  Future<bool> clipNextFromStream({required String nextId, required Duration start});
 }
 
 abstract class NativeMixPort {

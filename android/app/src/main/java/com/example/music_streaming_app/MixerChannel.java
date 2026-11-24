@@ -41,7 +41,7 @@ import io.flutter.plugin.common.MethodChannel;
  *   selfTest                        runs the native self-test off the main thread,
  *                                   replies with its report ("ok ..." on success).
  *   arm {sessionId, id, type, plan, inFile, takeoverMs, cueMs, handoffMs,
- *        regionMs, budgetMs?}       decodes the incoming region, opens the renderer
+ *        regionMs, budgetMs?, partial?} decodes the incoming region, opens the renderer
  *                                   and hands it to the sink of that audio session.
  *                                   Replies {resumeMs, mixMs, handoffMs,
  *                                   latencyFrames, mixFrames, sampleRate, decodeMs}
@@ -128,6 +128,7 @@ final class MixerChannel implements MethodChannel.MethodCallHandler {
         final Number handoff = call.argument("handoffMs");
         final Number region = call.argument("regionMs");
         final Number budget = call.argument("budgetMs");
+        final boolean partial = Boolean.TRUE.equals(call.argument("partial"));
         if (session == null || id == null || type == null || plan == null || inFile == null || takeover == null
                 || cue == null || handoff == null || region == null) {
             result.error("args", "arm needs sessionId, id, type, plan, inFile, takeoverMs, cueMs, handoffMs, regionMs", null);
@@ -138,7 +139,7 @@ final class MixerChannel implements MethodChannel.MethodCallHandler {
             try {
                 final MixChannel.Result r = MixChannel.arm(session, id, type, plan, inFile, takeover.longValue(),
                         cue.longValue(), handoff.longValue(), region.longValue(),
-                        budget == null ? MixChannel.DEFAULT_BUDGET_MS : budget.longValue());
+                        budget == null ? MixChannel.DEFAULT_BUDGET_MS : budget.longValue(), partial);
                 final Map<String, Object> m = new HashMap<>();
                 m.put("resumeMs", r.resumeMs);
                 m.put("mixMs", r.mixMs);

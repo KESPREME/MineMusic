@@ -14,7 +14,7 @@ import 'package:flutter/foundation.dart';
 import '../services/network_service.dart';
 import '../utils/network_config.dart';
 import '../core/constants/user_agents.dart';
-import 'audio_proxy/audio_proxy_server.dart' show PrefetchOutcome;
+import 'audio_proxy/audio_proxy_server.dart' show PrefetchOutcome, HeadFetch, HeadOutcome;
 import 'audio_proxy/isolate_audio_proxy.dart';
 import 'innertube/innertube_service.dart';
 import 'dart:math';
@@ -151,6 +151,59 @@ class AudioService {
       PrefetchOutcome.unavailable => const AudioPrefetch(null, 'no_proxy'),
       PrefetchOutcome.failed => const AudioPrefetch(null, 'failed'),
       null => const AudioPrefetch(null, 'timeout'),
+    };
+  }
+
+  /// The first [wantMs] of [id]'s song as a file of its own (`<cache>.head`, see
+  /// [IsolateAudioProxy.fetchHead]), fetched now with Range requests instead of the whole song: what a
+  /// native mix needs from the incoming song, long before the player would have it. A song whose complete
+  /// cache file exists answers with that file. [AudioHeadPrefetch.why]: `done`, `whole`, `no_range` (the host
+  /// ignores Range: the caller fetches the whole file), `unregistered`, `failed`, `timeout`, `no_proxy`.
+  /// Registers the song from [resolveUpstream] when the proxy does not know it, as [prefetchAudioDetailed] does.
+  Future<AudioHeadPrefetch> prefetchHeadDetailed(
+    String id, {
+    required int wantMs,
+    required int durationMs,
+    Duration timeout = const Duration(seconds: 40),
+    Future<({String url, Map<String, String>? headers})?> Function()? resolveUpstream,
+  }) async {
+    final whole = await cachedAudioFile(id);
+    if (whole != null) {
+      return AudioHeadPrefetch(whole, 'whole', const HeadFetch(HeadOutcome.whole, ranged: true));
+    }
+    final proxy = _proxy;
+    final path = await audioCachePathFor(id);
+    if (proxy == null || path == null) return const AudioHeadPrefetch(null, 'no_proxy', null);
+    final clock = Stopwatch()..start();
+
+    Future<HeadFetch?> once() => proxy
+        .fetchHead(path, wantMs: wantMs, durationMs: durationMs)
+        .then<HeadFetch?>((r) => r)
+        .timeout(
+          timeout > clock.elapsed ? timeout - clock.elapsed : Duration.zero,
+          onTimeout: () => null,
+        );
+
+    var got = await once();
+    if (got != null && got.outcome == HeadOutcome.unregistered && resolveUpstream != null) {
+      final upstream = await resolveUpstream();
+      if (upstream == null || upstream.url.isEmpty) return const AudioHeadPrefetch(null, 'unregistered', null);
+      final registered = await proxy.register(
+        url: upstream.url,
+        headers: _upstreamHeaders(upstream.url, upstream.headers),
+        cachePath: path,
+      );
+      if (registered == null) return const AudioHeadPrefetch(null, 'no_proxy', null);
+      got = await once();
+    }
+    if (got == null) return const AudioHeadPrefetch(null, 'timeout', null);
+    return switch (got.outcome) {
+      HeadOutcome.done => AudioHeadPrefetch('$path.head', 'done', got),
+      HeadOutcome.whole => AudioHeadPrefetch(await cachedAudioFile(id), 'whole', got),
+      HeadOutcome.noRange => AudioHeadPrefetch(null, 'no_range', got),
+      HeadOutcome.unregistered => AudioHeadPrefetch(null, 'unregistered', got),
+      HeadOutcome.unavailable => AudioHeadPrefetch(null, 'no_proxy', got),
+      HeadOutcome.failed => AudioHeadPrefetch(null, 'failed', got),
     };
   }
 
@@ -1721,6 +1774,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     required String nextId,
     required String file,
     required Duration start,
+    bool streamed = false,
   }) async {
     if (!_nativeMix) return false;
     if (_nativeClip != null) await restoreNextAfterNativeMix();
@@ -1731,8 +1785,13 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final original = seq[i + 1];
     final tag = original.tag;
     if (tag is! MediaItem || tag.id != nextId) return false;
+    // A mix rendered from a HEAD file (the first bytes of the song, not the song) continues from the
+    // item's own stream: the proxy serves what is not downloaded yet with a range request of its own.
+    // The clip's child is then the original's own URI, never the head file (it would end mid-song).
+    final Uri? streamUri = streamed && original is UriAudioSource ? original.uri : null;
+    if (streamed && streamUri == null) return false;
     final clipped = ClippingAudioSource(
-      child: AudioSource.file(file),
+      child: streamUri != null ? AudioSource.uri(streamUri) : AudioSource.file(file),
       start: start,
       tag: tag,
     );
@@ -1842,6 +1901,17 @@ class AudioPrefetch {
   /// proxy has nothing under that cache path), `failed` (the download did not finish),
   /// `timeout` (it was still arriving when the time given ran out), `no_proxy`.
   final String why;
+}
+
+/// How [AudioService.prefetchHeadDetailed] ended: the file with the song's first bytes (or the whole
+/// song's cache file), why, and what the fetch did (null when nothing was fetched).
+@immutable
+class AudioHeadPrefetch {
+  const AudioHeadPrefetch(this.file, this.why, this.fetch);
+
+  final String? file;
+  final String why;
+  final HeadFetch? fetch;
 }
 
 /// What a native mix swapped in the player's window: the item as the app built it, and the clipped

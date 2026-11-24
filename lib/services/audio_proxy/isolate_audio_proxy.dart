@@ -97,6 +97,26 @@ class IsolateAudioProxy {
     }
   }
 
+  /// Fetches the first [wantMs] of the song registered with [cachePath] into `<cachePath>.head` with
+  /// HTTP Range requests (see [AudioProxyServer.fetchHead]); [durationMs] is the song's own, which
+  /// turns the milliseconds into bytes. Never throws: a proxy that is not there is
+  /// [HeadOutcome.unavailable].
+  Future<HeadFetch> fetchHead(String cachePath, {required int wantMs, required int durationMs}) async {
+    final link = await _ensureStarted();
+    if (link == null || _disposed) return const HeadFetch(HeadOutcome.unavailable);
+    final reply = ReceivePort();
+    try {
+      link.commands.send(<Object?>[_head, cachePath, wantMs, durationMs, reply.sendPort]);
+      final answer = await Future.any<Object?>([
+        reply.first,
+        link.exited.future.then((_) => null),
+      ]);
+      return HeadFetch.fromList(answer);
+    } finally {
+      reply.close();
+    }
+  }
+
   /// The URL [local] was registered for, or null if it is not one of ours.
   String? upstreamOf(Uri local) {
     final token = _tokenOf(local);
@@ -219,6 +239,7 @@ class IsolateAudioProxy {
 const String _register = 'r';
 const String _unregister = 'u';
 const String _prefetch = 'p';
+const String _head = 'h';
 const String _close = 'x';
 
 Future<Isolate> _spawnServer(SendPort ready, SendPort onExit) =>
@@ -251,6 +272,11 @@ Future<void> _serverMain(SendPort ready) async {
       case _prefetch:
         final reply = m[2]! as SendPort;
         unawaited(server.prefetchOutcome(m[1]! as String).then((o) => reply.send(o.index)));
+      case _head:
+        final reply = m[4]! as SendPort;
+        unawaited(server
+            .fetchHead(m[1]! as String, wantMs: m[2]! as int, durationMs: m[3]! as int)
+            .then((r) => reply.send(r.toList())));
       case _close:
         commands.close();
     }

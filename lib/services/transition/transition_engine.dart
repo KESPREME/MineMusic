@@ -452,6 +452,7 @@ class TransitionEngine {
   /// The listener (or the app) is about to change what is playing.
   void bail() {
     if (_disposed) return;
+    _seekAt = _nowMs();
     _cancelEase(reset: true);
     _cancelRelease();
     if (_nativeRun && (_phase == TransitionPhase.arming || _phase == TransitionPhase.fading)) {
@@ -538,6 +539,7 @@ class TransitionEngine {
     final durMs = dur.inMilliseconds;
     final pos = decks.activePosition.inMilliseconds;
     final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
+    _noteSeek(pos, speed);
 
     // The sleep timer ending the song comes first: it needs no next song.
     if (hooks.stopAfterTrack && settings.sleepFade) {
@@ -616,6 +618,22 @@ class TransitionEngine {
     _startArming(plan, ctx);
     return const Duration(milliseconds: armTickMs);
   }
+
+  /// A jump of the playhead that the clock does not explain is a seek (the AUTOMIX lines say how long
+  /// ago; nothing else reads it). A gap between looks of more than [seekLookMaxMs] is a pause or a sleeping
+  /// timer, not evidence.
+  void _noteSeek(int pos, double speed) {
+    final now = _nowMs();
+    if (_seenPos >= 0 && now - _seenAt <= seekLookMaxMs) {
+      final expected = _seenPos + (now - _seenAt) * speed;
+      if ((pos - expected).abs() > seekJumpMs) _seekAt = now;
+    }
+    _seenPos = pos;
+    _seenAt = now;
+  }
+
+  static const int seekJumpMs = 1500;
+  static const int seekLookMaxMs = 40000;
 
   /// Asks for both songs to be measured, but not before the playing one has
   /// been playing for [analysisDelay] (unless it is too short to wait, see
@@ -844,7 +862,8 @@ class TransitionEngine {
       required int leadMs,
       required String reason}) {
     _logLine('AUTOMIX pair ${ctx.currentId}->${ctx.nextId} engine=$engine type=$type '
-        'startMs=$startMs endMs=$endMs lead=$leadMs reason=${reason.replaceAll(RegExp(r'\s+'), '_')}');
+        'startMs=$startMs endMs=$endMs lead=$leadMs reason=${reason.replaceAll(RegExp(r'\s+'), '_')} '
+        '${_prefetchTag('${ctx.currentId}>${ctx.nextId}')} ${_decisionTag(ctx)}');
   }
 
   /// A pair that is not mixed by design (gapless, repeat one, casting), said once while it lasts.
@@ -1377,7 +1396,9 @@ class TransitionEngine {
   String? _nBlockedPair; // the native mixer refused this pair: the legacy engine does it
   int _nArmDueMs = 0; // the attempt in flight is refused when less than this is left to the takeover
   int _nLeadMs = 0; // the time the native decision had: takeover minus the moment it was armed
-  int _nStartedAt = 0;
+  /// How long the mix in flight has been PLAYING (a paused player does not play it: a pause, a call,
+  /// the headphones coming out). The guard against a lost end event counts this, not wall time.
+  int _nPlayedMs = 0;
 
   /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
   /// whole, as it would for the player, instead of when ExoPlayer prepares the next item). Started a
@@ -1407,6 +1428,23 @@ class TransitionEngine {
   int _nPrefetchMs = 0;
   int _nPrefetchFirstSeenMs = 0; // wall ms to the takeover when the prefetch began
 
+  // The head of the incoming song (AM4-A R1): a native mix needs only the first ~45 s of it as a file
+  // (`NativeHeadPort`), because after the splice the player streams the rest from a clipped item.
+  String? _nHeadFile; // the head file of [_nPrefetchPair]
+  int _nHeadCoverMs = 0; // how much of the song it holds
+  NativeFetch? _nFetch; // what the fetch of [_nPrefetchPair] did (the log's fetch= field)
+  String? _nFullPair; // the pair whose head could not be used: its whole file is fetched, as before
+  int _nPrefetchTries = 0; // head fetches of [_nPrefetchPair] that ran out of time
+  String _nPath = 'none'; // which path the arm of the pair took: head, file or fallback
+  int _nAnalysisLeadMs = -1; // wall ms before the takeover when both analyses were first seen (for the log)
+  String? _nAnalysisLeadPair;
+
+  // The last seek, as far as the engine can tell (the log's seekedMs= field): bail() and a jump of
+  // the playhead that the clock does not explain.
+  int _seekAt = -1;
+  int _seenPos = -1;
+  int _seenAt = 0;
+
   // Decision log bookkeeping: one arm line and one mix line per attempt, one refusal line per
   // pair and reason for a pair that never got as far as an attempt.
   bool _nAttemptLogged = false;
@@ -1432,6 +1470,14 @@ class TransitionEngine {
       _nIdleLogged = null;
       _nPrefetchPair = null;
       _nPrefetching = false;
+      _nHeadFile = null;
+      _nFetch = null;
+      _nFullPair = null;
+      _nPrefetchTries = 0;
+      _nPath = 'none';
+      _nAnalysisLeadMs = -1;
+      _nAnalysisLeadPair = null;
+      _seekAt = -1;
       _legacyWhy = null;
     }
     if (_nBlockedPair == pair) return null;
@@ -1443,19 +1489,32 @@ class TransitionEngine {
       inId: ctx.nextId,
     ));
     if (plan == null || plan.type == MixType.gapless) {
+      _legacyWhy = 'gapless';
       _logIdleRefusal(pair, ctx, 'gapless', MixType.gapless);
       return null;
     }
 
     final remaining = ((plan.takeoverMs - pos) / speed).round();
+    if (outgoing != null && incoming != null && _nAnalysisLeadPair != pair) {
+      _nAnalysisLeadPair = pair;
+      _nAnalysisLeadMs = remaining;
+    }
     // Not enough time left to arm at all: the legacy engine takes the pair.
     if (remaining < nativeMinArmMs) {
       _nativeBlock(ctx, plan, 'too_late');
       return null;
     }
-    // The incoming song is fetched whole well ahead: ExoPlayer would only start on it when it
-    // prepares the next item, too late for the arm (the region decoder reads a file).
-    if (remaining > nativePrefetchLeadMs) {
+    // The incoming song's first seconds (a head file, `NativeHeadPort`) are fetched as soon as the
+    // playing song has played for [analysisDelay], or at once after a seek: a few hundred KB with
+    // Range requests, so the time they take no longer depends on how far from the end the song is.
+    // Without the head path the whole song is fetched well ahead: ExoPlayer would only start on it
+    // when it prepares the next item, too late for the arm (the region decoder reads a file).
+    if (_headMode(pair)) {
+      final waitMs = analysisDelay.inMilliseconds - pos;
+      if (waitMs > 0 && durMs - analysisDelay.inMilliseconds >= analysisMinLead.inMilliseconds) {
+        return _ms((waitMs / speed).ceil().clamp(250, 30000));
+      }
+    } else if (remaining > nativePrefetchLeadMs) {
       return _ms((remaining - nativePrefetchLeadMs).clamp(250, 30000));
     }
     _nativePrefetch(ctx, remaining);
@@ -1494,29 +1553,79 @@ class TransitionEngine {
     _nPrefetchFirstSeenMs = remainingMs;
     final next = ctx.nextId;
     final nextDurationMs = ctx.nextDurationMs;
-    unawaited(native!
-        .prefetchIncoming(next, timeout: _ms(math.max(5000, remainingMs - _fileGiveUpMs(remainingMs))))
+    _nHeadFile = null;
+    _nFetch = null;
+    final headPort = _headMode(pair) ? native as NativeHeadPort : null;
+    final wait = math.max(5000, remainingMs - _fileGiveUpMs(remainingMs));
+    final fetch = headPort != null
+        ? headPort.prefetchHead(next, wantMs: kHeadMs, timeout: _ms(math.min(headFetchTimeoutMs, wait)))
+        : native!.prefetchIncoming(next, timeout: _ms(wait));
+    unawaited(fetch
         .then<NativePrefetch>((r) => r, onError: (Object _) => const NativePrefetch(null, 'error'))
         .then((r) {
       if (_disposed || _nPrefetchPair != pair) return;
       _nPrefetching = false;
       _nPrefetchMs = _nowMs() - _nPrefetchStartedAt;
+      _nFetch = r.fetch;
       _nPrefetchStatus = r.file != null
           ? (r.why == 'cached' ? 'cached' : 'done')
           : (r.why == 'unregistered' ? 'unregistered' : 'failed(${r.why})');
-      if (r.file != null && hooks.analysisFor(next, nextDurationMs) == null) {
+      final isHead = r.file != null && r.fetch != null && r.fetch!.isHead;
+      if (isHead) {
+        _nHeadFile = r.file;
+        _nHeadCoverMs = r.fetch!.coverMs;
+      } else if (r.file != null && hooks.analysisFor(next, nextDurationMs) == null) {
         hooks.requestAnalysis(next);
+      }
+      if (headPort != null && r.file == null) {
+        if (r.why == 'no_range' || r.why == 'failed') {
+          // The host will not do ranges (or this one failed): the song is fetched whole, as before.
+          _nFullPair = pair;
+          _nPrefetchPair = null;
+        } else if (r.why == 'timeout' && _nPrefetchMs >= 5000 && _nPrefetchTries < 1) {
+          // The fetch itself goes on in the proxy; asking again joins it, or starts over.
+          _nPrefetchTries++;
+          _nPrefetchPair = null;
+        }
       }
       if (_phase == TransitionPhase.idle) tick();
     }));
   }
 
+  /// A head fetch is given up after this long (its 1 MB is a few seconds on any link that can play the song).
+  static const int headFetchTimeoutMs = 40000;
+
+  /// The head must cover the region plus this much (the container's own boundaries).
+  static const int headMarginMs = 1000;
+
+  /// This pair is carried by a head file (the port can) rather than the whole song.
+  bool _headMode(String pair) => native is NativeHeadPort && _nFullPair != pair;
+
   /// `prefetch=<none|started|cached|done|unregistered|failed(<why>)> prefetchMs=<ms>` for [pair]:
   /// how the incoming song's download stands (it may still be running) and how long it ran.
   String _prefetchTag(String pair) {
-    if (_nPrefetchPair != pair) return 'prefetch=none';
+    if (_nPrefetchPair != pair) return 'prefetch=none fetch=none';
     final ms = _nPrefetching ? _nowMs() - _nPrefetchStartedAt : _nPrefetchMs;
-    return 'prefetch=$_nPrefetchStatus prefetchMs=$ms';
+    final f = _nFetch;
+    return 'prefetch=$_nPrefetchStatus prefetchMs=$ms ${f == null ? 'fetch=none' : f.tag}';
+  }
+
+  /// The fields every AUTOMIX line ends with, `path= src= conf= key= cue= analysisLeadMs= seekedMs=`:
+  /// which way the mix was fed (head, file, fallback, none), where each song's beat grid came from
+  /// (bt, dsp, region, none; outgoing first), how far it can be trusted, the key, whether the outgoing
+  /// song has a mix-out cue (y or n), how long before the takeover both analyses were in (-1: not yet),
+  /// and how long ago the listener last sought (-1: not in this song).
+  String _decisionTag(TransitionContext ctx) {
+    final durMs = decks.activeDuration?.inMilliseconds ?? 0;
+    final out = hooks.analysisFor(ctx.currentId, durMs);
+    final inc = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
+    String conf(TrackAnalysis? a) => a == null ? '-' : a.beatConfidence.toStringAsFixed(2);
+    String key(TrackAnalysis? a) => a == null || a.key.isEmpty ? '-' : a.key;
+    String src(TrackAnalysis? a) => a == null ? 'none' : a.src;
+    final path = _nFullPair == '${ctx.currentId}>${ctx.nextId}' && _nPath == 'file' ? 'fallback' : _nPath;
+    return 'path=$path src=${src(out)}/${src(inc)} conf=${conf(out)}/${conf(inc)} key=${key(out)}/${key(inc)} '
+        'cue=${out != null && out.mixOutMs > 0 ? 'y' : 'n'} analysisLeadMs=$_nAnalysisLeadMs '
+        'seekedMs=${_seekAt < 0 ? -1 : _nowMs() - _seekAt}';
   }
 
   /// ` noB=<why>` when the plan is not beat-matched and the planner can say why (no analysis, a
@@ -1565,7 +1674,7 @@ class TransitionEngine {
     if (_nIdleLogged == key) return;
     _nIdleLogged = key;
     _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=refused reason=$reason '
-        'type=${type.code} planMs=0 ${_prefetchTag(pair)}${_noBTag(ctx, type)}');
+        'type=${type.code} planMs=0 ${_prefetchTag(pair)}${_noBTag(ctx, type)} ${_decisionTag(ctx)}');
   }
 
   /// The outcome of the attempt in flight, once.
@@ -1577,7 +1686,7 @@ class TransitionEngine {
     final pair = '${ctx.currentId}>${ctx.nextId}';
     _logLine('AUTOMIX arm ${ctx.currentId}->${ctx.nextId} result=${armed ? 'armed' : 'refused'} '
         'reason=$reason type=${_nPlan?.type.code ?? '?'} planMs=${_nowMs() - _armedAt} '
-        '${_prefetchTag(pair)}${_noBTag(ctx, _nPlan?.type)}');
+        '${_prefetchTag(pair)}${_noBTag(ctx, _nPlan?.type)} ${_decisionTag(ctx)}');
   }
 
   /// What became of an armed mix, once.
@@ -1626,9 +1735,16 @@ class TransitionEngine {
   Future<void> _nativePrepare(int token, TransitionContext ctx, MixPlan unfiled) async {
     final port = native!;
     try {
-      final file = await port.incomingFile(ctx.nextId);
+      final pair = '${ctx.currentId}>${ctx.nextId}';
+      final whole = await port.incomingFile(ctx.nextId);
       if (token != _token) return;
-      if (file == null || file.isEmpty) return _nativeRefused(token, 'b_not_cached');
+      // A complete file is always preferred; failing that, the head file of the pair (when the port has one).
+      final haveWhole = whole != null && whole.isNotEmpty;
+      final headPort = port is NativeHeadPort ? port as NativeHeadPort : null;
+      final head = !haveWhole && headPort != null && _nPrefetchPair == pair ? _nHeadFile : null;
+      if (!haveWhole && head == null) return _nativeRefused(token, 'b_not_cached');
+      final file = haveWhole ? whole : head!;
+      _nPath = head != null ? 'head' : 'file';
       final session = port.sessionId;
       if (session == null) return _nativeRefused(token, 'no-session');
       // The same plan, now knowing the file.
@@ -1645,17 +1761,29 @@ class TransitionEngine {
       if (plan == null || plan.type == MixType.gapless || !plan.isValid) {
         return _nativeRefused(token, 'no-plan');
       }
-      final armed = await port.arm(plan, sessionId: session, inFile: file);
+      if (head != null &&
+          _nHeadCoverMs < plan.cueMs + NativeMixer.regionMsFor(plan) + headMarginMs) {
+        // The mix reaches past what was fetched: said now, while the legacy engine has its time.
+        return _nativeRefused(token, 'b_short');
+      }
+      final armed = head != null
+          ? await headPort!.armFromHead(plan, sessionId: session, headFile: head)
+          : await port.arm(plan, sessionId: session, inFile: file);
       if (token != _token) {
         if (armed != null) unawaited(port.abort(sessionId: session, reason: 'superseded'));
         return;
       }
-      if (armed == null) return _nativeRefused(token, port.lastArmFailure ?? 'arm');
-      final clipped = await port.clipNext(
-        nextId: ctx.nextId,
-        file: file,
-        start: Duration(microseconds: (armed.resumeMs * 1000).round()),
-      );
+      if (armed == null) {
+        final why = port.lastArmFailure ?? 'arm';
+        // The platform could not read the head (a truncated container): the whole file is fetched and
+        // the pair tried again with it, instead of giving the pair up.
+        if (head != null && why == 'decode') return _nativeHeadFallback(token, why);
+        return _nativeRefused(token, why);
+      }
+      final start = Duration(microseconds: (armed.resumeMs * 1000).round());
+      final clipped = head != null
+          ? await headPort!.clipNextFromStream(nextId: ctx.nextId, start: start)
+          : await port.clipNext(nextId: ctx.nextId, file: file, start: start);
       if (token != _token) {
         unawaited(port.abort(sessionId: session, reason: 'superseded'));
         unawaited(port.restoreNext());
@@ -1674,6 +1802,31 @@ class TransitionEngine {
       if (kDebugMode) debugPrint('TransitionEngine: native arming failed: $e');
       _nativeRefused(token, 'error');
     }
+  }
+
+  /// The head file could not be decoded: undo the attempt but do not give the pair up; its whole file
+  /// is fetched the way it was before head files, and the pair armed with that.
+  void _nativeHeadFallback(int token, String reason) {
+    if (token != _token) return;
+    _logArm(armed: false, reason: '${reason}_head');
+    if (kDebugMode) debugPrint('TransitionEngine: native head file unreadable ($reason), fetching the whole song');
+    final ctx = _ctx;
+    if (ctx != null) {
+      _nFullPair = '${ctx.currentId}>${ctx.nextId}';
+      _nPrefetchPair = null;
+      _nPrefetching = false;
+      _nHeadFile = null;
+      _nFetch = null;
+    }
+    _token++;
+    final port = native;
+    final session = port?.sessionId;
+    if (port != null) {
+      if (session != null) unawaited(port.abort(sessionId: session, reason: 'refused'));
+      unawaited(port.restoreNext());
+    }
+    _endNativeRun(completed: false);
+    poke();
   }
 
   /// The native mixer cannot do this pair: undo what was done and let the legacy engine have it.
@@ -1765,7 +1918,7 @@ class TransitionEngine {
     _ticks = 0;
     _maxGapMs = 0;
     _lastTickAt = _nowMs();
-    _nStartedAt = _lastTickAt;
+    _nPlayedMs = 0;
     final ctx = _ctx;
     if (ctx != null) {
       _logPairLine(ctx,
@@ -1802,12 +1955,18 @@ class TransitionEngine {
       _setUpcoming(null); // it described the song that has just left
     }
     _publish(phase: TransitionPhase.fading, progress: p);
-    if (_ticks > 0) _maxGapMs = math.max(_maxGapMs, now - _lastTickAt);
+    if (_ticks > 0) {
+      _maxGapMs = math.max(_maxGapMs, now - _lastTickAt);
+      if (decks.activePlaying) _nPlayedMs += now - _lastTickAt;
+    }
     _lastTickAt = now;
     _ticks++;
-    // The sink always ends a mix with done or aborted; this is the guard against an event lost.
+    // The sink always ends a mix with done or aborted; this is the guard against an event lost. It counts
+    // the time the mix has been playing: a pause in the middle of the overlap (audio focus lost, the
+    // headphones pulled out) freezes the render in the sink and must not look like a lost event, or the
+    // window's clipped next item is put back under a mix that goes on when playback resumes.
     final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
-    if (now - _nStartedAt > (plan.mixMs / speed).round() + 20000) {
+    if (_nPlayedMs > (plan.mixMs / speed).round() + 20000) {
       _nEnded = true;
       _nCompleted = false;
       _nReason = 'no-end-event';

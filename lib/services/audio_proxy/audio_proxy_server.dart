@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -8,6 +9,92 @@ import 'package:flutter/foundation.dart';
 /// (never registered, or the registration was pruned and its cache forgotten), the download
 /// failed (upstream error, a short song, the server closed), or there is no proxy to ask.
 enum PrefetchOutcome { done, unregistered, failed, unavailable }
+
+/// How a head fetch ended. [done]: `<cachePath>.head` holds the first bytes of the song. [whole]: the song's
+/// complete cache file already exists (nothing was fetched). [noRange]: the host ignores Range, so a
+/// prefix cannot be fetched on its own; the caller falls back to the whole file. [unregistered],
+/// [failed] and [unavailable] are as for [PrefetchOutcome].
+enum HeadOutcome { done, whole, noRange, unregistered, failed, unavailable }
+
+/// What a head fetch did, in plain values (it crosses the isolate boundary as a list).
+class HeadFetch {
+  const HeadFetch(
+    this.outcome, {
+    this.bytes = 0,
+    this.total = 0,
+    this.ms = 0,
+    this.ttfbMs = -1,
+    this.chunks = 0,
+    this.ranged = false,
+  });
+
+  final HeadOutcome outcome;
+
+  /// Bytes in the head file (a prefix of the song starting at byte 0).
+  final int bytes;
+
+  /// The song's whole length, 0 when the host did not say.
+  final int total;
+
+  /// Wall time of the fetch, ms, and the wait for the first response's headers.
+  final int ms;
+  final int ttfbMs;
+  final int chunks;
+  final bool ranged;
+
+  /// Average speed of the fetch, kilobits per second.
+  int get kbps => ms <= 0 ? 0 : (bytes * 8 / ms).round();
+
+  List<Object> toList() => <Object>[outcome.index, bytes, total, ms, ttfbMs, chunks, ranged];
+
+  static HeadFetch fromList(Object? raw) {
+    if (raw is! List || raw.length != 7 || raw[0] is! int) return const HeadFetch(HeadOutcome.failed);
+    final i = raw[0] as int;
+    return HeadFetch(
+      i >= 0 && i < HeadOutcome.values.length ? HeadOutcome.values[i] : HeadOutcome.failed,
+      bytes: raw[1] as int,
+      total: raw[2] as int,
+      ms: raw[3] as int,
+      ttfbMs: raw[4] as int,
+      chunks: raw[5] as int,
+      ranged: raw[6] as bool,
+    );
+  }
+}
+
+/// How many connections the rest of a head is fetched on: one when the first chunk ([firstBytes] in [firstMs],
+/// request and wait included) arrived at twice the song's own bit rate or better (the host is not pacing
+/// the connection), else [max] at once.
+int headConnectionsFor({
+  required int firstBytes,
+  required int firstMs,
+  required int total,
+  required int durationMs,
+  int max = 4,
+}) {
+  final realtimePerMs = durationMs > 0 ? total / durationMs : 32.0;
+  final measuredPerMs = firstBytes / (firstMs < 1 ? 1 : firstMs);
+  return measuredPerMs >= 2 * realtimePerMs ? 1 : max;
+}
+
+/// How many bytes of a song of [total] bytes and [durationMs] cover its first [wantMs] (plus [marginMs]):
+/// the song's mean bit rate times that, 15 % more for a variable rate, and [overheadBytes] for the
+/// container's own header and index at the front (the init and index ranges of a streamed adaptive
+/// format sit right there). At least [minBytes], never more than [total]. A song of unknown duration
+/// is taken to run at 32 KB/s (256 kbit/s), more than any stream the app plays.
+int headBytesFor({
+  required int total,
+  required int durationMs,
+  required int wantMs,
+  int marginMs = 1500,
+  int overheadBytes = 64 * 1024,
+  int minBytes = 256 * 1024,
+}) {
+  final perMs = durationMs > 0 ? total / durationMs : 32.0;
+  final bytes = ((wantMs + marginMs) * perMs * 1.15).ceil() + overheadBytes;
+  final cap = total > 0 ? total : bytes;
+  return min(cap, max(minBytes, bytes));
+}
 
 /// The HTTP server that sits between ExoPlayer and the stream host, and the
 /// disk cache it fills on the way. It runs inside the proxy isolate (see
@@ -92,6 +179,158 @@ class AudioProxyServer {
     final download = cache.download ?? _startDownload(cache);
     await download.finished.future;
     return download.done ? PrefetchOutcome.done : PrefetchOutcome.failed;
+  }
+
+  /// Fetches the first bytes of the song registered with [cachePath], enough to cover its first [wantMs]
+  /// (see [headBytesFor]), into `<cachePath>.head`, with HTTP Range requests: a first chunk that also
+  /// tells the song's length and whether the host can do ranges at all, then the rest in [chunkBytes]
+  /// pieces, [connections] at a time when the first chunk came in under twice the song's own bit rate
+  /// (a host that paces a connection), one at a time when it is fast.
+  ///
+  /// The head file is never a cache file: it has its own name and a prefix of the song in it, so
+  /// nothing that reads `<cachePath>` (the player, downloads, analysis) can mistake it for the song.
+  /// Written under a temporary name and renamed once it holds every byte. The same song asked twice
+  /// shares one fetch and a finished head is reused.
+  Future<HeadFetch> fetchHead(
+    String cachePath, {
+    required int wantMs,
+    required int durationMs,
+    int chunkBytes = 256 * 1024,
+    int connections = 4,
+  }) async {
+    if (_closed) return const HeadFetch(HeadOutcome.failed);
+    final cache = _caches[cachePath];
+    if (cache == null) return const HeadFetch(HeadOutcome.unregistered);
+    if (await cache.finalFile.exists()) {
+      return HeadFetch(HeadOutcome.whole, bytes: await cache.finalFile.length(), ranged: true);
+    }
+    final key = '$wantMs|$durationMs';
+    final running = cache.headRun;
+    if (running != null && cache.headKey == key) return running;
+    final memo = cache.head;
+    if (memo != null &&
+        cache.headKey == key &&
+        await cache.headFile.exists() &&
+        await cache.headFile.length() == memo.bytes) {
+      return memo;
+    }
+    final run = _fetchHead(cache, wantMs, durationMs, chunkBytes, connections);
+    cache.headRun = run;
+    cache.headKey = key;
+    try {
+      final result = await run;
+      cache.head = result.outcome == HeadOutcome.done ? result : null;
+      return result;
+    } finally {
+      if (identical(cache.headRun, run)) cache.headRun = null;
+    }
+  }
+
+  Future<HeadFetch> _fetchHead(
+      _Cache cache, int wantMs, int durationMs, int chunkBytes, int connections) async {
+    final clock = Stopwatch()..start();
+    try {
+      final first = await _getRange(cache, 0, chunkBytes - 1);
+      if (first.status == HttpStatus.ok) {
+        return HeadFetch(HeadOutcome.noRange, ms: clock.elapsedMilliseconds, ttfbMs: first.ttfbMs);
+      }
+      final total = first.total;
+      if (first.status != HttpStatus.partialContent || total == null || total <= 0) {
+        return HeadFetch(HeadOutcome.failed, ms: clock.elapsedMilliseconds, ttfbMs: first.ttfbMs);
+      }
+      final need = headBytesFor(total: total, durationMs: durationMs, wantMs: wantMs, minBytes: chunkBytes);
+      final count = (need + chunkBytes - 1) ~/ chunkBytes;
+      int start(int i) => i * chunkBytes;
+      int endEx(int i) => min(need, (i + 1) * chunkBytes);
+      if (first.bytes.length != min(chunkBytes, total)) {
+        return HeadFetch(HeadOutcome.failed, ms: clock.elapsedMilliseconds, ttfbMs: first.ttfbMs);
+      }
+      final parts = List<Uint8List?>.filled(count, null);
+      parts[0] = first.bytes;
+
+      // Fast hosts need no help; one that paces a connection (googlevideo does, to about playback
+      // speed, unless the ranges are small) gets several at once.
+      final connectionsNow = headConnectionsFor(
+          firstBytes: first.bytes.length,
+          firstMs: clock.elapsedMilliseconds,
+          total: total,
+          durationMs: durationMs,
+          max: connections);
+
+      Object? failure;
+      var next = 1;
+      Future<void> worker() async {
+        while (failure == null && !_closed) {
+          final i = next++;
+          if (i >= count) return;
+          for (var attempt = 0;; attempt++) {
+            try {
+              final got = await _getRange(cache, start(i), endEx(i) - 1);
+              if (got.status != HttpStatus.partialContent || got.bytes.length != endEx(i) - start(i)) {
+                throw HttpException('range ${start(i)}-${endEx(i) - 1} answered ${got.status} '
+                    'with ${got.bytes.length} bytes');
+              }
+              parts[i] = got.bytes;
+              break;
+            } on Object catch (e) {
+              if (attempt >= 1) {
+                failure ??= e;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      await Future.wait(<Future<void>>[
+        for (var w = 0; w < min(connectionsNow, max(1, count - 1)); w++) worker(),
+      ]);
+      if (failure != null || _closed) {
+        return HeadFetch(HeadOutcome.failed,
+            ms: clock.elapsedMilliseconds, ttfbMs: first.ttfbMs, chunks: count, ranged: true, total: total);
+      }
+
+      final bytes = BytesBuilder(copy: false);
+      for (final p in parts) {
+        bytes.add(p!);
+      }
+      final tmp = File('${cache.headFile.path}.tmp');
+      await tmp.parent.create(recursive: true);
+      await tmp.writeAsBytes(bytes.takeBytes(), flush: true);
+      await _Cache._patiently(() async {
+        await tmp.rename(cache.headFile.path);
+      });
+      return HeadFetch(HeadOutcome.done,
+          bytes: need,
+          total: total,
+          ms: clock.elapsedMilliseconds,
+          ttfbMs: first.ttfbMs,
+          chunks: count,
+          ranged: true);
+    } on Object catch (e) {
+      if (kDebugMode && !_closed) debugPrint('AudioProxy: head fetch failed: $e');
+      return HeadFetch(HeadOutcome.failed, ms: clock.elapsedMilliseconds);
+    }
+  }
+
+  /// One ranged GET of [cache]'s upstream, whole body in memory (a chunk is a few hundred KB). A status
+  /// other than 206 is reported, not thrown: 200 means the host ignores Range.
+  Future<({int status, int? total, Uint8List bytes, int ttfbMs})> _getRange(
+      _Cache cache, int from, int toInclusive) async {
+    final clock = Stopwatch()..start();
+    final res = await _open(cache.url, cache.headers, range: 'bytes=$from-$toInclusive', anyStatus: true);
+    final ttfb = clock.elapsedMilliseconds;
+    if (res.statusCode != HttpStatus.partialContent) {
+      await res.listen(null).cancel(); // frees the connection (a 200 would send the whole song)
+      return (status: res.statusCode, total: null, bytes: Uint8List(0), ttfbMs: ttfb);
+    }
+    final range = res.headers.value(HttpHeaders.contentRangeHeader);
+    final total = range == null ? null : int.tryParse(range.split('/').last.trim());
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in res) {
+      out.add(chunk);
+    }
+    return (status: res.statusCode, total: total, bytes: out.takeBytes(), ttfbMs: ttfb);
   }
 
   /// Stops serving [token] and hangs up on whoever is reading it. A download it
@@ -472,16 +711,23 @@ class _Cache {
   _Cache(this.path, this.url, this.headers)
       : finalFile = File(path),
         partFile = File('$path.part'),
+        headFile = File('$path.head'),
         _mimeFile = File('$path.mime');
 
   final String path;
   final File finalFile;
   final File partFile;
+
+  /// The first bytes of the song, fetched with ranges ([AudioProxyServer.fetchHead]); never `finalFile`.
+  final File headFile;
   final File _mimeFile;
   String url;
   Map<String, String> headers;
   int refs = 0;
   _Download? download;
+  Future<HeadFetch>? headRun;
+  HeadFetch? head;
+  String? headKey;
 
   /// The content type recorded when the song was fetched (the same sidecar
   /// `LockCachingAudioSource` keeps), or the same default it falls back to.

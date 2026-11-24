@@ -523,7 +523,7 @@ void main() {
 
   group('the decision line', () {
     final pair = RegExp(r'^AUTOMIX pair a->b engine=(native|legacy|gapless|none) type=\S+ '
-        r'startMs=-?\d+ endMs=-?\d+ lead=-?\d+ reason=\S+$');
+        r'startMs=-?\d+ endMs=-?\d+ lead=-?\d+ reason=\S+( \S+=\S*)*$');
 
     test('a native mix says so, once', () async {
       final r = await _Rig.make();
