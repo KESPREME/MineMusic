@@ -270,7 +270,7 @@ void main() {
       for (final l in MixLength.values) {
         final q = _plan(_b(length: l, quiet: true));
         expect(q.validate(), isEmpty, reason: '$q');
-        expect(q.encode().length, lessThan(4096), reason: '${l.name}');
+        expect(q.encode().length, lessThan(4096), reason: l.name);
         expect(MixPlan.decode(q.encode()), q);
       }
     });
