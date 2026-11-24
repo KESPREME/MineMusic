@@ -254,14 +254,15 @@ class NativeMixer {
   /// [inFile], opens the renderer and hands it over. Null when anything refused (see
   /// [lastArmFailure]); the caller then uses the legacy engine for this transition.
   ///
-  /// [playerClockOffsetMs]: the player's own clock is that far behind the song's (the playing item is
-  /// a clip that an earlier native mix resumed). The plan's times are the song's; the sink counts
-  /// the player's, so the takeover it is given is shifted by it.
+  /// The takeover is the plan's own, on the song's clock. That is also the sink's clock, even when
+  /// the playing item is a clip an earlier native mix resumed: ExoPlayer stamps a clipped item's
+  /// buffers with the file's time (the clip start included), and the sink's media time is that
+  /// stamp minus the stream offset. Shifting the takeover by the clip start put it that far into
+  /// the past (device run 2, T2: `outcome=late` 20 ms after arming).
   Future<NativeArmResult?> arm(
     MixPlan plan, {
     required int sessionId,
     required String inFile,
-    int playerClockOffsetMs = 0,
   }) async {
     lastArmFailure = 'unavailable';
     if (!_isAndroid()) return null;
@@ -272,7 +273,7 @@ class NativeMixer {
         'type': plan.type.code,
         'plan': plan.encode(),
         'inFile': inFile,
-        'takeoverMs': plan.takeoverMs - playerClockOffsetMs,
+        'takeoverMs': plan.takeoverMs,
         'cueMs': plan.cueMs,
         'handoffMs': plan.handoffMs,
         'regionMs': regionMsFor(plan),

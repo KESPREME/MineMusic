@@ -1452,9 +1452,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// The playing deck's Android audio session id (the native mixer's sink registers under it).
   int? get audioSessionId => _audioPlayer.androidAudioSessionId;
 
-  /// How far the playing item's own clock is behind the song's, ms (0 unless a native mix
-  /// resumed this song: see [clipOffsetOfSequence]).
-  int get clipOffsetMs => _clipOffsetOf(_audioPlayer).inMilliseconds;
   bool get activePlaying => _audioPlayer.playing;
 
   /// The tag id of the session deck's current item, or null.

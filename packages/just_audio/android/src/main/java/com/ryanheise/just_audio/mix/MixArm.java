@@ -8,7 +8,11 @@ public final class MixArm {
     public final String id;
     /** The plan's type letter: G, B, F or X. */
     public final String type;
-    /** Position in the outgoing song, ms, of the first frame the renderer mixes. */
+    /**
+     * Where in the outgoing song the renderer takes over, ms, on the stream's media clock: the
+     * buffers' timestamp minus the stream offset, which is the song's own time (a clipped item's
+     * timestamps carry the clip start, so a song resumed by an earlier mix is still on its own clock).
+     */
     public final long takeoverMs;
     /** Mix time, ms, at which the UI hands over to the incoming song. */
     public final long handoffMs;

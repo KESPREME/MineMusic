@@ -46,8 +46,7 @@ class NativeMixHost implements NativeMixPort {
 
   @override
   Future<NativeArmResult?> arm(MixPlan plan, {required int sessionId, required String inFile}) =>
-      _mixer.arm(plan,
-          sessionId: sessionId, inFile: inFile, playerClockOffsetMs: _audio.clipOffsetMs);
+      _mixer.arm(plan, sessionId: sessionId, inFile: inFile);
 
   @override
   Future<void> abort({required int sessionId, String reason = 'abort'}) =>

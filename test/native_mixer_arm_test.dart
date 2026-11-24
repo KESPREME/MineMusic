@@ -73,11 +73,13 @@ void main() {
       expect(result.sampleRate, 48000);
     });
 
-    test('the takeover is counted on the player\'s clock when the playing item is a resumed clip', () async {
+    test('a resumed clip does not shift the takeover: the sink counts the file\'s clock, which is the song\'s', () async {
       mockReply((_) async => {'resumeMs': 1.0, 'mixMs': 6000, 'handoffMs': 3000});
-      await mixer().arm(plan, sessionId: 1, inFile: '/x', playerClockOffsetMs: 12000);
+      await mixer().arm(plan, sessionId: 1, inFile: '/x');
       final args = (calls.single.arguments as Map).cast<String, Object?>();
-      expect(args['takeoverMs'], 93750 - 12000, reason: 'the sink counts the clip\'s own clock');
+      expect(args['takeoverMs'], 93750,
+          reason: 'ExoPlayer stamps a clipped item with the file\'s time: subtracting the clip start '
+              'put the second mix of a row 16 s in the past (device run 2, T2: late)');
       expect(MixPlan.decode(args['plan']! as String)!.takeoverMs, 93750, reason: 'the plan stays in song time');
     });
 

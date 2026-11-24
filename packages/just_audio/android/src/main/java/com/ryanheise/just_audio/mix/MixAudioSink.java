@@ -526,12 +526,14 @@ public final class MixAudioSink extends ForwardingAudioSink {
         final double targetUs = a.takeoverMs * 1000.0;
         // The first content frame whose media time is at or after the takeover.
         final long idx = baseIdx + (long) Math.ceil((targetUs - baseMediaUs) * outRate / 1_000_000.0);
+        // Set before the check: a mix refused as late must log its own takeover frame, not the one
+        // the previous mix left behind.
+        takeoverFrameForLog = idx;
         if (idx < contentIdx) {
             abortNow("late");
             return;
         }
         takeoverIdx = idx;
-        takeoverFrameForLog = idx;
     }
 
     private void startRender() {

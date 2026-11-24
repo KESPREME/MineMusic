@@ -775,4 +775,73 @@ public class MixPipelineTest {
         floatPcm = true;
         feedA(0, t + 100);
         assertEquals("the media time is PTS minus that offset, so the takeover is found", MixAudioSink.State.RENDER, sink.stateForTest());
-    }}
+    }
+
+    // ---- two mixes in a row: the second song is the player's clip of B ---------------------------
+
+    /** Where the clip of B starts in B's file: ExoPlayer's period time for it is the FILE's, not 0. */
+    private static final long CLIP_START_US = 16_014_000L;
+
+    /**
+     * A whole first mix, then the player's copy of B as ExoPlayer delivers a clipped item: its
+     * buffers carry the stream offset plus B's own file time (clip start included), so the sink's
+     * media clock for it is B's file clock, which is the song's clock.
+     */
+    private void firstMixThenClippedB() throws Exception {
+        open(true);
+        final long takeoverMs = 500;
+        final long t = takeoverIdx(takeoverMs);
+        final int m = 6000;
+        final long cueIdx = 200_000;
+        final FakeRenderer r = arm(m, cueIdx, takeoverMs);
+        final long resumeIdx = cueIdx + m;
+        feedA(0, t + L + m + 4096 + 960 + 4000);
+        sink.setOutputStreamOffsetUs(OFFSET_B);
+        sink.handleDiscontinuity();
+        feed(k -> bFull(resumeIdx + k), 0, 12000, OFFSET_B + CLIP_START_US, 0);
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        assertNotNull(event("done"));
+        events.clear();
+    }
+
+    private FakeRenderer armSecond(long takeoverMs) {
+        final FakeRenderer r = new FakeRenderer(6000, 300_000);
+        assertTrue("arm accepted", MixControl.arm(77, new MixArm("B->C", "X", takeoverMs, 100, RATE, r, 0)));
+        return r;
+    }
+
+    private MixEvent eventOf(String type, String id) {
+        for (MixEvent e : events) if (e.type.equals(type) && id.equals(e.id)) return e;
+        return null;
+    }
+
+    @Test
+    public void aSecondMixOnAClippedStream_takesOverAtTheSongsOwnClock() throws Exception {
+        firstMixThenClippedB();
+        // The song's clock: the clip starts at 16.014 s of B, and the next takeover is 1 s later.
+        final long takeoverMs = CLIP_START_US / 1000 + 1000;
+        armSecond(takeoverMs);
+        feed(k -> bFull(400_000 + k), 12000, 47000, OFFSET_B + CLIP_START_US, 0);
+        assertEquals("not yet: 47000 frames in the clip is 0.98 s", MixAudioSink.State.ARMED, sink.stateForTest());
+        feed(k -> bFull(400_000 + k), 47000, 49000, OFFSET_B + CLIP_START_US, 0);
+        assertEquals("the takeover frame, 48000 frames into the clip, is found", MixAudioSink.State.RENDER, sink.stateForTest());
+        assertNotNull(eventOf("started", "B->C"));
+        assertEquals("a mix refused for lateness never happened", null, eventOf("aborted", "B->C"));
+    }
+
+    @Test
+    public void aTakeoverShiftedByTheClipStart_isRefusedAsLate_andLogsItsOwnFrame() throws Exception {
+        firstMixThenClippedB();
+        // What the app used to send: the song's takeover minus the clip start. On the file clock that is
+        // 15 s in the past.
+        armSecond(1000);
+        feed(k -> bFull(400_000 + k), 12000, 13000, OFFSET_B + CLIP_START_US, 0);
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        final MixEvent late = eventOf("aborted", "B->C");
+        assertNotNull(late);
+        assertEquals("late", late.reason);
+        final long frame = ((Number) late.info.get("takeoverFrame")).longValue();
+        assertTrue("its own takeover frame (" + frame + "), 15 s before the stream's start", frame < 0);
+    }
+}
