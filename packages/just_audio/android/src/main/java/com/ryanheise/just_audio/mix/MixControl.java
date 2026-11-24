@@ -83,6 +83,33 @@ public final class MixControl {
         return sink == null ? null : sink.armInfo();
     }
 
+    /** Whether a sink is registered for {@code audioSessionId} (in any state). */
+    static boolean hasSink(int audioSessionId) {
+        return sinks.containsKey(audioSessionId);
+    }
+
+    /**
+     * Like {@link #armInfo} but waits, up to {@code maxWaitMs}, for a sink that is busy going back to
+     * PASS: an abort is only a request until the playback thread applies it, and after a {@code reset()}
+     * the pipeline exists again only at the next {@code configure}.
+     */
+    static MixAudioSink.ArmInfo awaitArmInfo(int audioSessionId, long maxWaitMs) {
+        final long deadline = System.nanoTime() + Math.max(0, maxWaitMs) * 1_000_000L;
+        for (;;) {
+            final MixAudioSink sink = sinks.get(audioSessionId);
+            if (sink == null) return null; // nothing will change that by waiting
+            final MixAudioSink.ArmInfo info = sink.armInfo();
+            if (info != null) return info;
+            if (System.nanoTime() >= deadline) return null;
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+    }
+
     /** Asks the sink of {@code audioSessionId} to abandon its mix (a no-op without one). */
     public static void abort(int audioSessionId, String reason) {
         MixAudioSink sink = sinks.get(audioSessionId);

@@ -16,6 +16,12 @@ public final class MixChannel {
     /** Plan section 3.2: the whole arm must fit in this. */
     public static final long DEFAULT_BUDGET_MS = 1500;
 
+    /**
+     * How long an arm waits for a sink that is going back to PASS (the abort of an abandoned mix is
+     * applied by the playback thread at its next call). Part of the arm's own budget, not on top of it.
+     */
+    static final long SINK_WAIT_MS = 500;
+
     private MixChannel() {}
 
     /** What the Dart side needs to build the clipped incoming item and to show the mix. */
@@ -84,8 +90,15 @@ public final class MixChannel {
         final long start = System.nanoTime();
         final long deadline = start + budgetMs * 1_000_000L;
 
-        final MixAudioSink.ArmInfo target = MixControl.armInfo(sessionId);
-        if (target == null) throw new ArmException("no-sink", "no sink in PASS for session " + sessionId);
+        final MixAudioSink.ArmInfo target = MixControl.awaitArmInfo(sessionId, SINK_WAIT_MS);
+        if (target == null) {
+            // No sink at all, or one that is still going back to PASS after an abandoned mix (a seek during
+            // the arm, a reset): the second is not "no sink", and the legacy engine still has its time.
+            if (MixControl.hasSink(sessionId)) {
+                throw new ArmException("sink_resetting", "the sink of session " + sessionId + " is not in PASS");
+            }
+            throw new ArmException("no-sink", "no sink for session " + sessionId);
+        }
 
         final RegionDecoder.Region region;
         try {
