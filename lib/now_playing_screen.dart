@@ -1810,7 +1810,10 @@ child: Transform.scale(
                   ),
                   // Between the two times, where there is room: names a real
                   // mix while it runs, and takes no layout of its own.
-                  Positioned.fill(child: MixBadge(state: provider.transitionState)),
+                  Positioned.fill(
+                    child: MixLabel(
+                        state: provider.transitionState, style: _scrubberTimeStyle),
+                  ),
                 ],
               ),
             ),

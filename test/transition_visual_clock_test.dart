@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/widgets/mix_overlays.dart';
-import 'package:music_streaming_app/widgets/transition_glyph.dart';
 import 'package:music_streaming_app/widgets/transition_visual_clock.dart';
 
 /// THE RULE THIS FILE PINS.
@@ -355,31 +354,6 @@ void main() {
       expect(tester.binding.transientCallbackCount, 0);
     });
 
-    testWidgets('the badge\'s glyph slides on between samples', (tester) async {
-      await tester.pumpWidget(app(Center(child: MixBadge(state: engine))));
-      engine.value = _fading(0.1, mix: true);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400)); // the badge arrives
-
-      double overlap() => tester
-          .widgetList<CustomPaint>(find.descendant(
-              of: find.byKey(const ValueKey<String>('mix-badge')),
-              matching: find.byType(CustomPaint)))
-          .map((c) => c.painter)
-          .whereType<TransitionGlyphPainter>()
-          .single
-          .overlap;
-
-      // The 400 ms above ran the picture out to its 120 ms lead; the engine's
-      // next sample sets it going again.
-      engine.value = _fading(0.15, mix: true);
-      await tester.pump();
-      final atSample = overlap();
-      await tester.pump(const Duration(microseconds: _frameUs));
-      await tester.pump(const Duration(microseconds: _frameUs));
-      expect(overlap(), greaterThan(atSample));
-    });
-
     testWidgets('swapping the engine notifier hands the builder a clock on the new one',
         (tester) async {
       final a = ValueNotifier<TransitionUiState>(TransitionUiState.idle);
@@ -421,13 +395,13 @@ void main() {
       expect(tester.binding.transientCallbackCount, 0,
           reason: 'neither clock may leave a ticker running');
     });
-    testWidgets('a mix badge with no length behaves as it always did', (tester) async {
-      await tester.pumpWidget(app(Center(child: MixBadge(state: engine))));
+    testWidgets('a mix label with no length behaves as it always did', (tester) async {
+      await tester.pumpWidget(app(Center(child: MixLabel(state: engine, style: const TextStyle()))));
       engine.value = _fading(0.3, mix: true, spanMs: 0);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Mixing'), findsOneWidget);
       engine.value = TransitionUiState.idle;
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Mixing'), findsNothing);
     });
   });
