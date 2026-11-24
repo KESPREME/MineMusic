@@ -28,6 +28,7 @@ TransitionUiState _fading(
   double p, {
   int spanMs = _spanMs,
   bool mix = false,
+  bool handedOff = false,
 }) =>
     TransitionUiState(
       phase: TransitionPhase.fading,
@@ -35,6 +36,7 @@ TransitionUiState _fading(
       outgoingId: 'a',
       incomingId: 'b',
       isMix: mix,
+      handedOff: handedOff,
       spanMs: spanMs,
     );
 
@@ -282,21 +284,21 @@ void main() {
 
     double artOpacity(WidgetTester tester) => tester
         .widget<Opacity>(find.descendant(
-            of: find.byType(MixIncomingArt), matching: find.byType(Opacity)))
+            of: find.byType(MixOutgoingArt), matching: find.byType(Opacity)))
         .opacity;
 
     Widget art() => app(Stack(children: [
-          MixIncomingArt(
+          MixOutgoingArt(
             state: engine,
-            trackFor: (id) => id == 'b' ? track('b') : null,
+            trackFor: (id) => id == 'a' ? track('a') : null,
             buildArt: (t) => Text('art ${t.id}'),
           ),
         ]));
 
-    testWidgets('the incoming art keeps dissolving between two engine samples',
+    testWidgets('the outgoing art keeps fading away between two engine samples',
         (tester) async {
       await tester.pumpWidget(art());
-      engine.value = _fading(0.1);
+      engine.value = _fading(0.6, handedOff: true);
       await tester.pump();
       final seen = <double>[artOpacity(tester)];
       for (var i = 0; i < 3; i++) {
@@ -304,7 +306,7 @@ void main() {
         seen.add(artOpacity(tester));
       }
       for (var i = 1; i < seen.length; i++) {
-        expect(seen[i], greaterThan(seen[i - 1]),
+        expect(seen[i], lessThan(seen[i - 1]),
             reason: 'frame $i did not move: the picture is waiting for the next '
                 'engine sample');
       }
@@ -313,39 +315,41 @@ void main() {
     testWidgets('without a length from the engine the art is exactly the sample\'s',
         (tester) async {
       await tester.pumpWidget(art());
-      engine.value = _fading(0.1, spanMs: 0);
+      engine.value = _fading(0.6, spanMs: 0, handedOff: true);
       await tester.pump();
       final atSample = artOpacity(tester);
       await tester.pump(const Duration(microseconds: _frameUs));
       expect(artOpacity(tester), atSample);
-      expect(atSample, closeTo(dissolveAt(0.1), 1e-9));
+      expect(atSample, closeTo(1 - dissolveAt(0.6), 1e-9));
     });
 
     testWidgets('the art follows a new sample when one arrives, as before',
         (tester) async {
       await tester.pumpWidget(art());
-      engine.value = _fading(0.1);
+      engine.value = _fading(0.55, handedOff: true);
       await tester.pump();
-      engine.value = _fading(0.5);
+      engine.value = _fading(0.75, handedOff: true);
       await tester.pump();
-      expect(artOpacity(tester), 1.0);
+      expect(artOpacity(tester), closeTo(1 - dissolveAt(0.75, _spanMs), 1e-9));
+      expect(artOpacity(tester), closeTo(0.5, 1e-9),
+          reason: 'a 6 s overlap: the crossover takes its second half, 0.5..1.0');
     });
 
     testWidgets('the art leaves with the mix and nothing keeps ticking', (tester) async {
       await tester.pumpWidget(art());
-      engine.value = _fading(0.3);
+      engine.value = _fading(0.6, handedOff: true);
       await tester.pump();
-      expect(find.text('art b'), findsOneWidget);
+      expect(find.text('art a'), findsOneWidget);
       engine.value = TransitionUiState.idle;
       await tester.pump();
-      expect(find.text('art b'), findsNothing);
+      expect(find.text('art a'), findsNothing);
       expect(tester.binding.transientCallbackCount, 0);
     });
 
     testWidgets('a mix that goes quiet settles: the ticker is not left running',
         (tester) async {
       await tester.pumpWidget(art());
-      engine.value = _fading(0.3);
+      engine.value = _fading(0.6, handedOff: true);
       await tester.pump();
       await tester.pumpAndSettle();
       expect(tester.binding.transientCallbackCount, 0);
@@ -421,10 +425,10 @@ void main() {
       await tester.pumpWidget(app(Center(child: MixBadge(state: engine))));
       engine.value = _fading(0.3, mix: true, spanMs: 0);
       await tester.pumpAndSettle();
-      expect(find.text('AutoMix'), findsOneWidget);
+      expect(find.text('Mixing'), findsOneWidget);
       engine.value = TransitionUiState.idle;
       await tester.pumpAndSettle();
-      expect(find.text('AutoMix'), findsNothing);
+      expect(find.text('Mixing'), findsNothing);
     });
   });
 }

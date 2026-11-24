@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/screens/song_transitions_screen.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
@@ -403,7 +404,7 @@ void main() {
     tearDown(() => state.value = TransitionUiState.idle);
 
     TransitionUiState fading(double p,
-            {bool mix = false, bool handedOff = false}) =>
+            {bool mix = false, bool handedOff = false, int spanMs = 6000}) =>
         TransitionUiState(
           phase: TransitionPhase.fading,
           progress: p,
@@ -411,66 +412,92 @@ void main() {
           incomingId: 'b',
           isMix: mix,
           handedOff: handedOff,
+          spanMs: spanMs,
         );
 
     double opacityOfArt(WidgetTester tester) =>
         tester.widget<Opacity>(find.descendant(
-            of: find.byType(MixIncomingArt), matching: find.byType(Opacity))).opacity;
+            of: find.byType(MixOutgoingArt), matching: find.byType(Opacity))).opacity;
 
-    Widget art() => _app(Scaffold(
-          body: Stack(children: [
-            MixIncomingArt(
-              state: state,
-              trackFor: (id) => id == 'b' ? _track('b') : null,
-              buildArt: (t) => Text('art ${t.id}'),
-            ),
-          ]),
-        ));
+    Widget art({bool reduceMotion = false}) => MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: _app(Scaffold(
+            body: Stack(children: [
+              MixOutgoingArt(
+                state: state,
+                trackFor: (id) => id == 'a' ? _track('a') : null,
+                buildArt: (t) => Text('art ${t.id}'),
+              ),
+            ]),
+          )),
+        );
 
-    test('the dissolve is finished at the handoff and never overshoots', () {
+    // AM2: Apple's clip has the title switch in one step and the art and colour cross over in
+    // the ~4 s after it. The old curve finished AT the handoff; this one starts there.
+    test('the crossover starts at the handoff and takes ~4 s after it', () {
       expect(dissolveAt(0), 0);
-      expect(dissolveAt(0.25), closeTo(0.5, 1e-9));
-      expect(dissolveAt(0.5), 1);
-      expect(dissolveAt(0.9), 1);
-      expect(dissolveAt(1), 1);
-      var prev = -1.0;
-      for (var i = 0; i <= 100; i++) {
-        final v = dissolveAt(i / 100);
-        expect(v, greaterThanOrEqualTo(prev));
-        prev = v;
+      expect(dissolveAt(0.3), 0, reason: 'nothing before the title switches');
+      expect(dissolveAt(0.5), 0);
+      // A 20 s overlap: the handoff is at 10 s, 4 s later (0.7) the crossover is done.
+      expect(dissolveAt(0.6, 20000), closeTo(0.5, 1e-9));
+      expect(dissolveAt(0.7, 20000), closeTo(1, 1e-5));
+      expect(dissolveAt(0.9, 20000), 1);
+      // A 6 s overlap has 3 s after the handoff, so it takes those (it ends with the mix).
+      expect(dissolveAt(0.75, 6000), closeTo(0.5, 1e-9));
+      expect(dissolveAt(1, 6000), 1);
+      // Without a length it takes the second half of the overlap.
+      expect(dissolveAt(0.75), closeTo(0.5, 1e-9));
+    });
+
+    test('it never overshoots, never goes back, and is done by the end of any overlap', () {
+      for (final span in <int>[0, 3000, 4000, 8000, 12000, 20000]) {
+        var prev = -1.0;
+        for (var i = 0; i <= 100; i++) {
+          final v = dissolveAt(i / 100, span);
+          expect(v, inInclusiveRange(0, 1));
+          expect(v, greaterThanOrEqualTo(prev));
+          prev = v;
+        }
+        expect(dissolveAt(1, span), 1, reason: 'span $span');
       }
     });
 
     testWidgets('nothing shows when nothing is mixing', (tester) async {
       await tester.pumpWidget(art());
-      expect(find.text('art b'), findsNothing);
+      expect(find.text('art a'), findsNothing);
     });
 
-    testWidgets('the incoming art follows the audio\'s own progress',
+    testWidgets('nothing shows before the handoff: the base layer still holds the outgoing song',
         (tester) async {
       await tester.pumpWidget(art());
-      state.value = fading(0.1);
-      await tester.pump();
-      expect(find.text('art b'), findsOneWidget);
-      final early = opacityOfArt(tester);
-
       state.value = fading(0.3);
       await tester.pump();
-      final later = opacityOfArt(tester);
-      expect(later, greaterThan(early));
-
-      state.value = fading(0.5);
+      expect(find.text('art a'), findsNothing);
+      state.value = fading(0.49);
       await tester.pump();
-      expect(opacityOfArt(tester), 1.0);
+      expect(find.text('art a'), findsNothing);
     });
 
-    testWidgets('it stays up after the handoff, covering the base layer',
+    testWidgets('from the handoff the outgoing art covers the base, then fades on the audio\'s progress',
         (tester) async {
       await tester.pumpWidget(art());
-      state.value = fading(0.7, handedOff: true);
+      state.value = fading(0.5, handedOff: true);
       await tester.pump();
-      expect(find.text('art b'), findsOneWidget);
-      expect(opacityOfArt(tester), 1.0);
+      expect(find.text('art a'), findsOneWidget);
+      expect(opacityOfArt(tester), closeTo(1.0, 0.01), reason: 'the swap underneath is not seen');
+
+      state.value = fading(0.62, handedOff: true);
+      await tester.pump();
+      final early = opacityOfArt(tester);
+      state.value = fading(0.8, handedOff: true);
+      await tester.pump();
+      final later = opacityOfArt(tester);
+      expect(early, lessThan(1.0));
+      expect(later, lessThan(early));
+
+      state.value = fading(1.0, handedOff: true);
+      await tester.pump();
+      expect(opacityOfArt(tester), closeTo(0.0, 1e-6), reason: 'gone by the end of the mix');
     });
 
     testWidgets('and goes the moment the mix is over', (tester) async {
@@ -479,54 +506,142 @@ void main() {
       await tester.pump();
       state.value = TransitionUiState.idle;
       await tester.pump();
-      expect(find.text('art b'), findsNothing);
+      expect(find.text('art a'), findsNothing);
     });
 
-    testWidgets('a bailed mix removes it (no half-dissolved ghost)',
-        (tester) async {
+    testWidgets('a bailed mix removes it (no half-faded ghost)', (tester) async {
       await tester.pumpWidget(art());
-      state.value = fading(0.2);
+      state.value = fading(0.6, handedOff: true);
       await tester.pump();
       state.value = const TransitionUiState(
-          phase: TransitionPhase.bailing, incomingId: 'b', progress: 0.2);
+          phase: TransitionPhase.bailing, outgoingId: 'a', progress: 0.6, handedOff: true);
       await tester.pump();
-      expect(find.text('art b'), findsNothing);
+      expect(find.text('art a'), findsNothing);
     });
 
-    testWidgets('an unknown incoming track draws nothing, quietly',
-        (tester) async {
+    testWidgets('an unknown outgoing track draws nothing, quietly', (tester) async {
       await tester.pumpWidget(_app(Scaffold(
         body: Stack(children: [
-          MixIncomingArt(
+          MixOutgoingArt(
               state: state, trackFor: (_) => null, buildArt: (t) => Text(t.id)),
         ]),
       )));
-      state.value = fading(0.2);
+      state.value = fading(0.6, handedOff: true);
       await tester.pump();
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the AutoMix badge appears for a real mix, not a plain fade',
-        (tester) async {
-      await tester.pumpWidget(
-          _app(Scaffold(body: Center(child: MixBadge(state: state)))));
-      expect(find.text('AutoMix'), findsNothing);
+    testWidgets('with reduced motion the art simply changes at the handoff', (tester) async {
+      await tester.pumpWidget(art(reduceMotion: true));
+      state.value = fading(0.6, handedOff: true);
+      await tester.pump();
+      expect(find.text('art a'), findsNothing);
+    });
 
-      state.value = fading(0.3, mix: false);
-      await tester.pumpAndSettle();
-      expect(find.text('AutoMix'), findsNothing,
-          reason: 'a crossfade needs no announcement');
+    group('the Mixing label', () {
+      // The two times of the scrubber and the label in the space between them, as the player
+      // lays them out.
+      final host = GlobalKey();
+      Widget scrubber({bool reduceMotion = false}) => MediaQuery(
+            data: MediaQueryData(disableAnimations: reduceMotion),
+            child: _app(Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: Stack(
+                    key: host,
+                    alignment: Alignment.center,
+                    children: [
+                      const Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [Text('1:02'), Text('-2:48')],
+                      ),
+                      Positioned.fill(child: MixBadge(state: state)),
+                    ],
+                  ),
+                ),
+              ),
+            )),
+          );
 
-      state.value = fading(0.3, mix: true);
-      await tester.pumpAndSettle();
-      expect(find.text('AutoMix'), findsOneWidget);
+      testWidgets('shows for a real mix during the overlap only, not for a plain fade',
+          (tester) async {
+        await tester.pumpWidget(scrubber());
+        expect(find.text('Mixing'), findsNothing);
 
-      state.value = TransitionUiState.idle;
-      await tester.pumpAndSettle();
-      expect(find.text('AutoMix'), findsNothing);
+        state.value = fading(0.3, mix: false);
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsNothing, reason: 'a crossfade needs no announcement');
+
+        state.value = const TransitionUiState(
+            phase: TransitionPhase.arming, outgoingId: 'a', incomingId: 'b', isMix: true);
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsNothing, reason: 'not before the overlap begins');
+
+        state.value = fading(0.0, mix: true);
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsOneWidget, reason: 'from its first moment');
+
+        state.value = fading(0.9, mix: true, handedOff: true);
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsOneWidget, reason: 'to its last');
+
+        state.value = TransitionUiState.idle;
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsNothing);
+      });
+
+      testWidgets('takes no layout: the scrubber row is the same size with and without it',
+          (tester) async {
+        await tester.pumpWidget(scrubber());
+        final rest = tester.getSize(find.byKey(host));
+        final timeAt = tester.getTopLeft(find.text('1:02'));
+
+        state.value = fading(0.3, mix: true);
+        await tester.pumpAndSettle();
+        expect(find.text('Mixing'), findsOneWidget);
+        expect(tester.getSize(find.byKey(host)), rest);
+        expect(tester.getTopLeft(find.text('1:02')), timeAt);
+        // It sits between the two times, not over them.
+        final box = tester.getRect(find.text('Mixing'));
+        expect(box.left, greaterThan(tester.getRect(find.text('1:02')).right));
+        expect(box.right, lessThan(tester.getRect(find.text('-2:48')).left));
+      });
+
+      testWidgets('fades in with Motion.fast', (tester) async {
+        await tester.pumpWidget(scrubber());
+        state.value = fading(0.3, mix: true);
+        await tester.pump();
+        await tester.pump(Motion.fast ~/ 2);
+        final half = tester
+            .widget<FadeTransition>(find.ancestor(
+                of: find.text('Mixing'), matching: find.byType(FadeTransition)).first)
+            .opacity
+            .value;
+        expect(half, inExclusiveRange(0.0, 1.0));
+        await tester.pump(Motion.fast);
+        final full = tester
+            .widget<FadeTransition>(find.ancestor(
+                of: find.text('Mixing'), matching: find.byType(FadeTransition)).first)
+            .opacity
+            .value;
+        expect(full, 1.0);
+      });
+
+      testWidgets('with reduced motion it simply appears', (tester) async {
+        await tester.pumpWidget(scrubber(reduceMotion: true));
+        state.value = fading(0.3, mix: true);
+        await tester.pump();
+        await tester.pump();
+        final fade = tester
+            .widget<FadeTransition>(find.ancestor(
+                of: find.text('Mixing'), matching: find.byType(FadeTransition)).first)
+            .opacity
+            .value;
+        expect(fade, 1.0, reason: 'no animation: it is there at once');
+      });
     });
   });
-
   group('JumpSmoother', () {
     Widget host(double v, {bool enabled = true, required List<double> seen}) =>
         _app(JumpSmoother(

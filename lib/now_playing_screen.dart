@@ -863,10 +863,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         else
                           const ColoredBox(color: Color(0xFF101010)),
 
-                        // During a mix: the incoming song's wash, dissolving
-                        // in on the audio's own progress. Stays until the mix
-                        // ends so the handoff underneath is never visible.
-                        MixIncomingBackdrop(
+                        // During a mix, after the handoff: the outgoing song's
+                        // wash, fading away over ~4 s on the audio's own
+                        // progress. Stays until the mix ends.
+                        MixOutgoingBackdrop(
                           state: musicProvider.transitionState,
                           trackFor: musicProvider.windowedTrack,
                         ),
@@ -1335,9 +1335,9 @@ child: Transform.scale(
                 cacheSize: AppImageCache.heroMemCache,
               ),
             ),
-            // During a mix: the incoming artwork dissolving in over this one
-            // (see mix_overlays.dart).
-            MixIncomingArt(
+            // During a mix, after the handoff: the outgoing artwork fading
+            // away over this one (see mix_overlays.dart).
+            MixOutgoingArt(
               state: musicProvider.transitionState,
               trackFor: musicProvider.windowedTrack,
               buildArt: (incoming) => _buildAlbumArtImage(
@@ -1809,8 +1809,8 @@ child: Transform.scale(
                     ],
                   ),
                   // Between the two times, where there is room: names a real
-                  // AutoMix while it runs, and takes no layout of its own.
-                  MixBadge(state: provider.transitionState),
+                  // mix while it runs, and takes no layout of its own.
+                  Positioned.fill(child: MixBadge(state: provider.transitionState)),
                 ],
               ),
             ),
