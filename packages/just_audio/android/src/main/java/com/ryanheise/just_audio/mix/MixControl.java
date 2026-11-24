@@ -89,6 +89,30 @@ public final class MixControl {
         if (sink != null) sink.requestAbort(reason);
     }
 
+    private static final java.util.concurrent.atomic.AtomicInteger arming =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    static void armingStarted() {
+        arming.incrementAndGet();
+    }
+
+    static void armingDone() {
+        arming.decrementAndGet();
+    }
+
+    /**
+     * Whether a native mix is being prepared (the incoming region decoded, the renderer opened), or
+     * any sink is armed or rendering one. Work that must not compete with a mix for the CPU (the
+     * beat analysis) checks this before it starts and between its steps.
+     */
+    public static boolean isMixBusy() {
+        if (arming.get() > 0) return true;
+        for (MixAudioSink sink : sinks.values()) {
+            if (sink.isMixActive()) return true;
+        }
+        return false;
+    }
+
     /** The sink playing in {@code audioSessionId}, or null. */
     public static MixAudioSink sinkFor(int audioSessionId) {
         return sinks.get(audioSessionId);

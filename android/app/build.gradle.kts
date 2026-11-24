@@ -98,5 +98,20 @@ flutter {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.11.0"))
     implementation("com.google.firebase:firebase-firestore")
+
+    // Beat This! (AutoMix beat and downbeat tracking, docs/PLAN-automix-v2.md P2). MIT. 1.32.0 is
+    // the latest release on Maven Central; its arm64-v8a libraries have 16 KB page-aligned LOAD
+    // segments (checked with the ELF program headers, see THIRD_PARTY/NOTICE and the AM3 report).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+
+    // JVM unit tests (./gradlew :app:testDebugUnitTest). The tests run on the PC, so they get the
+    // desktop build of ONNX Runtime, and the Android one (whose classes load a .so that does not
+    // exist there) is taken off their classpath below.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+}
+
+configurations.matching { it.name.contains("UnitTest") }.configureEach {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
 }
 

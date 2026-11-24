@@ -30,6 +30,9 @@ Nothing else upstream was touched (`JustAudioPlugin.java`, `MainMethodCallHandle
     `setOffloadMode` forces `OFFLOAD_MODE_DISABLED` (effective from the next
     configuration); registers in `MixControl` by audio session id; optional PCM dump.
   - `MixControl`: process-wide AutoMix/dump flags and the session-id -> sink registry.
+    `MixControl.isMixBusy()` (AM3): true while any sink has a mix armed or running, or `MixChannel.arm`
+    is decoding/opening one. The app's beat analysis (`BeatAnalysis.java`) checks it before it starts and
+    between its steps, so the network never runs beside a render.
   - `PcmDump`: debug dump of what the sink accepted (see below).
   - `MixNative`: guarded `System.loadLibrary("minemix")`, `version()`, `selfTest()`, the renderer over
     direct `ByteBuffer`s (one-shot `render(planJson, a, b, out, info)`, streaming `open` / `process` /

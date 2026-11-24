@@ -44,6 +44,7 @@ public class MainActivity extends AudioServiceFragmentActivity {
     private AudioManager audioManager;
     private EventChannel.EventSink eventSink;
     private AppChannel appChannel;
+    private BeatAnalysis beatAnalysis;
 
     /**
      * Re-applies the refresh-rate request when this activity's display changes
@@ -74,6 +75,7 @@ public class MainActivity extends AudioServiceFragmentActivity {
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
         super.configureFlutterEngine(flutterEngine);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (beatAnalysis == null) beatAnalysis = new BeatAnalysis(this);
 
         // Version, ABIs, install hand-off, move-to-background, thermal status.
         if (appChannel != null) appChannel.dispose();
@@ -89,6 +91,11 @@ public class MainActivity extends AudioServiceFragmentActivity {
         // isolate and only the byte count comes back. See AudioDecoder.
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), DECODE)
                 .setMethodCallHandler((call, result) -> {
+                    if ("analyzeBeats".equals(call.method)) {
+                        // The Beat This! network (see BeatAnalysis): its own background worker.
+                        beatAnalysis.handle(call, result);
+                        return;
+                    }
                     if (!"decodeToFile".equals(call.method)) {
                         result.notImplemented();
                         return;
@@ -242,6 +249,19 @@ public class MainActivity extends AudioServiceFragmentActivity {
             appChannel = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // The beat network's sessions hold tens of MB; give them back when the system asks for
+        // memory (not for UI_HIDDEN: analysis goes on while the screen is off).
+        if (beatAnalysis != null
+                && (level == TRIM_MEMORY_RUNNING_LOW
+                || level == TRIM_MEMORY_RUNNING_CRITICAL
+                || level >= TRIM_MEMORY_BACKGROUND)) {
+            beatAnalysis.trim();
+        }
     }
 
     @Override

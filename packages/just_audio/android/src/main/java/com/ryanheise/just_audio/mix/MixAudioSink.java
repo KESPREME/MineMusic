@@ -1082,6 +1082,11 @@ public final class MixAudioSink extends ForwardingAudioSink {
         super.playToEndOfStream();
     }
 
+    /** Whether this sink does anything but pass audio through: a mix is armed, rendering or winding up. */
+    boolean isMixActive() {
+        return state != State.PASS || armRequest.get() != null;
+    }
+
     @Override
     public boolean isEnded() {
         if (owed()) return false;
