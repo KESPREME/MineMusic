@@ -195,23 +195,12 @@ class _Body extends StatelessWidget {
                     duration: const Duration(milliseconds: 260),
                     curve: Curves.easeOutCubic,
                     alignment: Alignment.topCenter,
-                    child: automix
-                        ? Padding(
-                            padding: const EdgeInsets.only(bottom: 18),
-                            child: _MixLengthCard(settings: s),
-                          )
-                        : const SizedBox(width: double.infinity),
-                  ),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: automix
-                        ? const SizedBox(width: double.infinity)
-                        : Padding(
-                            padding: const EdgeInsets.only(bottom: 18),
-                            child: _LengthCard(settings: s),
-                          ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 18),
+                      child: automix
+                          ? _MixLengthCard(settings: s)
+                          : _LengthCard(settings: s),
+                    ),
                   ),
                   const _SectionLabel('BALANCE'),
                   const SizedBox(height: 10),
