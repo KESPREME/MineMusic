@@ -174,10 +174,10 @@ void main() {
         // the end of the overlap it would run 12 s past it (limit 8 s); started 4 s early it would
         // begin before the outgoing song is 10 dB down (the shaped curve gets there at 0.66 of the
         // overlap). F: 50 BPM bars are 4.8 s, so Balanced and Quick are over their rails and the
-        // adaptive length is 1 bar.
+        // adaptive length is 2 bars (3 would be 14.4 s, over its 10 s rail).
         'a glide that would overrun by more than 8 s, and cannot start earlier, is not beat-matched',
         fixtureRequest(outgoing: outgoingSong(bpm: 50), incoming: incomingSong(bpm: 46.5)),
-        'F take=192000 cue=6161 outEnd=196800 mix=4800 swap=2400.0 rate=1.0 glide=- level=0.0 handoff=2400'
+        'F take=187200 cue=6161 outEnd=196800 mix=9600 swap=4800.0 rate=1.0 glide=- level=0.0 handoff=4800'
       ),
       (
         // 60 -> 55.8 BPM: the same glide of 10 s; the overlap is 2 bars = 8 s (the rails rule out
