@@ -173,12 +173,12 @@ void main() {
       final s = await _settings(enabled: true, style: TransitionStyle.automix);
       await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.textContaining('16 beats, or 8-12 seconds'), findsOneWidget);
+      expect(find.textContaining('8 bars (32 beats), about 16 seconds'), findsOneWidget);
 
       await tester.tap(find.text('Quick'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(s.mixLength, MixLength.quick);
-      expect(find.textContaining('8 beats, or 4-6 seconds'), findsOneWidget);
+      expect(find.textContaining('4 bars (16 beats), about 8 seconds'), findsOneWidget);
       final p = await SharedPreferences.getInstance();
       expect(p.getString(TransitionSettings.keyMixLength), 'quick');
 

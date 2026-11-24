@@ -572,10 +572,10 @@ class _MixLengthCard extends StatelessWidget {
   final TransitionSettings settings;
 
   static String describe(MixLength l) => switch (l) {
-        MixLength.quick => '8 beats, or 4-6 seconds when there is no beat to count.',
-        MixLength.balanced => '16 beats, or 8-12 seconds. A phrase of the song.',
+        MixLength.quick => '4 bars (16 beats), about 8 seconds. 6-10 seconds when there is no beat to count.',
+        MixLength.balanced => '8 bars (32 beats), about 16 seconds. A phrase of the song. 12-24 seconds with no beat.',
         MixLength.long =>
-          '32 beats, or 12-20 seconds, when both songs are quiet and instrumental at the join. Otherwise Balanced.',
+          '16 bars (64 beats), about 32 seconds, when both songs are quiet and instrumental at the join. Otherwise Balanced.',
       };
 
   @override
