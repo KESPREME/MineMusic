@@ -674,8 +674,8 @@ class TransitionEngine {
   }
 
   TransitionPlan _planFor(TransitionContext ctx, int durMs) {
-    final outgoing = hooks.analysisFor(ctx.currentId, durMs);
-    final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
+    final outgoing = _outgoingFor(ctx.currentId, durMs);
+    final incoming = _incomingFor(ctx.nextId, ctx.nextDurationMs);
     final key = '${ctx.currentId}>${ctx.nextId}|$durMs|${ctx.nextDurationMs}'
         '|${settings.planVersion}|${ctx.albumSequential}|$_nativeOn'
         '|${identityHashCode(outgoing)}|${identityHashCode(incoming)}'
@@ -708,6 +708,19 @@ class TransitionEngine {
         MixPlanRequest(request: request, outId: ctx.currentId, inId: ctx.nextId));
     if (mix == null || mix.type == MixType.gapless) return legacy;
     return MixPlanner.fromMix(mix, legacy);
+  }
+
+  /// What is known of the outgoing song as the OUTGOING one: a region row measured over the song's head
+  /// (the song was the incoming one a while ago) says nothing of its end, so it is no row at all.
+  TrackAnalysis? _outgoingFor(String trackId, int durationMs) {
+    final a = hooks.analysisFor(trackId, durationMs);
+    return a == null || !a.coversTail ? null : a;
+  }
+
+  /// The same for the INCOMING song: a region row over its last part says nothing of its start.
+  TrackAnalysis? _incomingFor(String trackId, int durationMs) {
+    final a = hooks.analysisFor(trackId, durationMs);
+    return a == null || !a.coversHead ? null : a;
   }
 
   PlanRequest _planRequestFor(
@@ -1007,8 +1020,8 @@ class TransitionEngine {
     _level = settings.levelMatching
         ? LevelPlanner.plan(
             mix: plan,
-            outgoing: hooks.analysisFor(ctx.currentId, decks.activeDuration?.inMilliseconds ?? 0),
-            incoming: hooks.analysisFor(ctx.nextId, ctx.nextDurationMs),
+            outgoing: _outgoingFor(ctx.currentId, decks.activeDuration?.inMilliseconds ?? 0),
+            incoming: _incomingFor(ctx.nextId, ctx.nextDurationMs),
           )
         : LevelPlan.none;
     _lock = plan.kind == PlanKind.beatmatched
@@ -1481,8 +1494,8 @@ class TransitionEngine {
       _legacyWhy = null;
     }
     if (_nBlockedPair == pair) return null;
-    final outgoing = hooks.analysisFor(ctx.currentId, durMs);
-    final incoming = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
+    final outgoing = _outgoingFor(ctx.currentId, durMs);
+    final incoming = _incomingFor(ctx.nextId, ctx.nextDurationMs);
     final plan = MixPlanner.plan(MixPlanRequest(
       request: _planRequestFor(ctx, durMs, outgoing, incoming),
       outId: ctx.currentId,
@@ -1617,8 +1630,8 @@ class TransitionEngine {
   /// and how long ago the listener last sought (-1: not in this song).
   String _decisionTag(TransitionContext ctx) {
     final durMs = decks.activeDuration?.inMilliseconds ?? 0;
-    final out = hooks.analysisFor(ctx.currentId, durMs);
-    final inc = hooks.analysisFor(ctx.nextId, ctx.nextDurationMs);
+    final out = _outgoingFor(ctx.currentId, durMs);
+    final inc = _incomingFor(ctx.nextId, ctx.nextDurationMs);
     String conf(TrackAnalysis? a) => a == null ? '-' : a.beatConfidence.toStringAsFixed(2);
     String key(TrackAnalysis? a) => a == null || a.key.isEmpty ? '-' : a.key;
     String src(TrackAnalysis? a) => a == null ? 'none' : a.src;
@@ -1634,8 +1647,8 @@ class TransitionEngine {
     if (type == null || type == MixType.beat || type == MixType.gapless) return '';
     final durMs = decks.activeDuration?.inMilliseconds ?? 0;
     final why = MixPlanner.beatRefusal(MixPlanRequest(
-      request: _planRequestFor(ctx, durMs, hooks.analysisFor(ctx.currentId, durMs),
-          hooks.analysisFor(ctx.nextId, ctx.nextDurationMs)),
+      request: _planRequestFor(ctx, durMs, _outgoingFor(ctx.currentId, durMs),
+          _incomingFor(ctx.nextId, ctx.nextDurationMs)),
       outId: ctx.currentId,
       inId: ctx.nextId,
     ));
@@ -1752,8 +1765,8 @@ class TransitionEngine {
         request: _planRequestFor(
             ctx,
             decks.activeDuration?.inMilliseconds ?? 0,
-            hooks.analysisFor(ctx.currentId, decks.activeDuration?.inMilliseconds ?? 0),
-            hooks.analysisFor(ctx.nextId, ctx.nextDurationMs)),
+            _outgoingFor(ctx.currentId, decks.activeDuration?.inMilliseconds ?? 0),
+            _incomingFor(ctx.nextId, ctx.nextDurationMs)),
         outId: ctx.currentId,
         inId: ctx.nextId,
         inFile: file,

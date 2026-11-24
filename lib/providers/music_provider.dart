@@ -1769,6 +1769,7 @@ for (final track in releases)
       final coverMs = f.total <= 0 || durationMs <= 0
           ? 0
           : (f.bytes >= f.total ? durationMs : (payload * durationMs / f.total).floor().clamp(0, durationMs));
+      unawaited(_regionAnalyses(t, headFile: file));
       return NativePrefetch(
         file,
         'done',
@@ -1784,6 +1785,29 @@ for (final track in releases)
       );
     } catch (_) {
       return const NativePrefetch(null, 'error');
+    }
+  }
+
+  /// A fast first pass over what a mix needs of each song while the full analyses are still waiting for
+  /// their downloads (the evidence: after a seek the incoming song's whole file never arrived, so it was
+  /// never measured and the pair fell back to a plain fade): the incoming song's HEAD, from the head file
+  /// just fetched, and the playing song's last 75 s, from its cache file when that is already whole. A
+  /// partial cache file of the playing song, or a ranged tail fetch, is NOT used: the resolver keeps no
+  /// init/index ranges of the container, so a tail cannot be cut at a fragment boundary. Skipped, and the
+  /// full analysis stays the way it was. Rows are `src=region`; a full measurement replaces them.
+  Future<void> _regionAnalyses(Track incoming, {required String headFile}) async {
+    try {
+      if (_disposed || !transitionSettings.wantsAnalysis) return;
+      analysisService.requestRegion(incoming.id,
+          path: headFile, tail: false, durationMs: incoming.durationMs ?? 0);
+      final playing = _currentTrack;
+      if (playing == null || playing.id == incoming.id) return;
+      final cached = await _audioService.cachedAudioFile(playing.id);
+      if (cached != null && !_disposed) {
+        analysisService.requestRegion(playing.id, path: cached, tail: true, durationMs: playing.durationMs ?? 0);
+      }
+    } catch (_) {
+      // A fast first pass is a bonus.
     }
   }
 

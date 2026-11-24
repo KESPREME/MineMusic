@@ -26,6 +26,8 @@ class TrackAnalysis {
     this.src = srcDsp,
     this.key = '',
     this.keyConf = 0,
+    this.regionFromMs = 0,
+    this.regionToMs = 0,
     this.version = currentVersion,
   });
 
@@ -35,6 +37,12 @@ class TrackAnalysis {
   /// [src]: the beat grid came from the Dart spectral-flux tracker (and a row written before
   /// [src] existed, which could only have come from there).
   static const String srcDsp = 'dsp';
+
+  /// [src]: a fast first pass over a PART of the song (its head fetched for a mix, or its last 75 s):
+  /// every time is on the song's own timeline, the fields the part cannot know are 0, and the loudness
+  /// is approximate ([lufsApprox]). A full analysis replaces it. The beat grid in it came from either
+  /// tracker.
+  static const String srcRegion = 'region';
 
   /// Bump when the analyser changes in a way that makes old results wrong.
   ///
@@ -104,9 +112,25 @@ class TrackAnalysis {
   /// 0..1: how far [key] can be trusted (its correlation with the key profile).
   final double keyConf;
 
+  /// What a [srcRegion] row covers: the part of the song it was measured over, ms (0 and 0 for a
+  /// full row).
+  final int regionFromMs;
+  final int regionToMs;
+
   final int version;
 
   bool get fromBeatModel => src == srcBeatThis;
+
+  bool get isRegion => src == srcRegion;
+
+  /// The loudness comes from a part of the song: good enough to level a mix, not to be trusted as the
+  /// song's integrated level.
+  bool get lufsApprox => isRegion;
+
+  /// Whether this row can describe the song as the INCOMING one of a mix (a full row, or a region that
+  /// starts at the song's start) or as the OUTGOING one (a full row, or a region that reaches its end).
+  bool get coversHead => !isRegion || regionFromMs <= 0;
+  bool get coversTail => !isRegion || regionToMs >= durationMs - 1500;
 
   /// The key, or null when it was not measured or is too weak to act on.
   MusicalKey? get musicalKey {
@@ -151,6 +175,8 @@ class TrackAnalysis {
         // Tenths of a dB: a minute of music is 60 numbers, not 60 doubles.
         'lv': [for (final v in levelsLufs) (v * 10).round()],
         'src': src,
+        if (isRegion) 'rf': regionFromMs,
+        if (isRegion) 'rt': regionToMs,
         if (key.isNotEmpty) 'k': key,
         if (key.isNotEmpty) 'kc': double.parse(keyConf.toStringAsFixed(3)),
       };
@@ -182,7 +208,11 @@ class TrackAnalysis {
         levelsLufs: ((m['lv'] as List?) ?? const <Object>[])
             .map((e) => (e as num).toDouble() / 10)
             .toList(growable: false),
-        src: m['src'] == srcBeatThis ? srcBeatThis : srcDsp,
+        src: m['src'] == srcBeatThis
+            ? srcBeatThis
+            : (m['src'] == srcRegion ? srcRegion : srcDsp),
+        regionFromMs: (m['rf'] as num?)?.toInt() ?? 0,
+        regionToMs: (m['rt'] as num?)?.toInt() ?? 0,
         key: (m['k'] as String?) ?? '',
         keyConf: (m['kc'] as num?)?.toDouble() ?? 0,
       );

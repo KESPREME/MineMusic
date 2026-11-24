@@ -105,6 +105,7 @@ public class MainActivity extends AudioServiceFragmentActivity {
                     final Integer rate = call.argument("rate");
                     final Integer maxSeconds = call.argument("maxSeconds");
                     final Integer channels = call.argument("channels");
+                    final Number startMs = call.argument("startMs");
                     if (path == null || outPath == null) {
                         result.error("ARG", "path and out required", null);
                         return;
@@ -115,7 +116,8 @@ public class MainActivity extends AudioServiceFragmentActivity {
                     decodeExecutor.execute(() -> {
                         final File target = new File(outPath);
                         try {
-                            final byte[] pcm = AudioDecoder.decodeToPcm16(path, outRate, limit, outChannels);
+                            final byte[] pcm = AudioDecoder.decodeToPcm16(path, outRate, limit, outChannels,
+                                    startMs == null ? 0L : startMs.longValue());
                             try (FileOutputStream stream = new FileOutputStream(target)) {
                                 stream.write(pcm);
                             }

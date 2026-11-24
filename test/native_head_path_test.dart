@@ -76,6 +76,7 @@ class _Decks implements TransitionDecks {
 class _Hooks implements TransitionHooks {
   TransitionContext? ctx = const TransitionContext(currentId: 'a', nextId: 'b', nextDurationMs: _songMs);
   final List<bool> settled = <bool>[];
+  final Map<String, TrackAnalysis> analyses = <String, TrackAnalysis>{};
 
   @override
   TransitionContext? context() => ctx;
@@ -85,7 +86,7 @@ class _Hooks implements TransitionHooks {
   Future<IndexedAudioSource?> buildIncoming(String trackId) async =>
       AudioSource.uri(Uri.parse('https://example.com/$trackId.m4a'));
   @override
-  TrackAnalysis? analysisFor(String trackId, int durationMs) => null;
+  TrackAnalysis? analysisFor(String trackId, int durationMs) => analyses[trackId];
   @override
   void requestAnalysis(String trackId) {}
   @override
@@ -551,6 +552,43 @@ void main() {
         await r.run(_takeover - 25000, _takeover + 2000);
         expect(r.pairLines.single, contains('reason=$failure'), reason: failure);
       }
+    });
+
+    TrackAnalysis region(String id, {required bool tail}) => TrackAnalysis(
+          trackId: id,
+          durationMs: _songMs,
+          bpm: 120,
+          beatConfidence: tail ? 0.9 : 0.85,
+          beatsMs: List<int>.generate(40, (i) => (tail ? 170000 : 0) + 500 * i),
+          downbeatsMs: List<int>.generate(10, (i) => (tail ? 170000 : 0) + 2000 * i),
+          key: tail ? '8A' : '9A',
+          keyConf: 0.7,
+          integratedLufs: -13,
+          levelsLufs: List<double>.filled(30, -13),
+          src: TrackAnalysis.srcRegion,
+          regionFromMs: tail ? 165000 : 0,
+          regionToMs: tail ? _songMs : 45000,
+        );
+
+    test('region rows are used as the role they cover, and the log says src=region', () async {
+      final r = await _Rig.make();
+      r.hooks.analyses['a'] = region('a', tail: true);
+      r.hooks.analyses['b'] = region('b', tail: false);
+      await r.run(0, 12000);
+      await r.seek(_takeover - 25000);
+      await r.run(_takeover - 25000, _takeover + 7000);
+      expect(r.armLines.first, contains('src=region/region conf=0.90/0.85 key=8A/9A'));
+      expect(r.started, isTrue);
+    });
+
+    test('a region row is no row at all for the role it does not cover', () async {
+      final r = await _Rig.make();
+      r.hooks.analyses['a'] = region('a', tail: false); // the playing song's HEAD says nothing of its end
+      r.hooks.analyses['b'] = region('b', tail: true); // the incoming song's TAIL says nothing of its start
+      await r.run(0, 12000);
+      await r.seek(_takeover - 25000);
+      await r.run(_takeover - 25000, _takeover + 7000);
+      expect(r.armLines.first, contains('src=none/none conf=-/-'));
     });
 
     test('the AUTOMIX lines carry the analysis fields', () async {

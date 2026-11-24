@@ -42,6 +42,7 @@ class AnalysisInput {
     this.side,
     this.sampleRate = AudioAnalyzer.sampleRate,
     this.beatLogits,
+    this.regionStartMs = 0,
   });
 
   /// Mono (the mid, (L+R)/2), 16-bit.
@@ -59,6 +60,10 @@ class AnalysisInput {
   /// What the Beat This! network said about this song, when it ran. The beat grid is then read
   /// from it, not from the spectral-flux tracker below (which stays as the fallback).
   final BeatLogits? beatLogits;
+
+  /// Where [pcm] starts on the SONG's timeline, ms (0: it is the song from its start). Every time in
+  /// the result is shifted by it.
+  final int regionStartMs;
 }
 
 /// Isolate entry point ([compute] takes a top-level function).
@@ -69,6 +74,7 @@ TrackAnalysis analyzeInput(AnalysisInput input) => AudioAnalyzer.analyze(
       side: input.side,
       sampleRate: input.sampleRate,
       beatLogits: input.beatLogits,
+      regionStartMs: input.regionStartMs,
     );
 
 class AudioAnalyzer {
@@ -95,7 +101,58 @@ class AudioAnalyzer {
   /// Beat tracking needs enough music to see a pulse in.
   static const int minBeatSeconds = 20;
 
+  /// [regionStartMs]: [pcm] is a part of the song that starts there (a tail), and every time in the
+  /// result (cues, beats, bar lines, the per-second levels) is on the song's timeline, not the part's.
+  /// [durationMs] is the song's. 0 changes nothing.
   static TrackAnalysis analyze(
+    Int16List pcm, {
+    required String trackId,
+    required int durationMs,
+    Int16List? side,
+    int sampleRate = AudioAnalyzer.sampleRate,
+    BeatLogits? beatLogits,
+    int regionStartMs = 0,
+  }) {
+    if (regionStartMs <= 0) {
+      return _analyze(pcm,
+          trackId: trackId,
+          durationMs: durationMs,
+          side: side,
+          sampleRate: sampleRate,
+          beatLogits: beatLogits);
+    }
+    final part = _analyze(pcm,
+        trackId: trackId,
+        durationMs: durationMs, // the song's: the mix-out cap is a share of the SONG
+        side: side,
+        sampleRate: sampleRate,
+        beatLogits: beatLogits);
+    int at(int ms) => ms > 0 ? ms + regionStartMs : 0; // 0 is "none", not a time
+    List<int> all(List<int> ms) => [for (final m in ms) m + regionStartMs];
+    final padSeconds = (regionStartMs / 1000).round();
+    return TrackAnalysis(
+      trackId: trackId,
+      durationMs: durationMs,
+      audibleStartMs: at(part.audibleStartMs),
+      outroStartMs: at(part.outroStartMs),
+      contentEndMs: at(part.contentEndMs),
+      mixOutMs: at(part.mixOutMs),
+      mixInMs: at(part.mixInMs),
+      bpm: part.bpm,
+      beatConfidence: part.beatConfidence,
+      beatsMs: all(part.beatsMs),
+      downbeatsMs: all(part.downbeatsMs),
+      integratedLufs: part.integratedLufs,
+      levelsLufs: part.levelsLufs.isEmpty
+          ? part.levelsLufs
+          : <double>[...List<double>.filled(padSeconds, LoudnessProfile.silent), ...part.levelsLufs],
+      src: part.src,
+      key: part.key,
+      keyConf: part.keyConf,
+    );
+  }
+
+  static TrackAnalysis _analyze(
     Int16List pcm, {
     required String trackId,
     required int durationMs,

@@ -43,7 +43,18 @@ final class AudioDecoder {
      */
     static byte[] decodeToPcm16(String path, int outRate, int maxSeconds, int outChannels)
             throws DecodeException {
+        return decodeToPcm16(path, outRate, maxSeconds, outChannels, 0);
+    }
+
+    /**
+     * @param startMs where in the song to start, ms: the decoder seeks to the sync sample before it and
+     *                drops what comes before it, so the first sample written is the one at {@code startMs}
+     *                (a tail of the song, for a first-pass analysis). 0 reads from the start.
+     */
+    static byte[] decodeToPcm16(String path, int outRate, int maxSeconds, int outChannels, long startMs)
+            throws DecodeException {
         final boolean stereo = outChannels >= 2;
+        final long startUs = Math.max(0L, startMs) * 1000L;
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec codec = null;
         try {
@@ -62,6 +73,7 @@ final class AudioDecoder {
             }
             if (track < 0 || format == null) throw new DecodeException("no audio track");
             extractor.selectTrack(track);
+            if (startUs > 0) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
 
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
             codec.configure(format, null, null, 0);
@@ -133,6 +145,8 @@ final class AudioDecoder {
                             int l = shorts.get();
                             int r = channels >= 2 ? shorts.get() : l;
                             for (int c = 2; c < channels; c++) shorts.get();
+                            // Before the start the caller asked for (the seek lands on the sync sample before it).
+                            if (startUs > 0 && info.presentationTimeUs + (long) (f * 1_000_000.0 / srcRate) < startUs) continue;
                             sumL += l;
                             sumR += r;
                             n++;
