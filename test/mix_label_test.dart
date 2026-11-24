@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/design/motion/ambient_clock.dart';
 import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/widgets/mix_overlays.dart';
+import 'package:music_streaming_app/widgets/transition_glyph.dart';
 
-/// THE "MIXING" LABEL (AM2b).
+/// THE "MIXING" LABEL (AM2b, AM4-C).
 ///
-/// Plain text in the scrubber times' own style, on their line, between them; no container. It
-/// arrives (alpha and a 4 dp rise), shimmers softly while the mix runs, and leaves (alpha only).
-/// It never takes layout, never reaches the seek track, and is a ticker only while a mix shows.
+/// The AutoMix glyph and the word, in the scrubber times' own style, on their line, between them;
+/// no container. It arrives (alpha and a 4 dp rise), a soft light band with a blurred halo behind
+/// it sweeps left to right through glyph and word while the mix runs, and it leaves (alpha only).
+/// It never takes layout, never reaches the seek track, and holds the ambient clock only while a
+/// mix shows (no vsync ticker: invariant 18).
 
 /// The scrubber times' style in the player: 12 sp, w600, white at 55 %.
 final TextStyle _timeStyle = TextStyle(
@@ -21,14 +25,36 @@ final TextStyle _timeStyle = TextStyle(
 
 const double _restAlpha = 0.55;
 
-TransitionUiState _fading({bool mix = true}) => TransitionUiState(
+TransitionUiState _fading({bool mix = true, double progress = 0.3}) => TransitionUiState(
       phase: TransitionPhase.fading,
-      progress: 0.3,
+      progress: progress,
       outgoingId: 'a',
       incomingId: 'b',
       isMix: mix,
       spanMs: 8000,
     );
+
+/// The alpha of [g] at [x] (0..1 across its box), as the shader paints it: clamped outside the
+/// first and last stop, linear between.
+double _alphaAt(LinearGradient g, double x) {
+  final stops = g.stops!;
+  final colors = g.colors;
+  if (x <= stops.first) return colors.first.a;
+  if (x >= stops.last) return colors.last.a;
+  for (var i = 0; i < stops.length - 1; i++) {
+    if (x >= stops[i] && x <= stops[i + 1]) {
+      final span = stops[i + 1] - stops[i];
+      if (span == 0) return colors[i + 1].a;
+      final u = (x - stops[i]) / span;
+      return colors[i].a + (colors[i + 1].a - colors[i].a) * u;
+    }
+  }
+  return colors.last.a;
+}
+
+/// The glow's alpha at [f] (0..1 across the LABEL) for a glow box that is [margin] wider each side.
+double _glowAt(LinearGradient g, double f, {required double width, required double margin}) =>
+    _alphaAt(g, ((margin + f * width) / (width + 2 * margin)).clamp(0.0, 1.0));
 
 void main() {
   final state = ValueNotifier<TransitionUiState>(TransitionUiState.idle);
@@ -69,6 +95,7 @@ void main() {
                         child: Stack(
                           key: host,
                           alignment: Alignment.center,
+                          clipBehavior: Clip.none,
                           children: [
                             Row(
                               key: times,
@@ -93,29 +120,49 @@ void main() {
     );
   }
 
-  Finder label() => find.text('Mixing');
+  // The parts of the label, by key: the word, its blurred copy, the glyph, the glyph + word row.
+  Finder label() => find.byKey(const ValueKey<String>('mix-label'));
+  Finder glowWord() => find.byKey(const ValueKey<String>('mix-glow'));
+  Finder glyph() => find.byKey(const ValueKey<String>('mix-glyph'));
+  Finder whole() => find.byKey(const ValueKey<String>('mix-label-row'));
+  Finder inLabel(Finder f) => find.descendant(of: find.byType(MixLabel), matching: f);
+
   Text labelText(WidgetTester t) => t.widget<Text>(label());
   double restTop(WidgetTester t) => t.getTopLeft(find.text('1:02')).dy;
 
-  /// The alpha the label is painted at, from whichever path paints it.
-  double alphaOf(WidgetTester t) {
-    final shader = find.descendant(of: find.byType(MixLabel), matching: find.byType(ShaderMask));
-    if (shader.evaluate().isNotEmpty) return -1; // the sweep is running: its own test reads it
-    return labelText(t).style!.color!.a;
-  }
+  // The label's own gradients, as it would hand them to the shaders now (test hooks).
+  dynamic probe(WidgetTester t) => t.state(find.byType(MixLabel));
+  LinearGradient sweepNow(WidgetTester t) => probe(t).debugSweep as LinearGradient;
+  LinearGradient glowNow(WidgetTester t) => probe(t).debugGlow as LinearGradient;
 
-  Future<void> show(WidgetTester t) async {
-    state.value = _fading();
+  /// The alpha the label is painted at at rest (the band's flanks): rest alpha x presence.
+  double alphaOf(WidgetTester t) => sweepNow(t).colors.first.a;
+
+  TransitionGlyphPainter painterOf(WidgetTester t, [Finder? which]) =>
+      t.widget<CustomPaint>(which ?? glyph()).painter! as TransitionGlyphPainter;
+
+  Future<void> show(WidgetTester t, {double progress = 0.3}) async {
+    state.value = _fading(progress: progress);
     await t.pump();
   }
 
+  /// Past the arrival (Motion.normal), with the sweep running.
+  Future<void> arrive(WidgetTester t) async {
+    await show(t);
+    await t.pump(Motion.normal);
+    await t.pump(const Duration(milliseconds: 5));
+  }
+
   group('what it is', () {
-    testWidgets('plain text: no container, border, fill, glyph or opacity widget', (tester) async {
+    testWidgets('the glyph and the word: no container, border, fill, icon or opacity widget',
+        (tester) async {
       await tester.pumpWidget(scrubber());
       await show(tester);
       await tester.pump(const Duration(milliseconds: 600));
-      final inside = find.descendant(of: find.byType(MixLabel), matching: find.byWidgetPredicate((w) => true));
-      final types = inside.evaluate().map((e) => e.widget.runtimeType.toString()).toSet();
+      final types = inLabel(find.byWidgetPredicate((w) => true))
+          .evaluate()
+          .map((e) => e.widget.runtimeType.toString())
+          .toSet();
       for (final banned in const [
         'Container',
         'DecoratedBox',
@@ -124,14 +171,19 @@ void main() {
         'Opacity',
         'AnimatedOpacity',
         'FadeTransition',
-        'CustomPaint',
         'Icon',
         'Image',
         'BackdropFilter',
+        'ImageFiltered',
+        'ClipRRect',
+        'PhysicalModel',
       ]) {
         expect(types, isNot(contains(banned)), reason: '$banned in the label');
       }
-      expect(find.descendant(of: find.byType(MixLabel), matching: find.byType(Text)), findsOneWidget);
+      expect(inLabel(find.byType(Text)).evaluate().length, lessThanOrEqualTo(2),
+          reason: 'the word, and at most its blurred glow copy');
+      expect(label(), findsOneWidget);
+      expect(glyph(), findsOneWidget);
     });
 
     testWidgets('it wears the scrubber times\' style: typeface, size, weight, spacing, features',
@@ -167,9 +219,11 @@ void main() {
       state.value = TransitionUiState.idle;
       await tester.pump(const Duration(milliseconds: 400));
       expect(label(), findsNothing);
+      expect(glyph(), findsNothing);
     });
 
-    testWidgets('Semantics: a live region that says Mixing, only while it shows', (tester) async {
+    testWidgets('Semantics: one live region that says Mixing, only while it shows; the glyph is excluded',
+        (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(scrubber());
       expect(find.bySemanticsLabel('Mixing'), findsNothing);
@@ -178,7 +232,65 @@ void main() {
       final node = tester.getSemantics(find.bySemanticsLabel('Mixing'));
       expect(node.label, 'Mixing');
       expect(node.flagsCollection.isLiveRegion, isTrue);
+      // Mid-sweep too (the glow copy is a second Text: it must not speak).
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.bySemanticsLabel('Mixing'), findsOneWidget);
       handle.dispose();
+    });
+  });
+
+  group('the glyph', () {
+    testWidgets('comes before the word, no taller than the time digits, 4-5 dp gap', (tester) async {
+      await tester.pumpWidget(scrubber());
+      final times1 = tester.getRect(find.text('1:02'));
+      await show(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      final g = tester.getRect(glyph());
+      final w = tester.getRect(label());
+
+      expect(g.right, lessThan(w.left), reason: 'before the word');
+      expect(w.left - g.right, inInclusiveRange(4.0, 5.0), reason: 'the gap');
+      expect(g.height, lessThanOrEqualTo(times1.height + 0.01), reason: 'no taller than the times');
+      expect(g.top, greaterThanOrEqualTo(times1.top - 0.01));
+      expect(g.bottom, lessThanOrEqualTo(times1.bottom + 0.01));
+      expect(g.center.dy, closeTo(w.center.dy, 0.5), reason: 'on the word\'s line');
+    });
+
+    testWidgets('it is the AutoMix glyph, in the text\'s colour', (tester) async {
+      await tester.pumpWidget(scrubber());
+      await show(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      final p = painterOf(tester);
+      final text = labelText(tester).style!.color!;
+      expect(p.color.toARGB32() & 0xFFFFFF, text.toARGB32() & 0xFFFFFF);
+      expect(p.blurSigma, 0, reason: 'the sharp glyph is not blurred');
+    });
+
+    testWidgets('its waves follow the mix progress and hold their place while it leaves',
+        (tester) async {
+      await tester.pumpWidget(scrubber());
+      await show(tester, progress: 0.2);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(painterOf(tester).overlapOf!(), closeTo(0.2, 1e-9));
+
+      state.value = _fading(progress: 0.8);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(painterOf(tester).overlapOf!(), closeTo(0.8, 1e-9));
+
+      state.value = TransitionUiState.idle;
+      await tester.pump();
+      await tester.pump(Motion.fast ~/ 2);
+      expect(painterOf(tester).overlapOf!(), closeTo(0.8, 1e-9),
+          reason: 'the rings do not snap apart while the label fades');
+    });
+
+    testWidgets('with reduced motion the glyph is static: resting overlap, no repaint feed',
+        (tester) async {
+      await tester.pumpWidget(scrubber(reduceMotion: true));
+      await show(tester, progress: 0.2);
+      final p = painterOf(tester);
+      expect(p.overlapOf, isNull);
+      expect(p.overlap, 1.0);
     });
   });
 
@@ -190,7 +302,7 @@ void main() {
       final second = tester.getRect(find.text('-2:48'));
       await show(tester);
       await tester.pump(const Duration(milliseconds: 600));
-      final box = tester.getRect(label());
+      final box = tester.getRect(whole());
 
       expect(box.top, greaterThanOrEqualTo(first.top), reason: 'not above the times');
       expect(box.bottom, lessThanOrEqualTo(first.bottom + 0.01), reason: 'not below the times');
@@ -202,7 +314,7 @@ void main() {
       expect(box.center.dx, closeTo(tester.getRect(find.byKey(host)).center.dx, 0.5));
     });
 
-    testWidgets('the text shares the times\' baseline', (tester) async {
+    testWidgets('the word shares the times\' baseline', (tester) async {
       await tester.pumpWidget(scrubber());
       await show(tester);
       await tester.pump(const Duration(milliseconds: 600));
@@ -239,7 +351,7 @@ void main() {
       ));
       await show(tester);
       await tester.pump(const Duration(milliseconds: 600));
-      final box = tester.getRect(label());
+      final box = tester.getRect(whole());
       expect(box.left, greaterThanOrEqualTo(tester.getRect(find.text('1:02')).right));
       expect(box.right, lessThanOrEqualTo(tester.getRect(find.text('-2:48')).left));
     });
@@ -254,6 +366,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       expect(alphaOf(tester), lessThan(0.05));
       expect(tester.getTopLeft(label()).dy - rest, closeTo(mixLabelRisePx, 0.2));
+      final glyphToWord = tester.getTopLeft(glyph()).dy - tester.getTopLeft(label()).dy;
 
       var lastAlpha = 0.0;
       var lastRise = mixLabelRisePx + 1;
@@ -270,6 +383,8 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 40));
       expect(tester.getTopLeft(label()).dy, closeTo(rest, 0.01));
+      expect(tester.getTopLeft(glyph()).dy - tester.getTopLeft(label()).dy, closeTo(glyphToWord, 1e-6),
+          reason: 'the glyph rises with the word');
     });
 
     testWidgets('the arrival is an ease-out: most of it happens early', (tester) async {
@@ -307,19 +422,24 @@ void main() {
       state.value = TransitionUiState.idle;
       await tester.pump();
       await tester.pump(Motion.fast ~/ 2);
-      // The sweep's shader path ended with the mix: this is the plain path at its eased alpha.
       expect(alphaOf(tester), greaterThan(_restAlpha * 0.5));
     });
 
-    testWidgets('with reduced motion it appears and disappears at once, with no rise', (tester) async {
+    testWidgets('with reduced motion it appears and disappears at once: glyph and word, static, no glow',
+        (tester) async {
       await tester.pumpWidget(scrubber(reduceMotion: true));
       final rest = restTop(tester);
       await show(tester);
       expect(label(), findsOneWidget);
+      expect(glyph(), findsOneWidget);
       expect(alphaOf(tester), closeTo(_restAlpha, 1e-9));
       expect(tester.getTopLeft(label()).dy, closeTo(rest, 0.01));
-      expect(tester.binding.transientCallbackCount, 0, reason: 'no sweep, no ticker');
-      expect(find.descendant(of: find.byType(MixLabel), matching: find.byType(ShaderMask)), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0, reason: 'no ticker');
+      await tester.pump(const Duration(seconds: 3));
+      expect(AmbientClock.instance.holders, 0, reason: 'no sweep: the ambient clock is not held');
+      expect(glowWord(), findsNothing, reason: 'no glow');
+      // Flat for good: the band never leaves the rest.
+      expect(sweepNow(tester).stops, <double>[0.0, 0.0, 0.0]);
 
       state.value = TransitionUiState.idle;
       await tester.pump();
@@ -327,24 +447,95 @@ void main() {
     });
   });
 
-  group('the sweep', () {
-    testWidgets('runs once the label has arrived, as a highlight through the letters', (tester) async {
+  group('the sweep and its glow', () {
+    testWidgets('they start once the label has arrived: glyph and word together', (tester) async {
       await tester.pumpWidget(scrubber());
       await show(tester);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.descendant(of: find.byType(MixLabel), matching: find.byType(ShaderMask)), findsNothing,
-          reason: 'not while it is still arriving');
+      expect(AmbientClock.instance.holders, 0, reason: 'not while it is still arriving');
+      expect(glowWord(), findsNothing);
+
       await tester.pump(Motion.normal);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.descendant(of: find.byType(MixLabel), matching: find.byType(ShaderMask)), findsOneWidget);
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(AmbientClock.instance.holders, 1);
+      expect(glowWord(), findsOneWidget);
+      // One layer holds the sharp pair and its glow: a single RepaintBoundary.
+      final boundary = inLabel(find.byType(RepaintBoundary));
+      expect(boundary, findsOneWidget);
+      expect(find.descendant(of: boundary, matching: label()), findsOneWidget);
+      expect(find.descendant(of: boundary, matching: glyph()), findsOneWidget);
+      expect(find.descendant(of: boundary, matching: glowWord()), findsOneWidget);
 
       // It is a loop: a sweep, a rest, a sweep.
       for (var i = 0; i < 80; i++) {
         await tester.pump(const Duration(milliseconds: 100));
-        expect(find.descendant(of: find.byType(MixLabel), matching: find.byType(ShaderMask)),
-            findsOneWidget);
+        expect(AmbientClock.instance.holders, 1);
+        expect(glowWord(), findsOneWidget);
       }
+    });
+
+    testWidgets('the band crosses glyph then word, left to right: sampled at three moments',
+        (tester) async {
+      await tester.pumpWidget(scrubber());
+      await arrive(tester);
+      // Sweep time since the loop began: ~0.5 s, ~0.7 s, ~0.9 s.
+      await tester.pump(const Duration(milliseconds: 500));
+      final a = sweepNow(tester).stops![1];
+      await tester.pump(const Duration(milliseconds: 200));
+      final b = sweepNow(tester).stops![1];
+      await tester.pump(const Duration(milliseconds: 200));
+      final c = sweepNow(tester).stops![1];
+      expect(a, inExclusiveRange(0.0, 1.0));
+      expect(c, inExclusiveRange(0.0, 1.0));
+      expect(b, greaterThan(a));
+      expect(c, greaterThan(b));
+
+      // The glyph sits in the label's left part, the word to its right: the band reaches the
+      // glyph's centre before the word's.
+      final row = tester.getRect(whole());
+      final glyphX = (tester.getRect(glyph()).center.dx - row.left) / row.width;
+      final wordX = (tester.getRect(label()).center.dx - row.left) / row.width;
+      expect(glyphX, lessThan(wordX));
+    });
+
+    testWidgets('the glow is the blurred copy of glyph and word, white, under the sharp pair, '
+        'inside the label\'s bounds plus the blur radius', (tester) async {
+      await tester.pumpWidget(scrubber());
+      await arrive(tester);
+
+      const blur = MaskFilter.blur(BlurStyle.normal, mixLabelGlowSigma);
+      final word = tester.widget<Text>(glowWord());
+      expect(word.style!.foreground!.maskFilter, blur);
+      expect(word.data, 'Mixing');
+      final glowGlyph = find.descendant(
+          of: inLabel(find.byType(ShaderMask)).first, matching: find.byType(CustomPaint));
+      final blurred = tester
+          .widgetList<CustomPaint>(inLabel(find.byType(CustomPaint)))
+          .map((c) => c.painter)
+          .whereType<TransitionGlyphPainter>()
+          .where((p) => p.blurSigma > 0)
+          .toList();
+      expect(glowGlyph, findsWidgets);
+      expect(blurred, hasLength(1));
+      expect(blurred.single.blurSigma, mixLabelGlowSigma);
+      expect(mixLabelGlowSigma, inInclusiveRange(3.0, 4.0));
+
+      // Same geometry as the sharp copy, plus the margin all round, and nothing beyond it.
+      final sharp = tester.getRect(whole());
+      final mask = find.ancestor(of: glowWord(), matching: find.byType(ShaderMask)).first;
+      final box = tester.getRect(mask);
+      expect(box.left, closeTo(sharp.left - mixLabelGlowMarginX, 0.01));
+      expect(box.right, closeTo(sharp.right + mixLabelGlowMarginX, 0.01));
+      expect(box.top, closeTo(sharp.top - mixLabelGlowMarginY, 0.01));
+      expect(box.bottom, closeTo(sharp.bottom + mixLabelGlowMarginY, 0.01));
+      expect(tester.getRect(glowWord()).size, tester.getRect(label()).size);
+      expect(mixLabelGlowMarginX, greaterThanOrEqualTo(3 * mixLabelGlowSigma));
+
+      // Underneath: the glow layer comes before the sharp one in paint order.
+      final order = inLabel(find.byType(ShaderMask)).evaluate().map((e) => e.widget).toList();
+      expect(order, hasLength(2));
+      expect(find.descendant(of: find.byWidget(order.first), matching: glowWord()), findsOneWidget);
+      expect(find.descendant(of: find.byWidget(order.last), matching: label()), findsOneWidget);
     });
 
     testWidgets('the player is not rebuilt per frame: only the label repaints', (tester) async {
@@ -358,55 +549,142 @@ void main() {
       expect(parentBuilds, before, reason: 'the host builder ran again while the label shimmered');
       // And the engine's per-tick samples during a mix do not rebuild anything either.
       for (var i = 0; i < 50; i++) {
-        state.value = TransitionUiState(
-            phase: TransitionPhase.fading,
-            progress: 0.3 + i / 100,
-            outgoingId: 'a',
-            incomingId: 'b',
-            isMix: true,
-            spanMs: 8000);
+        state.value = _fading(progress: 0.3 + i / 100);
         await tester.pump(const Duration(milliseconds: 30));
       }
       expect(parentBuilds, before);
     });
 
-    test('the band is 1.15 times the text alpha, once, and crosses left to right', () {
-      const base = Colors.white;
-      const alpha = 0.55;
-      final mid = mixLabelSweep(base: base, alpha: alpha, cycle: 0.5 * 1.6 / 3.0);
+    test('the band lifts the text to full alpha from its resting alpha, and crosses left to right', () {
+      const rest = 0.55;
+      final mid = mixLabelSweep(rest: rest, presence: 1.0, cycle: 0.5 * 1.6 / 2.8);
       expect(mid.colors.length, 3);
-      expect(mid.colors[0].a, closeTo(alpha, 1e-6));
-      expect(mid.colors[1].a, closeTo(alpha * mixLabelBandBoost, 1e-6));
-      expect(mid.colors[2].a, closeTo(alpha, 1e-6));
-      expect(mid.stops![1], closeTo(0.5, 0.02), reason: 'halfway through the sweep it is mid-label');
+      expect(mid.colors[0].a, closeTo(rest, 1e-6));
+      expect(mid.colors[1].a, closeTo(1.0, 1e-6), reason: 'the band is at full alpha');
+      expect(mid.colors[2].a, closeTo(rest, 1e-6));
+      expect(mid.stops![1], inExclusiveRange(0.3, 0.8), reason: 'halfway through it is mid-label');
 
-      double centre(double cycle) => mixLabelSweep(base: base, alpha: alpha, cycle: cycle).stops![1];
+      // While the label is arriving or leaving the band rides its presence.
+      final half = mixLabelSweep(rest: rest, presence: 0.5, cycle: 0.5 * 1.6 / 2.8);
+      expect(half.colors[0].a, closeTo(rest * 0.5, 1e-6));
+      expect(half.colors[1].a, closeTo(0.5, 1e-6));
+
+      double centre(double cycle) =>
+          mixLabelSweep(rest: rest, presence: 1.0, cycle: cycle).stops![1];
       var last = -1.0;
-      for (var c = 0.0; c <= 1.6 / 3.0; c += 0.02) {
+      for (var c = 0.0; c <= 1.6 / 2.8; c += 0.01) {
         expect(centre(c), greaterThanOrEqualTo(last));
         last = centre(c);
       }
-      // The rest of the cycle: the band is off the right edge and the label shows plain.
+      // It starts off the left edge and, after the sweep, waits off the right edge.
+      expect(mixLabelSweep(rest: rest, presence: 1.0, cycle: 0.0).stops, <double>[0.0, 0.0, 0.0]);
       for (final c in const [0.6, 0.8, 0.99]) {
-        final rest = mixLabelSweep(base: base, alpha: alpha, cycle: c);
-        expect(rest.stops, <double>[1.0, 1.0, 1.0]);
+        expect(mixLabelSweep(rest: rest, presence: 1.0, cycle: c).stops, <double>[1.0, 1.0, 1.0],
+            reason: 'rest: plain label');
       }
-      // The sweep takes 1.6 s of a 3.0 s cycle.
+      // The sweep takes 1.6 s of a 2.8 s cycle, on an ease-in-out (slow at both ends).
       expect(mixLabelSweepMs, 1600);
-      expect(mixLabelSweepMs + mixLabelRestMs, 3000);
+      expect(mixLabelSweepMs + mixLabelRestMs, 2800);
+      final early = mixLabelBandCentre(0.1 * 1.6 / 2.8);
+      final late = mixLabelBandCentre(0.9 * 1.6 / 2.8);
+      final start = mixLabelBandCentre(0.0);
+      final end = mixLabelBandCentre(1.6 / 2.8);
+      expect(early - start, lessThan(0.1 * (end - start)), reason: 'eases in');
+      expect(end - late, lessThan(0.1 * (end - start)), reason: 'eases out');
     });
 
-    testWidgets('it stops when the mix ends: no ticker is left running', (tester) async {
+    test('the glow follows the band: brightest at it, fading behind it over ~0.35, none ahead',
+        () {
+      const w = 60.0;
+      const m = mixLabelGlowMarginX;
+      LinearGradient glowAt(double cycle, [double presence = 1.0]) =>
+          mixLabelGlow(presence: presence, cycle: cycle, labelWidth: w, marginX: m);
+
+      for (final cycle in const [0.2, 0.26, 0.31]) {
+        final c = mixLabelBandCentre(cycle);
+        expect(c, inExclusiveRange(0.05, 0.95), reason: 'the band is inside the label');
+        final g = glowAt(cycle);
+        double at(double f) => _glowAt(g, f, width: w, margin: m);
+        expect(at(c), closeTo(mixLabelGlowAlpha, 1e-6), reason: 'the peak is at the band');
+        expect(mixLabelGlowAlpha, inInclusiveRange(0.35, 0.5));
+        expect(at(c - 0.175), closeTo(mixLabelGlowAlpha / 2, 0.02), reason: 'halfway down behind');
+        expect(at(c - 0.35), closeTo(0.0, 1e-6), reason: 'gone ~0.35 behind');
+        expect(at(c - 0.5), 0.0);
+        expect(at(c + 0.12), 0.0, reason: 'nothing ahead of the band');
+        // And the peak is the maximum anywhere.
+        for (var f = -0.2; f <= 1.2; f += 0.02) {
+          expect(at(f), lessThanOrEqualTo(mixLabelGlowAlpha + 1e-9));
+        }
+      }
+
+      // Its alpha follows the label's presence while it arrives or leaves.
+      final c = mixLabelBandCentre(0.26);
+      expect(_glowAt(glowAt(0.26, 0.5), c, width: w, margin: m), closeTo(mixLabelGlowAlpha / 2, 1e-6));
+
+      // The glow moves with the band, left to right.
+      double peakAt(double cycle) {
+        final g = glowAt(cycle);
+        var best = -1.0;
+        var bestX = 0.0;
+        for (var f = -0.3; f <= 1.3; f += 0.005) {
+          final a = _glowAt(g, f, width: w, margin: m);
+          if (a > best + 1e-12) {
+            best = a;
+            bestX = f;
+          }
+        }
+        return bestX;
+      }
+
+      expect(peakAt(0.22), lessThan(peakAt(0.27)));
+      expect(peakAt(0.27), lessThan(peakAt(0.31)));
+
+      // None at the start of the sweep and none through the rest: no glow when no band.
+      for (final cycle in const [0.0, 0.6, 0.8, 0.99]) {
+        final g = glowAt(cycle);
+        for (var x = 0.0; x <= 1.0; x += 0.01) {
+          expect(_alphaAt(g, x), 0.0, reason: 'cycle $cycle, x $x');
+        }
+      }
+    });
+
+    testWidgets('the live glow follows the live band', (tester) async {
+      await tester.pumpWidget(scrubber());
+      await arrive(tester);
+      for (final ms in const [500, 200, 200]) {
+        await tester.pump(Duration(milliseconds: ms));
+        final band = sweepNow(tester).stops![1];
+        final g = glowNow(tester);
+        final row = tester.getRect(whole());
+        expect(g.stops, isNotNull);
+        final peak = _glowAt(g, band, width: row.width, margin: mixLabelGlowMarginX);
+        expect(peak, closeTo(mixLabelGlowAlpha * (alphaOf(tester) / _restAlpha), 0.03));
+      }
+    });
+
+    testWidgets('it stops when the mix ends: the clock is let go, no ticker is left running',
+        (tester) async {
       await tester.pumpWidget(scrubber());
       await show(tester);
       await tester.pump(const Duration(milliseconds: 700));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(AmbientClock.instance.holders, 1);
 
       state.value = TransitionUiState.idle;
       await tester.pump();
+      expect(AmbientClock.instance.holders, 0, reason: 'the sweep stops with the mix');
       await tester.pump(const Duration(milliseconds: 400));
       expect(label(), findsNothing);
+      expect(AmbientClock.instance.holders, 0);
       expect(tester.binding.transientCallbackCount, 0);
+    });
+
+    testWidgets('it never uses a vsync ticker for the loop', (tester) async {
+      await tester.pumpWidget(scrubber());
+      await arrive(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(AmbientClock.instance.holders, 1);
+      expect(tester.binding.transientCallbackCount, 0,
+          reason: 'invariant 18: the loop rides the shared ambient clock');
     });
 
     testWidgets('it stops while the route is covered (TickerMode off) and resumes with it',
@@ -414,32 +692,51 @@ void main() {
       await tester.pumpWidget(scrubber());
       await show(tester);
       await tester.pump(const Duration(milliseconds: 700));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(AmbientClock.instance.holders, 1);
 
       await tester.pumpWidget(scrubber(tickers: false));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, 0, reason: 'a covered player animates nothing');
+      expect(AmbientClock.instance.holders, 0, reason: 'a covered player animates nothing');
+      expect(tester.binding.transientCallbackCount, 0);
 
       await tester.pumpWidget(scrubber());
       await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(AmbientClock.instance.holders, 1);
     });
 
-    testWidgets('it is not a ticker with no mix, and not before the first one', (tester) async {
+    testWidgets('it is not a clock holder with no mix, and not before the first one', (tester) async {
       await tester.pumpWidget(scrubber());
+      expect(AmbientClock.instance.holders, 0);
       expect(tester.binding.transientCallbackCount, 0);
       await tester.pump(const Duration(seconds: 5));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(AmbientClock.instance.holders, 0);
+    });
+
+    testWidgets('each mix starts its sweep from the left edge', (tester) async {
+      await tester.pumpWidget(scrubber());
+      await arrive(tester);
+      await tester.pump(const Duration(milliseconds: 1500));
+      state.value = TransitionUiState.idle;
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(AmbientClock.instance.holders, 0);
+
+      await show(tester);
+      await tester.pump(Motion.normal);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(sweepNow(tester).stops![1], lessThan(0.1), reason: 'the band begins off the left edge');
     });
   });
 
-  testWidgets('disposing the label mid-mix leaves no ticker and no listener', (tester) async {
+  testWidgets('disposing the label mid-mix leaves no ticker, no clock hold and no listener',
+      (tester) async {
     await tester.pumpWidget(scrubber());
     await show(tester);
     await tester.pump(const Duration(milliseconds: 700));
+    expect(AmbientClock.instance.holders, 1);
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
     expect(tester.binding.transientCallbackCount, 0);
+    expect(AmbientClock.instance.holders, 0);
     // The engine goes on publishing: nothing listens.
     state.value = TransitionUiState.idle;
     state.value = _fading();
