@@ -183,6 +183,56 @@ void main() {
     });
   });
 
+  group('why a pair is not beat-matched (the decision log\'s noB)', () {
+    String why(MixPlanRequest r) => MixPlanner.beatRefusal(r);
+
+    test('no analysis, one side or both', () {
+      expect(why(fixtureRequest()), 'no_analysis both');
+      expect(why(fixtureRequest(outgoing: outgoingSong())), 'no_analysis in');
+      expect(why(fixtureRequest(incoming: incomingSong())), 'no_analysis out');
+    });
+
+    test('no beats on a side', () {
+      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 0, confidence: 0), incoming: incomingSong())),
+          'no_beats out');
+      expect(why(fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(bpm: 0, confidence: 0))),
+          'no_beats in');
+    });
+
+    test('a grid that is not trusted names both confidences', () {
+      expect(why(fixtureRequest(outgoing: outgoingSong(confidence: 0.5), incoming: incomingSong())),
+          'low_conf 0.50/0.90');
+      expect(why(fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(confidence: 0.54))),
+          'low_conf 0.90/0.54');
+    });
+
+    test('tempos too far apart, tempo matching off, a glide that overruns', () {
+      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 112))),
+          'tempo_ratio 0.89');
+      expect(why(fixtureRequest(matchTempo: false, outgoing: outgoingSong(), incoming: incomingSong())),
+          'tempo_match_off 0.95');
+      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 89.3))),
+          'glide_overrun');
+    });
+
+    test('empty when the pair is beat-matched, or when beat-matching is not tried', () {
+      expect(why(fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong())), '');
+      expect(why(fixtureRequest(style: TransitionStyle.crossfade)), '');
+      expect(why(fixtureRequest(albumSequential: true, outgoing: outgoingSong(), incoming: incomingSong())), '');
+    });
+
+    test('agrees with the planner: a reason exactly when the plan is not B', () {
+      for (final r in <MixPlanRequest>[
+        fixtureRequest(),
+        fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong()),
+        fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 112)),
+        fixtureRequest(outgoing: outgoingSong(confidence: 0.5), incoming: incomingSong()),
+      ]) {
+        expect(why(r).isEmpty, MixPlanner.plan(r)!.type == MixType.beat);
+      }
+    });
+  });
+
   group('properties over many pairs', () {
     /// A deterministic spread of (bpm, bpm, confidence, confidence, style) pairs.
     Iterable<MixPlanRequest> sweep() sync* {

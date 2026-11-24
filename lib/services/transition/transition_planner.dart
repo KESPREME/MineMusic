@@ -404,6 +404,31 @@ class MixPlanner {
     return _plainCrossfade(r);
   }
 
+  /// Why this pair is not beat-matched, for the decision log: the first check [_beat] failed, as
+  /// a short code with its numbers (`no_analysis out`, `low_conf 0.42/0.61`, `tempo_ratio 1.31`).
+  /// Empty when the pair is beat-matched, or when this style never tries.
+  static String beatRefusal(MixPlanRequest r) {
+    final q = r.request;
+    if (q.style != TransitionStyle.automix) return '';
+    if (q.durationMs < TransitionPlanner.minTrackMs) return '';
+    if ((q.albumSequential && !q.crossfadeAlbums) || r.continuous) return '';
+    final why = <String>[];
+    return _beat(r, why) == null && why.isNotEmpty ? why.first : '';
+  }
+
+  static MixPlan? _no(List<String>? why, String reason) {
+    why?.add(reason);
+    return null;
+  }
+
+  static String _analysisGap(TrackAnalysis? out, TrackAnalysis? inc) {
+    if (out == null && inc == null) return 'no_analysis both';
+    if (out == null) return 'no_analysis out';
+    if (inc == null) return 'no_analysis in';
+    if (!out.isUsable || !inc.isUsable) return 'unusable_analysis';
+    return 'stale_analysis';
+  }
+
   // -- G: the record plays on ------------------------------------------------
 
   static MixPlan _gapless(MixPlanRequest r) => MixPlan(
@@ -418,25 +443,25 @@ class MixPlanner {
 
   // -- B: beat-matched blend -------------------------------------------------
 
-  static MixPlan? _beat(MixPlanRequest r) {
+  static MixPlan? _beat(MixPlanRequest r, [List<String>? why]) {
     final q = r.request;
     final out = q.outgoing;
     final inc = q.incoming;
-    if (!_analysed(q, out, inc)) return null;
-    if (!out!.hasBeats || !inc!.hasBeats) return null;
+    if (!_analysed(q, out, inc)) return _no(why, _analysisGap(out, inc));
+    if (!out!.hasBeats || !inc!.hasBeats) return _no(why, out.hasBeats ? 'no_beats in' : 'no_beats out');
     if (out.beatConfidence < beatConfidence || inc.beatConfidence < beatConfidence) {
-      return null;
+      return _no(why, 'low_conf ${out.beatConfidence.toStringAsFixed(2)}/${inc.beatConfidence.toStringAsFixed(2)}');
     }
-    if (out.downbeatsMs.isEmpty || inc.downbeatsMs.isEmpty) return null;
+    if (out.downbeatsMs.isEmpty || inc.downbeatsMs.isEmpty) return _no(why, 'no_downbeats');
 
     final rate = out.bpm / TransitionPlanner.alignTempoOctave(out.bpm, inc.bpm);
-    if (rate < minRate || rate > maxRate) return null;
+    if (rate < minRate || rate > maxRate) return _no(why, 'tempo_ratio ${rate.toStringAsFixed(2)}');
     // Without permission to stretch, only tempos that already agree are blended on the grid.
-    if (!q.matchTempo && (rate - 1).abs() > 0.01) return null;
+    if (!q.matchTempo && (rate - 1).abs() > 0.01) return _no(why, 'tempo_match_off ${rate.toStringAsFixed(2)}');
     final stretch = (rate - 1).abs() < 0.0005 ? 1.0 : _round(rate, 10000);
 
     final contentEnd = _contentEnd(q, out);
-    if (contentEnd == null) return null;
+    if (contentEnd == null) return _no(why, 'no_content_end');
 
     final beatMs = 60000.0 / out.bpm;
     final barMs = beatMs * 4;
@@ -448,7 +473,7 @@ class MixPlanner {
     final overlap = _round1(beats * beatMs);
 
     final start = _phraseStart(out, contentEnd - overlap, barMs);
-    if (start == null || start < q.durationMs * 0.3) return null;
+    if (start == null || start < q.durationMs * 0.3) return _no(why, 'no_phrase');
 
     // The incoming song enters on its first bar line after the dead air.
     final audible = math.max(0, math.min(inc.audibleStartMs, TransitionPlanner.maxSkippedLeadInMs));
@@ -461,7 +486,7 @@ class MixPlanner {
       }
     }
     if (cue == null || cue > TransitionPlanner.maxSkippedLeadInMs + 4 * incBarMs) {
-      return null;
+      return _no(why, 'no_cue');
     }
 
     // Tempo: B starts at `stretch` and glides back to 1.0 once the outgoing is under -10 dB.
@@ -472,7 +497,7 @@ class MixPlanner {
           math.acos(math.pow(10, glideAfterOutgoingDb / 20)) / (math.pi / 2) * overlap);
       final glideEnd =
           _round1(glideStart + (1 - stretch).abs() / glideStepPerBeat * beatMs);
-      if (glideEnd - overlap > maxGlideOverrunMs) return null;
+      if (glideEnd - overlap > maxGlideOverrunMs) return _no(why, 'glide_overrun');
       inRate = MixEnvelope(<MixPoint>[
         MixPoint(0, stretch),
         MixPoint(glideStart, stretch),
