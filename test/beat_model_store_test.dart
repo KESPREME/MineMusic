@@ -20,7 +20,12 @@ BeatModelFile _spec(String name, Uint8List data) =>
     BeatModelFile(name, data.length, sha256.convert(data).toString());
 
 class _Rig {
-  _Rig({this.wanted = true, this.network = true, this.severe = false}) {
+  _Rig({
+    this.wanted = true,
+    this.network = true,
+    this.severe = false,
+    Duration minInterval = Duration.zero,
+  }) {
     dir = Directory.systemTemp.createTempSync('beatmodel');
     addTearDown(() {
       try {
@@ -30,9 +35,13 @@ class _Rig {
     store = BeatModelStore(
       directory: () async => dir,
       files: [_spec('a.onnx', a), _spec('b.onnx', b)],
+      minInterval: minInterval,
       rules: BeatModelRules(
         wanted: () => wanted,
-        networkOk: () async => network,
+        networkOk: () async {
+          networkAsked++;
+          return network;
+        },
         thermalSevere: () async => severe,
       ),
       now: () => clock,
@@ -68,6 +77,7 @@ class _Rig {
   bool wanted;
   bool network;
   bool severe;
+  int networkAsked = 0;
   late final Directory dir;
   late final BeatModelStore store;
   DateTime clock = DateTime(2026, 11, 24, 12);
@@ -142,6 +152,37 @@ void main() {
       r.network = true;
       await r.store.ensure();
       expect(r.calls.map((c) => c.$1), ['a.onnx', 'b.onnx']);
+      expect(r.store.isReady, isTrue);
+    });
+  });
+
+  group('asking on every tick', () {
+    test('is one check per interval; force asks now; a ready model is one comparison', () async {
+      final r = _Rig(network: false, minInterval: const Duration(seconds: 15));
+      await r.store.ensure();
+      await r.store.ensure();
+      await r.store.ensure();
+      expect(r.networkAsked, 1);
+
+      r.network = true;
+      await r.store.ensure();
+      expect(r.calls, isEmpty, reason: 'still inside the interval');
+
+      await r.store.ensure(force: true);
+      expect(r.store.isReady, isTrue);
+      expect(r.networkAsked, 2);
+
+      await r.store.ensure();
+      await r.store.ensure(force: true);
+      expect(r.networkAsked, 2, reason: 'ready: nothing is asked at all');
+    });
+
+    test('after the interval it checks again', () async {
+      final r = _Rig(network: false, minInterval: const Duration(seconds: 15));
+      await r.store.ensure();
+      r.network = true;
+      r.clock = r.clock.add(const Duration(seconds: 16));
+      await r.store.ensure();
       expect(r.store.isReady, isTrue);
     });
   });

@@ -150,6 +150,7 @@ class BeatModelStore {
     DateTime Function()? now,
     Duration Function(int failures)? backoff,
     List<BeatModelFile>? files,
+    this.minInterval = Duration.zero,
   })  : _fetch = fetch ?? httpFetch,
         _hash = hash ?? sha256InBackground,
         _now = now ?? DateTime.now,
@@ -160,6 +161,10 @@ class BeatModelStore {
   final Future<Directory> Function() directory;
   final BeatModelRules rules;
   final List<BeatModelFile> files;
+
+  /// Calls of [ensure] closer together than this (and not [ensure]d with force) are one: the analysis
+  /// asks on every tick of the transition engine, and the rules are not worth checking every tick.
+  final Duration minInterval;
 
   final BeatModelFetcher _fetch;
   final BeatModelHasher _hash;
@@ -172,6 +177,7 @@ class BeatModelStore {
   Future<void>? _running;
   int _failures = 0;
   DateTime? _retryAt;
+  DateTime? _checkedAt;
   String? _dir;
   bool _disposed = false;
 
@@ -208,11 +214,19 @@ class BeatModelStore {
     }
   }
 
-  /// Fetches the model if it is wanted, allowed and missing. Cheap to call often; a download
+  /// Fetches the model if it is wanted, allowed and missing. Cheap to call often (a ready model is
+  /// one comparison; the rest is looked at at most every [minInterval] unless [force]); a download
   /// already running is the one this joins. Never throws.
-  Future<void> ensure() {
-    if (_disposed) return Future<void>.value();
-    return _running ??= _ensure().whenComplete(() => _running = null);
+  Future<void> ensure({bool force = false}) {
+    if (_disposed || isReady) return Future<void>.value();
+    final running = _running;
+    if (running != null) return running;
+    final checked = _checkedAt;
+    if (!force && checked != null && _now().difference(checked) < minInterval) {
+      return Future<void>.value();
+    }
+    _checkedAt = _now();
+    return _running = _ensure().whenComplete(() => _running = null);
   }
 
   Future<void> _ensure() async {
