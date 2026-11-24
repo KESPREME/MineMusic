@@ -364,7 +364,7 @@ class TransitionPlanner {
   /// and the incoming song keeps 5 s of its own after it.
   ///
   /// A length that does not fit (a rail, a short song, no room) steps down one (Long -> Balanced ->
-  /// Quick) and, last, to today's adaptive length (2 bars, 3-8 s). [clash] is asked about the
+  /// Quick) and, last, to today's adaptive length (up to 3 bars, 3-10 s). [clash] is asked about the
   /// placement found: when it says both songs sing through it, the length steps down one more (once).
   static MixPlacement? placeMix({
     required PlanRequest request,
@@ -600,11 +600,13 @@ class _PlaceSpec {
   final int maxMs;
   final int gridlessMs;
 
-  /// Today's adaptive length, the last resort when not even Quick fits: 2 bars (8 beats), or 1 on
-  /// a very slow song, 3-8 s; 5 s without a grid.
+  /// Today's adaptive length, the last resort when not even Quick fits (a slow song whose 4 bars
+  /// run past Quick's rail, or no room): the most whole bars of 3, 2 or 1 that fit 3-10 s (2 bars =
+  /// 8 beats was today's length); 5 s without a grid.
   static const List<_PlaceSpec> adaptive = <_PlaceSpec>[
-    _PlaceSpec(null, 2, 3000, 8000, 5000),
-    _PlaceSpec(null, 1, 3000, 8000, 5000),
+    _PlaceSpec(null, 3, 3000, 10000, 5000),
+    _PlaceSpec(null, 2, 3000, 10000, 5000),
+    _PlaceSpec(null, 1, 3000, 10000, 5000),
   ];
 }
 

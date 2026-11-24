@@ -63,9 +63,9 @@ void main() {
         outgoing: outgoingSong(confidence: conf),
         incoming: incomingSong()));
 
-    test('a grid under 0.55 is F: 12 beats of the outgoing grid (6 s at 120 BPM), on its bar line', () {
+    test('a grid under 0.55 is F: 8 bars of the outgoing grid (16 s at 120 BPM), on its bar line', () {
       final p = lowConf();
-      expect(_summary(p), 'F take=190000 cue=2905 outEnd=196000 mix=6000');
+      expect(_summary(p), 'F take=176000 cue=2905 outEnd=192000 mix=16000');
       expect(p.takeoverMs % 2000, 0, reason: 'a bar line of the 120 BPM grid');
       expect(p.validate(), isEmpty);
     });
@@ -74,69 +74,77 @@ void main() {
       final p = lowConf();
       expect(p.outLpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
         (0, 7000, MixCurve.linear),
-        (2100, 4800, MixCurve.exp),
-        (6000, 300, MixCurve.exp),
+        (5600, 4800, MixCurve.exp),
+        (16000, 300, MixCurve.exp),
       ]);
       expect(p.outHpHz.isEmpty, isTrue);
     });
 
-    test('the incoming high-pass opens 1.2 kHz -> off over the first 60 %', () {
+    test('the incoming high-pass opens 1.2 kHz -> off over the first 60 % (the sweeps stretch over the long overlap)', () {
       final p = lowConf();
       expect(p.inHpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
         (0, 1200, MixCurve.linear),
-        (3600, 20, MixCurve.exp),
+        (9600, 20, MixCurve.exp),
         ]);
     });
 
     test('the bass swap is at 0.5, one beat wide, -30 dB; both songs at their own tempo; equal power', () {
       final p = lowConf();
-      expect(p.outLowDb.points[1].tMs, 3000);
+      expect(p.outLowDb.points[1].tMs, 8000);
       expect(p.outLowDb.points.last.tMs - p.outLowDb.points[1].tMs, 500);
       expect(p.outLowDb.points.last.value, -30);
       expect(p.inLowDb.points.first.value, -30);
       expect(p.inRate.isEmpty, isTrue);
       for (var i = 0; i <= 100; i++) {
-        final t = 6000.0 * i / 100;
+        final t = 16000.0 * i / 100;
         final o = p.outGain.valueAt(t);
         final n = p.inGain.valueAt(t);
         expect(o * o + n * n, closeTo(1.0, 0.005));
       }
     });
 
-    test('no grid at all: 8 s', () {
+    test('no grid at all: 18 s (the middle of the Balanced rails)', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(bpm: 0, confidence: 0), incoming: incomingSong(bpm: 0, confidence: 0)));
       expect(p.type, MixType.filter);
-      expect(p.outEndMs! - p.takeoverMs, 8000);
-      expect(p.takeoverMs, 189000, reason: 'no bar line to snap to');
+      expect(p.outEndMs! - p.takeoverMs, 18000);
+      expect(p.takeoverMs, 179000, reason: 'no bar line to snap to');
     });
 
-    test('Mix length scales it: Quick 0.6x, Long 1.4x, inside 6-12 s', () {
+    test('the Mix length is its bars of the grid, inside its rails (Quick 6-10 s, Balanced 12-24 s)', () {
       int len(MixPlan p) => p.outEndMs! - p.takeoverMs;
-      // 90 BPM: 12 beats = 8 s.
-      MixPlan at90(MixLength l) => _plan(fixtureRequest(
+      // 100 BPM: bars of 2.4 s: 4 bars = 9.6 s, 8 bars = 19.2 s. Long needs both songs bare
+      // (nothing measured here): Balanced.
+      MixPlan at100(MixLength l) => _plan(fixtureRequest(
           mixLength: l,
+          outgoing: outgoingSong(bpm: 100, confidence: 0.4),
+          incoming: incomingSong(bpm: 100)));
+      expect(len(at100(MixLength.balanced)), 19200);
+      expect(len(at100(MixLength.quick)), 9600);
+      expect(len(at100(MixLength.long)), 19200);
+      // 90 BPM: 4 bars = 10.7 s is over Quick's 10 s rail: today's adaptive length, 3 bars = 8 s.
+      expect(len(_plan(fixtureRequest(
+          mixLength: MixLength.quick,
           outgoing: outgoingSong(bpm: 90, confidence: 0.4),
-          incoming: incomingSong(bpm: 90)));
-      expect(len(at90(MixLength.balanced)), 8000);
-      expect(len(at90(MixLength.quick)), 6000, reason: '4.8 s is under the 6 s floor');
-      expect(len(at90(MixLength.long)), 11200);
-      // 60 BPM: 12 beats = 12 s; Long would be 16.8 s.
+          incoming: incomingSong(bpm: 90)))), 8000);
+      // 60 BPM: bars of 4 s: Balanced (32 s) and Quick (16 s) are over their rails: 2 bars = 8 s.
       final slow = _plan(fixtureRequest(
-          mixLength: MixLength.long,
           outgoing: outgoingSong(bpm: 60, confidence: 0.4),
           incoming: incomingSong(bpm: 60)));
-      expect(len(slow), 12000);
-      // 200 BPM: 12 beats = 3.6 s -> 6 s.
+      expect(len(slow), 8000);
+      // 200 BPM: 8 bars = 9.6 s is under Balanced's 12 s floor: 10 bars = 12 s.
       final fast = _plan(fixtureRequest(
           outgoing: outgoingSong(bpm: 200, confidence: 0.4), incoming: incomingSong(bpm: 200)));
-      expect(len(fast), 6000);
+      expect(len(fast), 12000);
     });
 
-    test('a grid under 0.3 counts the beats but does not snap the start to a bar line', () {
+    test('a grid from 0.2 counts the bars and puts both edges on it; under 0.2 it is the rails\' middle', () {
       final p = lowConf(conf: 0.25);
-      expect(p.outEndMs! - p.takeoverMs, 6000);
-      expect(p.takeoverMs, 191000);
+      expect(p.outEndMs! - p.takeoverMs, 16000);
+      expect(p.takeoverMs, 176000);
+      final blind = lowConf(conf: 0.15);
+      expect(blind.outEndMs! - blind.takeoverMs, 18000);
+      expect(blind.takeoverMs, 179000, reason: 'no bar line to snap to');
     });
 
     test('with a mix-out cue it leaves there, on the bar line', () {
@@ -189,37 +197,37 @@ void main() {
       final legacy = TransitionPlanner.plan(r.request);
       final placed = MixPlanner.fromMix(mix, legacy);
       expect(placed.kind, PlanKind.smart);
-      expect([placed.startAtMs, placed.endAtMs, placed.cueMs, placed.incomingRate], [190000, 196000, 2905, 1.0]);
+      expect([placed.startAtMs, placed.endAtMs, placed.cueMs, placed.incomingRate], [176000, 192000, 2905, 1.0]);
     });
   });
 
   group('the vocal rule (a heuristic on the per-second curve)', () {
     final sung = List<int>.filled(200, 80);
 
-    test('B: both songs sing through the overlap -> the shortest length', () {
+    test('B: both songs sing through the overlap -> one length shorter', () {
       final calm = _plan(fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(bpm: 120)));
-      expect(calm.outEndMs! - calm.takeoverMs, 8000);
+      expect(calm.outEndMs! - calm.takeoverMs, 16000);
       final clash = _plan(fixtureRequest(
           outgoing: outgoingSong(vocal: sung), incoming: incomingSong(bpm: 120, vocal: sung)));
       expect(clash.type, MixType.beat);
-      expect(clash.outEndMs! - clash.takeoverMs, 4000, reason: 'Quick: 8 beats of 120 BPM');
+      expect(clash.outEndMs! - clash.takeoverMs, 8000, reason: 'Balanced -> Quick: 16 beats of 120 BPM');
     });
 
     test('B: one voice only is no clash', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(vocal: sung), incoming: incomingSong(bpm: 120)));
-      expect(p.outEndMs! - p.takeoverMs, 8000);
+      expect(p.outEndMs! - p.takeoverMs, 16000);
     });
 
-    test('B: a song already on Quick stays Quick', () {
+    test('B: a song already on Quick stays Quick (never below it)', () {
       final p = _plan(fixtureRequest(
           mixLength: MixLength.quick,
           outgoing: outgoingSong(vocal: sung),
           incoming: incomingSong(bpm: 120, vocal: sung)));
-      expect(p.outEndMs! - p.takeoverMs, 4000);
+      expect(p.outEndMs! - p.takeoverMs, 8000);
     });
 
-    test('X: both sing -> Quick (5 s) instead of Balanced (10 s)', () {
+    test('X: both sing -> Quick (8 s) instead of Balanced (18 s)', () {
       MixPlanRequest x({List<int> out = const <int>[], List<int> inc = const <int>[]}) => fixtureRequest(
             outgoing: outgoingSong(
                 bpm: 0,
@@ -229,24 +237,24 @@ void main() {
                 vocal: out),
             incoming: incomingSong(bpm: 0, confidence: 0, vocal: inc),
           );
-      expect(_plan(x()).outEndMs! - _plan(x()).takeoverMs, 10000);
+      expect(_plan(x()).outEndMs! - _plan(x()).takeoverMs, 18000);
       final clash = _plan(x(out: sung, inc: sung));
       expect(clash.type, MixType.crossfade);
-      expect(clash.outEndMs! - clash.takeoverMs, 5000);
+      expect(clash.outEndMs! - clash.takeoverMs, 8000);
     });
 
     test('F: both sing -> the incoming high-pass holds at 700 Hz until the outgoing voice is done', () {
-      // The outgoing voice ends at 193 s; the overlap is 190-196 s.
-      final out = [for (var s = 0; s < 200; s++) s < 193 ? 80 : 0];
+      // The outgoing voice ends at 184 s; the overlap is 176-192 s.
+      final out = [for (var s = 0; s < 200; s++) s < 184 ? 80 : 0];
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(confidence: 0.5, vocal: out),
           incoming: incomingSong(vocal: sung)));
       expect(p.type, MixType.filter);
-      expect(p.takeoverMs, 190000);
+      expect(p.takeoverMs, 176000);
       expect(p.inHpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
         (0, 700, MixCurve.linear),
-        (3000, 700, MixCurve.linear),
-        (4200, 20, MixCurve.exp),
+        (8000, 700, MixCurve.linear),
+        (11200, 20, MixCurve.exp),
       ]);
       expect(p.validate(), isEmpty);
     });
@@ -260,7 +268,7 @@ void main() {
     test('a song with no curve (analysed before it existed) never counts as vocal', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(), incoming: incomingSong(bpm: 120, vocal: sung)));
-      expect(p.outEndMs! - p.takeoverMs, 8000);
+      expect(p.outEndMs! - p.takeoverMs, 16000);
     });
   });
 
@@ -381,7 +389,7 @@ void main() {
       }
     });
 
-    test('analysed, nothing to filter: Mix length again (Long 16 s when both ends are bare)', () {
+    test('analysed, nothing to filter: Mix length again (Quick 8 s, Balanced 18 s)', () {
       MixPlanRequest x(MixLength l, int slider, {double tail = LoudnessProfile.silent}) => fixtureRequest(
             mixLength: l,
             crossfadeMs: slider,
@@ -389,8 +397,8 @@ void main() {
             incoming: incomingSong(bpm: 0, confidence: 0),
           );
       for (final slider in <int>[1000, 12000]) {
-        expect(_plan(x(MixLength.quick, slider)).mixMs, 5000);
-        expect(_plan(x(MixLength.balanced, slider)).mixMs, 10000);
+        expect(_plan(x(MixLength.quick, slider)).mixMs, 8000);
+        expect(_plan(x(MixLength.balanced, slider)).mixMs, 18000);
       }
     });
 
