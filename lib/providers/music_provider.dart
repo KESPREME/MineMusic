@@ -3962,6 +3962,9 @@ for (final track in releases)
     }
 
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
+    // listener starts (Search, a card, an album) gets autoplay again.
+    if (setContext) _suppressAutoplayOnce = false;
     _nativeView.clear(); // a new play ends the mix the screen was showing the end of
     _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
 
@@ -4317,6 +4320,8 @@ for (final track in releases)
       await pauseTrack();
       return;
     }
+
+    if (setContext) _suppressAutoplayOnce = false; // a new context gets autoplay again (see playTrack)
 
     if (_currentTrack?.id == track.id && !_isPlaying && _currentTrack != null) {
       await resumeTrack();
