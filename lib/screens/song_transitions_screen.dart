@@ -188,7 +188,9 @@ class _Body extends StatelessWidget {
                     onChanged: s.setStyle,
                   ),
                   const SizedBox(height: 18),
-                  // AutoMix: how long the songs overlap. Crossfade has only its seconds.
+                  // One length control per style. AutoMix: Mix length (Quick, Balanced,
+                  // Long) is the only one; the crossfade seconds stay stored for the
+                  // fallback and come back with Crossfade. Crossfade: its seconds.
                   AnimatedSize(
                     duration: const Duration(milliseconds: 260),
                     curve: Curves.easeOutCubic,
@@ -200,8 +202,17 @@ class _Body extends StatelessWidget {
                           )
                         : const SizedBox(width: double.infinity),
                   ),
-                  _LengthCard(settings: s, automix: automix),
-                  const SizedBox(height: 18),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: automix
+                        ? const SizedBox(width: double.infinity)
+                        : Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: _LengthCard(settings: s),
+                          ),
+                  ),
                   const _SectionLabel('BALANCE'),
                   const SizedBox(height: 10),
                   GlassSettingsGroup(
@@ -637,12 +648,11 @@ class _MixLengthCard extends StatelessWidget {
   }
 }
 
-/// The 1-12 second slider with a live value.
+/// The 1-12 second slider with a live value. Crossfade only: AutoMix has Mix length instead.
 class _LengthCard extends StatefulWidget {
-  const _LengthCard({required this.settings, required this.automix});
+  const _LengthCard({required this.settings});
 
   final TransitionSettings settings;
-  final bool automix;
 
   @override
   State<_LengthCard> createState() => _LengthCardState();
@@ -681,7 +691,7 @@ class _LengthCardState extends State<_LengthCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.automix ? 'Fallback length' : 'Crossfade length',
+                      'Crossfade length',
                       style: AppFont.style(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
@@ -690,9 +700,7 @@ class _LengthCardState extends State<_LengthCard> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      widget.automix
-                          ? "Used when a song just stops, or hasn't been analysed yet"
-                          : 'How long the two songs overlap',
+                      'How long the two songs overlap',
                       style: AppFont.style(
                           color: Colors.white54, fontSize: 12),
                     ),

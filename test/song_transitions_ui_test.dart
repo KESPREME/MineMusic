@@ -71,7 +71,7 @@ void main() {
       expect(s.enabled, isTrue);
     });
 
-    testWidgets('choosing AutoMix reveals its options and renames the length',
+    testWidgets('choosing AutoMix reveals its options and drops the seconds slider',
         (tester) async {
       await _tall(tester);
       final s = await _settings(enabled: true);
@@ -86,8 +86,10 @@ void main() {
       expect(s.style, TransitionStyle.automix);
       expect(find.text('Match tempo'), findsOneWidget);
       expect(find.text('Analyse on mobile data'), findsOneWidget);
-      expect(find.text('Fallback length'), findsOneWidget,
-          reason: 'in AutoMix the length is only a fallback');
+      expect(find.text('Crossfade length'), findsNothing,
+          reason: 'under AutoMix the mix length is the only length control');
+      expect(find.text('Fallback length'), findsNothing);
+      expect(find.byType(ThinSlider), findsNothing);
 
       await tester.tap(find.text('Crossfade').first);
       await tester.pump(const Duration(milliseconds: 400)); // the preview loops forever
@@ -191,21 +193,39 @@ void main() {
       final s = await _settings(enabled: true, style: TransitionStyle.automix);
       await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
       await tester.pump(const Duration(milliseconds: 400));
-      final before = tester.getTopLeft(find.text('Fallback length')).dy;
+      final before = tester.getTopLeft(find.text('Balance loudness')).dy;
       for (final l in const ['Long', 'Quick', 'Balanced']) {
         await tester.tap(find.text(l));
         await tester.pump(const Duration(milliseconds: 400));
-        expect(tester.getTopLeft(find.text('Fallback length')).dy, before, reason: l);
+        expect(tester.getTopLeft(find.text('Balance loudness')).dy, before, reason: l);
       }
     });
 
-    testWidgets('the slider stays, as the fallback', (tester) async {
+    testWidgets('the seconds slider is hidden for AutoMix and shown for Crossfade; the value survives',
+        (tester) async {
       await _tall(tester);
-      final s = await _settings(enabled: true, style: TransitionStyle.automix);
+      final s = await _settings(enabled: true);
+      await s.setCrossfadeSeconds(9);
       await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
       await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(ThinSlider), findsOneWidget, reason: 'Crossfade: as today');
+      expect(find.text('Crossfade length'), findsOneWidget);
+      expect(find.text('9 s'), findsOneWidget);
+
+      await tester.tap(find.text('AutoMix').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(s.style, TransitionStyle.automix);
+      expect(find.byType(ThinSlider), findsNothing);
+      expect(find.text('Crossfade length'), findsNothing);
+      expect(find.text('Fallback length'), findsNothing);
+      expect(find.text('Mix length'), findsOneWidget);
+      expect(s.crossfadeSeconds, 9, reason: 'hiding the card keeps the stored seconds');
+
+      await tester.tap(find.text('Crossfade').first);
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(ThinSlider), findsOneWidget);
-      expect(find.text('Fallback length'), findsOneWidget);
+      expect(find.text('9 s'), findsOneWidget);
+      expect(s.crossfadeSeconds, 9);
     });
   });
 
