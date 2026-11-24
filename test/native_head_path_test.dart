@@ -19,10 +19,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// rest from the clipped item. These tests run on a fake clock with fake decks, a fake sink and a fake
 /// head fetch whose speed is a number, like automix_every_pair_mixed_test.dart.
 ///
-/// A 240 s song with a 6 s crossfade: the takeover is at 233.75 s.
+/// A 240 s song, music to 239.75 s; an unanalysed AutoMix pair fades over the Balanced mix length
+/// (10 s, AM4-B; the crossfade slider is not read for AutoMix): the takeover is at 229.75 s.
 
 const int _songMs = 240000;
-const int _takeover = 233750;
+const int _takeover = 229750;
+
+/// Past the end of the mix (10 s) by a second: the fake sink has reported done.
+const int _afterMix = _takeover + 11000;
 
 class _Decks implements TransitionDecks {
   int pos = 0;
@@ -375,7 +379,7 @@ void main() {
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
       r.native.headKBps = 250; // a megabyte in 4 s
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
 
       expect(r.started, isTrue, reason: 'the sink began the mix (legacy fade started: ${r.decks.fadeStartedAt})');
       expect(r.decks.fadeStartedAt, isNull);
@@ -446,7 +450,7 @@ void main() {
       r.native.headArmFailure = 'decode';
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
 
       expect(r.native.fullFetches, <String>['b'], reason: 'the whole song is fetched after all');
       expect(r.started, isTrue);
@@ -465,7 +469,7 @@ void main() {
       r.native.headWhy = 'no_range';
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
 
       expect(r.native.fullFetches, <String>['b']);
       expect(r.started, isTrue);
@@ -477,7 +481,7 @@ void main() {
       r.native.whole = '/music/b.m4a';
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
 
       expect(r.started, isTrue);
       expect(r.native.calls.any((c) => c.startsWith('armFromHead')), isFalse);
@@ -494,7 +498,7 @@ void main() {
       var legacy = 0;
       for (var i = 0; i < 10; i++) {
         r.newSong('s$i', 's${i + 1}');
-        await r.run(0, _takeover + 7000, stepMs: 250);
+        await r.run(0, _afterMix, stepMs: 250);
         if (r.started) {
           native++;
         } else if (r.decks.fadeStartedAt != null) {
@@ -576,7 +580,7 @@ void main() {
       r.hooks.analyses['b'] = region('b', tail: false);
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
       expect(r.armLines.first, contains('src=region/region conf=0.90/0.85 key=8A/9A'));
       expect(r.started, isTrue);
     });
@@ -587,7 +591,7 @@ void main() {
       r.hooks.analyses['b'] = region('b', tail: true); // the incoming song's TAIL says nothing of its start
       await r.run(0, 12000);
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
       expect(r.armLines.first, contains('src=none/none conf=-/-'));
     });
 
@@ -638,7 +642,7 @@ void main() {
       await r.run(_takeover - 20000, _takeover - 12000);
       expect(r.native.calls.where((c) => c.startsWith('armFromHead')).length, 1, reason: 'armed again');
       expect(r.native.calls.where((c) => c == 'clipNextFromStream b').length, 1);
-      await r.run(_takeover - 12000, _takeover + 7000);
+      await r.run(_takeover - 12000, _afterMix);
       expect(r.started, isTrue);
     });
 
@@ -686,7 +690,7 @@ void main() {
       await r.step(300);
       expect(r.native.calls, containsAll(<String>['abort bail', 'restoreNext']));
 
-      await r.run(r.decks.pos, _takeover + 7000);
+      await r.run(r.decks.pos, _afterMix);
       expect(r.native.headFetches, <String>['b', 'c'], reason: 'the new next song has its own head fetched');
       expect(r.native.armedPlan!.inId, 'c');
       expect(r.native.armedFile, '/cache/c.m4a.head');
@@ -709,7 +713,7 @@ void main() {
       held.complete(const NativePrefetch('/cache/b.m4a.head', 'done',
           fetch: NativeFetch(kind: 'head', bytes: 1000, ms: 10, ranged: true, chunks: 1, coverMs: 45000)));
       await r.seek(_takeover - 25000);
-      await r.run(_takeover - 25000, _takeover + 7000);
+      await r.run(_takeover - 25000, _afterMix);
       expect(r.native.armedFile, '/cache/c.m4a.head');
       expect(r.native.armedPlan!.inId, 'c');
       expect(r.started, isTrue);
@@ -733,7 +737,7 @@ void main() {
       expect(r.native.calls.any((c) => c.startsWith('abort')), isFalse);
 
       r.decks.playing = true;
-      await r.run(r.decks.pos, _takeover + 7000);
+      await r.run(r.decks.pos, _afterMix);
       expect(r.engine.phase, TransitionPhase.idle);
       expect(r.hooks.settled.last, isTrue, reason: 'the mix completed');
       expect(r.decks.calls, isEmpty, reason: 'no legacy deck was ever involved');
@@ -748,7 +752,7 @@ void main() {
       expect(r.engine.phase, TransitionPhase.arming);
       expect(r.started, isFalse);
       r.decks.playing = true;
-      await r.run(r.decks.pos, _takeover + 7000);
+      await r.run(r.decks.pos, _afterMix);
       expect(r.started, isTrue);
       expect(r.hooks.settled.last, isTrue);
     });
