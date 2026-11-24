@@ -31,9 +31,9 @@ class _Rig {
       directory: () async => dir,
       files: [_spec('a.onnx', a), _spec('b.onnx', b)],
       rules: BeatModelRules(
-        wanted: () => this.wanted,
-        networkOk: () async => this.network,
-        thermalSevere: () async => this.severe,
+        wanted: () => wanted,
+        networkOk: () async => network,
+        thermalSevere: () async => severe,
       ),
       now: () => clock,
       backoff: (n) => Duration(minutes: 5 * n),
