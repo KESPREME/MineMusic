@@ -128,8 +128,9 @@ void main() {
   });
 
   group('smart (AutoMix with analysis)', () {
-    // AM4-B: the length of an AutoMix fade is the Mix length (Balanced 10 s without a trusted
-    // grid), never the song's own outro and never the crossfade-seconds slider.
+    // AM4-B: the length of an AutoMix fade is the Mix length, never the song's own outro and never
+    // the crossfade-seconds slider. AM5-B: Balanced is 18 s without a trusted grid (the middle of
+    // 12-24 s; an unanalysed pair keeps the short 10 s).
     test('the fade is the Mix length, ending where the music does', () {
       final p = TransitionPlanner.plan(_req(
         style: TransitionStyle.automix,
@@ -138,7 +139,7 @@ void main() {
       ));
       expect(p.kind, PlanKind.smart);
       expect(p.endAtMs, 197000, reason: 'dead air after the music is skipped');
-      expect(p.startAtMs, 187000, reason: 'it was 190000 (the 7 s outro) before AM4-B');
+      expect(p.startAtMs, 179000, reason: 'it was 190000 (the 7 s outro) before AM4-B, 187000 (10 s) before AM5-B');
       expect(p.cueMs, 1200, reason: 'the incoming song starts at its first sound');
     });
 
@@ -151,7 +152,7 @@ void main() {
           incoming: _analysis('b'),
         ));
         expect(p.kind, PlanKind.smart);
-        expect(p.fadeMs, 10000, reason: 'slider $slider ms');
+        expect(p.fadeMs, 18000, reason: 'slider $slider ms');
         expect(p.endAtMs, 199750);
       }
     });
@@ -162,10 +163,10 @@ void main() {
         outgoing: _analysis('a', outroStartMs: 170000, contentEndMs: 199000),
         incoming: _analysis('b'),
       ));
-      expect(p.fadeMs, 10000);
+      expect(p.fadeMs, 18000);
     });
 
-    test('Quick is 5 s whatever the slider says; with no analysis the same', () {
+    test('Quick is 8 s analysed (5 s with no analysis), whatever the slider says', () {
       for (final slider in <int>[2000, 12000]) {
         final analysed = TransitionPlanner.plan(_req(
           style: TransitionStyle.automix,
@@ -174,7 +175,7 @@ void main() {
           outgoing: _analysis('a'),
           incoming: _analysis('b'),
         ));
-        expect(analysed.fadeMs, 5000);
+        expect(analysed.fadeMs, 8000);
         final blind = TransitionPlanner.plan(
             _req(style: TransitionStyle.automix, crossfadeMs: slider, mixLength: MixLength.quick));
         expect(blind.kind, PlanKind.crossfade);
