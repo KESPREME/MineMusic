@@ -294,8 +294,8 @@ bool parsePlanJson(const std::string& json, MixPlanData* out, std::string* error
   MixPlanData plan;
   std::string typeStr;
   if (!readString(root, "type", &typeStr, &err)) return false;
-  if (typeStr.size() != 1 || std::strchr("GBFX", typeStr[0]) == nullptr) {
-    err = "plan: type must be one of G, B, F, X";
+  if (typeStr.size() != 1 || typeStr[0] == '\0' || std::strchr("GBFSX", typeStr[0]) == nullptr) {
+    err = "plan: type must be one of G, B, F, S, X";
     return false;
   }
   plan.type = static_cast<MixType>(typeStr[0]);

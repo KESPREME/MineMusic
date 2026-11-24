@@ -1,4 +1,5 @@
-// Offline render tests T0-T8 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4).
+// Offline render tests T0-T10 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4; T9 is the
+// F filter blend and T10 the S phrase segue).
 //
 // Synthetic signals only; every measurement uses code that is independent of the renderer
 // (test_dsp.h). Each test prints the numbers it measured next to the limit, so a green run is
@@ -761,6 +762,321 @@ bool testT8() {
   return c.ok;
 }
 
+// ---- T9: F filter blend ---------------------------------------------------------------------------
+
+struct FilterPlan {
+  MixPlanData plan;
+  double fadeMs = 0, swapStartMs = 0, swapEndMs = 0, hpOpenMs = 0;
+};
+
+// Type F, as the Dart planner builds it (docs/PLAN-automix-v2.md section 2, AM4-B): equal power;
+// the outgoing song's low-pass sweeps 7 kHz -> 300 Hz (slow start: 4.8 kHz at 35 %); the incoming
+// song's high-pass opens 1.2 kHz -> 20 Hz over the first 60 %, or holds at 700 Hz until
+// `holdUntilMs` (the outgoing vocal ends) and then opens; bass swap at 0.5, one beat wide, -30 dB.
+FilterPlan makeFilterPlan(double fadeMs, double beatMs = 500.0, double holdUntilMs = 0.0) {
+  FilterPlan f;
+  f.fadeMs = fadeMs;
+  f.plan = basePlan(MixType::kFilter);
+  f.plan.handoffMs = std::round(fadeMs / 2);
+  equalPower(f.plan, fadeMs);
+  f.swapStartMs = 0.5 * fadeMs;
+  f.swapEndMs = f.swapStartMs + beatMs;
+  bassSwap(f.plan, f.swapStartMs, beatMs, -30.0);
+  pushPoint(f.plan.outLpHz, 0, 7000);
+  pushPoint(f.plan.outLpHz, 0.35 * fadeMs, 4800, Curve::kExp);
+  pushPoint(f.plan.outLpHz, fadeMs, 300, Curve::kExp);
+  if (holdUntilMs > 0) {
+    f.hpOpenMs = std::min(fadeMs, std::max(holdUntilMs + 0.2 * fadeMs, 0.6 * fadeMs));
+    pushPoint(f.plan.inHpHz, 0, 700);
+    pushPoint(f.plan.inHpHz, holdUntilMs, 700);
+    pushPoint(f.plan.inHpHz, f.hpOpenMs, 20, Curve::kExp);
+  } else {
+    f.hpOpenMs = 0.6 * fadeMs;
+    pushPoint(f.plan.inHpHz, 0, 1200);
+    pushPoint(f.plan.inHpHz, f.hpOpenMs, 20, Curve::kExp);
+  }
+  return f;
+}
+
+// Level of `out` in a band against `src` in the same band, both over [t0, t1) ms, with the
+// planned gain taken out: 0 dB = the filters did nothing there, -24 dB = 24 dB removed.
+double bandRatioDb(const std::vector<double>& out, const std::vector<double>& src, double t0, double t1,
+                   const Envelope& gain, double whenEmpty) {
+  const int64_t a = static_cast<int64_t>(msToFrames(t0)), z = static_cast<int64_t>(msToFrames(t1));
+  double g2 = 0;
+  int n = 0;
+  for (double t = t0; t < t1; t += 1.0, ++n) {
+    const double g = envelopeValue(gain, t, whenEmpty);
+    g2 += g * g;
+  }
+  const double g = std::sqrt(g2 / std::max(1, n));
+  return linToDb(rmsOf(out, a, z) / std::max(1e-12, rmsOf(src, a, z) * g));
+}
+
+// Noise with roughly the long-term spectrum of popular music: flat to 800 Hz, -6 dB per octave
+// above it (white noise through a one-pole low-pass), a one-pole high-pass at 50 Hz under it.
+// Pink noise carries far more of its power above 2 kHz than programme material does, which
+// matters for anything that takes the top off a song.
+Buf programmeNoise(uint32_t seed, double ms, double amp) {
+  Buf b = silence(static_cast<int64_t>(msToFrames(ms)));
+  Rng rng(seed);
+  const double lp = 1.0 - std::exp(-2.0 * kPi * 800.0 / kRate), hp = 1.0 - std::exp(-2.0 * kPi * 50.0 / kRate);
+  double y = 0, slow = 0;
+  for (int64_t i = 0; i < frames(b); ++i) {
+    y += lp * (rng.white() - y);
+    slow += hp * (y - slow);
+    const float v = static_cast<float>(amp * (y - slow));
+    b[static_cast<size_t>(2 * i)] = v;
+    b[static_cast<size_t>(2 * i + 1)] = v;
+  }
+  return b;
+}
+
+bool testT9() {
+  Check c;
+  const double L = 10000;
+  Buf A = programmeNoise(31, 14000, 1.0), B = programmeNoise(37, 14000, 1.0);
+  normaliseLufs(A, -14);
+  normaliseLufs(B, -14);
+  const FilterPlan f = makeFilterPlan(L);
+  Buf outA, outB, mix;
+  std::string err;
+  if (!render(f.plan, &A, nullptr, &outA, &err) || !render(f.plan, nullptr, &B, &outB, &err) ||
+      !render(f.plan, &A, &B, &mix, &err)) {
+    c.expect(false, "render failed: %s", err.c_str());
+    return false;
+  }
+  c.expect(frames(mix) == static_cast<int64_t>(std::llround(msToFrames(L))), "the F mix is %.0f ms long (%lld frames)", L,
+           static_cast<long long>(frames(mix)));
+
+  // Outgoing low-pass: the 4-16 kHz band closes progressively and is 24 dB down by the end.
+  const std::vector<double> hiO = bandpass(outA, 4000, 16000), hiS = bandpass(A, 4000, 16000);
+  const double hi0 = bandRatioDb(hiO, hiS, 0, 100, f.plan.outGain, 1.0);
+  const double hi20 = bandRatioDb(hiO, hiS, 0.2 * L - 50, 0.2 * L + 50, f.plan.outGain, 1.0);
+  const double hi50 = bandRatioDb(hiO, hiS, 0.5 * L - 50, 0.5 * L + 50, f.plan.outGain, 1.0);
+  const double hiEnd = bandRatioDb(hiO, hiS, L - 150, L - 50, f.plan.outGain, 1.0);
+  c.expect(hiEnd <= -24.0, "outgoing 4-16 kHz band re its own source: %.1f dB at the start, %.1f at 20 %%, %.1f at 50 %%, %.1f at the end (end limit -24)",
+           hi0, hi20, hi50, hiEnd);
+  c.expect(hi20 >= -8.0 && hi0 >= -8.0, "slow start: the top is still open at 20 %% of the sweep (%.1f dB, limit -8)", hi20);
+  c.expect(hi50 < hi20 && hiEnd < hi50, "the sweep only closes (%.1f > %.1f > %.1f dB)", hi20, hi50, hiEnd);
+
+  // Incoming: no low end before the swap (high-pass, then the shelf), the full low end after it.
+  const std::vector<double> loB = bandpass(outB, 40, 120), loBs = bandpass(B, 40, 120);
+  double worstBefore = -99;
+  int windows = 0;
+  for (double t = 0.12 * L; t + 200 <= f.swapStartMs - 100; t += 200, ++windows) {
+    worstBefore = std::max(worstBefore, bandRatioDb(loB, loBs, t, t + 200, f.plan.inGain, 0.0));
+  }
+  c.expect(windows >= 10 && worstBefore <= -20.0, "incoming 40-120 Hz before the swap: worst %.1f dB over %d windows re its source (limit -20)", worstBefore, windows);
+  double worstAfter = 99;
+  int after = 0;
+  for (double t = f.swapEndMs + 0.12 * L; t + 200 <= L - 100; t += 200, ++after) {
+    worstAfter = std::min(worstAfter, bandRatioDb(loB, loBs, t, t + 200, f.plan.inGain, 0.0));
+  }
+  c.expect(after >= 6 && worstAfter >= -1.0, "incoming 40-120 Hz after the swap: lowest %.2f dB over %d windows (limit -1: the filters are open)", worstAfter, after);
+
+  // Outgoing: its low end is intact before the swap and gone after it.
+  const std::vector<double> loA = bandpass(outA, 40, 120), loAs = bandpass(A, 40, 120);
+  double aBeforeLo = 99, aBeforeHi = -99, aAfterWorst = -99;
+  for (double t = 0.1 * L; t + 200 <= f.swapStartMs - 100; t += 200) {
+    const double r = bandRatioDb(loA, loAs, t, t + 200, f.plan.outGain, 1.0);
+    aBeforeLo = std::min(aBeforeLo, r);
+    aBeforeHi = std::max(aBeforeHi, r);
+  }
+  for (double t = f.swapEndMs + 100; t + 100 <= L - 100; t += 100) {
+    aAfterWorst = std::max(aAfterWorst, bandRatioDb(loA, loAs, t, t + 100, f.plan.outGain, 1.0));
+  }
+  // (The renderer's loudness makeup lifts the whole mix by up to +4 dB; here it is the 0 to +1.5 dB the model asks for.)
+  c.expect(aBeforeLo >= -0.5 && aBeforeHi <= 2.0, "outgoing 40-120 Hz before the swap stays within %.2f..%.2f dB of its source (limit -0.5..+2.0 with the makeup)", aBeforeLo, aBeforeHi);
+  c.expect(aAfterWorst <= -20.0, "outgoing 40-120 Hz after the swap: worst %.1f dB (limit -20)", aAfterWorst);
+
+  // Loudness: both songs at -14 LUFS, the mix stays within +-1 LU through the overlap.
+  const Momentary m = momentary(mix);
+  double worst = 0, lo = 99, hi = -99;
+  int blocks = 0;
+  for (size_t i = 0; i < m.lufs.size(); ++i) {
+    if (m.startMs[i] + 400.0 > L) break;
+    ++blocks;
+    worst = std::max(worst, std::fabs(m.lufs[i] + 14.0));
+    lo = std::min(lo, m.lufs[i]);
+    hi = std::max(hi, m.lufs[i]);
+    if (verbose() && i % 5 == 0) std::printf("      F momentary at %.1f s: %.2f LUFS\n", m.startMs[i] / 1000.0, m.lufs[i]);
+  }
+  c.expect(blocks > 80 && worst <= 1.0, "%d momentary blocks over the %.0f s overlap, %.2f..%.2f LUFS, worst %.2f LU from -14 (limit 1.0)", blocks, L / 1000,
+           lo, hi, worst);
+
+  // For the record: the same blend on pink noise, which has far more top than a song does. The
+  // makeup models programme material, so this is reported, not gated.
+  {
+    Buf pa = pinkNoise(41, 14000, 0.3), pb = pinkNoise(43, 14000, 0.3);
+    normaliseLufs(pa, -14);
+    normaliseLufs(pb, -14);
+    Buf pm;
+    if (render(f.plan, &pa, &pb, &pm, &err)) {
+      const Momentary pmm = momentary(pm);
+      double pw = 0;
+      for (size_t i = 0; i < pmm.lufs.size() && pmm.startMs[i] + 400.0 <= L; ++i) pw = std::max(pw, std::fabs(pmm.lufs[i] + 14.0));
+      c.note("pink noise (not programme-like): worst %.2f LU from -14 over the same overlap", pw);
+    }
+  }
+
+  // True peak and finiteness on hot material.
+  {
+    const Buf hotA = hotSignal(7, 16000), hotB = hotSignal(11, 16000);
+    Buf out;
+    bool ok = render(makeFilterPlan(8000).plan, &hotA, &hotB, &out, &err);
+    for (float v : out) ok = ok && std::isfinite(v);
+    const double tp = truePeakLinear(out);
+    c.expect(ok && tp <= dbToLin(-1.0), "hot inputs (-0.1 dBFS): true peak %.3f dBTP (limit -1.0), all samples finite", linToDb(tp));
+  }
+
+  // No click: tones through the full sweep; the second and first differences stay at the inputs'.
+  {
+    const Buf sa = sine(440.0, 0.5, 12000), sb = sine(660.0, 0.5, 12000);
+    Buf out;
+    if (render(makeFilterPlan(6000).plan, &sa, &sb, &out, &err)) {
+      // From 2 ms in: the tones start from silence, and the kink of that start belongs to the source.
+      const int64_t n = frames(out), from = 96;
+      // The reference is the two songs' own steps added in power: the most an equal-power sum of them can move.
+      const double sdA = maxSecondDifference(sa, from, n), sdB = maxSecondDifference(sb, from, n);
+      const double sdIn = std::sqrt(sdA * sdA + sdB * sdB);
+      const double sdOut = maxSecondDifference(out, from, n);
+      double fdA = 0, fdB = 0, fdOut = 0;
+      for (int64_t i = from; i < n; ++i) {
+        fdA = std::max(fdA, std::fabs(static_cast<double>(sa[static_cast<size_t>(2 * i)]) - sa[static_cast<size_t>(2 * (i - 1))]));
+        fdB = std::max(fdB, std::fabs(static_cast<double>(sb[static_cast<size_t>(2 * i)]) - sb[static_cast<size_t>(2 * (i - 1))]));
+        fdOut = std::max(fdOut, std::fabs(static_cast<double>(out[static_cast<size_t>(2 * i)]) - out[static_cast<size_t>(2 * (i - 1))]));
+      }
+      const double fdIn = std::sqrt(fdA * fdA + fdB * fdB);
+      c.expect(sdOut <= 1.2 * sdIn && fdOut <= 1.2 * fdIn, "no click: second difference %.6f vs inputs %.6f (%.3fx), sample step %.5f vs %.5f (%.3fx), limit 1.2x of the songs' steps added in power",
+               sdOut, sdIn, sdOut / sdIn, fdOut, fdIn, fdOut / fdIn);
+      if (verbose()) {
+        double m = 0;
+        int64_t at = 0;
+        for (int64_t i = 2; i < n; ++i) {
+          const double d = std::fabs(static_cast<double>(out[static_cast<size_t>(2 * i)]) - 2.0 * out[static_cast<size_t>(2 * (i - 1))] + out[static_cast<size_t>(2 * (i - 2))]);
+          if (d > m) { m = d; at = i; }
+        }
+        c.note("worst second difference %.6f at %.2f ms", m, static_cast<double>(at) * 1000.0 / kRate);
+      }
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+
+  // Takeover mid-song: A is a running tone (phase 60 degrees, 0.43 of full scale at frame 0); the filters
+  // start in the steady state of that first sample, so the mix continues the sample before it.
+  {
+    Buf run = silence(static_cast<int64_t>(msToFrames(4000)));
+    addSine(run, 440.0, 0.5, kPi / 3);
+    Buf out;
+    if (render(makeFilterPlan(4000).plan, &run, nullptr, &out, &err)) {
+      const double first = out[0];
+      double stepOut = 0, stepIn = 0;
+      for (int64_t i = 1; i < 96; ++i) {
+        stepOut = std::max(stepOut, std::fabs(static_cast<double>(out[static_cast<size_t>(2 * i)]) - out[static_cast<size_t>(2 * (i - 1))]));
+        stepIn = std::max(stepIn, std::fabs(static_cast<double>(run[static_cast<size_t>(2 * i)]) - run[static_cast<size_t>(2 * (i - 1))]));
+      }
+      c.expect(std::fabs(first - run[0]) <= 0.02 && stepOut <= 1.5 * stepIn,
+               "takeover mid-song: first sample %.4f vs the song's %.4f, largest step in the first 2 ms %.4f vs %.4f (limits 0.02 and 1.5x)", first, run[0], stepOut, stepIn);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+
+  // The vocal hold: the incoming high-pass stays at 700 Hz until 4 s, then opens.
+  {
+    const double hold = 4000;
+    const FilterPlan h = makeFilterPlan(L, 500.0, hold);
+    Buf hb;
+    if (render(h.plan, nullptr, &B, &hb, &err)) {
+      const std::vector<double> mid = bandpass(hb, 100, 350), midS = bandpass(B, 100, 350);
+      double held = -99;
+      for (double t = 0.12 * L; t + 200 <= hold - 100; t += 200) held = std::max(held, bandRatioDb(mid, midS, t, t + 200, h.plan.inGain, 0.0));
+      double open = 99;
+      for (double t = h.hpOpenMs + 300; t + 200 <= L - 100; t += 200) open = std::min(open, bandRatioDb(mid, midS, t, t + 200, h.plan.inGain, 0.0));
+      c.expect(held <= -20.0 && open >= -3.0, "vocal hold: incoming 100-350 Hz is %.1f dB down while held (limit -20) and %.2f dB once open at %.0f ms (limit -3)", held, open, h.hpOpenMs);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+  return c.ok;
+}
+
+// ---- T10: S phrase segue --------------------------------------------------------------------------
+
+// Type S: equal power over `overlapMs` (<= 1 s); a bass swap at 0.5, 0.25 wide; level gains only.
+MixPlanData makeSeguePlan(double overlapMs) {
+  MixPlanData p = basePlan(MixType::kSegue);
+  p.handoffMs = std::round(overlapMs / 2);
+  equalPower(p, overlapMs);
+  bassSwap(p, 0.5 * overlapMs, 0.25 * overlapMs, -12.0);
+  return p;
+}
+
+bool testT10() {
+  Check c;
+  std::string err;
+  for (const double overlap : {250.0, 500.0, 1000.0}) {
+    // A rings out to its last frame (the hard ending is the end of the overlap), B starts on its downbeat.
+    Buf A = sine(220.0, 0.4, overlap), B = sine(330.0, 0.4, 4000);
+    addSine(B, 70.0, 0.1);
+    const MixPlanData p = makeSeguePlan(overlap);
+    Buf out;
+    if (!render(p, &A, &B, &out, &err)) {
+      c.expect(false, "%.0f ms: render failed: %s", overlap, err.c_str());
+      continue;
+    }
+    c.expect(frames(out) == static_cast<int64_t>(std::llround(msToFrames(overlap))), "%.0f ms segue renders %lld frames", overlap,
+             static_cast<long long>(frames(out)));
+
+    // No gap: in 10 ms windows the mix never sits more than 6 dB under what the two songs add up to
+    // (equal power of two uncorrelated tones = one tone's power), for longer than 50 ms.
+    const std::vector<double> mono = bandpass(out, 20, 20000);
+    const int64_t win = kRate / 100;
+    const double want = 0.4 / std::sqrt(2.0);
+    int run = 0, longest = 0;
+    double lowest = 99;
+    for (int64_t s = 0; s + win <= static_cast<int64_t>(mono.size()); s += win) {
+      const double db = linToDb(rmsOf(mono, s, s + win) / want);
+      lowest = std::min(lowest, db);
+      run = db < -6.0 ? run + 1 : 0;
+      longest = std::max(longest, run);
+    }
+    c.expect(longest * 10 <= 50, "%.0f ms: longest stretch more than 6 dB under the songs' power %d ms (limit 50); lowest 10 ms window %.1f dB", overlap, longest * 10, lowest);
+
+    // No click: 5 ms ramps at most, so the second difference stays at the inputs'.
+    const int64_t n = frames(out);
+    const double sdIn = std::max(maxSecondDifference(A, 0, n), maxSecondDifference(B, 0, n));
+    const double sdOut = maxSecondDifference(out, 0, n);
+    c.expect(sdOut <= 1.2 * sdIn, "%.0f ms: second difference %.6f vs inputs %.6f = %.3fx (limit 1.2x)", overlap, sdOut, sdIn, sdOut / sdIn);
+  }
+
+  // Hot material: true peak under -1 dBTP, and a hard cut in A (silence after 60 % of the overlap) never leaves a hole.
+  {
+    Buf hotA = hotSignal(5, 600), hotB = hotSignal(9, 4000);
+    Buf out;
+    bool ok = render(makeSeguePlan(600.0), &hotA, &hotB, &out, &err);
+    for (float v : out) ok = ok && std::isfinite(v);
+    const double tp = truePeakLinear(out);
+    c.expect(ok && tp <= dbToLin(-1.0), "hot inputs: true peak %.3f dBTP (limit -1.0)", linToDb(tp));
+
+    Buf cutA = hotSignal(5, 600);
+    for (int64_t i = static_cast<int64_t>(msToFrames(360)); i < frames(cutA); ++i) cutA[static_cast<size_t>(2 * i)] = cutA[static_cast<size_t>(2 * i + 1)] = 0.0f;
+    Buf cutOut;
+    if (render(makeSeguePlan(600.0), &cutA, &hotB, &cutOut, &err)) {
+      const std::vector<double> mono = bandpass(cutOut, 20, 20000);
+      // From 60 % of the overlap on, A is gone and B carries the mix: its gain is already >= sin(0.6 * pi/2) = 0.81.
+      const double db = linToDb(rmsOf(mono, static_cast<int64_t>(msToFrames(400)), static_cast<int64_t>(msToFrames(600))) /
+                                std::max(1e-9, rmsOf(bandpass(hotB, 20, 20000), static_cast<int64_t>(msToFrames(400)), static_cast<int64_t>(msToFrames(600)))));
+      c.expect(db >= -3.0, "A stops dead at 60 %% of the overlap: the mix after it is B at %.1f dB re its source (limit -3)", db);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+  return c.ok;
+}
+
 struct Entry {
   const char* id;
   const char* name;
@@ -779,6 +1095,8 @@ int runAll(const std::vector<std::string>& only) {
       {"T5", "loudness", testT5},
       {"T7", "envelope accuracy", testT7},
       {"T8", "speed, allocation, determinism", testT8},
+      {"T9", "F filter blend: sweeps, bass, loudness, peak, clicks", testT9},
+      {"T10", "S phrase segue: no gap, no click", testT10},
   };
   int failed = 0, ran = 0;
   for (const Entry& t : tests) {

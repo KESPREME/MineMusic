@@ -21,7 +21,7 @@
 
 namespace minemix {
 
-enum class MixType : char { kGapless = 'G', kBeat = 'B', kFilter = 'F', kCrossfade = 'X' };
+enum class MixType : char { kGapless = 'G', kBeat = 'B', kFilter = 'F', kSegue = 'S', kCrossfade = 'X' };
 enum class Curve : uint8_t { kLinear = 0, kExp = 1 };
 
 struct EnvPoint {
@@ -58,9 +58,9 @@ struct MixPlanData {
   Envelope inGain;   // linear multiplier on the incoming song
   Envelope outLowDb; // 200 Hz low-shelf gain on the outgoing song, dB
   Envelope inLowDb;  // same, incoming
-  Envelope outLpHz;  // P3 (filters): present in the format, rejected by the P1 renderer
-  Envelope outHpHz;
-  Envelope inHpHz;
+  Envelope outLpHz;  // 4th-order Butterworth low-pass on the outgoing song, Hz (empty = bypassed)
+  Envelope outHpHz;  // high-pass on the outgoing song
+  Envelope inHpHz;   // high-pass on the incoming song
   Envelope inRate;   // incoming speed multiplier: B source advances inRate ms per mix ms
 };
 

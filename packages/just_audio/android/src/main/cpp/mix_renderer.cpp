@@ -268,6 +268,199 @@ class LowShelf {
   double z_[4] = {0, 0, 0, 0};
 };
 
+// ---- 4th-order Butterworth low-/high-pass, cutoff automated per sample -----------------
+//
+// Two RBJ biquads in series (Q 0.5412 and 1.3066: the Butterworth pole pairs), 24 dB/octave.
+// Like the shelf, the coefficients are re-derived every kShelfSub samples and interpolated in
+// between (the stability triangle is convex, so interpolating two stable sections stays
+// stable); transposed direct form II in double. Used for the F blend's sweeps; when its
+// envelope is empty the filter is not run at all.
+
+enum class PassKind { kLow, kHigh };
+
+Coef passCoef(PassKind kind, double sr, double f0, double q) {
+  const double w0 = 2.0 * kPi * std::min(std::max(f0, 10.0), 0.45 * sr) / sr;
+  const double cw = std::cos(w0);
+  const double alpha = std::sin(w0) / (2.0 * q);
+  const double a0 = 1.0 + alpha;
+  Coef c;
+  if (kind == PassKind::kLow) {
+    c.b0 = (1.0 - cw) / 2.0 / a0;
+    c.b1 = (1.0 - cw) / a0;
+    c.b2 = c.b0;
+  } else {
+    c.b0 = (1.0 + cw) / 2.0 / a0;
+    c.b1 = -(1.0 + cw) / a0;
+    c.b2 = c.b0;
+  }
+  c.a1 = -2.0 * cw / a0;
+  c.a2 = (1.0 - alpha) / a0;
+  return c;
+}
+
+class ButterPass {
+ public:
+  void prepare(double sr, PassKind kind) {
+    sr_ = sr;
+    kind_ = kind;
+    started_ = false;
+    for (double& z : z_) z = 0;
+  }
+
+  // `hz[i]` is the cutoff at sample i.
+  void process(float* l, float* r, const float* hz, int n) {
+    static const double kQ[2] = {0.5411961, 1.3065630};
+    if (!started_) {
+      for (int s = 0; s < 2; ++s) cur_[s] = passCoef(kind_, sr_, hz[0], kQ[s]);
+      started_ = true;
+      // The song is already running when the mix takes over: start each section as if its input
+      // had been this first sample forever (the steady state of a constant), so the filter does
+      // not answer a step from silence with a click.
+      double xl = l[0], xr = r[0];
+      for (int s = 0; s < 2; ++s) {
+        const Coef& q = cur_[s];
+        const double dc = (q.b0 + q.b1 + q.b2) / (1.0 + q.a1 + q.a2);
+        double* z = z_ + 4 * s;
+        z[0] = (dc - q.b0) * xl;
+        z[1] = q.b2 * xl - q.a2 * dc * xl;
+        z[2] = (dc - q.b0) * xr;
+        z[3] = q.b2 * xr - q.a2 * dc * xr;
+        xl *= dc;
+        xr *= dc;
+      }
+    }
+    int i = 0;
+    while (i < n) {
+      const int len = std::min(kShelfSub, n - i);
+      const double target = hz[i + len - 1];
+      Coef t[2];
+      for (int s = 0; s < 2; ++s) t[s] = passCoef(kind_, sr_, target, kQ[s]);
+      const double inv = 1.0 / len;
+      Coef d[2], c[2];
+      for (int s = 0; s < 2; ++s) {
+        d[s].b0 = (t[s].b0 - cur_[s].b0) * inv;
+        d[s].b1 = (t[s].b1 - cur_[s].b1) * inv;
+        d[s].b2 = (t[s].b2 - cur_[s].b2) * inv;
+        d[s].a1 = (t[s].a1 - cur_[s].a1) * inv;
+        d[s].a2 = (t[s].a2 - cur_[s].a2) * inv;
+        c[s] = cur_[s];
+      }
+      for (int k = 0; k < len; ++k) {
+        double xl = l[i + k], xr = r[i + k];
+        for (int s = 0; s < 2; ++s) {
+          Coef& q = c[s];
+          q.b0 += d[s].b0; q.b1 += d[s].b1; q.b2 += d[s].b2; q.a1 += d[s].a1; q.a2 += d[s].a2;
+          double* z = z_ + 4 * s;
+          const double yl = q.b0 * xl + z[0];
+          z[0] = q.b1 * xl - q.a1 * yl + z[1];
+          z[1] = q.b2 * xl - q.a2 * yl;
+          const double yr = q.b0 * xr + z[2];
+          z[2] = q.b1 * xr - q.a1 * yr + z[3];
+          z[3] = q.b2 * xr - q.a2 * yr;
+          xl = yl;
+          xr = yr;
+        }
+        l[i + k] = static_cast<float>(xl);
+        r[i + k] = static_cast<float>(xr);
+      }
+      for (int s = 0; s < 2; ++s) cur_[s] = t[s];
+      i += len;
+    }
+  }
+
+ private:
+  double sr_ = 48000;
+  PassKind kind_ = PassKind::kLow;
+  Coef cur_[2];
+  bool started_ = false;
+  double z_[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+};
+
+// ---- loudness makeup for the filtered blend ----------------------------------------------
+//
+// Taking the top off one song, the bottom off the other and swapping their bass removes power
+// while the gains stay equal-power, so the mix would dip by a LU or more in the middle of the
+// overlap. For a plan with filter envelopes the renderer therefore estimates the share of a
+// song's K-weighted power that each chain keeps, for a programme-like spectrum (white noise
+// through a one-pole low-pass at 800 Hz and a one-pole high-pass at 50 Hz: flat to 800 Hz, then
+// -6 dB per octave, roughly the long-term spectrum of popular music), and lifts both songs by one
+// factor so the mix keeps the power the unfiltered gains would have given. The factor is never
+// below 1 and never above +4 dB. It is a model of a typical song, not a measurement of these two:
+// a bass-heavy pair dips more than it predicts, a thin one less.
+class FilterMakeup {
+ public:
+  static constexpr int kN = 48;
+  static constexpr double kModelRate = 48000.0;  // the K-weighting coefficients below are for 48 kHz
+
+  FilterMakeup() {
+    double sum = 0;
+    for (int i = 0; i < kN; ++i) {
+      f_[i] = 25.0 * std::pow(18000.0 / 25.0, static_cast<double>(i) / (kN - 1));
+      const double lp = 1.0 / (1.0 + (f_[i] / 800.0) * (f_[i] / 800.0));
+      const double hp = (f_[i] / 50.0) * (f_[i] / 50.0) / (1.0 + (f_[i] / 50.0) * (f_[i] / 50.0));
+      const double w = 2.0 * kPi * f_[i] / kModelRate;
+      const double k = biquadPower(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241,
+                                   0.73248077421585, w) *
+                       biquadPower(1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621, w);
+      w_[i] = lp * hp * k * f_[i];  // a log-spaced grid: the bandwidth of a point grows with f
+      sum += w_[i];
+    }
+    for (double& w : w_) w /= sum;
+  }
+
+  // The share of the programme's power a chain keeps: a 4th-order low-pass at lpHz (<= 0: none),
+  // a 4th-order high-pass at hpHz (<= 0: none), the 200 Hz low shelf at lowDb.
+  double kept(double lpHz, double hpHz, double lowDb) const {
+    double total = 0;
+    const bool shelf = std::fabs(lowDb) > 0.01;
+    const double a = std::pow(10.0, lowDb / 40.0);
+    for (int i = 0; i < kN; ++i) {
+      const double f = f_[i];
+      double h = 1.0;
+      if (lpHz > 0) {
+        const double x = f / lpHz, x2 = x * x, x4 = x2 * x2;
+        h *= 1.0 / (1.0 + x4 * x4);
+      }
+      if (hpHz > 0) {
+        const double x = f / hpHz, x2 = x * x, x4 = x2 * x2, x8 = x4 * x4;
+        h *= x8 / (1.0 + x8);
+      }
+      if (shelf) h *= shelfPower(f, a);
+      total += w_[i] * h;
+    }
+    return total;
+  }
+
+  // The lift (>= 1, <= +4 dB) that keeps the mix's power at gOut^2 + gIn^2.
+  double lift(double gOut, double gIn, double lpOut, double hpOut, double lowOutDb, double hpIn,
+              double lowInDb) const {
+    const double want = gOut * gOut + gIn * gIn;
+    const double got = gOut * gOut * kept(lpOut, hpOut, lowOutDb) + gIn * gIn * kept(0.0, hpIn, lowInDb);
+    if (want < 1e-9 || got < 1e-12) return 1.0;
+    return std::min(1.5849, std::max(1.0, std::sqrt(want / got)));
+  }
+
+ private:
+  static double biquadPower(double b0, double b1, double b2, double a1, double a2, double w) {
+    const double c1 = std::cos(w), s1 = std::sin(w), c2 = std::cos(2 * w), s2 = std::sin(2 * w);
+    const double nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
+    const double dr = 1.0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+    return (nr * nr + ni * ni) / std::max(1e-30, dr * dr + di * di);
+  }
+
+  // |H|^2 of the RBJ low shelf (slope 1, corner kShelfHz) of linear amplitude A = 10^(dB/40).
+  static double shelfPower(double f, double a) {
+    const double wn = std::tan(kPi * f / kModelRate) / std::tan(kPi * kShelfHz / kModelRate);
+    const double b = std::sqrt(a) * std::sqrt(2.0) * wn;
+    const double nr = a * (a - wn * wn), ni = a * b;
+    const double dr = 1.0 - a * wn * wn, di = b;
+    return (nr * nr + ni * ni) / std::max(1e-30, dr * dr + di * di);
+  }
+
+  double f_[kN] = {};
+  double w_[kN] = {};
+};
+
 // ---- true-peak lookahead limiter -------------------------------------------------------
 //
 // Peak: for every sample interval the largest of the two end samples and three
@@ -454,9 +647,10 @@ struct MixRenderer::Impl {
   int64_t pos = 0;  // input frames processed
 
   // envelopes
-  CompiledEnv cOutGain, cInGain, cOutLow, cInLow;
-  EnvCursor curOutGain, curInGain, curOutLow, curInLow;
+  CompiledEnv cOutGain, cInGain, cOutLow, cInLow, cOutLp, cOutHp, cInHp;
+  EnvCursor curOutGain, curInGain, curOutLow, curInLow, curOutLp, curOutHp, curInHp;
   bool hasLow = false;
+  bool hasOutLp = false, hasOutHp = false, hasInHp = false;
   double levelLin = 1.0;
 
   // B source, planar, zero padded
@@ -473,9 +667,12 @@ struct MixRenderer::Impl {
 
   // per-block scratch (preallocated)
   std::vector<float> aL, aR, bL, bR, mL, mR;
-  std::vector<float> gOut, gIn, dbOut, dbIn;
+  std::vector<float> gOut, gIn, dbOut, dbIn, hzOutLp, hzOutHp, hzInHp;
 
   LowShelf shelfOut, shelfIn;
+  ButterPass lpOut, hpOut, hpIn;
+  FilterMakeup makeup;
+  double makeupPrev = 1.0;
   TruePeakLimiter limiter;
   uint32_t rng = 0x9E3779B9u;
 
@@ -539,6 +736,9 @@ struct MixRenderer::Impl {
         dbOut[k] = static_cast<float>(curOutLow.next());
         dbIn[k] = static_cast<float>(curInLow.next());
       }
+      if (hasOutLp) hzOutLp[k] = static_cast<float>(curOutLp.next());
+      if (hasOutHp) hzOutHp[k] = static_cast<float>(curOutHp.next());
+      if (hasInHp) hzInHp[k] = static_cast<float>(curInHp.next());
     }
     for (int i = 0; i < n; ++i) {
       const size_t k = static_cast<size_t>(i);
@@ -547,14 +747,35 @@ struct MixRenderer::Impl {
       bL[k] *= gIn[k];
       bR[k] *= gIn[k];
     }
+    // The F blend's sweeps: the outgoing song's top closes, the incoming song's bottom opens.
+    if (hasOutHp) hpOut.process(aL.data(), aR.data(), hzOutHp.data(), n);
+    if (hasOutLp) lpOut.process(aL.data(), aR.data(), hzOutLp.data(), n);
+    if (hasInHp) hpIn.process(bL.data(), bR.data(), hzInHp.data(), n);
     if (hasLow) {
       shelfOut.process(aL.data(), aR.data(), dbOut.data(), n);
       shelfIn.process(bL.data(), bR.data(), dbIn.data(), n);
     }
-    for (int i = 0; i < n; ++i) {
-      const size_t k = static_cast<size_t>(i);
-      mL[k] = aL[k] + bL[k];
-      mR[k] = aR[k] + bR[k];
+    if (hasOutLp || hasOutHp || hasInHp) {
+      // Loudness makeup, evaluated at the middle of the block and ramped to over its length.
+      const size_t mid = static_cast<size_t>(n / 2);
+      const double lift = makeup.lift(gOut[mid], gIn[mid], hasOutLp ? hzOutLp[mid] : 0.0,
+                                      hasOutHp ? hzOutHp[mid] : 0.0, hasLow ? dbOut[mid] : 0.0,
+                                      hasInHp ? hzInHp[mid] : 0.0, hasLow ? dbIn[mid] : 0.0);
+      const double step = (lift - makeupPrev) / n;
+      double g = makeupPrev;
+      for (int i = 0; i < n; ++i) {
+        g += step;
+        const size_t k = static_cast<size_t>(i);
+        mL[k] = static_cast<float>((aL[k] + bL[k]) * g);
+        mR[k] = static_cast<float>((aR[k] + bR[k]) * g);
+      }
+      makeupPrev = lift;
+    } else {
+      for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        mL[k] = aL[k] + bL[k];
+        mR[k] = aR[k] + bR[k];
+      }
     }
 
     limiter.process(mL.data(), mR.data(), mL.data(), mR.data(), n);
@@ -602,10 +823,6 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
     err = "render: sample rate outside 8000..192000";
     return false;
   }
-  if (!plan.outLpHz.empty() || !plan.outHpHz.empty() || !plan.inHpHz.empty()) {
-    err = "render: LP/HP filter envelopes need the P3 renderer";
-    return false;
-  }
   if (bFrames < 0 || (bFrames > 0 && b == nullptr)) {
     err = "render: bad B region";
     return false;
@@ -632,14 +849,28 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
   m.curInGain.init(&m.cInGain, 0.0);
   m.curOutLow.init(&m.cOutLow, 0.0);
   m.curInLow.init(&m.cInLow, 0.0);
+  compileEnv(plan.outLpHz, m.sr, &m.cOutLp);
+  compileEnv(plan.outHpHz, m.sr, &m.cOutHp);
+  compileEnv(plan.inHpHz, m.sr, &m.cInHp);
+  m.hasOutLp = !m.cOutLp.empty();
+  m.hasOutHp = !m.cOutHp.empty();
+  m.hasInHp = !m.cInHp.empty();
+  m.curOutLp.init(&m.cOutLp, 20000.0);
+  m.curOutHp.init(&m.cOutHp, 20.0);
+  m.curInHp.init(&m.cInHp, 20.0);
 
   // Scratch and limiter.
   const size_t blk = static_cast<size_t>(kBlock);
-  for (std::vector<float>* v : {&m.aL, &m.aR, &m.bL, &m.bR, &m.mL, &m.mR, &m.gOut, &m.gIn, &m.dbOut, &m.dbIn}) {
+  for (std::vector<float>* v : {&m.aL, &m.aR, &m.bL, &m.bR, &m.mL, &m.mR, &m.gOut, &m.gIn, &m.dbOut, &m.dbIn,
+                                  &m.hzOutLp, &m.hzOutHp, &m.hzInHp}) {
     v->assign(blk, 0.0f);
   }
   m.shelfOut.prepare(m.sr);
   m.shelfIn.prepare(m.sr);
+  m.makeupPrev = 1.0;
+  m.lpOut.prepare(m.sr, PassKind::kLow);
+  m.hpOut.prepare(m.sr, PassKind::kHigh);
+  m.hpIn.prepare(m.sr, PassKind::kHigh);
   m.limiter.prepare(m.sr, plan.limiterCeilingDb - options.limiterMarginDb, kLimiterLookaheadMs,
                     kLimiterReleaseMs);
 

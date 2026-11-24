@@ -160,12 +160,12 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('mix_render_host_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  test('the C++ render tests T0-T8 pass', () async {
+  test('the C++ render tests T0-T10 pass', () async {
     final r = await Process.run(_cli!, <String>['--test']);
     // ignore: avoid_print
     if (r.exitCode != 0) print('${r.stdout}\n${r.stderr}');
     expect(r.exitCode, 0);
-    expect(r.stdout, contains('8 of 8 render tests passed'));
+    expect(r.stdout, contains('10 of 10 render tests passed'));
   }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 100)));
 
   test('the resampler tests R1-R5 pass', () async {
@@ -275,7 +275,7 @@ void main() {
       expect(run.stderr, contains('strictly increasing'));
     });
 
-    test('the CLI refuses LP/HP envelopes until the P3 renderer exists', () async {
+    test('the CLI renders LP/HP envelopes (the F blend) to the planned length, finite', () async {
       const f = MixPlan(
         id: 'f',
         type: MixType.filter,
@@ -286,10 +286,13 @@ void main() {
         outGain: MixEnvelope([MixPoint(0, 1), MixPoint(500, 0)]),
         inGain: MixEnvelope([MixPoint(0, 0), MixPoint(500, 1)]),
         outLpHz: MixEnvelope([MixPoint(0, 7000), MixPoint(500, 300, MixCurve.exp)]),
+        inHpHz: MixEnvelope([MixPoint(0, 1200), MixPoint(300, 20, MixCurve.exp)]),
       );
       final run = await _render(dir, f, aSong, bSong);
-      expect(run.exit, isNot(0));
-      expect(run.stderr, contains('P3'));
+      expect(run.exit, 0, reason: run.stderr);
+      final wav = _readWav(run.out);
+      expect(wav.frames, (500 * _rate / 1000).round());
+      expect(wav.samples.every((v) => v.isFinite), isTrue);
     });
   }, skip: _skip.isEmpty ? false : _skip);
 }
