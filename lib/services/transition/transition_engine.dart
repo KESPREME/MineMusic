@@ -1132,9 +1132,9 @@ class TransitionEngine {
   int _nStartedAt = 0;
 
   /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
-  /// whole, as it would for the player, instead of when ExoPlayer prepares the next item). A host
-  /// throttles a plain download to a small multiple of the song's own length, so a song that is only
-  /// started a minute ahead may not be whole in time (device run 2: 3 of 7 pairs).
+  /// whole, as it would for the player, instead of when ExoPlayer prepares the next item). Started a
+  /// minute ahead, 3 of 7 pairs were not whole in time (device run 2); the cause is unconfirmed (host
+  /// throttling of a plain download is the guess), so the lead is doubled.
   static const int nativePrefetchLeadMs = 120000;
 
   /// Still waiting for the incoming song's file this close to the takeover: refused as
