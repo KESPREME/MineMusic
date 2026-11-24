@@ -26,7 +26,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'beat_grid_stats.dart';
+import 'beat_this_postprocess.dart';
+import 'fft.dart';
 import 'loudness.dart';
+import 'musical_key.dart';
 import 'track_analysis.dart';
 
 /// Everything the analyser needs to know about the signal it is given.
@@ -37,6 +41,7 @@ class AnalysisInput {
     required this.durationMs,
     this.side,
     this.sampleRate = AudioAnalyzer.sampleRate,
+    this.beatLogits,
   });
 
   /// Mono (the mid, (L+R)/2), 16-bit.
@@ -50,6 +55,10 @@ class AnalysisInput {
   /// The duration of the SONG (from the player), not of the decoded signal.
   final int durationMs;
   final int sampleRate;
+
+  /// What the Beat This! network said about this song, when it ran. The beat grid is then read
+  /// from it, not from the spectral-flux tracker below (which stays as the fallback).
+  final BeatLogits? beatLogits;
 }
 
 /// Isolate entry point ([compute] takes a top-level function).
@@ -59,6 +68,7 @@ TrackAnalysis analyzeInput(AnalysisInput input) => AudioAnalyzer.analyze(
       durationMs: input.durationMs,
       side: input.side,
       sampleRate: input.sampleRate,
+      beatLogits: input.beatLogits,
     );
 
 class AudioAnalyzer {
@@ -91,6 +101,7 @@ class AudioAnalyzer {
     required int durationMs,
     Int16List? side,
     int sampleRate = AudioAnalyzer.sampleRate,
+    BeatLogits? beatLogits,
   }) {
     if (pcm.length < sampleRate * 2) {
       return TrackAnalysis(trackId: trackId, durationMs: durationMs);
@@ -104,9 +115,21 @@ class AudioAnalyzer {
     var confidence = 0.0;
     var beats = const <int>[];
     var downbeats = const <int>[];
+    var src = TrackAnalysis.srcDsp;
 
     final seconds = pcm.length / sampleRate;
-    if (seconds >= minBeatSeconds) {
+    if (beatLogits != null && seconds >= minBeatSeconds) {
+      // The network ran: its answer stands, including "there is no beat here".
+      final picks = BeatThisPostprocess.picks(beatLogits.beat, beatLogits.downbeat);
+      final stats = BeatGridStats.of(picks.beatsMs, picks.downbeatsMs);
+      src = TrackAnalysis.srcBeatThis;
+      if (stats.bpm > 0) {
+        bpm = stats.bpm;
+        confidence = stats.confidence;
+        beats = picks.beatsMs;
+        downbeats = picks.downbeatsMs;
+      }
+    } else if (seconds >= minBeatSeconds) {
       final onsets = _onsets(pcm, sampleRate);
       final grid = _beats(onsets, sampleRate);
       if (grid != null) {
@@ -116,6 +139,9 @@ class AudioAnalyzer {
         downbeats = grid.downbeatsMs;
       }
     }
+
+    // The key, when there is enough music to hear one.
+    final key = seconds >= minBeatSeconds ? KeyFinder.of(pcm, sampleRate) : null;
 
     return TrackAnalysis(
       trackId: trackId,
@@ -144,6 +170,9 @@ class AudioAnalyzer {
       downbeatsMs: downbeats,
       integratedLufs: loudness.integratedLufs,
       levelsLufs: loudness.secondsLufs,
+      src: src,
+      key: key?.camelot ?? '',
+      keyConf: key?.strength ?? 0,
     );
   }
 
@@ -446,7 +475,7 @@ class AudioAnalyzer {
   /// Spectral flux, full band and low band, one value per [hop] samples.
   static _Onsets _onsets(Int16List pcm, int rate) {
     final frames = (pcm.length - fftSize) ~/ hop + 1;
-    final fft = _Fft(fftSize);
+    final fft = Fft(fftSize);
     final window = Float64List(fftSize);
     for (var i = 0; i < fftSize; i++) {
       window[i] = 0.5 - 0.5 * math.cos(2 * math.pi * i / (fftSize - 1));
@@ -816,63 +845,4 @@ class BeatGrid {
 
   /// The share of the song's stretches whose own tempo agrees with the whole's.
   final double agreement;
-}
-
-/// An in-place radix-2 FFT.
-class _Fft {
-  _Fft(this.n)
-      : _cos = Float64List(n ~/ 2),
-        _sin = Float64List(n ~/ 2),
-        _rev = Int32List(n) {
-    assert(n & (n - 1) == 0, 'size must be a power of two');
-    for (var i = 0; i < n ~/ 2; i++) {
-      _cos[i] = math.cos(2 * math.pi * i / n);
-      _sin[i] = -math.sin(2 * math.pi * i / n);
-    }
-    final bits = (math.log(n) / math.ln2).round();
-    for (var i = 0; i < n; i++) {
-      var r = 0;
-      for (var b = 0; b < bits; b++) {
-        if (i & (1 << b) != 0) r |= 1 << (bits - 1 - b);
-      }
-      _rev[i] = r;
-    }
-  }
-
-  final int n;
-  final Float64List _cos;
-  final Float64List _sin;
-  final Int32List _rev;
-
-  void transform(Float64List re, Float64List im) {
-    for (var i = 0; i < n; i++) {
-      final j = _rev[i];
-      if (j > i) {
-        final tr = re[i];
-        re[i] = re[j];
-        re[j] = tr;
-        final ti = im[i];
-        im[i] = im[j];
-        im[j] = ti;
-      }
-    }
-    for (var size = 2; size <= n; size <<= 1) {
-      final halfSize = size >> 1;
-      final step = n ~/ size;
-      for (var start = 0; start < n; start += size) {
-        for (var k = 0; k < halfSize; k++) {
-          final wr = _cos[k * step];
-          final wi = _sin[k * step];
-          final a = start + k;
-          final b = a + halfSize;
-          final tr = re[b] * wr - im[b] * wi;
-          final ti = re[b] * wi + im[b] * wr;
-          re[b] = re[a] - tr;
-          im[b] = im[a] - ti;
-          re[a] += tr;
-          im[a] += ti;
-        }
-      }
-    }
-  }
 }

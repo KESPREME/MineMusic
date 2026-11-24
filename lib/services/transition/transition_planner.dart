@@ -262,6 +262,21 @@ class TransitionPlanner {
   /// Grid confidence from which a length is counted in beats and a start sits on a bar line.
   static const double alignConfidence = 0.3;
 
+  /// Keys this many steps apart on the Camelot wheel clash: a beat-matched overlap is then at most
+  /// [clashMaxBeats] beats. Keys further than [longMaxKeyDistance] apart rule out [MixLength.long].
+  static const int clashKeyDistance = 4;
+  static const int clashMaxBeats = 8;
+  static const int longMaxKeyDistance = 1;
+
+  /// Steps between the keys of [out] and [inc] on the Camelot wheel, or null when either key was not
+  /// measured or is too weak to believe (the planner then behaves as it did before keys existed).
+  static int? keyDistance(TrackAnalysis out, TrackAnalysis inc) {
+    final a = out.musicalKey;
+    final b = inc.musicalKey;
+    if (a == null || b == null) return null;
+    return a.distanceTo(b);
+  }
+
   /// "Instrumental enough" for [MixLength.long]: the outgoing song's closing stretch and the
   /// incoming song's opening [instrumentalWindowMs] are each at least this far under their
   /// song's own loudness. The analysis has no vocal detector; a quiet outro and a quiet intro
@@ -274,9 +289,9 @@ class TransitionPlanner {
   static bool _leavesEarly(PlanRequest r, TrackAnalysis out, int contentEnd) =>
       r.mixEarly && out.mixOutMs > 0 && out.mixOutMs < contentEnd - smartMinFadeMs;
 
-  /// The length actually used: [MixLength.long] only when both sides are instrumental enough
-  /// around the join (the outgoing song from [fromMs] to [contentEnd], the incoming from [cue]),
-  /// else [MixLength.balanced]. The other lengths are used as chosen.
+  /// The length actually used: [MixLength.long] only when the keys are within [longMaxKeyDistance]
+  /// steps (or not known) and both sides are instrumental enough around the join (the outgoing song
+  /// from [fromMs] to [contentEnd], the incoming from [cue]), else [MixLength.balanced]. The other lengths are used as chosen.
   static MixLength effectiveMixLength(
     MixLength wanted,
     TrackAnalysis out,
@@ -286,6 +301,9 @@ class TransitionPlanner {
     required int cue,
   }) {
     if (wanted != MixLength.long) return wanted;
+    // Songs in distant keys are not held together for 32 beats.
+    final keys = keyDistance(out, inc);
+    if (keys != null && keys > longMaxKeyDistance) return MixLength.balanced;
     if (!out.hasLoudness || !inc.hasLoudness) return MixLength.balanced;
     final outTail = out.lufsBetween(fromMs, contentEnd);
     final inHead = inc.lufsBetween(cue, cue + instrumentalWindowMs);
@@ -332,7 +350,10 @@ class TransitionPlanner {
     // Overlap in whole bars of the outgoing song: 4, 8 or 16 beats.
     final beatMs = 60000.0 / out.bpm;
     final barMs = beatMs * 4;
-    final bars = math.max(1, (fade / barMs).round());
+    var bars = math.max(1, (fade / barMs).round());
+    // Keys that clash are heard for at most 8 beats.
+    final keys = keyDistance(out, inc);
+    if (keys != null && keys >= clashKeyDistance) bars = math.min(bars, clashMaxBeats ~/ 4);
     final overlap = (bars * barMs).round();
 
     // The latest outgoing bar line that still lets the overlap finish inside
@@ -581,8 +602,11 @@ class MixPlanner {
     final beatMs = 60000.0 / out.bpm;
     final barMs = beatMs * 4;
     final stretched = (stretch - 1).abs() > shortOverlapRateDeviation;
-    var beats = stretched ? math.min(length.beats, shortOverlapBeats) : length.beats;
-    beats = math.max(beats, ((stretched ? minOverlapMs : length.gridMinMs) / beatMs).ceil());
+    // A stretched pair, and a pair in clashing keys, is mixed for at most 8 beats.
+    final keys = TransitionPlanner.keyDistance(out, inc);
+    final short = stretched || (keys != null && keys >= TransitionPlanner.clashKeyDistance);
+    var beats = short ? math.min(length.beats, shortOverlapBeats) : length.beats;
+    beats = math.max(beats, ((short ? minOverlapMs : length.gridMinMs) / beatMs).ceil());
     beats = math.min(beats, (length.gridMaxMs / beatMs).floor());
     final overlap = _round1(beats * beatMs);
 

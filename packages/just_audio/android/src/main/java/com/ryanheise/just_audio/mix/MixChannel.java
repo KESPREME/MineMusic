@@ -63,12 +63,16 @@ public final class MixChannel {
     public static Result arm(int sessionId, String id, String type, String planJson, String inFile,
                              long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs)
             throws ArmException {
+        // Counted while the region is decoded and the renderer opened: the beat analysis stays out of it.
+        MixControl.armingStarted();
         try {
             return armUnlogged(sessionId, id, type, planJson, inFile, takeoverMs, cueMs, handoffMs, regionMs, budgetMs);
         } catch (ArmException e) {
             // Log.i, not Log.d: some OEM builds drop debug lines, and a refusal is what a tester looks for.
             Log.i(TAG, "arm refused " + id + " type=" + type + " reason=" + e.reason + " (" + e.getMessage() + ")");
             throw e;
+        } finally {
+            MixControl.armingDone();
         }
     }
 

@@ -387,6 +387,29 @@ public class MixPipelineTest {
     }
 
     @Test
+    public void isMixBusy_isTrueFromTheArmToTheEndOfTheMix_andWhileArming() throws Exception {
+        open(true);
+        assertFalse("a sink passing audio through is not busy", MixControl.isMixBusy());
+        final long takeoverMs = 500;
+        final long t = takeoverIdx(takeoverMs);
+        arm(200_000, 100_000, takeoverMs);
+        assertTrue("armed: the beat analysis keeps out", MixControl.isMixBusy());
+        feedA(0, t + 3000);
+        assertEquals(MixAudioSink.State.RENDER, sink.stateForTest());
+        assertTrue("rendering", MixControl.isMixBusy());
+        MixControl.abort(77, "user");
+        feedA(t + 3000, t + 3000 + 12000);
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertFalse("and free again once the sink is back to passing", MixControl.isMixBusy());
+
+        // While a mix is being prepared (region decode, renderer open) there is no sink state yet.
+        MixControl.armingStarted();
+        assertTrue(MixControl.isMixBusy());
+        MixControl.armingDone();
+        assertFalse(MixControl.isMixBusy());
+    }
+
+    @Test
     public void armed_waitsForTheExactTakeoverFrame_thenRenders() throws Exception {
         open(true);
         final long takeoverMs = 500;

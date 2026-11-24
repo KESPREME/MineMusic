@@ -20,6 +20,8 @@ TrackAnalysis fixtureAnalysis(
   int firstBeatMs = 0,
   double? lufs,
   List<double>? levelsLufs,
+  String key = '',
+  double keyConf = 0.8,
 }) {
   final beats = <int>[];
   final downbeats = <int>[];
@@ -48,6 +50,8 @@ TrackAnalysis fixtureAnalysis(
         (lufs == null
             ? const <double>[]
             : List<double>.filled((durationMs / 1000).ceil(), lufs)),
+    key: key,
+    keyConf: key.isEmpty ? 0 : keyConf,
   );
 }
 
@@ -93,6 +97,7 @@ TrackAnalysis outgoingSong({
   int firstBeatMs = 0,
   int mixOutMs = 0,
   List<double>? levelsLufs,
+  String key = '',
 }) =>
     fixtureAnalysis('a',
         outroStartMs: 190000,
@@ -102,7 +107,8 @@ TrackAnalysis outgoingSong({
         confidence: confidence,
         firstBeatMs: firstBeatMs,
         lufs: lufs,
-        levelsLufs: levelsLufs);
+        levelsLufs: levelsLufs,
+        key: key);
 
 /// A song whose music starts 1.2 s in, first beat at 1.0 s.
 TrackAnalysis incomingSong({
@@ -111,6 +117,7 @@ TrackAnalysis incomingSong({
   double? lufs,
   int mixInMs = 0,
   List<double>? levelsLufs,
+  String key = '',
 }) =>
     fixtureAnalysis('b',
         audibleStartMs: 1200,
@@ -119,4 +126,5 @@ TrackAnalysis incomingSong({
         confidence: confidence,
         firstBeatMs: 1000,
         lufs: lufs,
-        levelsLufs: levelsLufs);
+        levelsLufs: levelsLufs,
+        key: key);
