@@ -221,17 +221,39 @@ void main() {
       expect(peak, lessThan(0.9), reason: 'the -1 dBTP limiter ceiling');
     });
 
-    test('type X with a level release renders the 8 s release too', () async {
+    test('type F (the planner\'s choice for a pair without a grid) with a level release renders the 8 s release too', () async {
       final plan = MixPlanner.plan(fixtureRequest(
         outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14),
         incoming: incomingSong(bpm: 0, confidence: 0, lufs: -20),
       ))!;
-      expect(plan.type, MixType.crossfade);
+      expect(plan.type, MixType.filter);
       expect(plan.levelDb, 6.0);
+      expect(plan.outLpHz.isNotEmpty && plan.inHpHz.isNotEmpty, isTrue);
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
-      expect(plan.mixMs, 7000 + MixPlanner.levelReleaseMs);
+      expect(plan.mixMs, 8000 + MixPlanner.levelReleaseMs);
+    });
+
+    test('type X (no analysis: the Mix length) renders to the planned length', () async {
+      final plan = MixPlanner.plan(fixtureRequest())!;
+      expect(plan.type, MixType.crossfade);
+      expect(plan.mixMs, 10000);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
+    });
+
+    test('type S (a hard ending) renders to the planned length', () async {
+      final plan = MixPlanner.plan(fixtureRequest(
+        outgoing: outgoingSong(hardEnd: true),
+        incoming: incomingSong(),
+      ))!;
+      expect(plan.type, MixType.segue);
+      final run = await _render(dir, plan, aSong, bSong);
+      expect(run.exit, 0, reason: run.stderr);
+      expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
+      expect(plan.mixMs, 250);
     });
 
     test('type G renders nothing: the sink stays in PASS', () async {

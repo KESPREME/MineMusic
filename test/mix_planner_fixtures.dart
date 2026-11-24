@@ -22,6 +22,8 @@ TrackAnalysis fixtureAnalysis(
   List<double>? levelsLufs,
   String key = '',
   double keyConf = 0.8,
+  bool hardEnd = false,
+  List<int> vocal = const <int>[],
 }) {
   final beats = <int>[];
   final downbeats = <int>[];
@@ -52,6 +54,8 @@ TrackAnalysis fixtureAnalysis(
             : List<double>.filled((durationMs / 1000).ceil(), lufs)),
     key: key,
     keyConf: key.isEmpty ? 0 : keyConf,
+    hardEnd: hardEnd,
+    vocal: vocal,
   );
 }
 
@@ -98,11 +102,15 @@ TrackAnalysis outgoingSong({
   int mixOutMs = 0,
   List<double>? levelsLufs,
   String key = '',
+  bool hardEnd = false,
+  List<int> vocal = const <int>[],
 }) =>
     fixtureAnalysis('a',
         outroStartMs: 190000,
         contentEndMs: 197000,
         mixOutMs: mixOutMs,
+        hardEnd: hardEnd,
+        vocal: vocal,
         bpm: bpm,
         confidence: confidence,
         firstBeatMs: firstBeatMs,
@@ -118,10 +126,12 @@ TrackAnalysis incomingSong({
   int mixInMs = 0,
   List<double>? levelsLufs,
   String key = '',
+  List<int> vocal = const <int>[],
 }) =>
     fixtureAnalysis('b',
         audibleStartMs: 1200,
         mixInMs: mixInMs,
+        vocal: vocal,
         bpm: bpm,
         confidence: confidence,
         firstBeatMs: 1000,

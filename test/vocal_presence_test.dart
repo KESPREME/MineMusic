@@ -209,7 +209,7 @@ void main() {
       for (var i = 0; i < 6; i++) {
         expect((back.vocal[i] - a.vocal[i]).abs(), lessThanOrEqualTo(2), reason: 'second $i');
       }
-      final plain = TrackAnalysis(trackId: 'x', durationMs: 1000);
+      final plain = const TrackAnalysis(trackId: 'x', durationMs: 1000);
       expect(plain.encode(), isNot(contains('"vc"')));
       expect(TrackAnalysis.decode(plain.encode())!.vocal, isEmpty);
     });

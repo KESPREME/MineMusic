@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/transition/loudness.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
 import 'package:music_streaming_app/services/transition/transition_planner.dart';
@@ -40,7 +41,9 @@ MixPlanRequest _beatPair({MixLength length = MixLength.balanced, bool early = tr
       incoming: incomingSong(bpm: 120),
     );
 
-/// No grid at all: a smart crossfade.
+/// No grid at all: a smart crossfade. F (the filter blend) takes every pair that has music at the
+/// join, so the outgoing song's analysis here has a silent tail from 170 s (unless [outLevels] says
+/// otherwise): nothing to filter, hence X.
 MixPlanRequest _plainPair({
   MixLength length = MixLength.balanced,
   bool early = true,
@@ -56,8 +59,8 @@ MixPlanRequest _plainPair({
           bpm: 0,
           confidence: 0,
           mixOutMs: mixOutMs,
-          lufs: outLevels == null ? null : -14,
-          levelsLufs: outLevels),
+          lufs: -14,
+          levelsLufs: outLevels ?? _levels(-14, 170, LoudnessProfile.silent)),
       incoming: incomingSong(
           bpm: 0,
           confidence: 0,
@@ -168,35 +171,39 @@ void main() {
         'X take=187000 cue=1200 outEnd=197000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
       ),
       (
-        'mixEarly off: the old fade over the outro (7 s)',
+        // Before AM4-B the fade here was the outro's own length (190 s -> 197 s = 7 s); the
+        // length is now the Mix length (10 s) whether or not the song has a cue.
+        'mixEarly off: the Mix length, ending at the last audible ms (10 s)',
         _plainPair(early: false),
-        'X take=190000 cue=1200 outEnd=197000 mix=7000 swap=4200.0 level=0.0 handoff=3500'
+        'X take=187000 cue=1200 outEnd=197000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
       ),
       (
         'the incoming song enters at its mix-in cue when the analysis has one',
         _plainPair(mixInMs: 2500),
         'X take=170000 cue=2500 outEnd=180000 mix=10000 swap=6000.0 level=0.0 handoff=5000'
       ),
-      (
-        // A grid trusted only to 0.4 still sets the length in beats (16 at 120 BPM = 8 s) and
-        // keeps the start on the bar line.
-        'a half-trusted grid: 16 beats, on the bar line',
-        fixtureRequest(
-          outgoing: outgoingSong(confidence: 0.4, mixOutMs: _mixOut),
-          incoming: incomingSong(confidence: 0.4),
-        ),
-        'X take=170000 cue=2905 outEnd=178000 mix=8000 swap=4800.0 level=0.0 handoff=4000'
-      ),
     ];
     for (final c in cases) {
       test(c.$1, () => expect(_summary(MixPlanner.plan(c.$2)), c.$3));
     }
 
+    test('F takes the same placement when the outgoing song still has music at the join', () {
+      // A grid trusted only to 0.4: the filter blend, 12 beats of 120 BPM = 6 s from the cue's
+      // bar line (it was an 8 s X of 16 beats before AM4-B).
+      final r = fixtureRequest(
+        outgoing: outgoingSong(confidence: 0.4, mixOutMs: _mixOut),
+        incoming: incomingSong(confidence: 0.4),
+      );
+      expect(_summary(MixPlanner.plan(r)),
+          'F take=170000 cue=2905 outEnd=176000 mix=6000 swap=3000.0 level=0.0 handoff=3000');
+    });
+
     test('Long: 16 s when the outro and the intro are both quiet', () {
+      // Both ends sit 21 dB under their songs' body: bare enough for Long, too quiet for F.
       final r = _plainPair(
         length: MixLength.long,
-        outLevels: _levels(-14, 170, -20),
-        inLevels: _introLevels(-14, 20, -20),
+        outLevels: _levels(-14, 170, -35),
+        inLevels: _introLevels(-14, 20, -35),
       );
       expect(_summary(MixPlanner.plan(r)),
           'X take=170000 cue=1200 outEnd=186000 mix=16000 swap=9600.0 level=0.0 handoff=8000');
@@ -279,7 +286,8 @@ void main() {
       expect([late.startAtMs, late.endAtMs], [187000, 197000]);
     });
 
-    test('smart: without a cue, or with mixEarly off, it is the old placement', () {
+    test('smart: without a cue, or with mixEarly off, the fade ends at the last audible moment', () {
+      // Before AM4-B this was the outro's own length (7 s); it is the Mix length now (10 s).
       for (final p in [
         TransitionPlanner.plan(request(
           out: outgoingSong(bpm: 0, confidence: 0),
@@ -291,7 +299,7 @@ void main() {
           inc: incomingSong(bpm: 0, confidence: 0),
         )),
       ]) {
-        expect([p.startAtMs, p.endAtMs], [190000, 197000]);
+        expect([p.startAtMs, p.endAtMs], [187000, 197000]);
       }
     });
 
@@ -322,8 +330,8 @@ void main() {
       expect(takeover(_beatPair(early: false)) - takeover(_beatPair()), 14000);
     });
 
-    test('X with an outro: 20 s earlier', () {
-      expect(takeover(_plainPair(early: false)) - takeover(_plainPair()), 20000);
+    test('X without an outro rule: 17 s earlier (the fade is the Mix length, 10 s, not the outro)', () {
+      expect(takeover(_plainPair(early: false)) - takeover(_plainPair()), 17000);
     });
 
     test('the overlap is longer than before, never shorter than 4 s', () {
