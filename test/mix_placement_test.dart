@@ -221,6 +221,10 @@ void main() {
             expect(p.outEndMs!, lessThanOrEqualTo(197000));
             expect(p.takeoverMs, greaterThanOrEqualTo(200000 * 0.3));
             expect(p.handoffMs * 2, closeTo(p.outEndMs! - p.takeoverMs, 1));
+            // The outgoing song is faded to nothing by the end of the overlap (what is left of it
+            // after that is never heard alone), and the incoming one is at full level.
+            expect(p.outGain.points.last.value, 0);
+            expect(p.inGain.points.firstWhere((q) => q.tMs >= p.outEndMs! - p.takeoverMs).value, 1);
             // A cue is honoured when it leaves room for the overlap (to the bar line at or
             // before it, with a grid), and one within 3 s of the end is not a cue at all.
             if (cue > 0 && cue < 194000 && cue + (p.outEndMs! - p.takeoverMs) <= 197000) {
