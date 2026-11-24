@@ -71,6 +71,26 @@ class IsolateAudioProxy {
         pathSegments: ['s', token]);
   }
 
+  /// Starts downloading the song registered with [cachePath] without waiting for
+  /// the player to ask for it, and completes when its cache file is whole (true).
+  /// False when the song was not registered, the download failed, or the proxy is
+  /// not available. A player request for the same song shares the download.
+  Future<bool> prefetch(String cachePath) async {
+    final link = await _ensureStarted();
+    if (link == null || _disposed) return false;
+    final reply = ReceivePort();
+    try {
+      link.commands.send(<Object?>[_prefetch, cachePath, reply.sendPort]);
+      final answer = await Future.any<Object?>([
+        reply.first,
+        link.exited.future.then((_) => false),
+      ]);
+      return answer == true;
+    } finally {
+      reply.close();
+    }
+  }
+
   /// The URL [local] was registered for, or null if it is not one of ours.
   String? upstreamOf(Uri local) {
     final token = _tokenOf(local);
@@ -192,6 +212,7 @@ class IsolateAudioProxy {
 
 const String _register = 'r';
 const String _unregister = 'u';
+const String _prefetch = 'p';
 const String _close = 'x';
 
 Future<Isolate> _spawnServer(SendPort ready, SendPort onExit) =>
@@ -221,6 +242,9 @@ Future<void> _serverMain(SendPort ready) async {
         );
       case _unregister:
         server.unregister(m[1]! as String);
+      case _prefetch:
+        final reply = m[2]! as SendPort;
+        unawaited(server.prefetch(m[1]! as String).then(reply.send));
       case _close:
         commands.close();
     }

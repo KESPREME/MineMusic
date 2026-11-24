@@ -70,6 +70,21 @@ class AudioProxyServer {
     _sources[token] = _Source(url, headers, cache);
   }
 
+  /// Downloads the song registered with [cachePath] now, with nobody reading it,
+  /// and answers when it is whole on disk (true) or could not be (false: not
+  /// registered, the upstream failed, the server closed). The download is the
+  /// one a player's request would have started, so a request that arrives
+  /// meanwhile shares it, and one that arrives after is served from the file.
+  Future<bool> prefetch(String cachePath) async {
+    if (_closed) return false;
+    final cache = _caches[cachePath];
+    if (cache == null) return false;
+    if (await cache.finalFile.exists()) return true;
+    final download = cache.download ?? _startDownload(cache);
+    await download.finished.future;
+    return download.done;
+  }
+
   /// Stops serving [token] and hangs up on whoever is reading it. A download it
   /// started is left to finish (see the class comment).
   void unregister(String token) {

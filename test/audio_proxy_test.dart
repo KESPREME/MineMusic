@@ -388,6 +388,90 @@ void main() {
     });
   });
 
+  group('prefetch', () {
+    test('caches the whole song with no reader on it, then says so', () async {
+      await register();
+
+      final ok = await proxy.prefetch(cachePath);
+
+      expect(ok, isTrue);
+      expect(File(cachePath).readAsBytesSync(), body);
+      expect(File('$cachePath.part').existsSync(), isFalse);
+      expect(upstream.seen.length, 1, reason: 'one unranged GET, no reader');
+    });
+
+    test('a request for the same song while it downloads shares that download',
+        () async {
+      upstream.holdAfter = 200 * 1024;
+      upstream.gate = Completer<void>();
+      final local = await register();
+
+      final prefetch = proxy.prefetch(cachePath);
+      await eventually(() => File('$cachePath.part').existsSync());
+      final reader = getBytes(local); // ExoPlayer arrives late
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      upstream.gate!.complete();
+
+      expect(await prefetch, isTrue);
+      expect((await reader).bytes, body);
+      expect(upstream.seen.length, 1, reason: 'the player did not start a second download');
+    });
+
+    test('a request after the prefetch is served from the finished file', () async {
+      final local = await register();
+      expect(await proxy.prefetch(cachePath), isTrue);
+
+      final got = await getBytes(local);
+
+      expect(got.bytes, body);
+      expect(upstream.seen.length, 1);
+    });
+
+    test('a song that is already cached is not fetched again', () async {
+      await register();
+      File(cachePath).writeAsBytesSync(body);
+
+      expect(await proxy.prefetch(cachePath), isTrue);
+      expect(upstream.seen, isEmpty);
+    });
+
+    test('a second prefetch of a song in flight waits for the same download',
+        () async {
+      upstream.holdAfter = 100 * 1024;
+      upstream.gate = Completer<void>();
+      await register();
+
+      final a = proxy.prefetch(cachePath);
+      final b = proxy.prefetch(cachePath);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      upstream.gate!.complete();
+
+      expect(await a, isTrue);
+      expect(await b, isTrue);
+      expect(upstream.seen.length, 1);
+    });
+
+    test('a path that was never registered, and a failed download, answer false',
+        () async {
+      await register();
+      expect(await proxy.prefetch('${dir.path}/audio_unknown.m4a'), isFalse);
+
+      upstream.failWith = 403;
+      expect(await proxy.prefetch(cachePath), isFalse);
+      expect(File(cachePath).existsSync(), isFalse);
+    });
+
+    test('a proxy that cannot start answers false', () async {
+      final broken = IsolateAudioProxy(
+        spawn: (ready, onExit) =>
+            Future<Isolate>.error(StateError('no isolates here')),
+      );
+      addTearDown(broken.dispose);
+
+      expect(await broken.prefetch(cachePath), isFalse);
+    });
+  });
+
   group('lifecycle', () {
     test('pruning unregisters the tokens that left the window, keeps the rest',
         () async {
