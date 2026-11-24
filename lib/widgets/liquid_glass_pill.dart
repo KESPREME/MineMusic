@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_easy/liquid_glass_easy.dart'
     show LiquidGlassFlex, LiquidGlassTouch, liquidGlassSpringStep;
 
 import '../theme/app_font.dart';
 import '../design/glass/lens_surface.dart';
+import '../services/transition/transition_settings.dart';
 import 'player_dock.dart';
+import 'transition_glyph.dart';
 
 // Shared liquid-glass bottom controls for Now Playing and Queue.
 //
@@ -44,10 +47,14 @@ class GlassSegment {
   });
 }
 
-/// The three queue-control segments (shuffle | repeat | autoplay) as pure
-/// data. Both the standalone queue sheet and the persistent Now Playing bar
+/// The queue-control segments (shuffle | repeat | autoplay, and AutoMix when [onAutomix] is
+/// given) as pure data. Both the standalone queue sheet and the persistent Now Playing bar
 /// build from this one helper so the two pills can never drift apart.
 /// Repeat cycles off-all-one on its single segment; repeat-one shows "1".
+///
+/// AutoMix is Apple's Up Next switch, shown when [automix] is given: it reads and writes the same
+/// Song Transitions setting as Settings does ([TransitionSettings.setAutomix]), nothing of its
+/// own. The caller rebuilds the pill when [automix] notifies.
 List<GlassSegment> queueControlSegments({
   required bool shuffleActive,
   required bool repeatActive,
@@ -56,8 +63,13 @@ List<GlassSegment> queueControlSegments({
   required VoidCallback onShuffle,
   required VoidCallback onRepeat,
   required VoidCallback onAutoplay,
+  TransitionSettings? automix,
 }) {
   const inactive = Color(0xCCFFFFFF);
+  // The thumb sits under the FIRST active segment; AutoMix is last, so it holds the thumb only
+  // when nothing before it is on. Elsewhere black would vanish into the glass.
+  final automixActive = automix?.isAutomix ?? false;
+  final automixHoldsThumb = !(shuffleActive || repeatActive || autoplayActive);
   return [
     GlassSegment(
       semanticLabel: 'Shuffle',
@@ -98,6 +110,21 @@ List<GlassSegment> queueControlSegments({
         color: autoplayActive ? Colors.black : inactive,
       ),
     ),
+    if (automix != null)
+      GlassSegment(
+        semanticLabel: 'AutoMix',
+        isActive: automixActive,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          automix.setAutomix(!automix.isAutomix);
+        },
+        icon: TransitionGlyph(
+          size: 20,
+          color: automixActive
+              ? (automixHoldsThumb ? Colors.black : Colors.white)
+              : inactive,
+        ),
+      ),
   ];
 }
 
