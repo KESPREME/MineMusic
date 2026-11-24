@@ -73,9 +73,11 @@ class NativeFetch {
 }
 
 /// How much of the incoming song the head fetch asks for: the mix's region ends at the cue plus the
-/// overlap plus a margin, and a cue is rarely past 20 s, so this covers every plan the planner makes
-/// (a longer one is refused as `b_short`, early).
-const int kHeadMs = 45000;
+/// overlap (stretched) plus the tempo glide plus a margin. The longest plan the planner makes is a
+/// Long mix: a cue of at most 8 s, a 40 s overlap and an 8 s glide at a rate of up to 1.08, plus the
+/// region slack and the head margin, ~61.4 s (test/native_head_budget_test.dart). A longer plan is
+/// refused as `b_short`, early. About 1.1 MB at 136 kbps Opus.
+const int kHeadMs = 65000;
 
 /// What a native mix port can do beyond the whole-file path: fetch only the incoming song's HEAD, and
 /// continue the window's next item from the song's stream. Optional (a port without it is the whole-file
