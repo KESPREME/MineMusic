@@ -11,6 +11,7 @@ import '../services/transition/transition_engine.dart';
 import '../services/transition/transition_settings.dart';
 import '../widgets/home_sections.dart' show PressableScale;
 import '../widgets/settings/glass_settings_group.dart';
+import '../widgets/settings/settings_segmented.dart';
 import '../widgets/thin_slider.dart';
 import '../widgets/transition_diagram.dart';
 import '../widgets/transition_glyph.dart';
@@ -171,6 +172,18 @@ class _Body extends StatelessWidget {
                     onChanged: s.setStyle,
                   ),
                   const SizedBox(height: 18),
+                  // AutoMix: how long the songs overlap. Crossfade has only its seconds.
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: automix
+                        ? Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: _MixLengthCard(settings: s),
+                          )
+                        : const SizedBox(width: double.infinity),
+                  ),
                   _LengthCard(settings: s, automix: automix),
                   const SizedBox(height: 18),
                   const _SectionLabel('BALANCE'),
@@ -485,6 +498,78 @@ class _StyleCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// AutoMix's Mix length: Quick | Balanced | Long, with a line that says what the pick means.
+class _MixLengthCard extends StatelessWidget {
+  const _MixLengthCard({required this.settings});
+
+  final TransitionSettings settings;
+
+  static String describe(MixLength l) => switch (l) {
+        MixLength.quick => '8 beats, or 4-6 seconds when there is no beat to count.',
+        MixLength.balanced => '16 beats, or 8-12 seconds. A phrase of the song.',
+        MixLength.long =>
+          '32 beats, or 12-20 seconds, when both songs are quiet and instrumental at the join. Otherwise Balanced.',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final s = settings;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Mix length',
+            style: AppFont.style(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'How long the next song takes over, once the outgoing one gets to its outro',
+            style: AppFont.style(color: Colors.white54, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          SettingsSegmented<MixLength>(
+            options: [for (final l in MixLength.values) (l, l.label)],
+            selected: s.mixLength,
+            onChanged: s.setMixLength,
+            semanticPrefix: 'Mix length',
+          ),
+          const SizedBox(height: 10),
+          // A fixed height for the longest line, so choosing never moves what is below.
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: AnimatedSwitcher(
+              duration: MediaQuery.maybeDisableAnimationsOf(context) ?? false
+                  ? Duration.zero
+                  : Motion.fast,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topLeft,
+                children: [...previous, if (current != null) current],
+              ),
+              child: Text(
+                describe(s.mixLength),
+                key: ValueKey<MixLength>(s.mixLength),
+                style: AppFont.style(
+                    color: Colors.white38, fontSize: 12, height: 1.4),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
