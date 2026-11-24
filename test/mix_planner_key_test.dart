@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/transition/loudness.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/transition_planner.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
@@ -38,20 +39,24 @@ MixPlanRequest _pair(
 }) =>
     fixtureRequest(
       mixLength: length,
+      // Without a grid the pair would be F's (a filter blend) if the outgoing end had music, so
+      // there its tail is silent, or -35 dB (bare enough for Long, too quiet for F).
       outgoing: outgoingSong(
         bpm: grid ? 120 : 0,
         confidence: grid ? 0.9 : 0,
         mixOutMs: _mixOut,
         key: outKey,
-        lufs: quiet ? -14 : null,
-        levelsLufs: quiet ? _levels(-14, 170, -20) : null,
+        lufs: quiet || !grid ? -14 : null,
+        levelsLufs: quiet
+            ? _levels(-14, 170, grid ? -20 : -35)
+            : (grid ? null : _levels(-14, 170, LoudnessProfile.silent)),
       ),
       incoming: incomingSong(
         bpm: grid ? 120 : 0,
         confidence: grid ? 0.9 : 0,
         key: inKey,
         lufs: quiet ? -14 : null,
-        levelsLufs: quiet ? _introLevels(-14, 20, -20) : null,
+        levelsLufs: quiet ? _introLevels(-14, 20, grid ? -20 : -35) : null,
       ),
     );
 

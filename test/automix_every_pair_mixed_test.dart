@@ -407,7 +407,8 @@ void main() {
       final r = await _Rig.make(native: _Native()..file = null..prefetchGate = Completer<String?>());
       await r.run(83000, 99500);
       expect(r.mixed, isTrue, reason: r.how);
-      expect(r.refusedAt, greaterThan(90000), reason: 'nothing better to wait for than the old 3 s');
+      // The fade (no analysis: the Mix length, 10 s) starts at 89.75 s; 3 s before it the file stops being awaited.
+      expect(r.refusedAt, greaterThan(86000), reason: 'nothing better to wait for than the old 3 s');
     });
 
     test('a seek into the last second is the one pair no engine can fade, and it says so', () async {
@@ -569,10 +570,10 @@ void main() {
     test('an aborted legacy arm blocks the pair for this song only', () async {
       final r = await _Rig.make(withNative: false);
       r.decks.current = 'a';
-      await r.run(80000, 90000);
+      await r.run(80000, 88000); // the fade is the Mix length (10 s) now: it starts at 89.75 s
       expect(r.engine.phase, TransitionPhase.arming);
       r.decks.current = 'x'; // the song changed under the arm
-      await r.run(90000, 90200);
+      await r.run(88000, 88200);
       expect(r.engine.phase, TransitionPhase.idle);
 
       // The playlist comes back to the same two songs.

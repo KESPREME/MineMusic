@@ -24,11 +24,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-/// G gapless (no overlap), B beat-matched blend, F filter blend (P3), X smart crossfade.
+/// G gapless (no overlap), B beat-matched blend, F filter blend, S phrase segue (a short
+/// overlap on the beat, for a hard ending or a short song), X smart crossfade.
 enum MixType {
   gapless('G'),
   beat('B'),
   filter('F'),
+  segue('S'),
   crossfade('X');
 
   const MixType(this.code);

@@ -168,6 +168,9 @@ TrackAnalysis regionRowOf(TrackAnalysis part, {required bool tail, required int 
       keyConf: part.keyConf,
       regionFromMs: fromMs,
       regionToMs: toMs,
+      vocal: part.vocal,
+      vocalFromMs: part.vocalFromMs,
+      hardEnd: tail && part.hardEnd, // a head knows nothing of how the song ends
     );
 
 /// Whether this device may spend mobile data on analysis right now.

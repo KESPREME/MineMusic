@@ -49,16 +49,20 @@ void main() {
         'X take=193750 cue=0 outEnd=199750 mix=6000 swap=3600.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
-        'automix with no analysis falls back to the same crossfade',
+        // Changed by AM4-B: AutoMix never reads the 6 s slider, its length is the Mix length
+        // (Balanced: 10 s), so this is no longer the same crossfade as the line above.
+        'automix with no analysis: the Mix length (10 s), not the slider',
         fixtureRequest(),
-        'X take=193750 cue=0 outEnd=199750 mix=6000 swap=3600.0 rate=1.0 glide=- level=0.0 handoff=3000'
+        'X take=189750 cue=0 outEnd=199750 mix=10000 swap=6000.0 rate=1.0 glide=- level=0.0 handoff=5000'
       ),
       (
-        'no beats: the fade sits over the outro (7 s), incoming at its first sound',
+        // Changed by AM4-B (was X, 7 s over the outro): no beats and music at the join is F, 8 s
+        // without a grid, 197000 - 8000 = 189000, incoming at its first sound.
+        'no beats: F, 8 s, incoming at its first sound',
         fixtureRequest(
             outgoing: outgoingSong(bpm: 0, confidence: 0),
             incoming: incomingSong(bpm: 0, confidence: 0)),
-        'X take=190000 cue=1200 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=189000 cue=1200 outEnd=197000 mix=8000 swap=4000.0 rate=1.0 glide=- level=0.0 handoff=4000'
       ),
       (
         // contentEnd 197000, overlap 16 beats = 8000, latest start 189000. 8-bar phrases (16 s)
@@ -82,42 +86,42 @@ void main() {
         'B take=180000 cue=2935 outEnd=187500 mix=7983 swap=5625.0 rate=1.0323 glide=5963.8-7982.6 level=0.0 handoff=3750'
       ),
       (
-        'tempo gap 100 -> 112 (r = 0.893) is outside 0.92-1.12: smart crossfade',
+        'tempo gap 100 -> 112 (r = 0.893) is outside 0.926-1.08: F, 12 beats = 7.2 s, bar-snapped',
         fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 112)),
-        'X take=189600 cue=3143 outEnd=196600 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=189600 cue=3143 outEnd=196800 mix=7200 swap=3600.0 rate=1.0 glide=- level=0.0 handoff=3600'
       ),
       (
         // r = 1.15 is over the 1.12 window even though a 200 BPM glide would still fit in 8 s.
-        'r = 1.15 at 200 BPM is outside the window: smart crossfade',
+        'r = 1.15 at 200 BPM is outside the window: F, 12 beats = 3.6 s clamped to 6 s',
         fixtureRequest(outgoing: outgoingSong(bpm: 200), incoming: incomingSong(bpm: 200 / 1.15)),
-        'X take=189600 cue=2380 outEnd=196600 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190800 cue=2380 outEnd=196800 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
-        'tempo gap 120 -> 132 (r = 0.909): smart crossfade',
+        'tempo gap 120 -> 132 (r = 0.909): F, 12 beats = 6 s',
         fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(bpm: 132)),
-        'X take=190000 cue=2818 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190000 cue=2818 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
         // r = 1.111, more than 7 % off: 8 beats = 4 s, the minimum. 8-bar start 192000.
         // The glide of 14.8 beats runs 6.6 s past the overlap (limit 8 s).
-        'B 120 -> 108: speeding up 11 %, short overlap, long glide',
+        '120 -> 108 (r = 1.111) is outside 0.926-1.08 now (it was a B at +11 %): F',
         fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(bpm: 108)),
-        'B take=192000 cue=3222 outEnd=196000 mix=10587 swap=2000.0 rate=1.1111 glide=3180.7-10587.4 level=0.0 handoff=2000'
+        'F take=190000 cue=3222 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
-        'outgoing grid confidence 0.5: never beat-matched',
+        'outgoing grid confidence 0.5: never beat-matched, F instead',
         fixtureRequest(outgoing: outgoingSong(confidence: 0.5), incoming: incomingSong()),
-        'X take=190000 cue=2905 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190000 cue=2905 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
-        'incoming grid confidence 0.54: never beat-matched',
+        'incoming grid confidence 0.54: never beat-matched, F instead',
         fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(confidence: 0.54)),
-        'X take=190000 cue=2905 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190000 cue=2905 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
-        'matching tempo is off and the songs are 5 % apart: smart crossfade',
+        'matching tempo is off and the songs are 5 % apart: F (both at their own tempo)',
         fixtureRequest(matchTempo: false, outgoing: outgoingSong(), incoming: incomingSong()),
-        'X take=190000 cue=2905 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190000 cue=2905 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
         'half time counts as the same tempo: 126 -> 63 needs no stretch',
@@ -140,10 +144,10 @@ void main() {
         'B take=192000 cue=2176 outEnd=196800 mix=4800 swap=3600.0 rate=0.9804 glide=3816.8-4600.8 level=0.0 handoff=2400'
       ),
       (
-        'smart crossfade starts on a bar line when the grid is only half trusted (0.4)',
+        'F starts on a bar line when the grid is only half trusted (0.4)',
         fixtureRequest(
             outgoing: outgoingSong(confidence: 0.4), incoming: incomingSong(confidence: 0.4)),
-        'X take=190000 cue=2905 outEnd=197000 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        'F take=190000 cue=2905 outEnd=196000 mix=6000 swap=3000.0 rate=1.0 glide=- level=0.0 handoff=3000'
       ),
       (
         // -14 LUFS into -20 LUFS: the incoming is boosted 6 dB and released over 8 s.
@@ -157,10 +161,12 @@ void main() {
         'B take=184000 cue=2905 outEnd=192000 mix=16000 swap=6000.0 rate=0.9524 glide=6361.3-9534.6 level=-8.0 handoff=4000'
       ),
       (
-        // r = 1.119: 8-beat overlap and a glide that would run 8.6 s past it (limit 8 s).
+        // 60 -> 55.8 BPM (r = 1.075, inside the window): 8 beats = 8 s and a glide of 10 beats
+        // (10 s) that starts at 6.4 s would end 8.4 s past the overlap (limit 8 s). F: 12 beats of
+        // 60 BPM = 12 s, bar line 184000.
         'a glide that would overrun by more than 8 s is not beat-matched',
-        fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 89.3)),
-        'X take=189600 cue=3688 outEnd=196600 mix=7000 swap=4200.0 rate=1.0 glide=- level=0.0 handoff=3500'
+        fixtureRequest(outgoing: outgoingSong(bpm: 60), incoming: incomingSong(bpm: 55.8)),
+        'F take=184000 cue=5301 outEnd=196000 mix=12000 swap=6000.0 rate=1.0 glide=- level=0.0 handoff=6000'
       ),
       (
         // Grid starts at 700 ms: 8-bar boundaries are 700 + 16000k, the latest 176700 is
@@ -211,8 +217,10 @@ void main() {
           'tempo_ratio 0.89');
       expect(why(fixtureRequest(matchTempo: false, outgoing: outgoingSong(), incoming: incomingSong())),
           'tempo_match_off 0.95');
-      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 89.3))),
+      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 60), incoming: incomingSong(bpm: 55.8))),
           'glide_overrun');
+      expect(why(fixtureRequest(outgoing: outgoingSong(bpm: 100), incoming: incomingSong(bpm: 89.3))),
+          'tempo_ratio 1.12', reason: 'beyond +-8 % it is the tempo that refuses');
     });
 
     test('empty when the pair is beat-matched, or when beat-matching is not tried', () {
@@ -280,14 +288,14 @@ void main() {
       expect(b, greaterThan(50), reason: 'the sweep must reach B for this to mean anything');
     });
 
-    test('B only inside the 0.92-1.12 tempo window, overlap 4-16 s, glide <= 0.75 %/beat', () {
+    test('B only inside the 0.926-1.08 tempo window (+-8 %), overlap 4-16 s, glide <= 0.75 %/beat', () {
       for (final r in sweep()) {
         final p = MixPlanner.plan(r)!;
         if (p.type != MixType.beat) continue;
         final out = r.request.outgoing!;
         final inc = r.request.incoming!;
         final rate = out.bpm / TransitionPlanner.alignTempoOctave(out.bpm, inc.bpm);
-        expect(rate, inInclusiveRange(0.92, 1.12), reason: '$p');
+        expect(rate, inInclusiveRange(0.926, 1.08), reason: '$p');
         final overlap = p.outGain.endMs;
         expect(overlap, inInclusiveRange(4000, 16000), reason: '$p');
         // Phrase alignment: the takeover is a bar line of the outgoing grid.
@@ -325,7 +333,11 @@ void main() {
       for (final r in sweep()) {
         final p = MixPlanner.plan(r)!;
         if (p.type == MixType.gapless) continue;
-        final depth = p.type == MixType.beat ? -18.0 : -12.0;
+        final depth = switch (p.type) {
+          MixType.beat => -18.0,
+          MixType.filter => -30.0,
+          _ => -12.0,
+        };
         final overlap = p.outGain.endMs;
         final out = r.request.outgoing;
         // The swap points: out [0 at 0, 0 at s, depth at e], in the mirror.
