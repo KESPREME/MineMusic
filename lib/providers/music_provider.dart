@@ -737,6 +737,14 @@ for (final track in releases)
     notifyListeners();
   }
 
+  /// A retry of a search is only for the search still on screen: run after a
+  /// newer one, it would open a session of its own and replace it.
+  void _retrySearch(String description, Future<dynamic> Function() run) {
+    final gen = _searchGeneration;
+    _addToRetryQueue(_RetryOperation(description,
+        () => _isCurrentSearchSession(gen) ? run() : Future<void>.value()));
+  }
+
   void _resetSearchSession() {
     _searchGeneration++;
     _searchPhase = SearchPhase.idle;
@@ -6775,8 +6783,8 @@ for (final track in releases)
       if (onlineFailed && localResults.isEmpty) {
         _errorMessage = 'Search failed for "$query". Check your connection.';
         _searchedTracks = [];
-        _addToRetryQueue(_RetryOperation('Search tracks: $query',
-            () => searchTracks(query, forceRefresh: true)));
+        _retrySearch('Search tracks: $query',
+            () => searchTracks(query, forceRefresh: true));
         _finishSearchSession(gen, hasResults: false, error: _errorMessage);
         return [];
       }
@@ -6801,8 +6809,8 @@ for (final track in releases)
       if (!_isCurrentSearchSession(gen)) return _searchedTracks;
       _errorMessage = 'Search failed for "$query": ${e.toString()}';
       _searchedTracks = []; // Clear results on error
-      _addToRetryQueue(_RetryOperation('Search tracks: $query',
-          () => searchTracks(query, forceRefresh: true)));
+      _retrySearch('Search tracks: $query',
+          () => searchTracks(query, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
       return []; // Return empty list on error
     }
@@ -6888,8 +6896,8 @@ for (final track in releases)
     } catch (e) {
       if (!_isCurrentSearchSession(gen)) return;
       _errorMessage = 'Failed for $artistName.';
-      _addToRetryQueue(_RetryOperation('Fetch artist: $artistName',
-          () => fetchArtistTracks(artistName, forceRefresh: true)));
+      _retrySearch('Fetch artist: $artistName',
+          () => fetchArtistTracks(artistName, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
     }
   }

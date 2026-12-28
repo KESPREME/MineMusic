@@ -53,4 +53,20 @@ void main() {
     expect(tube.asked.length, lessThanOrEqualTo(2),
         reason: 'the call and one immediate retry; after that the 45 s poller');
   });
+
+  test('retrying an old search does not take over the newer one', () async {
+    await start();
+    tube.down.add('old');
+    await provider.searchTracks('old');
+    await settle();
+    await provider.searchTracks('new');
+    tube.down.clear();
+
+    provider.goOffline();
+    provider.goOnline(); // drains the retry queue
+    await settle(300);
+
+    expect(provider.activeSearchQuery, 'new');
+    expect(provider.searchedTracks.single.id, videoId('new'));
+  });
 }
