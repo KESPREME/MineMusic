@@ -90,7 +90,9 @@ class _SearchScreenState extends State<SearchScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: _tabs.length, vsync: this);
+    final kept = _restore();
+    _tabController = TabController(
+        length: _tabs.length, vsync: this, initialIndex: kept?.tab ?? 0);
     _tabController.addListener(_onTabChanged);
     _searchController.addListener(_onSearchChanged);
     _loadHistory();
@@ -102,11 +104,39 @@ class _SearchScreenState extends State<SearchScreen>
     }
   }
 
+  static const _storageId = 'search_place';
+
+  /// The shell takes this screen away while a result is open, and the box above
+  /// the keyboard keeps its words. Back from the result, the search is where it
+  /// was: words, filter and scope from here, results from the provider, each
+  /// list's scroll from its [PageStorageKey]. The shell drops the bucket when
+  /// search is closed.
+  ({int tab, SearchScope scope})? _restore() {
+    final words = widget.externalController?.text ?? '';
+    if (words.trim().isEmpty) return null;
+    _searchQuery = words;
+    final kept = PageStorage.maybeOf(context)
+        ?.readState(context, identifier: _storageId) as ({int tab, SearchScope scope})?;
+    if (kept != null) _scope = kept.scope;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Opened before the last words had been searched.
+      if (mounted && context.read<MusicProvider>().activeSearchQuery != words.trim()) {
+        _performSearch(words);
+      }
+    });
+    return kept;
+  }
+
+  void _keepPlace() => PageStorage.maybeOf(context)?.writeState(
+      context, (tab: _tabController.index, scope: _scope),
+      identifier: _storageId);
+
   /// Switching filter re-runs the active query for that kind so the tab
   /// always reflects the current query (per-kind caches make this cheap —
   /// cache hits resolve synchronously in the provider).
   void _onTabChanged() {
     if (_tabController.indexIsChanging) return;
+    _keepPlace();
     if (_searchQuery.trim().isNotEmpty && _scope == SearchScope.mineMusic) {
       _performSearch(_searchQuery);
     } else {
@@ -382,6 +412,7 @@ class _SearchScreenState extends State<SearchScreen>
                                 onChanged: (scope) {
                                   if (scope == _scope) return;
                                   setState(() => _scope = scope);
+                                  _keepPlace();
                                 },
                               ),
                               if (_scope == SearchScope.mineMusic)
@@ -606,7 +637,7 @@ class _SearchScreenState extends State<SearchScreen>
           return _SearchEmptyView(message: 'No videos found for "$query"');
         }
         return ListView.builder(
-          key: ValueKey('videos:$query'),
+          key: PageStorageKey('videos:$query'),
           padding: EdgeInsets.fromLTRB(0, 8, 0, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           itemCount: videos.length,
@@ -657,7 +688,7 @@ class _SearchScreenState extends State<SearchScreen>
           return _SearchEmptyView(message: 'No albums found for "$query"');
         }
         return GridView.builder(
-          key: ValueKey('albums:$query'),
+          key: PageStorageKey('albums:$query'),
           padding: EdgeInsets.fromLTRB(16, 12, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -721,7 +752,7 @@ class _SearchScreenState extends State<SearchScreen>
         final artists = provider.artistTracks;
 
         return GridView.builder(
-          key: ValueKey('artists:$query'),
+          key: PageStorageKey('artists:$query'),
           padding: EdgeInsets.fromLTRB(16, 14, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -785,7 +816,7 @@ class _SearchScreenState extends State<SearchScreen>
         }
 
         return GridView.builder(
-          key: ValueKey('playlists:$query'),
+          key: PageStorageKey('playlists:$query'),
           padding: EdgeInsets.fromLTRB(16, 12, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1061,7 +1092,7 @@ class SearchTabContent extends StatelessWidget {
 
         if (searchResults.isNotEmpty) {
           return ListView.builder(
-            key: ValueKey('songs:$activeQuery'),
+            key: PageStorageKey('songs:$activeQuery'),
             padding: EdgeInsets.fromLTRB(
                 0,
                 8,

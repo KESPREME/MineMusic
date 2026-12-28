@@ -430,6 +430,10 @@ class _MainScreenState extends State<MainScreen> {
   bool _searchMode = false;
   bool _searchSuspended = false;
   final TextEditingController _searchController = TextEditingController();
+
+  /// Where the open search is (filter, scope, scroll), for the way back from a
+  /// result. One per search: closing it starts the next one fresh.
+  PageStorageBucket _searchPlace = PageStorageBucket();
   final FocusNode _searchFocus = FocusNode();
   late final lgw.GlassTabBarMinimizeController _minimizeController;
   late final ValueNotifier<({int index, bool searchMode})> _tabState;
@@ -518,6 +522,7 @@ class _MainScreenState extends State<MainScreen> {
     HapticFeedback.lightImpact();
     _searchFocus.unfocus();
     _searchController.clear();
+    _searchPlace = PageStorageBucket();
     Provider.of<MusicProvider>(context, listen: false).clearSearchResults();
     _minimizeController.expand();
     _searchCovered.value = false;
@@ -729,12 +734,15 @@ class _MainScreenState extends State<MainScreen> {
                         key: const ValueKey('search_overlay'),
                         builder: (_) => themeProvider.isMaterialYou
                             ? ThemedSearchScreen(onPushDetail: _pushDetailFromSearch)
-                            : SearchScreen(
-                                key: const ValueKey('embedded_search'),
-                                embedded: true,
-                                externalController: _searchController,
-                                externalFocusNode: _searchFocus,
-                                onPushDetail: _pushDetailFromSearch,
+                            : PageStorage(
+                                bucket: _searchPlace,
+                                child: SearchScreen(
+                                  key: const ValueKey('embedded_search'),
+                                  embedded: true,
+                                  externalController: _searchController,
+                                  externalFocusNode: _searchFocus,
+                                  onPushDetail: _pushDetailFromSearch,
+                                ),
                               ),
                       )
                     : const SizedBox.shrink(key: ValueKey('search_gone')),
