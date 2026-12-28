@@ -209,7 +209,6 @@ void main() {
       provider.debugOnPlayerPosition(_ms(9700));
       expect(provider.currentTrack?.id, 'b');
 
-      provider.debugRegisterWindowed(_track('a'));
       playerId = 'a'; // and from then on going back to a is a real change
       provider.debugOnWindowItem('a');
       await Future<void>.delayed(const Duration(milliseconds: 20));

@@ -1687,11 +1687,12 @@ for (final track in releases)
   @visibleForTesting
   void debugOnWindowItem(String? id) {
     if (id == null) return;
+    final onOutgoing = _nativeView.active(id); // (ends the handoff when the player has left the item)
     if (_currentTrack?.id == id) return; // our own head, already applied
     // Between a native mix's handoff and its splice the player IS on the outgoing item, and says so
     // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
     // put the outgoing song back on screen, in the history and in the statistics until the splice.
-    if (id == _nativeView.handoff?.outgoingId && _nativeView.active(id)) return;
+    if (onOutgoing) return;
     unawaited(_onPlayerAdvancedTo(id));
   }
 
