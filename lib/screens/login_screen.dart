@@ -410,8 +410,9 @@ class _LoginScreenState extends State<LoginScreen> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: bottomInset,
+              bottom: 0,
               child: _Header(
+                bottomInset: bottomInset,
                 hint: _hint,
                 actionLabel: _actionLabel,
                 enabled: _actionEnabled,
@@ -497,6 +498,7 @@ class _CloseButton extends StatelessWidget {
 /// Title, honest hint, and the one action that commits a session.
 class _Header extends StatelessWidget {
   const _Header({
+    required this.bottomInset,
     required this.hint,
     required this.actionLabel,
     required this.enabled,
@@ -505,6 +507,9 @@ class _Header extends StatelessWidget {
     required this.onConfirm,
   });
 
+  /// The system bar's height: the panel's ground reaches under it, its content
+  /// does not. (The page's footer showed in the gap.)
+  final double bottomInset;
   final String hint;
   final String actionLabel;
   final bool enabled;
@@ -521,11 +526,8 @@ class _Header extends StatelessWidget {
       // translucent panel over a scrolling page is unreadable exactly where the
       // hint text lands.
       color: theme.scaffoldBackgroundColor,
-      // No bottom inset here - the caller already positioned this panel above
-      // the system inset. Applying it in both places doubles the gap and pushes
-      // the button further from the gesture bar than any other screen.
-      padding: const EdgeInsets.fromLTRB(
-          Spacing.screenX, Spacing.lg, Spacing.screenX, Spacing.lg),
+      padding: EdgeInsets.fromLTRB(Spacing.screenX, Spacing.lg, Spacing.screenX,
+          Spacing.lg + bottomInset),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
