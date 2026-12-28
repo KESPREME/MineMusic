@@ -29,4 +29,31 @@ void main() {
 
     expect(got, isNull);
   });
+
+  test('a resolve from before clearCache is not cached or shared after it',
+      () async {
+    final answers = <Completer<LegResult?>>[];
+    final service = StreamResolutionService(
+      legs: [
+        (_) {
+          answers.add(Completer<LegResult?>());
+          return answers.last.future;
+        }
+      ],
+      validate: (_, __) async => true,
+    );
+    const request = ResolveRequest(videoId: 'a');
+
+    final old = service.resolve(request);
+    service.clearCache(); // sign-in or sign-out
+    final fresh = service.resolve(request);
+    expect(answers, hasLength(2), reason: 'the old session\'s resolve is not shared');
+
+    answers[1].complete(const LegResult(url: 'new', source: 'x'));
+    await fresh;
+    answers[0].complete(const LegResult(url: 'old', source: 'x'));
+    await old;
+
+    expect(service.cachedUrlFor('a')?.url, 'new');
+  });
 }
