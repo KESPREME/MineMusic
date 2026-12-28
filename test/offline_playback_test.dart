@@ -1,6 +1,8 @@
 // What next, previous and play do without a connection: they say so, they cost
 // the listener nothing, and the music goes on when the connection is back.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -85,6 +87,35 @@ void main() {
     await settle(400);
     expect(audio.audible, a.id);
   });
+
+  for (final tapped in [true, false]) {
+    test('the connection goes while a ${tapped ? 'tapped' : 'following'} song loads: it starts later',
+        () async {
+      await start();
+      resolver.ready.clear();
+      if (tapped) {
+        unawaited(provider.playTrack(b));
+      } else {
+        resolver.finish(a.id);
+        await provider.playTrackList([a, b], playlistId: 'list');
+        await settle();
+        unawaited(provider.skipToNext());
+      }
+      await settle();
+      expect(provider.currentTrack?.id, b.id);
+
+      provider.goOffline();
+      resolver.fail(b.id);
+      await settle(2500);
+      expect(audio.audible, isNull);
+      expect(provider.currentTrack?.id, b.id);
+
+      resolver.finish(b.id);
+      provider.goOnline();
+      await settle(400);
+      expect(audio.audible, b.id);
+    });
+  }
 
   test('what the listener does meanwhile wins over the song that waited',
       () async {

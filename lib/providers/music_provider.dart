@@ -3380,6 +3380,10 @@ for (final track in releases)
       }
     } catch (e) {
       debugPrint("Error in _playTrackInternal: $e");
+      // The connection went while it was loading.
+      if (!setContext && _cutOff && _currentTrack?.id == track.id && !_isPlaying) {
+        await _waitForNetwork(track);
+      }
     }
   }
 
@@ -4511,6 +4515,7 @@ for (final track in releases)
         notifyListeners();
         rethrow;
       }
+      if (_cutOff && !_isOnPhone(track)) return _waitForNetwork(track);
       await _handlePlaybackError(message);
     }
   }
