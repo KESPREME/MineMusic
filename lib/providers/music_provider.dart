@@ -886,7 +886,7 @@ for (final track in releases)
   final NetworkService _networkService = NetworkService();
   final InnerTubeService _innerTubeService;
   final StreamResolutionService _streamResolution;
-  final CastService _castService = CastService(); // Cast Service Instance
+  final CastService _castService; // Cast Service Instance
 
   /// Download engine (state owner). MusicProvider stays the façade.
   late final DownloadManager _downloads = DownloadManager(
@@ -1711,7 +1711,9 @@ for (final track in releases)
     @visibleForTesting InnerTubeService? innerTubeService,
     @visibleForTesting AudioService? audioService,
     @visibleForTesting StreamResolutionService? streamResolution,
+    @visibleForTesting CastService? castService,
   })  : _accentController = accentController,
+        _castService = castService ?? CastService(),
         _audioService = audioService ?? AudioService(),
         _streamResolution =
             streamResolution ?? StreamResolutionService.instance,
@@ -4798,32 +4800,35 @@ for (final track in releases)
     final success = await _castService.connect(device);
     if (success) {
       // If we are currently playing something, transfer it
-      if (_currentTrack != null) {
-        // Build high quality URL
-        String? streamUrl;
-        if (_currentTrack!.source == 'youtube' ||
-            _currentTrack!.source == 'piped') {
+      var track = _currentTrack;
+      String? streamUrl;
+      // Resolving takes seconds: cast what is on screen when it answers.
+      while (track != null) {
+        // Local file casting would need a local HTTP server: remote only.
+        streamUrl = null;
+        if (track.source == 'youtube' || track.source == 'piped') {
+          // Build high quality URL
           final castResolved = await _streamResolution.resolve(ResolveRequest(
-            videoId: _currentTrack!.id,
-            title: _currentTrack!.trackName,
-            artist: _currentTrack!.artistName,
-            durationMs: _currentTrack!.durationMs,
+            videoId: track.id,
+            title: track.trackName,
+            artist: track.artistName,
+            durationMs: track.durationMs,
           ));
           streamUrl = castResolved?.url;
-        } else {
-          // Local file casting might require a local HTTP server, omitting for simple scope
-          // For now, assume remote URLs only or just remote tracks
-          streamUrl = null;
         }
+        if (track.id == _currentTrack?.id) break;
+        track = _currentTrack;
+      }
 
+      if (track != null) {
         if (streamUrl != null) {
           _isCasting = true;
           unawaited(_audioService.pause()); // Pause local playback
           await _castService.loadMedia(
             url: streamUrl,
-            title: _currentTrack!.trackName,
-            artist: _currentTrack!.artistName,
-            imageUrl: _currentTrack!.albumArtUrl,
+            title: track.trackName,
+            artist: track.artistName,
+            imageUrl: track.albumArtUrl,
           );
         } else {
           _errorMessage = 'Casting unavailable for this track.';

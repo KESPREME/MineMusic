@@ -1,17 +1,40 @@
 // What the listener does while the provider is in the middle of moving the
-// player somewhere else: to a downloaded file, or to a stop.
+// player somewhere else: to a downloaded file, to a stop, or to a cast device.
 
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cast/cast.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/cast_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_lyrics_world.dart';
 import 'support/fake_playback.dart';
+
+class _Cast extends Fake implements CastService {
+  final List<String> loaded = <String>[];
+  final Completer<bool> connected = Completer<bool>();
+
+  @override
+  Future<bool> connect(CastDevice device) => connected.future;
+  @override
+  Future<void> loadMedia({
+    required String url,
+    required String title,
+    required String artist,
+    required String imageUrl,
+    String mimeType = 'audio/mpeg',
+  }) async =>
+      loaded.add('$title $url');
+  @override
+  Future<void> disconnect() async {}
+  @override
+  Future<void> stop() async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -19,9 +42,12 @@ void main() {
   late Directory dir;
   late FakeAudio audio;
   late FakeResolver resolver;
+  late _Cast cast;
   late MusicProvider provider;
 
   final a = song('A'), b = song('B'), c = song('C'), e = song('E');
+  final device = const CastDevice(
+      serviceName: 'tv', name: 'TV', host: '10.0.0.2', port: 8009);
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('switch_races');
@@ -46,11 +72,13 @@ void main() {
     mockPlaybackChannels();
     audio = FakeAudio();
     resolver = FakeResolver();
+    cast = _Cast();
     provider = MusicProvider(
       audioService: audio,
       streamResolution: resolver.service,
       innerTubeService: QuietInnerTube(),
       lyricsService: FakeLyricsWorld().service,
+      castService: cast,
     );
     await settle(400); // init subscribes to the player
   }
@@ -142,5 +170,41 @@ void main() {
     await provider.skipToNext();
     await settle();
     expect(audio.audible, e.id);
+  });
+
+  test('a song picked while the cast device connects is the one cast',
+      () async {
+    await start();
+    await playingA();
+
+    final connecting = provider.connectToCastDevice(device);
+    resolver.ready.remove(a.id); // its cached URL has gone stale
+    resolver.service.invalidate(a.id);
+    cast.connected.complete(true);
+    await settle();
+    // Still resolving A for the device; the listener skips on.
+    await provider.skipToNext();
+    await settle();
+    resolver.finish(a.id);
+    await connecting;
+
+    expect(cast.loaded, ['Song C http://stream/${c.id}']);
+  });
+
+  test('the player closed while the cast device connects casts nothing',
+      () async {
+    await start();
+    await playingA();
+    resolver.ready.remove(a.id); // its cached URL has gone stale
+    resolver.service.invalidate(a.id);
+
+    final connecting = provider.connectToCastDevice(device);
+    cast.connected.complete(true);
+    await settle();
+    await provider.stopAndClearTrack();
+    resolver.finish(a.id);
+
+    await connecting;
+    expect(cast.loaded, isEmpty);
   });
 }
