@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/providers/accent_controller.dart';
 import 'package:music_streaming_app/screens/song_transitions_screen.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
 import 'package:music_streaming_app/services/update/update_models.dart';
-import 'package:music_streaming_app/widgets/accent_settings_card.dart';
+import 'package:music_streaming_app/widgets/settings/accent_swatches.dart';
 import 'package:music_streaming_app/widgets/jelly_press.dart';
 import 'package:music_streaming_app/widgets/liquid_switch.dart';
 import 'package:music_streaming_app/widgets/settings/settings_segmented.dart';
@@ -128,19 +129,11 @@ void main() {
   group('Accent swatches', () {
     testWidgets('the picked swatch grows to its size and the old one shrinks, neither overshoots',
         (tester) async {
-      // The card's SwitchListTile sits in a coloured DecoratedBox, which trips a
-      // debug-only ink warning (also tolerated in settings_revamp_test).
-      final previous = FlutterError.onError;
-      FlutterError.onError = (details) {
-        if (details.exceptionAsString().contains('ListTile background color')) return;
-        previous?.call(details);
-      };
-      addTearDown(() => FlutterError.onError = previous);
       final accent = AccentController();
       addTearDown(accent.dispose);
       await tester.pumpWidget(ChangeNotifierProvider<AccentController>.value(
         value: accent,
-        child: _host(const SizedBox(width: 420, child: AccentSettingsCard())),
+        child: _host(const SizedBox(width: 420, child: AccentSwatches())),
       ));
       await tester.pump();
 
@@ -149,7 +142,7 @@ void main() {
       double size(int i) => tester.getSize(dots.at(i)).width;
       final selectedBefore = [
         for (var i = 0; i < 6; i++)
-          if (size(i) > 35) i
+          if (size(i) > 31) i
       ];
       expect(selectedBefore, hasLength(1));
       final from = selectedBefore.single;
@@ -158,15 +151,15 @@ void main() {
       await tester.tap(find.byType(JellyPress).at(to));
       await tester.pump();
       final entering = await sampleOver(
-          tester, const Duration(milliseconds: 200), () => size(to));
-      expectMonotonic(entering, from: 32, to: 38);
+          tester, Motion.normal, () => size(to));
+      expectMonotonic(entering, from: 28, to: 34);
 
       // The swatch that was picked shrinks the other way, in the same beat.
       await tester.tap(find.byType(JellyPress).at(from));
       await tester.pump();
       final leaving = await sampleOver(
-          tester, const Duration(milliseconds: 200), () => size(to));
-      expectMonotonic(leaving, from: 38, to: 32);
+          tester, Motion.normal, () => size(to));
+      expectMonotonic(leaving, from: 34, to: 28);
     });
   });
 

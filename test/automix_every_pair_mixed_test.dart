@@ -194,13 +194,11 @@ class _Rig {
     bool withNative = true,
     _Native? native,
     int loadMs = 0,
-    MixLength length = MixLength.balanced,
   }) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final settings = TransitionSettings();
     await settings.setEnabled(true);
     await settings.setCrossfadeSeconds(6);
-    await settings.setMixLength(length);
     if (automix) await settings.setStyle(TransitionStyle.automix);
     late _Rig rig;
     final decks = _Decks(() => rig.clock)..loadMs = loadMs;
@@ -350,14 +348,13 @@ void main() {
   });
 
   group('a late hand-over still ends in a fade', () {
-    // The mix-out cue is at 70 s: the overlap is 70-78 s (Quick, 4 bars: Balanced is 16 s since
-    // AM5-B and the standby deck gets at most 12 s to load, so it could never be late for it).
+    // The mix-out cue is at 70 s, and the pair's own overlap there is short.
     // The sink aborts 2 s before it, the standby deck then takes 9 s to load (a cold stream
     // lookup): the legacy plan is over before the deck is ready. Before AM2b the engine gave the pair up ('too-late') and the song played
     // on, unmixed, to its end.
     test('the legacy deck is ready after the planned overlap is over: the mix moves to the end',
         () async {
-      final r = await _Rig.make(loadMs: 9000, length: MixLength.quick);
+      final r = await _Rig.make(loadMs: 9000);
       r.hooks.analyses['a'] = _out();
       r.hooks.analyses['b'] = _in();
       r.sinkAbortsAs = 'late';
@@ -370,7 +367,7 @@ void main() {
 
     test('without the native mixer: a slow deck load past the planned overlap moves it to the end',
         () async {
-      final r = await _Rig.make(withNative: false, loadMs: 11000, length: MixLength.quick);
+      final r = await _Rig.make(withNative: false, loadMs: 11000);
       r.hooks.analyses['a'] = _out();
       r.hooks.analyses['b'] = _in();
       await r.run(30000, 99500);

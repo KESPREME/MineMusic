@@ -13,6 +13,7 @@ import 'package:music_streaming_app/services/update/update_models.dart';
 import 'package:music_streaming_app/services/update/update_repository.dart';
 import 'package:music_streaming_app/services/update/update_service.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
+import 'package:music_streaming_app/widgets/settings/look_miniature.dart';
 import 'package:music_streaming_app/widgets/settings/settings_segmented.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -41,26 +42,11 @@ void main() {
   });
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
 
-  void tolerateKnownSettingsNoise() {
-    final previous = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final message = details.exceptionAsString();
-      if (message.contains('overflowed by') ||
-          message.contains('ListTile background color or ink splashes') ||
-          message.contains('image resource service')) {
-        return;
-      }
-      previous?.call(details);
-    };
-    addTearDown(() => FlutterError.onError = previous);
-  }
-
   Future<ThemeProvider> pumpSettings(
     WidgetTester tester, {
     UpdateService? updates,
     bool amoled = false,
   }) async {
-    tolerateKnownSettingsNoise();
     final themeProvider = ThemeProvider();
     await themeProvider.initialize();
     if (amoled) await themeProvider.setAmoled(true);
@@ -89,6 +75,18 @@ void main() {
     await tester.enterText(find.byType(TextField).first, q);
     await tester.pump(const Duration(milliseconds: 400));
   }
+
+  Future<void> open(WidgetTester tester, SettingsPageId page) async {
+    // Appearance is reached through the picture, the rest through the list.
+    await tester.tap(page == SettingsPageId.appearance
+        ? find.byType(LookMiniature)
+        : find.byKey(ValueKey('page_${page.name}')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1000));
+  }
+
+  Finder caption(SettingsPageId page) =>
+      find.byKey(ValueKey('caption_${page.name}'));
 
   group('SettingsSegmented', () {
     Widget host({required int? selected, required ValueChanged<int> onChanged}) =>
@@ -143,15 +141,24 @@ void main() {
   });
 
   group('Settings screen', () {
-    testWidgets('has the new groups, in a sensible order', (tester) async {
+    testWidgets('the pages are listed in a sensible order', (tester) async {
       await pumpSettings(tester);
-      for (final header in ['APPEARANCE', 'PLAYBACK', 'QUALITY & STORAGE', 'ABOUT']) {
-        expect(find.text(header), findsOneWidget, reason: header);
+      const pages = [
+        'Playback',
+        'Streaming & data',
+        'Lyrics',
+        'Artwork & motion',
+        'Downloads & storage',
+        'Software update',
+        'About',
+      ];
+      var last = 0.0;
+      for (final title in pages) {
+        expect(find.text(title), findsOneWidget, reason: title);
+        final y = tester.getTopLeft(find.text(title)).dy;
+        expect(y, greaterThan(last), reason: title);
+        last = y;
       }
-      double y(String t) => tester.getTopLeft(find.text(t)).dy;
-      expect(y('APPEARANCE'), lessThan(y('PLAYBACK')));
-      expect(y('PLAYBACK'), lessThan(y('QUALITY & STORAGE')));
-      expect(y('QUALITY & STORAGE'), lessThan(y('ABOUT')));
     });
 
     testWidgets('the equalizer tile is up top and says it is not on this phone here',
@@ -160,11 +167,12 @@ void main() {
       expect(find.text('Equalizer'), findsOneWidget);
       expect(find.text('Not on this phone'), findsOneWidget);
       final tile = tester.getTopLeft(find.text('Equalizer')).dy;
-      expect(tile, lessThan(tester.getTopLeft(find.text('APPEARANCE')).dy));
+      expect(tile, lessThan(tester.getTopLeft(find.text('Playback')).dy));
     });
 
     testWidgets('Glass rendering is a three-way choice that is saved', (tester) async {
       final theme = await pumpSettings(tester);
+      await open(tester, SettingsPageId.appearance);
       expect(find.text('Glass rendering'), findsOneWidget);
       expect(theme.glassRendering, GlassRendering.auto);
 
@@ -178,16 +186,19 @@ void main() {
 
     testWidgets('Auto says what it is doing right now', (tester) async {
       await pumpSettings(tester);
+      await open(tester, SettingsPageId.appearance);
       expect(find.textContaining('Auto \u00b7 refraction right now'), findsOneWidget);
     });
 
     testWidgets('on pure black Auto says frosted', (tester) async {
       await pumpSettings(tester, amoled: true);
+      await open(tester, SettingsPageId.appearance);
       expect(find.textContaining('Auto \u00b7 frosted right now'), findsOneWidget);
     });
 
     testWidgets('streaming quality is one tap, not a dialog', (tester) async {
       await pumpSettings(tester);
+      await open(tester, SettingsPageId.streaming);
       expect(find.text('Wi-Fi quality'), findsOneWidget);
       expect(find.text('Cellular quality'), findsOneWidget);
       final wifi = find.byType(SettingsSegmented<int>).first; // the Wi-Fi row comes first
@@ -195,7 +206,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(music.wifiBitrate, 256);
       expect(music.isAutoBitrate, isFalse);
-      expect(find.text('256 kbps'), findsWidgets);
+      expect(find.textContaining('256 kbps'), findsWidgets);
 
       await tester.tap(find.descendant(of: wifi, matching: find.text('Auto')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -204,6 +215,7 @@ void main() {
 
     testWidgets('Remember what I was playing persists the choice', (tester) async {
       await pumpSettings(tester);
+      await open(tester, SettingsPageId.playback);
       expect(find.text('Remember what I was playing'), findsOneWidget);
       await tester.runAsync(() async {
         await tester.tap(find.text('Remember what I was playing'));
@@ -233,6 +245,7 @@ void main() {
         AppPlatform.resetCache();
       });
       await pumpSettings(tester);
+      await open(tester, SettingsPageId.about);
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('2.3.4 (567)'), findsOneWidget);
@@ -241,6 +254,8 @@ void main() {
 
     testWidgets('Software update row is there even with no updater', (tester) async {
       await pumpSettings(tester);
+      expect(find.text('Software update'), findsOneWidget);
+      await open(tester, SettingsPageId.about);
       expect(find.text('Software update'), findsOneWidget);
       expect(find.text('Check for updates'), findsOneWidget);
     });
@@ -273,20 +288,28 @@ void main() {
       return svc;
     }
 
-    testWidgets('a banner at the top, and a NEW badge in About', (tester) async {
+    testWidgets('a banner at the top, and the new version marked in the list and in About',
+        (tester) async {
       final svc = await service(tester, release());
       await pumpSettings(tester, updates: svc);
       expect(find.text('Update available'), findsOneWidget);
       expect(find.textContaining('Mine Music 1.1.0'), findsOneWidget);
-      expect(find.text('NEW'), findsOneWidget);
+      expect(find.byKey(const ValueKey('update_dot')), findsOneWidget);
+      expect(find.text('1.1.0'), findsOneWidget);
+
+      await open(tester, SettingsPageId.about);
+      expect(find.byKey(const ValueKey('update_dot')), findsOneWidget);
       expect(find.text('1.1.0 is available'), findsOneWidget);
     });
 
-    testWidgets('no banner, no badge when nothing is pending', (tester) async {
+    testWidgets('no banner, no mark when nothing is pending', (tester) async {
       final svc = await service(tester, null);
       await pumpSettings(tester, updates: svc);
       expect(find.text('Update available'), findsNothing);
-      expect(find.text('NEW'), findsNothing);
+      expect(find.byKey(const ValueKey('update_dot')), findsNothing);
+
+      await open(tester, SettingsPageId.about);
+      expect(find.byKey(const ValueKey('update_dot')), findsNothing);
       expect(find.text('Version 1.0.4'), findsOneWidget);
     });
 
@@ -305,7 +328,7 @@ void main() {
       await search(tester, 'equalizer');
       expect(find.text('Equalizer'), findsOneWidget);
       expect(find.text('Glass rendering'), findsNothing);
-      expect(find.text('APPEARANCE'), findsNothing);
+      expect(caption(SettingsPageId.appearance), findsNothing);
     });
 
     testWidgets('glass / frosted / pixelated', (tester) async {
@@ -321,14 +344,14 @@ void main() {
       await pumpSettings(tester);
       await search(tester, 'update');
       expect(find.text('Software update'), findsOneWidget);
-      expect(find.text('ABOUT'), findsOneWidget);
+      expect(caption(SettingsPageId.about), findsOneWidget);
     });
 
     testWidgets('wifi and kbps reach the quality group', (tester) async {
       await pumpSettings(tester);
       await search(tester, 'kbps');
       expect(find.text('Wi-Fi quality'), findsOneWidget);
-      expect(find.text('QUALITY & STORAGE'), findsOneWidget);
+      expect(caption(SettingsPageId.streaming), findsOneWidget);
     });
 
     testWidgets('resume / where I left off', (tester) async {

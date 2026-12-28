@@ -46,6 +46,16 @@ abstract final class Motion {
   /// tests assert it.
   static const Duration ambientFrame = Duration(milliseconds: 25);
 
+  /// A screen's one-time entrance: the whole short stagger, first item to last.
+  static const Duration entrance = Duration(milliseconds: 340);
+
+  /// The one-shot mark on a row a search result led to: rises, holds, leaves.
+  static const Duration highlight = Duration(milliseconds: 1600);
+
+  /// One pass of a demonstration (the lyric timing sample), played when the
+  /// setting it shows changes.
+  static const Duration demo = Duration(milliseconds: 1400);
+
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.
   static const Curve enter = Curves.easeOutCubic;

@@ -119,12 +119,11 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
                 child: Text(
-                  'TEXT WEIGHT',
+                  'Text weight',
                   style: AppFont.style(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -142,12 +141,11 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
                 child: Text(
-                  'TYPEFACE',
+                  'Typeface',
                   style: AppFont.style(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
