@@ -27,6 +27,11 @@ import '../art_placeholder.dart';
 
 const double kLibraryCardRadius = 18;
 
+/// What a shelf must add to its height when the listener's text is larger: the
+/// [textBlock] under the artwork grows with the scale.
+double libraryTextGrowth(BuildContext context, double textBlock) =>
+    (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * textBlock;
+
 TextStyle _title() => AppFont.style(
       color: Colors.white,
       fontSize: 13.5,

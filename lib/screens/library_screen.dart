@@ -351,7 +351,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ];
           return LibraryRail(
-            height: 124,
+            height: 124 + libraryTextGrowth(context, 38),
             gap: 12,
             horizontalPadding: gutter,
             itemCount: tiles.length,
@@ -376,7 +376,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onSeeAll: () => _openRecents(context),
               ),
               LibraryRail(
-                height: LibraryArtCard.heightFor(148),
+                height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                 horizontalPadding: gutter,
                 itemCount: shown.length,
                 itemBuilder: (context, i) {
@@ -418,7 +418,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onSeeAll: playlists.isEmpty ? null : () => _push(context, const ThemedUserPlaylistScreen()),
               ),
               LibraryRail(
-                height: LibraryArtCard.heightFor(148),
+                height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                 horizontalPadding: gutter,
                 itemCount: playlists.length + 1 + youtube.length,
                 itemBuilder: (context, i) {
@@ -504,7 +504,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSeeAll: () => _showTab('Albums'),
                 ),
                 LibraryRail(
-                  height: LibraryArtCard.heightFor(148),
+                  height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                   horizontalPadding: gutter,
                   itemCount: shown.length,
                   itemBuilder: (context, i) {
@@ -541,7 +541,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSeeAll: () => _showTab('Artists'),
                 ),
                 LibraryRail(
-                  height: LibraryArtistCard.heightFor(112),
+                  height: LibraryArtistCard.heightFor(112) + libraryTextGrowth(context, 22),
                   horizontalPadding: gutter,
                   gap: 16,
                   itemCount: shown.length,

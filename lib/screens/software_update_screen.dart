@@ -141,12 +141,18 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
                     icon: const Icon(Icons.arrow_back_ios_new_rounded,
                         color: Colors.white, size: 20),
                   ),
-                  Text('Software Update',
-                      style: AppFont.style(
-                          color: Colors.white,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.8)),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('Software Update',
+                          style: AppFont.style(
+                              color: Colors.white,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.8)),
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -244,7 +244,7 @@ class ReplayCard extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text('YOUR LISTENING EXPERIENCE',
+                        child: Text('YOUR LISTENING',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ReplayStyle.eyebrow()),
@@ -267,7 +267,7 @@ class ReplayCard extends StatelessWidget {
                         maxLines: 2, style: ReplayStyle.display(headlineSize * 0.66)),
                     const SizedBox(height: 6),
                     Text('EVERY MINUTE YOU PLAY COUNTS',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: ReplayStyle.caps().copyWith(fontSize: 11.5)),
                   ] else ...[
@@ -308,7 +308,7 @@ class ReplayCard extends StatelessWidget {
                                 style: ReplayStyle.title(16, weight: FontWeight.w600)
                                     .copyWith(letterSpacing: 1.4)),
                             const SizedBox(height: 2),
-                            Text(empty ? 'Built privately on this device' : face.meta,
+                            Text(empty ? 'Private to this phone' : face.meta,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: ReplayStyle.meta(size: 13, alpha: 0.62)),
@@ -396,18 +396,18 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
     final empty = widget.summary.isEmpty;
     final holder = replayHolderName();
     final since = memberSinceLabel(widget.summary.memberSince);
-    final width = MediaQuery.sizeOf(context).width * 0.88;
-    final height = width * ReplayStyle.cardAspect;
+    final screen = MediaQuery.sizeOf(context).width;
+    // One card has nothing to page to: it fills the margins instead of leaving
+    // a dead strip for a neighbour that is not there.
+    final single = faces.length == 1;
+    final width = single ? screen - widget.horizontalPadding * 2 : screen * 0.88;
+    // Larger text needs a taller card.
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 0.8;
+    final height = width * ReplayStyle.cardAspect * (1 + textGrowth);
 
-    return SizedBox(
-      height: height + 24,
-      child: PageView.builder(
-        controller: _controller,
-        padEnds: false,
-        itemCount: faces.length,
-        onPageChanged: (_) => HapticFeedback.selectionClick(),
-        itemBuilder: (context, i) {
-          final card = Semantics(
+    Widget buildCard(BuildContext context, int i) {
+          return Semantics(
             button: widget.onTap != null,
             label: empty
                 ? 'Replay. Nothing listened yet'
@@ -448,16 +448,35 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
               ),
             ),
           );
-          return Padding(
-            padding: EdgeInsets.only(
-              left: i == 0 ? widget.horizontalPadding : 6,
-              right: i == faces.length - 1 ? widget.horizontalPadding * 0.5 : 6,
-              top: 4,
-              bottom: 20,
-            ),
-            child: card,
-          );
-        },
+    }
+
+    if (single) {
+      return SizedBox(
+        height: height + 24,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+              widget.horizontalPadding, 4, widget.horizontalPadding, 20),
+          child: buildCard(context, 0),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: height + 24,
+      child: PageView.builder(
+        controller: _controller,
+        padEnds: false,
+        itemCount: faces.length,
+        onPageChanged: (_) => HapticFeedback.selectionClick(),
+        itemBuilder: (context, i) => Padding(
+          padding: EdgeInsets.only(
+            left: i == 0 ? widget.horizontalPadding : 6,
+            right: i == faces.length - 1 ? widget.horizontalPadding * 0.5 : 6,
+            top: 4,
+            bottom: 20,
+          ),
+          child: buildCard(context, i),
+        ),
       ),
     );
   }

@@ -208,10 +208,15 @@ class LibraryFilterBar extends StatelessWidget {
                                           ? Colors.white
                                           : const Color(0xFF7E8492),
                                     ),
-                                    child: Text(
-                                      categories[i],
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    // Larger text shrinks to its cell
+                                    // rather than being cut to "Playli…".
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 2),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(categories[i], maxLines: 1),
+                                      ),
                                     ),
                                   ),
                                 ),

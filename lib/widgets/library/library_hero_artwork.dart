@@ -41,20 +41,25 @@ class LibraryHeroArtwork extends StatelessWidget {
       }
     });
 
+    // The title block is anchored to the foot: larger text needs the height.
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 112;
+
     return RepaintBoundary(
       child: SizedBox(
-        height: 108,
+        height: 108 + textGrowth,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            // 1. Living Interactive 3D Liquid Glass Orb on the right
+            // 1. Living Interactive 3D Liquid Glass Orb on the right. Sized so
+            // it floats and breathes clear of the filter bar below.
             Positioned(
-              top: -12,
-              right: -6,
-              width: 160,
-              height: 150,
+              top: -14,
+              right: -4,
+              width: 136,
+              height: 128,
               child: LiquidOrb(
-                size: const Size(160, 150),
+                size: const Size(136, 128),
                 lightAlignment: Alignment.topRight,
                 childAlignment: const Alignment(0.42, -0.06),
                 dynamicColor: dynamicColor,
@@ -65,7 +70,7 @@ class LibraryHeroArtwork extends StatelessWidget {
                     'Music\nlives\nhere.',
                     style: GoogleFonts.caveat(
                       color: const Color(0xB8FFE8D0),
-                      fontSize: 16.5,
+                      fontSize: 14.5,
                       height: 1.05,
                       fontStyle: FontStyle.italic,
                       fontWeight: FontWeight.w600,
