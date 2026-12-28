@@ -867,13 +867,12 @@ for (final track in releases)
   final Map<String, List<Track>> _searchCache = {};
 
   // Services
-  final AudioService _audioService = AudioService();
+  final AudioService _audioService;
   final SpotifyService _spotifyService = SpotifyService();
   final LocalMusicService _localMusicService = LocalMusicService();
   final NetworkService _networkService = NetworkService();
   final InnerTubeService _innerTubeService;
-  final StreamResolutionService _streamResolution =
-      StreamResolutionService.instance;
+  final StreamResolutionService _streamResolution;
   final CastService _castService = CastService(); // Cast Service Instance
 
   /// Download engine (state owner). MusicProvider stays the façade.
@@ -1701,7 +1700,12 @@ for (final track in releases)
     @visibleForTesting TransitionSettings? transitionSettings,
     @visibleForTesting SessionStore? sessionStore,
     @visibleForTesting InnerTubeService? innerTubeService,
+    @visibleForTesting AudioService? audioService,
+    @visibleForTesting StreamResolutionService? streamResolution,
   })  : _accentController = accentController,
+        _audioService = audioService ?? AudioService(),
+        _streamResolution =
+            streamResolution ?? StreamResolutionService.instance,
         _innerTubeService = innerTubeService ?? InnerTubeService.instance,
         _sessionStore = sessionStore ?? SessionStore.instance,
         _lyricsService = lyricsService ?? LyricsService(),
@@ -4648,6 +4652,8 @@ for (final track in releases)
   }
 
   Future<void> stopTrack() async {
+    // A song still loading must not start after this.
+    _playbackGeneration++;
     if (_isStopping) return;
     _isStopping = true;
     _nativeView.clear();

@@ -1,0 +1,74 @@
+// What the listener does while something is still loading. Each test is one
+// interleaving: the stream resolver answers only when the test says so.
+
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_lyrics_world.dart';
+import 'support/fake_playback.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeAudio audio;
+  late FakeResolver resolver;
+  late FakeLyricsWorld world;
+  late MusicProvider provider;
+
+  final a = song('A'), c = song('C'), b = song('B'), e = song('E');
+
+  Future<void> start({QuietInnerTube? tube}) async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    audio = FakeAudio();
+    resolver = FakeResolver();
+    world = FakeLyricsWorld();
+    provider = MusicProvider(
+      audioService: audio,
+      streamResolution: resolver.service,
+      innerTubeService: tube ?? QuietInnerTube(),
+      lyricsService: world.service,
+    );
+    await settle(400); // init subscribes to the player
+  }
+
+  tearDown(() {
+    try {
+      provider.dispose();
+    } catch (_) {}
+  });
+
+  /// A is playing from [A, C] and C is already in the player's window.
+  Future<void> playingA() async {
+    resolver
+      ..finish(a.id)
+      ..finish(c.id);
+    await provider.playTrackList([a, c], playlistId: 'first');
+    await settle();
+    expect(audio.audible, a.id);
+    expect(audio.window, [a.id, c.id]);
+  }
+
+  /// B was tapped, from [B, E]; its stream is still being resolved.
+  Future<void> tappedB() async {
+    unawaited(provider.playTrackList([b, e], playlistId: 'second'));
+    await settle();
+    expect(provider.currentTrack?.id, b.id);
+  }
+
+  test('stop while a song loads stays stopped', () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    await provider.stopTrack();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, isNull);
+  });
+}
