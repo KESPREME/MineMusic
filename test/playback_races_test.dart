@@ -13,6 +13,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fake_lyrics_world.dart';
 import 'support/fake_playback.dart';
 
+/// A radio the test answers by hand.
+class _SlowRadio extends QuietInnerTube {
+  final Completer<List<Track>> radio = Completer<List<Track>>();
+
+  @override
+  Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) =>
+      radio.future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -203,6 +212,28 @@ void main() {
     expect(provider.currentTrack?.id, a.id);
     expect(provider.isLoadingLyrics, isFalse);
     expect(provider.currentLyrics, isNotEmpty);
+  });
+
+  test('next waiting for the radio does not replace a song tapped meanwhile',
+      () async {
+    final tube = _SlowRadio();
+    await start(tube: tube);
+    resolver
+      ..finish(a.id)
+      ..finish(b.id)
+      ..finish(e.id);
+    await provider.playTrack(a); // no list: next has to wait for the radio
+    await settle();
+
+    unawaited(provider.skipToNext());
+    await settle();
+    await provider.playTrack(b);
+    await settle();
+    tube.radio.complete([e]);
+    await settle(200);
+
+    expect(provider.currentTrack?.id, b.id);
+    expect(audio.audible, b.id);
   });
 
   test('tapping a card that cannot play does not cancel the loading song',

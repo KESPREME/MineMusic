@@ -3781,7 +3781,7 @@ for (final track in releases)
 
   Future<void> skipToNext() async {
     debugPrint('MusicProvider: SkipNext requested.');
-    _playbackGeneration++; // invalidate stale async continuations
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
     if (_currentTrack == null) return;
     await _landNativeHandoff();
 
@@ -3823,6 +3823,8 @@ for (final track in releases)
       // Last resort before stopping dead: seed the station from the current
       // track, then read the decision again.
       await _autoFillQueue(_currentTrack!);
+      // The radio can take seconds: a tap meanwhile wins.
+      if (gen != _playbackGeneration) return;
       next = _peekNextAfter(_currentTrack?.id);
     }
     if (next == null) {
