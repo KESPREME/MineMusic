@@ -571,11 +571,58 @@ void main() {
       await t.pump(const Duration(seconds: 30));
     });
 
+    Finder layers() => find.descendant(
+        of: find.byType(CoverDissolve), matching: find.byType(FadeTransition));
+    double top(WidgetTester t) =>
+        t.widgetList<FadeTransition>(layers()).last.opacity.value;
+
+    testWidgets('its cover dissolves in over the old one while the title changes', (t) async {
+      final p = await pill(t);
+      expect(layers(), findsOneWidget);
+      p.handOff();
+      await t.pump();
+      expect(layers(), findsNWidgets(2));
+      expect(top(t), 0, reason: 'the first frame is the picture as it stood');
+      var last = 0.0;
+      for (var ms = 0; ms < CoverDissolve.window.inMilliseconds; ms += 40) {
+        await t.pump(const Duration(milliseconds: 40));
+        expect(top(t), greaterThanOrEqualTo(last));
+        last = top(t);
+        expect(t.widgetList<FadeTransition>(layers()).first.opacity.value, 1,
+            reason: 'the old one stays solid underneath: no dip');
+      }
+      expect(top(t), 1);
+      // A skip afterwards is one cover again, changed at once.
+      p.skip(stageTrack('ccccccccccc', 'Third Song', 'Third Artist'));
+      await t.pump();
+      expect(layers(), findsOneWidget);
+      expect(top(t), 1);
+      await t.pumpWidget(const SizedBox());
+      p.dispose();
+      await t.pump(const Duration(seconds: 30));
+    });
+
+    testWidgets('with reduced motion the cover just changes', (t) async {
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      final p = await pill(t);
+      p.handOff();
+      await t.pump();
+      expect(layers(), findsOneWidget);
+      expect(find.text('New Song'), findsOneWidget);
+      expect(find.text('Old Song'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      p.dispose();
+      await t.pump(const Duration(seconds: 30));
+    });
+
     testWidgets('a skip is drawn as it always was', (t) async {
       final p = await pill(t);
       p.skip(p.incoming);
       await t.pump();
       expect((painter(t).zone as SeekZoneFrame).baton, isNull);
+      expect(layers(), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       p.dispose();
       await t.pump(const Duration(seconds: 30));

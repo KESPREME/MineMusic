@@ -464,6 +464,16 @@ class _PillBody extends StatelessWidget {
     );
   }
 
+  /// The cover, changing with the title when a transition moves the session on.
+  Widget _cover(Track track, MusicProvider musicProvider, double size) {
+    final handover = musicProvider.sessionHandover.value;
+    return CoverDissolve(
+      identity: handover?.serial,
+      animate: handover?.toId == track.id,
+      child: _pillArt(track.albumArtUrl, size),
+    );
+  }
+
   Widget _buildInlineContent(Track currentTrack, MusicProvider musicProvider) {
     return Padding(
       key: const ValueKey('mini_inline_content'),
@@ -475,7 +485,7 @@ class _PillBody extends StatelessWidget {
             corner: 8.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(8.0),
-            child: _pillArt(currentTrack.albumArtUrl, 32),
+            child: _cover(currentTrack, musicProvider, 32),
           ),
           ),
           const SizedBox(width: 8),
@@ -540,7 +550,7 @@ class _PillBody extends StatelessWidget {
             corner: 10.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(10.0),
-            child: _pillArt(currentTrack.albumArtUrl, 36),
+            child: _cover(currentTrack, musicProvider, 36),
           ),
           ),
           const SizedBox(width: 10),

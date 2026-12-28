@@ -21,6 +21,8 @@ import 'handoff_stage.dart';
 
 const String _out = String.fromEnvironment('OUT', defaultValue: 'build/switch');
 const List<int> _times = [-1, 0, 80, 150, 240, 330, 440, 560, 800];
+// The full screen goes on further: the artwork takes about four seconds.
+const List<int> _long = [-1, 0, 150, 330, 800, 1600, 2400, 3200, 4200];
 final GlobalKey _shot = GlobalKey();
 
 Future<String> _cover(String name, List<Color> colors) async {
@@ -63,7 +65,7 @@ Future<ui.Image> _grab() async {
 /// [frames] side by side (or stacked), each cropped to [crop] (image pixels) and
 /// labelled with its time.
 Future<void> _sheet(String name, List<ui.Image> frames,
-    {required Rect crop, required int columns, double scale = 1}) async {
+    {required Rect crop, required int columns, double scale = 1, List<int> times = _times}) async {
   final w = crop.width * scale, h = crop.height * scale;
   const gap = 8.0, label = 26.0;
   final rows = (frames.length / columns).ceil();
@@ -76,7 +78,7 @@ Future<void> _sheet(String name, List<ui.Image> frames,
     final y = gap + (i ~/ columns) * (h + label + gap);
     final text = TextPainter(
       text: TextSpan(
-          text: _times[i] < 0 ? 'before' : '+${_times[i]} ms',
+          text: times[i] < 0 ? 'before' : '+${times[i]} ms',
           style: const TextStyle(fontFamily: 'SheetLabel', fontSize: 18, color: Colors.black)),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -92,7 +94,7 @@ Future<void> _sheet(String name, List<ui.Image> frames,
 }
 
 /// Plays the handoff and grabs a frame at each of [_times].
-Future<List<ui.Image>> _film(WidgetTester t, StageProvider p) async {
+Future<List<ui.Image>> _film(WidgetTester t, StageProvider p, [List<int> times = _times]) async {
   final frames = <ui.Image>[];
   Future<void> grab() async => frames.add((await t.runAsync(_grab))!);
   await grab();
@@ -100,7 +102,7 @@ Future<List<ui.Image>> _film(WidgetTester t, StageProvider p) async {
   await t.pump();
   await grab();
   var now = 0;
-  for (final at in _times.skip(2)) {
+  for (final at in times.skip(2)) {
     // In 16 ms frames, so what starts on a frame has its ticks.
     while (now < at) {
       final step = (at - now) < 16 ? at - now : 16;
@@ -198,12 +200,22 @@ void main() {
     final transport = t.getRect(find.byIcon(Icons.pause_rounded));
     final frames = await _film(t, p);
     await t.runAsync(() async {
-      await _sheet('player_full', frames,
-          crop: const Rect.fromLTWH(0, 0, 780, 1688), columns: 9, scale: 0.34);
       await _sheet('player_deck', frames,
           crop: Rect.fromLTRB(0, (title.top - 16) * 2, 780, (transport.top - 8) * 2),
           columns: 3, scale: 0.75);
     });
+    await _end(t, p);
+  });
+
+  testWidgets('the full player, until the artwork has crossed over', (t) async {
+    final p = await _stage(t, const Size(390, 844),
+        (p) => NowPlayingScreen(track: p.currentTrack!));
+    final frames = await _film(t, p, _long);
+    await t.runAsync(() => _sheet('player_full', frames,
+        crop: const Rect.fromLTWH(0, 0, 780, 1688),
+        columns: 9,
+        scale: 0.34,
+        times: _long));
     await _end(t, p);
   });
 

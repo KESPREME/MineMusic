@@ -170,6 +170,82 @@ class _ExchangeSwapState extends State<ExchangeSwap>
   }
 }
 
+/// A cover changing hands with the title: at a change of [identity] the new one
+/// dissolves in ON TOP of the old over the title's window. The old stays
+/// underneath afterwards too, so a cover still loading never leaves a hole (a
+/// cover fills its square). With [animate] false, or reduced motion, the child
+/// is simply replaced, as it always was. The caller clips.
+class CoverDissolve extends StatefulWidget {
+  const CoverDissolve({
+    super.key,
+    required this.identity,
+    required this.child,
+    this.animate = true,
+  });
+
+  final Object? identity;
+  final Widget child;
+  final bool animate;
+
+  static final Duration window = ExchangeSwap.leave + ExchangeSwap.enter;
+
+  @override
+  State<CoverDissolve> createState() => _CoverDissolveState();
+}
+
+class _CoverDissolveState extends State<CoverDissolve>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+      vsync: this, duration: CoverDissolve.window, value: 1.0);
+  late final CurvedAnimation _eased =
+      CurvedAnimation(parent: _controller, curve: Motion.drain);
+
+  Widget? _below;
+
+  /// Keys the layers, so the one that was on top keeps its loaded picture when
+  /// it becomes the one underneath.
+  int _layer = 0;
+
+  @override
+  void didUpdateWidget(CoverDissolve old) {
+    super.didUpdateWidget(old);
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (reduce || !widget.animate) {
+      _below = null;
+      _controller.value = 1.0;
+    } else if (old.identity != widget.identity) {
+      _below = old.child;
+      _layer++;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _eased.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _at(int layer, Animation<double> opacity, Widget child) => KeyedSubtree(
+        key: ValueKey<int>(layer),
+        child: FadeTransition(opacity: opacity, child: child),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final below = _below;
+    return RepaintBoundary(
+      child: Stack(
+        children: <Widget>[
+          if (below != null) _at(_layer - 1, kAlwaysCompleteAnimation, below),
+          _at(_layer, below == null ? kAlwaysCompleteAnimation : _eased, widget.child),
+        ],
+      ),
+    );
+  }
+}
+
 /// The exchange for a line of the song's title or artist.
 class TrackTextSwap extends StatelessWidget {
   const TrackTextSwap({
