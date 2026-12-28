@@ -6719,9 +6719,12 @@ for (final track in releases)
         limit: 20,
       );
       _fullTrendingTracks = picked.map((c) => c.track).toList();
-      _cachedTracks[k] = _fullTrendingTracks;
-      _capCache(_cachedTracks, 60);
-      _discoveryCacheTimes[k] = now;
+      // An empty chart is not kept: the next visit asks again.
+      if (_fullTrendingTracks.isNotEmpty) {
+        _cachedTracks[k] = _fullTrendingTracks;
+        _capCache(_cachedTracks, 60);
+        _discoveryCacheTimes[k] = now;
+      }
       _trendingTracks = _fullTrendingTracks.take(5).toList();
       _bumpHomeContent();
       // Chart arrival → recompute picks so the popularity prior is real

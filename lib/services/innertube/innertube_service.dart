@@ -27,10 +27,19 @@ enum YouTubeClientType {
 /// InnerTube API client for YouTube Music
 
 class InnerTubeService {
-  InnerTubeService._internal();
+  InnerTubeService._internal(
+      [http.Client? client, Duration limit = _requestTimeout])
+      : _httpClient = _BoundedClient(client ?? http.Client(), limit);
+  @visibleForTesting
+  InnerTubeService.withClient(http.Client client,
+      {Duration timeout = _requestTimeout})
+      : this._internal(client, timeout);
   factory InnerTubeService() => instance;
   static final InnerTubeService instance = InnerTubeService._internal();
 
+  /// How long a request may wait for an answer, and an answer for its next
+  /// piece. Calls that need less set their own, shorter limit.
+  static const Duration _requestTimeout = Duration(seconds: 15);
   static const String _apiUrl = 'https://music.youtube.com/youtubei/v1';
   static const String _origin = 'https://music.youtube.com';
 
@@ -93,7 +102,7 @@ class InnerTubeService {
   String? visitorData;
   String? cookie;
 
-  final http.Client _httpClient = http.Client();
+  final http.Client _httpClient;
 
   static const Duration _cacheDuration = Duration(minutes: 30);
 
@@ -116,7 +125,10 @@ class InnerTubeService {
       return inFlight as Future<T>;
     }
     final future = fetch().then((value) {
-      _browseCache[key] = _CachedBrowseEntry(value);
+      // An empty list is as often a bad answer as a true one: ask again.
+      if (value is! List || value.isNotEmpty) {
+        _browseCache[key] = _CachedBrowseEntry(value);
+      }
       return value;
     }).whenComplete(() {
       _browseInFlight.remove(key); // block body: must not return a Future
@@ -2964,11 +2976,7 @@ class InnerTubeService {
       );
 
       if (response.statusCode != 200) {
-        if (kDebugMode) {
-          debugPrint(
-              'InnerTubeService: charts browse failed: ${response.statusCode}');
-        }
-        return [];
+        throw Exception('Charts browse failed: ${response.statusCode}');
       }
 
       final tracks = _parseHomeResults(jsonDecode(response.body), limit);
@@ -2982,7 +2990,7 @@ class InnerTubeService {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Trending error: $e');
       }
-      return [];
+      rethrow;
     }
   }
 
@@ -3048,4 +3056,35 @@ class _CachedBrowseEntry {
   bool isExpired(Duration duration) {
     return DateTime.now().difference(timestamp) > duration;
   }
+}
+
+/// Bounds every request made through it: a server that takes the call and says
+/// nothing left the search spinner turning for ever.
+class _BoundedClient extends http.BaseClient {
+  _BoundedClient(this._inner, this._limit);
+
+  final http.Client _inner;
+  final Duration _limit;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request).timeout(_limit);
+    // Read here, under its own bound, so a server that stops half way cannot hang either.
+    // (Every InnerTube caller reads the whole body anyway; Stream.timeout on it would never
+    // finish under a widget test's clock.)
+    final body = await response.stream.toBytes().timeout(_limit * 2);
+    return http.StreamedResponse(
+      http.ByteStream.fromBytes(body),
+      response.statusCode,
+      contentLength: body.length,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  @override
+  void close() => _inner.close();
 }
