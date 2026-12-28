@@ -114,6 +114,13 @@ int headBytesFor({
 ///  * Without a cache path the proxy forwards each GET (with its Range) and
 ///    writes nothing.
 class AudioProxyServer {
+  AudioProxyServer({this.stallTimeout = const Duration(seconds: 30)});
+
+  /// No answer, or no byte of one, for this long ends an upstream request. A
+  /// socket can go quiet without ever closing, and a download stuck like that
+  /// was followed by every later request for the same song.
+  final Duration stallTimeout;
+
   late final HttpServer _http;
   late final HttpClient _client;
   final Map<String, _Source> _sources = {};
@@ -327,7 +334,7 @@ class AudioProxyServer {
     final range = res.headers.value(HttpHeaders.contentRangeHeader);
     final total = range == null ? null : int.tryParse(range.split('/').last.trim());
     final out = BytesBuilder(copy: false);
-    await for (final chunk in res) {
+    await for (final chunk in res.timeout(stallTimeout)) {
       out.add(chunk);
     }
     return (status: res.statusCode, total: total, bytes: out.takeBytes(), ttfbMs: ttfb);
@@ -458,7 +465,8 @@ class AudioProxyServer {
     }
     response.contentLength = upstream.contentLength;
     reader.sent = true;
-    await response.addStream(upstream);
+    // The clock stops while the player is not reading (the stream is paused).
+    await response.addStream(upstream.timeout(stallTimeout));
   }
 
   Future<void> _serveCached(
@@ -528,7 +536,7 @@ class AudioProxyServer {
     _begin(reader, head.contentType,
         rangeOk: true, total: head.total, span: span);
     reader.sent = true;
-    await reader.response.addStream(upstream);
+    await reader.response.addStream(upstream.timeout(stallTimeout));
   }
 
   /// The status line and headers for a 200 (no [span]) or a 206.
@@ -617,7 +625,7 @@ class AudioProxyServer {
       await cache.writeContentType(head.contentType);
       download.head.complete(head);
 
-      await for (final chunk in upstream) {
+      await for (final chunk in upstream.timeout(stallTimeout)) {
         await out.writeFrom(chunk);
         download.written += chunk.length;
         download._wake();
@@ -674,7 +682,10 @@ class AudioProxyServer {
     }
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
-    final response = await request.close();
+    final response = await request.close().timeout(stallTimeout, onTimeout: () {
+      request.abort();
+      throw TimeoutException('the upstream did not answer', stallTimeout);
+    });
     final ok = anyStatus ||
         (expect == null
             ? response.statusCode >= 200 && response.statusCode < 300
