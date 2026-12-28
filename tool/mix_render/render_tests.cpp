@@ -1169,6 +1169,46 @@ bool testT11() {
   return c.ok;
 }
 
+// ---- T12: old plans render the same bits as before AutoMix v4 --------------------------------------
+
+uint64_t fnv1a(const Buf& b) {
+  uint64_t h = 1469598103934665603ull;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(b.data());
+  for (size_t i = 0; i < b.size() * sizeof(float); ++i) h = (h ^ p[i]) * 1099511628211ull;
+  return h;
+}
+
+// Hashes recorded from the renderer as it was before v4 (86f88b2), MSVC x64. Another compiler or
+// libm rounds differently, so elsewhere the hashes are only printed.
+bool testT12() {
+  Check c;
+  std::string err;
+  Buf A = hotSignal(61, 20000), B = hotSignal(62, 22000);
+  scale(A, 0.8);
+  addSine(B, 60.0, 0.15);
+  struct Old {
+    const char* name;
+    MixPlanData plan;
+    uint64_t hash;
+  } olds[] = {{"B (stretch 0.952, bass swap)", makeBeatPlan(120, 120.0 / 126.0).plan, 0x7828dba924ca8902ull},
+              {"F (sweeps, bass swap, makeup)", makeFilterPlan(10000).plan, 0x17f33debe0aac68bull},
+              {"X (8 s, bass swap)", makeFadePlan(8000).plan, 0x83775cc133c9830full}};
+  for (const Old& o : olds) {
+    Buf out;
+    if (!render(o.plan, &A, &B, &out, &err)) {
+      c.expect(false, "%s: render failed: %s", o.name, err.c_str());
+      continue;
+    }
+    const unsigned long long got = fnv1a(out), want = o.hash;
+#if defined(_MSC_VER)
+    c.expect(got == want, "%s: render hash %016llx (before v4: %016llx)", o.name, got, want);
+#else
+    c.note("%s: render hash %016llx (recorded on MSVC: %016llx; not compared here)", o.name, got, want);
+#endif
+  }
+  return c.ok;
+}
+
 struct Entry {
   const char* id;
   const char* name;
@@ -1190,6 +1230,7 @@ int runAll(const std::vector<std::string>& only) {
       {"T9", "F filter blend: sweeps, bass, loudness, peak, clicks", testT9},
       {"T10", "S phrase segue: no gap, no click", testT10},
       {"T11", "Apple-length B and F (32 beats / 8 bars): beat error, loudness, true peak, no click", testT11},
+      {"T12", "old plans render bit-identically to before v4", testT12},
   };
   int failed = 0, ran = 0;
   for (const Entry& t : tests) {
