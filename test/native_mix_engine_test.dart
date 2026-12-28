@@ -7,6 +7,7 @@ import 'package:music_streaming_app/services/transition/native_mix_port.dart';
 import 'package:music_streaming_app/services/transition/native_mixer.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
+import 'package:music_streaming_app/services/transition/transition_planner.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -187,6 +188,7 @@ class _Rig {
     bool levelMatching = true,
     int songMs = 100000,
     bool automix = false,
+    MixPlan? Function(MixPlanRequest)? planner,
   }) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final settings = TransitionSettings();
@@ -208,6 +210,7 @@ class _Rig {
       autoSchedule: false,
       native: withNative ? fake : null,
       decisionLog: log.add,
+      nativePlanner: planner,
     );
     rig = _Rig(decks, hooks, fake, engine, log);
     return rig;
@@ -1041,4 +1044,116 @@ void main() {
       await r.seekTo(64000);
       expect(r.engine.nativeHandoff.value, isNull);
     });
-  });}
+  });
+  group('a v4 plan: the outgoing song slows, the handoff is on a downbeat, B changes speed', () {
+    const takeover = 80000;
+    const overlap = 17400; // mix ms
+    const handoff = 8178; // 0.47 of the overlap
+    const mix = 19400; // the level release runs past the overlap
+    const inRate = MixEnvelope([MixPoint(0, 1.08), MixPoint(3480, 1.08), MixPoint(13920, 1.0)]);
+
+    MixPlan v4Plan(MixPlanRequest r, {bool echo = false}) => MixPlan(
+          id: 'a->b',
+          type: MixType.beat,
+          outId: r.outId,
+          inId: r.inId,
+          inFile: r.inFile,
+          takeoverMs: takeover,
+          // Song time: the outgoing song ran at less than 1, so this is less than takeover + overlap.
+          outEndMs: takeover + 16800,
+          cueMs: 1000,
+          handoffMs: handoff,
+          outGain: const MixEnvelope([MixPoint(0, 1), MixPoint(12000, 0.7), MixPoint(17400, 0)]),
+          inGain: const MixEnvelope([MixPoint(0, 0), MixPoint(17400, 1), MixPoint(19400, 1)]),
+          inRate: inRate,
+          outRate: const MixEnvelope([MixPoint(0, 1), MixPoint(13920, 0.93)]),
+          echoMs: echo ? 375 : 0,
+          outEcho: echo
+              ? const MixEnvelope([MixPoint(0, 0), MixPoint(15000, 0.6), MixPoint(19400, 0)])
+              : MixEnvelope.empty,
+        );
+
+    double numeric(double t) {
+      var sum = 0.0;
+      const step = 0.25;
+      for (var x = 0.0; x < t; x += step) {
+        final d = (t - x) < step ? t - x : step;
+        sum += inRate.valueAt(x + d / 2) * d;
+      }
+      return sum;
+    }
+
+    Future<_Rig> running({bool echo = false}) async {
+      final native = _Native()
+        ..armResult = NativeArmResult(resumeMs: 1000 + numeric(mix.toDouble()), mixMs: mix, handoffMs: handoff);
+      final r = await _Rig.make(native: native, planner: (q) => v4Plan(q, echo: echo));
+      await r.seekTo(takeover - 29000);
+      r.decks.pos = takeover;
+      await r.emit(NativeMixEventType.started);
+      return r;
+    }
+
+    Future<void> to(_Rig r, int elapsed) => r.step(takeover + elapsed - r.decks.pos);
+
+    test('progress is in mix time and reaches 1 where the outgoing gain reaches 0', () async {
+      final r = await running();
+      expect(r.engine.ui.value.spanMs, overlap);
+      await to(r, overlap ~/ 2);
+      expect(r.engine.ui.value.progress, closeTo(0.5, 1e-3));
+      await to(r, 16800);
+      expect(r.engine.ui.value.progress, lessThan(1.0), reason: 'outEndMs is song time, not the end of the fade');
+      await to(r, overlap);
+      expect(r.engine.ui.value.progress, 1.0);
+    });
+
+    test('the handoff is at plan.handoffMs, and the pictures are told where it was', () async {
+      final r = await running();
+      await to(r, handoff - 40);
+      expect(r.engine.ui.value.handedOff, isFalse);
+      expect(r.engine.nativeHandoff.value, isNull);
+      await to(r, handoff + 10);
+      expect(r.engine.ui.value.handedOff, isTrue);
+      expect(r.engine.ui.value.handoffProgress, closeTo(0.47, 0.01));
+    });
+
+    test('an early handoff event is where the crossover starts', () async {
+      final r = await running();
+      await to(r, 4350);
+      await r.emit(NativeMixEventType.handoff);
+      expect(r.engine.ui.value.handedOff, isTrue);
+      expect(r.engine.ui.value.handoffProgress, closeTo(0.25, 0.01));
+      await to(r, 9000);
+      expect(r.engine.ui.value.handoffProgress, closeTo(0.25, 0.01), reason: 'it does not move afterwards');
+    });
+
+    test('the incoming song\'s position is the integral of its rate', () async {
+      final r = await running();
+      await to(r, handoff + 10);
+      final h = r.engine.nativeHandoff.value!;
+      for (final q in <int>[1, 2, 3, 4]) {
+        final t = overlap * q ~/ 4;
+        expect(h.incomingPosition(Duration(milliseconds: takeover + t)).inMilliseconds,
+            closeTo(1000 + numeric(t.toDouble()), 1), reason: '${q * 25} %');
+      }
+    });
+
+    test('the outgoing song is gone once its gain is under -55 dB, before the sink is done', () async {
+      final r = await running();
+      await to(r, 17300); // gain 0.7 * 100 / 5400 = 0.013 = -38 dB
+      expect(r.engine.ui.value.outgoingGone, isFalse);
+      await to(r, 17400);
+      expect(r.engine.ui.value.outgoingGone, isTrue);
+      expect(r.engine.phase, TransitionPhase.fading);
+    });
+
+    test('an echo keeps it there until the mix ends', () async {
+      final r = await running(echo: true);
+      await to(r, mix - 100);
+      expect(r.engine.ui.value.outgoingGone, isFalse);
+      await to(r, mix);
+      expect(r.engine.ui.value.outgoingGone, isTrue);
+      await r.emit(NativeMixEventType.done);
+      expect(r.engine.phase, TransitionPhase.idle);
+    });
+  });
+}

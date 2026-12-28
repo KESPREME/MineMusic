@@ -172,6 +172,8 @@ class TransitionUiState {
     this.isMix = false,
     this.handedOff = false,
     this.spanMs = 0,
+    this.handoffProgress = TransitionEngine.handoffAt,
+    this.outgoingGone = false,
   });
 
   static const TransitionUiState idle = TransitionUiState();
@@ -195,6 +197,13 @@ class TransitionUiState {
   /// the audio does not read it.
   final int spanMs;
 
+  /// The progress at which the session moved over (once [handedOff]): where the art and colour
+  /// crossover starts. [TransitionEngine.handoffAt] except for a native mix, whose plan says.
+  final double handoffProgress;
+
+  /// The outgoing song is no longer audible, its echo included, though the mix may still be running.
+  final bool outgoingGone;
+
   bool get isFading => phase == TransitionPhase.fading;
 
   @override
@@ -206,11 +215,13 @@ class TransitionUiState {
       other.incomingId == incomingId &&
       other.isMix == isMix &&
       other.handedOff == handedOff &&
-      other.spanMs == spanMs;
+      other.spanMs == spanMs &&
+      other.handoffProgress == handoffProgress &&
+      other.outgoingGone == outgoingGone;
 
   @override
   int get hashCode => Object.hash(
-      phase, progress, outgoingId, incomingId, isMix, handedOff, spanMs);
+      phase, progress, outgoingId, incomingId, isMix, handedOff, spanMs, handoffProgress, outgoingGone);
 }
 
 /// The pair, as the engine sees it.
@@ -293,7 +304,9 @@ class TransitionEngine {
     this.autoSchedule = true,
     this.native,
     void Function(String line)? decisionLog,
-  })  : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch),
+    MixPlan? Function(MixPlanRequest)? nativePlanner,
+  })  : _nativePlanner = nativePlanner ?? MixPlanner.plan,
+        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch),
         _decisionLog = decisionLog ?? _printDecision {
     settings.addListener(poke);
     _nativeSub = native?.events.listen(_onNativeEvent);
@@ -307,6 +320,9 @@ class TransitionEngine {
 
   /// Where the native path's decision lines go (see [_logArm]): `print` in the app, a list in tests.
   final void Function(String line) _decisionLog;
+
+  /// How a native mix is planned (tests hand in a plan of their own).
+  final MixPlan? Function(MixPlanRequest) _nativePlanner;
   final TransitionHooks hooks;
   final TransitionSettings settings;
   final int Function() _nowMs;
@@ -1361,6 +1377,8 @@ class TransitionEngine {
                 ? (_fadeLen / (decks.userSpeed <= 0 ? 1.0 : decks.userSpeed))
                     .round()
                 : 0,
+            handoffProgress: _nativeRun ? _nHandoffP : handoffAt,
+            outgoingGone: _nativeRun && _nGone,
           );
   }
   // -- Native mix (AutoMix v2, kAutomixNative) -----------------------------------------------------
@@ -1405,6 +1423,9 @@ class TransitionEngine {
   StreamSubscription<NativeMixEvent>? _nativeSub;
   bool _nativeRun = false; // the mix in flight (arming or fading) is a native one
   MixPlan? _nPlan;
+  double _nHandoffP = handoffAt; // the progress at which this mix handed off
+  bool _nGone = false; // the outgoing song is inaudible
+  double _nQuietMs = 0; // mix time from which it is
   NativeArmResult? _nResult;
   bool _nArmed = false;
   bool _nStarted = false;
@@ -1503,7 +1524,7 @@ class TransitionEngine {
     if (_nBlockedPair == pair) return null;
     final outgoing = _outgoingFor(ctx.currentId, durMs);
     final incoming = _incomingFor(ctx.nextId, ctx.nextDurationMs);
-    final plan = MixPlanner.plan(MixPlanRequest(
+    final plan = _nativePlanner(MixPlanRequest(
       request: _planRequestFor(ctx, durMs, outgoing, incoming),
       outId: ctx.currentId,
       inId: ctx.nextId,
@@ -1769,7 +1790,7 @@ class TransitionEngine {
       final session = port.sessionId;
       if (session == null) return _nativeRefused(token, 'no-session');
       // The same plan, now knowing the file.
-      final plan = MixPlanner.plan(MixPlanRequest(
+      final plan = _nativePlanner(MixPlanRequest(
         request: _planRequestFor(
             ctx,
             decks.activeDuration?.inMilliseconds ?? 0,
@@ -1933,6 +1954,9 @@ class TransitionEngine {
     _fadeStartPos = plan.takeoverMs;
     final overlap = plan.outGain.isNotEmpty ? plan.outGain.endMs : plan.mixEndMs;
     _fadeLen = math.max(1000, overlap.round());
+    _nQuietMs = _outgoingQuietMs(plan);
+    _nGone = false;
+    _nHandoffP = handoffAt;
     _handedOff = false;
     _lastP = 0.0;
     _startedLateMs = math.max(0, pos - plan.takeoverMs);
@@ -1955,6 +1979,34 @@ class TransitionEngine {
     _publish(phase: TransitionPhase.fading, progress: 0);
   }
 
+  /// -55 dB as a gain: under this the outgoing song is not heard.
+  static final double _inaudibleGain = math.pow(10, -55 / 20).toDouble();
+
+  /// The mix time from which the outgoing song is gone: where its gain has dropped under -55 dB for
+  /// good, or, when it feeds an echo that rings on after it, the end of the mix.
+  static double _outgoingQuietMs(MixPlan plan) {
+    final end = plan.mixEndMs;
+    final gain = plan.outGain;
+    if (plan.echoMs > 0 && plan.outEcho.isNotEmpty) return end;
+    if (gain.isEmpty || gain.points.last.value > _inaudibleGain) return end;
+    var i = gain.points.length - 1;
+    while (i > 0 && gain.points[i - 1].value <= _inaudibleGain) {
+      i--;
+    }
+    if (i == 0) return 0;
+    var lo = gain.points[i - 1].tMs;
+    var hi = gain.points[i].tMs;
+    while (hi - lo > 1) {
+      final mid = (lo + hi) / 2;
+      if (gain.valueAt(mid) > _inaudibleGain) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return math.min(hi, end);
+  }
+
   Duration? _tickNativeFading() {
     if (_nEnded) {
       unawaited(_nativeFinish());
@@ -1971,11 +2023,15 @@ class TransitionEngine {
     // the overlap, from where the player is (so a pause freezes it, and a stall cannot run it on).
     final p = math.max(_lastP, ((pos - _fadeStartPos) / _fadeLen).clamp(0.0, 1.0));
     _lastP = p;
-    if (!_handedOff && (p >= handoffAt || _nHandoffEvent)) {
+    // The plan says where the session moves over (the bass swap's downbeat); half when it says nothing.
+    final handoffMs = plan.handoffMs > 0 ? math.min(plan.handoffMs, _fadeLen) : _fadeLen * handoffAt;
+    if (!_handedOff && (pos - _fadeStartPos >= handoffMs || _nHandoffEvent)) {
       _handedOff = true;
+      _nHandoffP = p;
       _setUpcoming(null); // it described the song that has just left
       _publishNativeHandoff();
     }
+    _nGone = _nGone || pos - _fadeStartPos >= _nQuietMs;
     _publish(phase: TransitionPhase.fading, progress: p);
     if (_ticks > 0) {
       _maxGapMs = math.max(_maxGapMs, now - _lastTickAt);
@@ -2008,9 +2064,10 @@ class TransitionEngine {
       incomingId: ctx.nextId,
       takeoverMs: plan.takeoverMs,
       cueMs: plan.cueMs,
-      resumeMs: armed?.resumeMs.round() ?? plan.cueMs + mixMs,
+      resumeMs: armed?.resumeMs.round() ?? plan.cueMs + plan.inRate.integralTo(mixMs.toDouble(), whenEmpty: 1).round(),
       mixMs: mixMs,
       incomingDurationMs: ctx.nextDurationMs,
+      inRate: plan.inRate,
     );
   }
 
