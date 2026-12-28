@@ -1,0 +1,56 @@
+// Searches and fetches whose answers arrive late, fail, or are retried.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_playback.dart';
+
+/// Search answers with one song named after the query, unless the query is in
+/// [down].
+class _SearchTube extends QuietInnerTube {
+  final Set<String> down = <String>{};
+  final List<String> asked = <String>[];
+
+  @override
+  Future<List<Track>> searchSongs(String query, {int limit = 20}) async {
+    asked.add(query);
+    if (down.contains(query)) throw Exception('down');
+    return [song(query)];
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late _SearchTube tube;
+  late MusicProvider provider;
+
+  Future<void> start() async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    tube = _SearchTube();
+    provider =
+        MusicProvider(audioService: FakeAudio(), innerTubeService: tube);
+    await settle(400);
+    tube.asked.clear();
+  }
+
+  tearDown(() {
+    try {
+      provider.dispose();
+    } catch (_) {}
+  });
+
+  test('a search that keeps failing is not retried in a hot loop', () async {
+    await start();
+    tube.down.add('abc');
+
+    await provider.searchTracks('abc');
+    await settle(4500);
+
+    expect(tube.asked.length, lessThanOrEqualTo(2),
+        reason: 'the call and one immediate retry; after that the 45 s poller');
+  });
+}

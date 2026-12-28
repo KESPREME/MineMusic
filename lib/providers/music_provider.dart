@@ -7128,12 +7128,25 @@ for (final track in releases)
           !_isOfflineMode &&
           _networkService.isConnected) {
         final op = _retryQueue.removeAt(0);
+        var failed = false;
         try {
           await op.execute();
         } catch (e) {
+          failed = true;
+        }
+        // Most operations do not throw: they catch, and queue themselves again.
+        // That is the same failure, and counts against the same attempts.
+        var next = op;
+        final again =
+            _retryQueue.indexWhere((o) => o.description == op.description);
+        if (again >= 0) {
+          next = _retryQueue.removeAt(again);
+          failed = true;
+        }
+        if (failed) {
           if (op.attempts < _maxRetryAttempts) {
-            op.attempts++;
-            _retryQueue.add(op);
+            next.attempts = op.attempts + 1;
+            _retryQueue.add(next);
           } else {
             _errorMessage = "Failed ${op.description}.";
             notifyListeners();
