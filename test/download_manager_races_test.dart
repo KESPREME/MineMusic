@@ -127,4 +127,40 @@ void main() {
     expect(manager.isDownloadedMetadataSync('song'), isTrue);
     expect(manager.isDownloadingSync('song'), isFalse);
   });
+
+  test('a pause that lands as a download finishes is not kept for the next one',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final played = File('${dir.path}/played')
+      ..writeAsBytesSync(List.filled(60 * 1024, 0));
+    String? cached = played.path;
+    var resolves = 0;
+    late final DownloadManager manager;
+    manager = DownloadManager(
+      resolveStreamForTrack: (_) async {
+        resolves++;
+        return null;
+      },
+      // The connection drops between the last byte and the clean-up.
+      onMessage: (m) {
+        if (m.endsWith('downloaded.')) manager.pauseAllDownloads();
+      },
+      onTransientFailure: (_, __) {},
+      isOffline: () => false,
+      isConnected: () => true,
+      stopActiveTrack: (_) async {},
+      removeLocalTrackByPath: (_) {},
+      baseDirectory: () async => dir,
+      cachedStreamFile: (_) async => cached,
+    );
+    await manager.downloadTrack(_track('song'));
+    await manager.deleteDownloadedTrack('song');
+
+    cached = null; // the next attempt fails for good
+    await manager.downloadTrack(_track('song'));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(resolves, 1, reason: 'a failure, not a paused download to resume');
+    expect(manager.downloadQueue, isEmpty);
+  });
 }

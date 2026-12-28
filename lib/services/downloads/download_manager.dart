@@ -334,6 +334,8 @@ class DownloadManager extends ChangeNotifier {
         }
       }
     } finally {
+      // A pause that came too late to stop this one says nothing about the next.
+      _pausedIds.remove(id);
       if (_isDownloading.containsKey(id)) {
         _isDownloading.remove(id);
         _downloadProgress.remove(id);
