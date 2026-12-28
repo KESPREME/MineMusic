@@ -26,8 +26,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'beat_grid_stats.dart';
-import 'beat_this_postprocess.dart';
 import 'fft.dart';
 import 'loudness.dart';
 import 'musical_key.dart';
@@ -42,7 +40,6 @@ class AnalysisInput {
     required this.durationMs,
     this.side,
     this.sampleRate = AudioAnalyzer.sampleRate,
-    this.beatLogits,
     this.regionStartMs = 0,
   });
 
@@ -58,10 +55,6 @@ class AnalysisInput {
   final int durationMs;
   final int sampleRate;
 
-  /// What the Beat This! network said about this song, when it ran. The beat grid is then read
-  /// from it, not from the spectral-flux tracker below (which stays as the fallback).
-  final BeatLogits? beatLogits;
-
   /// Where [pcm] starts on the SONG's timeline, ms (0: it is the song from its start). Every time in
   /// the result is shifted by it.
   final int regionStartMs;
@@ -74,7 +67,6 @@ TrackAnalysis analyzeInput(AnalysisInput input) => AudioAnalyzer.analyze(
       durationMs: input.durationMs,
       side: input.side,
       sampleRate: input.sampleRate,
-      beatLogits: input.beatLogits,
       regionStartMs: input.regionStartMs,
     );
 
@@ -111,7 +103,6 @@ class AudioAnalyzer {
     required int durationMs,
     Int16List? side,
     int sampleRate = AudioAnalyzer.sampleRate,
-    BeatLogits? beatLogits,
     int regionStartMs = 0,
   }) {
     if (regionStartMs <= 0) {
@@ -119,15 +110,13 @@ class AudioAnalyzer {
           trackId: trackId,
           durationMs: durationMs,
           side: side,
-          sampleRate: sampleRate,
-          beatLogits: beatLogits);
+          sampleRate: sampleRate);
     }
     final part = _analyze(pcm,
         trackId: trackId,
         durationMs: durationMs, // the song's: the mix-out cap is a share of the SONG
         side: side,
-        sampleRate: sampleRate,
-        beatLogits: beatLogits);
+        sampleRate: sampleRate);
     int at(int ms) => ms > 0 ? ms + regionStartMs : 0; // 0 is "none", not a time
     List<int> all(List<int> ms) => [for (final m in ms) m + regionStartMs];
     final padSeconds = (regionStartMs / 1000).round();
@@ -162,7 +151,6 @@ class AudioAnalyzer {
     required int durationMs,
     Int16List? side,
     int sampleRate = AudioAnalyzer.sampleRate,
-    BeatLogits? beatLogits,
   }) {
     if (pcm.length < sampleRate * 2) {
       return TrackAnalysis(trackId: trackId, durationMs: durationMs);
@@ -176,21 +164,9 @@ class AudioAnalyzer {
     var confidence = 0.0;
     var beats = const <int>[];
     var downbeats = const <int>[];
-    var src = TrackAnalysis.srcDsp;
 
     final seconds = pcm.length / sampleRate;
-    if (beatLogits != null && seconds >= minBeatSeconds) {
-      // The network ran: its answer stands, including "there is no beat here".
-      final picks = BeatThisPostprocess.picks(beatLogits.beat, beatLogits.downbeat);
-      final stats = BeatGridStats.of(picks.beatsMs, picks.downbeatsMs);
-      src = TrackAnalysis.srcBeatThis;
-      if (stats.bpm > 0) {
-        bpm = stats.bpm;
-        confidence = stats.confidence;
-        beats = picks.beatsMs;
-        downbeats = picks.downbeatsMs;
-      }
-    } else if (seconds >= minBeatSeconds) {
+    if (seconds >= minBeatSeconds) {
       final onsets = _onsets(pcm, sampleRate);
       final grid = _beats(onsets, sampleRate);
       if (grid != null) {
@@ -231,7 +207,7 @@ class AudioAnalyzer {
       downbeatsMs: downbeats,
       integratedLufs: loudness.integratedLufs,
       levelsLufs: loudness.secondsLufs,
-      src: src,
+      src: TrackAnalysis.srcDsp,
       key: key?.camelot ?? '',
       keyConf: key?.strength ?? 0,
       vocal: VocalPresence.curve(pcm, sampleRate),

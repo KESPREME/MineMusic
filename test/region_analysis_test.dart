@@ -136,11 +136,11 @@ void main() {
         store: store,
         supported: true,
         thermal: thermal,
-        analyzeFile: (path, rate, id, durationMs, {logits}) async {
+        analyzeFile: (path, rate, id, durationMs) async {
           fullCalls.add(id);
           return TrackAnalysis(trackId: id, durationMs: durationMs, bpm: 100, beatConfidence: 0.8);
         },
-        analyzeRegion: (path, rate, id, durationMs, {required startMs, required maxSeconds, logits}) async {
+        analyzeRegion: (path, rate, id, durationMs, {required startMs, required maxSeconds}) async {
           regionCalls.add((path: path, startMs: startMs, maxSeconds: maxSeconds));
           await gate?.future;
           if (regionFails) return null;

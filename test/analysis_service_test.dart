@@ -132,6 +132,21 @@ void main() {
     expect(r.results, 1);
   });
 
+  test('a saved row from either tracker is final: loaded, never measured again', () async {
+    for (final src in [TrackAnalysis.srcBeatThis, TrackAnalysis.srcDsp]) {
+      final store = MemoryAnalysisStore();
+      await store.write(TrackAnalysis(
+          trackId: 'a', durationMs: 200000, bpm: 98, beatConfidence: 0.8, src: src));
+      final r = _Rig(store: store);
+      for (var i = 0; i < 2; i++) {
+        r.service.request('a', durationMs: 200000);
+        await r.settle();
+      }
+      expect(r.decoded, isEmpty, reason: src);
+      expect(r.service.lookup('a', 200000)!.src, src);
+    }
+  });
+
   test('a saved result from an older analyser is redone', () async {
     final store = MemoryAnalysisStore();
     await store.write(const TrackAnalysis(

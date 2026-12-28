@@ -38,8 +38,6 @@ import 'package:sqflite/sqflite.dart';
 
 import '../thermal_service.dart';
 import 'audio_analyzer.dart';
-import 'beat_logits_source.dart';
-import 'beat_this_postprocess.dart';
 import 'track_analysis.dart';
 
 /// Where the audio of a song can be read from.
@@ -103,18 +101,17 @@ typedef AnalysisRunner = Future<TrackAnalysis> Function(AnalysisInput input);
 /// file cannot be decoded.
 typedef AnalysisRegionRunner = Future<TrackAnalysis?> Function(
     String path, int rate, String trackId, int durationMs,
-    {required int startMs, required int maxSeconds, BeatLogits? logits});
+    {required int startMs, required int maxSeconds});
 
 /// Decodes the file at [path] and measures it, off the UI isolate. Null if the
-/// file cannot be decoded. [durationMs] is the song's own, 0 when not known. [logits] are what the
-/// Beat This! network said about the song, when it ran: the beat grid is then read from them.
+/// file cannot be decoded. [durationMs] is the song's own, 0 when not known.
 typedef AnalysisFileRunner = Future<TrackAnalysis?> Function(
-    String path, int rate, String trackId, int durationMs, {BeatLogits? logits});
+    String path, int rate, String trackId, int durationMs);
 
 /// What the analyser is given for [audio]: the song's own duration when the
 /// player knows it, else the length of what was decoded.
 AnalysisInput _inputFor(DecodedAudio audio, String trackId, int durationMs,
-        [BeatLogits? logits, int regionStartMs = 0]) =>
+        [int regionStartMs = 0]) =>
     AnalysisInput(
       pcm: audio.mid,
       side: audio.side,
@@ -122,7 +119,6 @@ AnalysisInput _inputFor(DecodedAudio audio, String trackId, int durationMs,
       durationMs: durationMs > 0
           ? durationMs
           : audio.mid.length * 1000 ~/ AudioAnalyzer.sampleRate,
-      beatLogits: logits,
       regionStartMs: regionStartMs,
     );
 
@@ -133,7 +129,7 @@ AnalysisInput _inputFor(DecodedAudio audio, String trackId, int durationMs,
 /// top-level and takes plain values only. It does not delete the file; whoever
 /// asked for the decode owns it.
 TrackAnalysis? analyzePcmFile(String pcmPath, String trackId, int durationMs,
-    [BeatLogits? logits, int regionStartMs = 0]) {
+    [int regionStartMs = 0]) {
   final bytes = File(pcmPath).readAsBytesSync();
   // Every platform Flutter runs on is little-endian, so the bytes ARE the
   // samples. A file read comes back in a buffer of its own, which an Int16List
@@ -141,7 +137,7 @@ TrackAnalysis? analyzePcmFile(String pcmPath, String trackId, int durationMs,
   final st = Int16List.view(bytes.buffer, bytes.offsetInBytes, bytes.lengthInBytes ~/ 2);
   final audio = DecodedAudio.fromInterleavedStereo(st);
   if (audio.mid.isEmpty) return null;
-  return analyzeInput(_inputFor(audio, trackId, durationMs, logits, regionStartMs));
+  return analyzeInput(_inputFor(audio, trackId, durationMs, regionStartMs));
 }
 
 /// What a fast first pass over part of a song may say about it. [tail]: the last part (the song as the
@@ -271,8 +267,7 @@ class AnalysisPlatform {
   /// The ~10 MB of samples never reach the UI isolate (and the channel carries
   /// a byte count, not the song). Null if the file cannot be decoded.
   static Future<TrackAnalysis?> analyzeFile(
-      String path, int rate, String trackId, int durationMs,
-      {BeatLogits? logits}) async {
+      String path, int rate, String trackId, int durationMs) async {
     if (!supported) return null;
     final dir = await getTemporaryDirectory();
     final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
@@ -285,7 +280,7 @@ class AnalysisPlatform {
         'out': pcm,
       });
       if (written == null || written < 2) return null;
-      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs, logits));
+      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs));
     } on PlatformException catch (e) {
       if (kDebugMode) debugPrint('AnalysisPlatform: decode failed: ${e.message}');
       return null;
@@ -299,7 +294,7 @@ class AnalysisPlatform {
   /// ends where its bytes do.
   static Future<TrackAnalysis?> analyzeRegion(
       String path, int rate, String trackId, int durationMs,
-      {required int startMs, required int maxSeconds, BeatLogits? logits}) async {
+      {required int startMs, required int maxSeconds}) async {
     if (!supported) return null;
     final dir = await getTemporaryDirectory();
     final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
@@ -313,7 +308,7 @@ class AnalysisPlatform {
         'out': pcm,
       });
       if (written == null || written < 2) return null;
-      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs, logits, startMs));
+      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs, startMs));
     } on PlatformException catch (e) {
       if (kDebugMode) debugPrint('AnalysisPlatform: region decode failed: ${e.message}');
       return null;
@@ -412,7 +407,6 @@ class AnalysisService {
     AnalysisDecoder? decode,
     AnalysisFetcher? fetch,
     AnalysisRunner? run,
-    this.beats,
     NetworkPolicy? network,
     bool? supported,
     ValueListenable<ThermalStatus>? thermal,
@@ -436,10 +430,10 @@ class AnalysisService {
   static AnalysisFileRunner? _inTwoStages(
       AnalysisDecoder? decode, AnalysisRunner? run) {
     if (decode == null || run == null) return null;
-    return (path, rate, trackId, durationMs, {logits}) async {
+    return (path, rate, trackId, durationMs) async {
       final audio = await decode(path, rate);
       if (audio == null || audio.mid.isEmpty) return null;
-      return run(_inputFor(audio, trackId, durationMs, logits));
+      return run(_inputFor(audio, trackId, durationMs));
     };
   }
 
@@ -449,11 +443,6 @@ class AnalysisService {
 
   /// A result landed (the engine re-plans).
   final void Function() onResult;
-
-  /// The Beat This! network, when this platform has one. Null: the Dart tracker reads every song, as
-  /// it did before. Present but not ready (the model is not on the device yet): the same, and a song
-  /// measured that way is measured again, lazily, once it is ready.
-  final BeatLogitsSource? beats;
 
   final AnalysisStore store;
   final AnalysisFileRunner _analyze;
@@ -476,15 +465,6 @@ class AnalysisService {
       LinkedHashMap<String, TrackAnalysis>();
   final Map<String, DateTime> _failed = <String, DateTime>{};
 
-  /// Songs whose measurement by the Dart tracker was offered a second one by the network in this
-  /// session (done, or refused for the song's own sake): not offered again until the app restarts.
-  final Set<String> _upgradeTried = <String>{};
-
-  /// Songs the network could not look at right now (a mix was running, the phone was hot): when to ask again.
-  final Map<String, DateTime> _upgradeAfter = <String, DateTime>{};
-
-  /// How long a refusal for the moment (BUSY, THERMAL, STOPPED) waits before the song is offered again.
-  static const Duration upgradeRetry = Duration(seconds: 60);
   final Queue<_Job> _queue = Queue<_Job>();
   final Set<String> _pending = <String>{};
   bool _running = false;
@@ -505,7 +485,7 @@ class AnalysisService {
   void request(String trackId, {int durationMs = 0}) {
     if (_disposed || !_supported || !isEnabled()) return;
     final known = lookup(trackId, durationMs);
-    if (known != null && !known.isRegion && !_wantsUpgrade(known)) return;
+    if (known != null && !known.isRegion) return;
     if (_pending.contains(trackId)) return;
     final failedAt = _failed[trackId];
     if (failedAt != null && _now().difference(failedAt) < cooldown) return;
@@ -553,15 +533,8 @@ class AnalysisService {
 
       final startMs = region.tail ? ((job.durationMs - regionTailMs).clamp(0, job.durationMs) ~/ 1000) * 1000 : 0;
       final spanMs = region.tail ? job.durationMs - startMs : math.min(regionHeadMs, job.durationMs);
-      // The network reads a song from its start: the head, not the tail.
-      BeatLogits? logits;
-      final net = beats;
-      if (!region.tail && net != null && net.isReady) {
-        logits = (await net.logitsFor(region.path, maxSeconds: spanMs ~/ 1000)).logits;
-      }
-      if (_disposed) return;
       final part = await _analyzeRegion(region.path, AudioAnalyzer.sampleRate, job.id, job.durationMs,
-          startMs: startMs, maxSeconds: (spanMs + 999) ~/ 1000, logits: logits);
+          startMs: startMs, maxSeconds: (spanMs + 999) ~/ 1000);
       if (part == null) return _fail(region.key, 'undecodable region');
       if (_disposed) return;
       // A full measurement may have landed meanwhile: it stands.
@@ -576,17 +549,6 @@ class AnalysisService {
     } finally {
       _regionPending.remove(region.key);
     }
-  }
-
-  /// Whether [a], measured by the Dart tracker, should be measured again by the network: the
-  /// network is on this device now, has not been tried on this song in this session (or was only
-  /// turned away for the moment, and that moment is over).
-  bool _wantsUpgrade(TrackAnalysis a) {
-    final source = beats;
-    if (source == null || !source.isReady || a.fromBeatModel) return false;
-    if (_upgradeTried.contains(a.trackId)) return false;
-    final after = _upgradeAfter[a.trackId];
-    return after == null || !_now().isBefore(after);
   }
 
   Future<void> _pump() async {
@@ -626,13 +588,7 @@ class AnalysisService {
     // A region row is a stand-in for a measurement that has not been made: the full one is made as if there
     // were none, and replaces it.
     if (have != null && have.isRegion) have = null;
-    var upgrading = false;
-    if (have != null) {
-      // Measured by the Dart tracker, and the network is here now: measure it again, once.
-      if (!_wantsUpgrade(have)) return;
-      upgrading = true;
-      _upgradeTried.add(job.id);
-    }
+    if (have != null) return;
 
     if (job.durationMs > maxSongMs) return _fail(job.id, 'too long to be a song');
 
@@ -650,16 +606,7 @@ class AnalysisService {
     if ((_thermal ?? ThermalService.instance.status).value.isSevere) return;
 
     final source = await locate(job.id);
-    if (source == null) {
-      if (upgrading) _upgradeTried.remove(job.id);
-      return; // not known right now; the engine will ask again
-    }
-    if (upgrading && !source.isLocal) {
-      // A better measurement is not worth a download: it waits until the song is on the device.
-      _upgradeTried.remove(job.id);
-      _upgradeAfter[job.id] = _now().add(const Duration(minutes: 10));
-      return;
-    }
+    if (source == null) return; // not known right now; the engine will ask again
     if (!source.isLocal &&
         !await _network(allowCellular: allowCellular())) {
       return; // metered or offline: wait, do not remember it as a failure
@@ -678,29 +625,7 @@ class AnalysisService {
       }
       if (path == null) return _fail(job.id, 'no audio');
 
-      // The network, when it is on this device. Whatever it cannot do, the Dart tracker still can.
-      BeatLogits? logits;
-      final net = beats;
-      if (net != null && net.isReady) {
-        final asked = await net.logitsFor(path, maxSeconds: maxSongMs ~/ 1000);
-        logits = asked.logits;
-        if (logits == null) {
-          if (asked.retrySoon) {
-            // A mix is running or the phone is hot: not this song's fault. Ask again in a minute.
-            _upgradeTried.remove(job.id);
-            _upgradeAfter[job.id] = _now().add(upgradeRetry);
-          } else {
-            _upgradeTried.add(job.id);
-          }
-          if (kDebugMode) debugPrint('AnalysisService: ${job.id}: no beat network (${asked.refusal})');
-          // A song that already has a measurement keeps it; no second one by the same tracker.
-          if (upgrading) return;
-        }
-      }
-      if (_disposed) return;
-
-      final analysis = await _analyze(path, AudioAnalyzer.sampleRate, job.id, job.durationMs,
-          logits: logits);
+      final analysis = await _analyze(path, AudioAnalyzer.sampleRate, job.id, job.durationMs);
       if (analysis == null) return _fail(job.id, 'undecodable');
       if (_disposed) return;
       analysed++;

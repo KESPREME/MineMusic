@@ -830,25 +830,14 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `SeekZoneHost` owns the animations, `ThinSlider(zone:)` and the mini player's hairline paint
   them. The old bracket under the bar is gone. Material You screens (player, queue, wavy
   bar) deliberately have NO transition UI: they are being rebuilt in Material 3 Expressive.
-- Beat This! (AM3, plan P2): a neural beat/downbeat tracker, small0 (10.6 MB) + logmel (4.5 MB),
-  ONNX Runtime 1.32.0 (arm64 libs are 16 KB aligned). The model is NOT bundled: `BeatModelStore`
-  downloads it the first time AutoMix is the chosen style (analysis network + thermal rules, Range
-  resume, size + SHA-256, atomic rename, backoff; revision pinned in `BeatModelSpec`, `modelId` is
-  the one constant to swap for final0). `BeatAnalysis.java` (channel `mine_music/audio_decode`,
-  method `analyzeBeats`) decodes to 22 050 Hz mono float, runs the network in 1500-frame chunks and
-  returns LOGITS; picking beats (`beat_this_postprocess.dart`, a port of CPJKU's "minimal"),
-  bpm and `beatConfidence` (`beat_grid_stats.dart`) and the key (`musical_key.dart`, chroma +
-  Krumhansl-Kessler, Camelot) are Dart, in the analysis isolate. Never while a native mix is armed
-  or rendering (`MixControl.isMixBusy`) or at thermal SEVERE. `TrackAnalysis.src` is `bt` or `dsp`;
-  the Dart spectral-flux tracker is the fallback, and a `dsp` row is measured again, once, when the
-  model arrives. Planner: keys >= 4 Camelot steps apart cap a B overlap at 8 beats, Mix length Long
-  needs keys <= 1 step apart; an unknown or weak key changes nothing. Settings > Song Transitions has
-  a "Beat analysis model" row (status, MIT licence, training-data caveat). Licences:
-  THIRD_PARTY/NOTICE. Reference fixtures: `tool/beat_this/gen_fixtures.py`.
-  JVM tests that run the network need `BEAT_THIS_MODELS`/`BEAT_THIS_AUDIO`/`BEAT_THIS_OUT`
-  and a JDK without its old `msvcp140.dll` on Windows (ONNX Runtime crashes against it); see
-  `test/beat_this_host_test.dart`. NOT measured: inference time on a phone, real-song accuracy,
-  battery, the APK on a device.
+- Beats are tracked by the Dart spectral-flux tracker in `audio_analyzer.dart`. The neural tracker
+  of AM3 and its native runtime are gone (docs/PLAN-automix-v4.md); old `bt` rows in
+  `TrackAnalysis.src` are still read as full rows and are not measured again, and
+  `beat_model_cleanup.dart` deletes the model older installs downloaded. `beat_grid_stats.dart`
+  (bpm and confidence from a list of beats) is kept, unused, for its replacement. The key is
+  `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: keys >= 4 Camelot steps apart
+  cap a B overlap at 8 beats, Mix length Long needs keys <= 1 step apart; an unknown or weak key
+  changes nothing.
 - NOT verified on a device: any audio behaviour, the decoder on real cache files, the
   handoff, lock-screen controls, whether the beat lock lands on the beat the listener hears.
 

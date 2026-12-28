@@ -35,7 +35,8 @@ class TrackAnalysis {
     this.version = currentVersion,
   });
 
-  /// [src]: the beat grid came from the Beat This! network.
+  /// [src]: the beat grid came from the neural tracker older versions downloaded. Nothing writes it
+  /// now; a row that has it is a full measurement and is used as it stands.
   static const String srcBeatThis = 'bt';
 
   /// [src]: the beat grid came from the Dart spectral-flux tracker (and a row written before
@@ -57,9 +58,8 @@ class TrackAnalysis {
   /// reads (the keys default to 0) but is not usable, so the song is measured
   /// again, lazily, the next time AutoMix wants it.
   ///
-  /// Still 3 after the Beat This! tracker: [src] and [key] are new fields that an old row reads
-  /// as 'dsp' and no key, which is what it is, and it stays in use. Once the model is on the
-  /// device a 'dsp' row is replaced by a measurement of the same song (AnalysisService).
+  /// Still 3 after [src] and [key] were added: an old row reads them as 'dsp' and no key, which is
+  /// what it is, and it stays in use.
   static const int currentVersion = 3;
 
   final String trackId;
@@ -106,8 +106,7 @@ class TrackAnalysis {
   /// Loudness of each consecutive second, LUFS.
   final List<double> levelsLufs;
 
-  /// Where the beat grid came from: [srcBeatThis] or [srcDsp]. A [srcDsp] row is measured again,
-  /// lazily, once the model is on the device (it stays in use until then).
+  /// Where the beat grid came from: [srcBeatThis], [srcDsp] or [srcRegion].
   final String src;
 
   /// The musical key as a Camelot code ("8A", "12B"), '' when not measured.
