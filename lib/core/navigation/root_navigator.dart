@@ -318,9 +318,6 @@ class _RenderSlideOffBottom extends RenderProxyBox {
   }
 }
 
-/// The root navigator's state, if the app has one up yet.
-NavigatorState? get rootNavigatorState => rootNavigatorKey.currentState;
-
 /// Push [page] ABOVE the whole shell - nav bar and mini-player included.
 ///
 /// `Navigator.push(context, ...)` resolves to the NEAREST enclosing navigator,

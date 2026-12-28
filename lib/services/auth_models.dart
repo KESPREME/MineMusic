@@ -422,11 +422,6 @@ const List<String> _sapisIdNames = [
   '__Secure-1PAPISID',
 ];
 
-/// Public alias - the check is about whether we CAN sign, which is exactly the
-/// question [GoogleAccountSession.hasSigningCookie] answers.
-bool isApiSessionCookie(String name, String value) =>
-    _sapisIdNames.contains(name) && value.isNotEmpty;
-
 /// Derive a stable account id.
 ///
 /// Preferring the channel's data sync id means the same account keeps its id

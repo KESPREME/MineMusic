@@ -40,26 +40,3 @@ abstract final class Radii {
   /// Perfect circles (player controls, artist avatars).
   static const double circle = 999;
 }
-
-/// Semantic elevation. Depth comes primarily from transparency, blur,
-/// edge definition and sharpness contrast — shadow is supplementary.
-abstract final class Elevation {
-  static const double grounded = 0;
-  static const double card = 1;
-  static const double floating = 3;
-  static const double sheet = 6;
-  static const double overlay = 12;
-}
-
-/// Screen-level density budgets (0–10). Tune spacing per screen against
-/// these rather than forcing one spacing system everywhere.
-abstract final class Density {
-  static const int home = 5;
-  static const int discover = 4;
-  static const int library = 7;
-  static const int search = 7;
-  static const int queue = 8;
-  static const int settings = 6;
-  static const int player = 3;
-  static const int lyrics = 3;
-}

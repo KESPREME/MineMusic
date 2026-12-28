@@ -124,7 +124,7 @@ void main() async {
   try {
     // Initialize Equalizer Service
     await EqualizerService().initialize();
-  } catch (e, s) {
+  } catch (e) {
     debugPrint('EqualizerService init failed (non-fatal): $e');
   }
 
@@ -584,8 +584,6 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
 
-    final mainNav = mainNavigatorKey.currentState;
-    final canPopInner = ShellPageTracker.canPop.value || (mainNav != null && mainNav.canPop());
     final showSearchOverlay = _searchMode && !_searchSuspended;
 
     return PopScope(

@@ -207,34 +207,4 @@ void main() {
     });
   });
 
-  group('BitchordActionBar Tactile & Palette Tests', () {
-    testWidgets('PlayPill renders and invokes onPlay callback', (tester) async {
-      bool played = false;
-      bool shuffled = false;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: BitchordActionBar(
-              palette: ArtworkPalette.defaultDark,
-              onPlay: () => played = true,
-              onShuffle: () => shuffled = true,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Play'), findsOneWidget);
-      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
-
-      await tester.tap(find.text('Play'));
-      await tester.pumpAndSettle();
-      expect(played, isTrue);
-
-      await tester.tap(find.byIcon(Icons.shuffle_rounded));
-      await tester.pumpAndSettle();
-      expect(shuffled, isTrue);
-    });
-  });
 }

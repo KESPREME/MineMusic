@@ -26,8 +26,8 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 
 ### Glass detail pages (plan: docs/PLAN-glass-detail-pages.md)
 - **Full bleed, ONE surface** (`bitchord_detail/immersive_header.dart`): album and artist use `ImmersiveHeader`.
-  `MergeBand`, `ArtworkFootFade`, `BitchordSliverAppBar` still exist (old tests pin them) but are NOT used
-  by these pages: the old stack's 88% fade + opaque `MergeBand` stripe WAS the dark band. The fade ends at
+  `MergeBand`, `ArtworkFootFade`, `BitchordSliverAppBar` were deleted:
+  the old stack's 88% fade + opaque `MergeBand` stripe WAS the dark band. The fade ends at
   alpha exactly 1.0 and ONE gradient runs `kImmersiveFootBleed` past the photo's last row.
   Never add a separate "foot" box under it: two abutting anti-aliased edges at the same fractional row
   cover only ~77% of the pixel and leak the photo (measured: a stray row of 112 between rows of 29).
@@ -67,8 +67,8 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 - Album page: framed sleeve (`releaseSleeveSize`), `releaseMetaLine` (no invented year), Play pill /
   shuffle / download (`ReleaseDownloadButton`), search + more in the top bar. Artist: 70dp Play disc,
   share (no subscribe: no write path), `LatestReleaseCard`, top songs <= 20, Show all > 5 items,
-  About + stats last. Widgets in `bitchord_detail/release_header.dart`; old `BitchordActionBar`,
-  `PlayPill` kept (tests pin them).
+  About + stats last. Widgets in `bitchord_detail/release_header.dart`; old `BitchordActionBar`
+  and `PlayPill` are deleted.
 - Fonts: every glass/common style is `AppFont.style(...)` (same signature as GoogleFonts.x). New
   code must use it, not `GoogleFonts.plusJakartaSans`. Default path is the bundled PJS, unchanged.
   Prefs `font_family` / `font_weight_delta` in ThemeProvider; families preload before applying;
@@ -955,8 +955,7 @@ Rules learned the hard way:
   `detail_glass_test` asserts the capsule slot `AnimatedScale` 1.18 (left as is).
 - Left alone on purpose: queue rows and the drag handle (Dismissible + ReorderableListView), the 38x5
   pull handles, `AccountButton`'s `lightImpact` (belongs to the channel-swipe), the Material dialogs in
-  `account_screen.dart`, and dead code never mounted (`CanvasVideoScreen`, `GlassPlaybackBar`,
-  `ExploreWheel`, `DiscoverScreen`, `LibraryActionCard`, `LibraryBrandPromoCard`, `_ExploreTabBar`).
+  `account_screen.dart`, and `_ExploreTabBar`.
 - Proven: the numbers, tap / hold / drag routing, reduce motion, haptic counts, no test regressions.
   NOT proven (no device here): how it feels on a phone, the look of the glow, growth clipped by
   horizontal rails.
@@ -1102,12 +1101,8 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
 | lib/services/explore/explore_controller.dart | ExploreController: autoplay-on-settle, generation races, refill, feedback |
 | lib/services/explore/explore_palette.dart | ExplorePaletteCache: 100px decode, cap 30, tone-mapped ambient colors |
 | lib/presentation/explore/explore_screen.dart | ExploreScreen: wheel snap/debounce/haptics, mesh, tab bar |
-| lib/presentation/explore/explore_tokens.dart | ExploreTokens: arc/pill/vinyl/tab constants |
-| lib/presentation/explore/explore_layout.dart | ExploreWheelMath: cosine arc (center-rightmost), anchor curves |
+| lib/presentation/explore/explore_tokens.dart | ExploreTokens: page, header and tab constants |
 | lib/presentation/explore/explore_wheel_physics.dart | SnapScrollPhysics: magnetic snap-to-row |
-| lib/presentation/explore/explore_wheel.dart | ExploreWheel + bare rows + LiquidGlassPill |
-| lib/presentation/explore/explore_vinyl.dart | VinylDisc (grooves, spindle, 6s spin) + MicroEqualizer |
-| lib/presentation/explore/explore_mesh.dart | Mesh: blurred vibrant glow + deep base + luminance scrim |
 
 ### Tests
 | File | Covers |
@@ -1146,7 +1141,6 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
 | test/explore_controller_test.dart | Autoplay settle, rapid-swipe race, refill, exhaust, restore, feedback |
 | test/explore_palette_test.dart | Cache, neutral fallback, no-decode paths |
 | test/explore_screen_widget_test.dart | Wheel states (rows/snap/eq/spin/expand), FakeExploreProvider |
-| test/explore_layout_test.dart | Wheel math (extent/arc/curves/tForIndex), reason gate |
 | test/explore_wheel_physics_test.dart | Snap target/index rounding |
 | lib/widgets/glass_options_sheet.dart | +onDislike row (Explore-only, null-hidden) |
 | lib/providers/music_provider.dart | +requestedTab plumbing (Explore tab bar → MainScreen) |

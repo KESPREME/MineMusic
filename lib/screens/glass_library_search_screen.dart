@@ -4,7 +4,6 @@ import '../widgets/jelly_icon_button.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
-import '../providers/theme_provider.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
 import '../widgets/track_tile.dart';

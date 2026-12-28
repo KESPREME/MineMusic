@@ -1694,7 +1694,6 @@ for (final track in releases)
   Stream<Duration> get seekEvents => _seekEvents.stream;
 
   // --- Initialization & Setup ---
-  DateTime? _lastPositionNotify;
   MusicProvider({
     AccentController? accentController,
     @visibleForTesting LyricsService? lyricsService,
@@ -3693,15 +3692,6 @@ for (final track in releases)
           }
         },
       );
-
-  /// The playlist track that follows the current one, or null at the end.
-  Track? _nextPlaylistTrack() {
-    final list = _getActivePlaylist();
-    if (!_isRealCuratedPlaylist || list.isEmpty) return null;
-    final i = _currentIndex + 1;
-    if (i < 0 || i >= list.length) return null;
-    return list[i];
-  }
 
   /// The playlist track that precedes the current one, or null at the start.
   Track? _previousPlaylistTrack() {

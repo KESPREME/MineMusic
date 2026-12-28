@@ -343,23 +343,3 @@ String formatHour(int hour) {
   if (hour == 12) return 'noon';
   return hour < 12 ? '$hour AM' : '${hour - 12} PM';
 }
-
-/// The artist with the most plays among [recents] (newest first), or null when
-/// no artist appears at least twice - one play is not a pattern.
-String? topRecentArtist(List<Track> recents, {int window = 50}) {
-  final counts = <String, int>{};
-  for (final t in recents.take(window)) {
-    final a = t.artistName.trim();
-    if (a.isEmpty) continue;
-    counts[a] = (counts[a] ?? 0) + 1;
-  }
-  String? best;
-  var bestCount = 1;
-  counts.forEach((artist, count) {
-    if (count > bestCount) {
-      best = artist;
-      bestCount = count;
-    }
-  });
-  return best;
-}

@@ -102,7 +102,6 @@ void main() {
     );
 
     bool playerExpandedCalled = false;
-    bool searchToggled = false;
 
     await tester.pumpWidget(
       ChangeNotifierProvider<MusicProvider>.value(
@@ -129,7 +128,7 @@ void main() {
               minimizeController: minimizeController,
               onMinimizedTabTap: minimizeController.expand,
               onExpandPlayer: () => playerExpandedCalled = true,
-              onSearchToggle: (val) => searchToggled = val,
+              onSearchToggle: (_) {},
               items: const [
                 BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
                 BottomNavigationBarItem(icon: Icon(Icons.explore), label: 'Explore'),

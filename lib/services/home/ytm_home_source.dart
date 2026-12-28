@@ -537,19 +537,6 @@ class YouTubeMusicHomeSource {
     return null;
   }
 
-  static String? _thumbFrom(dynamic thumbnails) {
-    if (thumbnails is! List || thumbnails.isEmpty) return null;
-    final last = thumbnails.last;
-    final url = last?['url'];
-    if (url is! String || url.isEmpty) return null;
-    // Centralized resolution policy: upgrade Googleusercontent art to a
-    // consistent display size (widgets stay resolution-agnostic).
-    if (url.contains('googleusercontent.com')) {
-      return url.replaceAll(RegExp(r'=w\d+-h\d+.*$'), '=w544-h544');
-    }
-    return url;
-  }
-
   static HomeItem? _itemFromResponsive(Map<String, dynamic> r) {
     try {
       final id = _idFrom(r);
@@ -1301,7 +1288,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       final acceptedItems =
           feed.sections.fold<int>(0, (n, s) => n + s.items.length);
       final bestItems = _bestKnown?.sections
-              .fold<int>(0, (n, s) => n + s.items.length ?? 0) ??
+              .fold<int>(0, (n, s) => n + s.items.length) ??
           0;
       if (_bestKnown == null || acceptedItems > bestItems) {
         _bestKnown = feed;

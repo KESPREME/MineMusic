@@ -94,10 +94,6 @@ void main() {
     expect(header, findsOneWidget);
     expect(tester.getSize(header).width, 400, reason: 'edge to edge');
     expect(tester.getTopLeft(header), Offset.zero, reason: 'behind the status bar');
-    expect(find.byType(MergeBand), findsNothing);
-    expect(find.byType(ArtworkFootFade), findsNothing);
-    expect(find.byType(BitchordSliverAppBar), findsNothing);
-    expect(find.byType(BitchordActionBar), findsNothing);
     expect(find.byType(DetailTopBar), findsOneWidget);
   });
 

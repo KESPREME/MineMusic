@@ -34,8 +34,6 @@ import '../widgets/playlist/add_to_playlist_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 
-const String kLocalContextId = 'local_files';
-
 class LocalMusicScreen extends StatefulWidget {
   const LocalMusicScreen({super.key});
 
