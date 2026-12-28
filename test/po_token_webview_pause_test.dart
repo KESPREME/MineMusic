@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/potoken/po_token_webview.dart';
 
@@ -51,6 +53,32 @@ const _almost = Duration(milliseconds: 1999);
 const _tick = Duration(milliseconds: 2);
 
 void main() {
+  test('a session is rebuilt once it is 6 hours old, not before', () async {
+    var now = DateTime(2026);
+    var starts = 0;
+    final ops = _FakeOps();
+    late final PoTokenWebGenerator gen;
+    gen = PoTokenWebGenerator.forTesting(
+      ops,
+      now: () => now,
+      start: () async {
+        starts++;
+        unawaited(gen.debugOnJsCall(['onMinterCreated']));
+      },
+    );
+    ops.generator = gen;
+
+    await gen.ensureReady();
+    now = now.add(const Duration(hours: 5, minutes: 59));
+    await gen.ensureReady();
+    expect(starts, 1);
+
+    now = now.add(const Duration(minutes: 1));
+    expect(await gen.generate('video'), isNotEmpty);
+    expect(starts, 2);
+    await gen.dispose();
+  });
+
   testWidgets('pauses the WebView 2 s after BotGuard is ready', (t) async {
     final (_, ops) = await _readyGenerator();
     await t.pump(_almost);
