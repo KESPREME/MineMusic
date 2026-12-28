@@ -294,8 +294,11 @@ class StreamResolutionService {
           .timeout(const Duration(milliseconds: 2500));
       request.headers.set('Range', 'bytes=0-1');
       if (userAgent != null) request.headers.set('User-Agent', userAgent);
-      final response = await request.close();
-      await response.drain<void>();
+      // Bounded too: a host that takes the request and says nothing would hold
+      // this video's resolve (and everyone sharing it) for ever.
+      final response =
+          await request.close().timeout(const Duration(milliseconds: 4000));
+      await response.drain<void>().timeout(const Duration(milliseconds: 4000));
       return response.statusCode == 200 || response.statusCode == 206;
     } catch (_) {
       return false;
