@@ -597,7 +597,13 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       // (queue, lyrics) is open the drag belongs to that subroute instead.
       onVerticalDragUpdate: (d) => _handleVerticalDragUpdate(d, screenHeight),
       onVerticalDragEnd: (d) => _handleVerticalDragEnd(d, screenHeight),
-      child: HeroControllerScope.none(
+      // The player's own pages are not the app's: this navigator stands beside the
+      // app's, and its "nothing to pop" (sent when it is built) reached Android as
+      // the last word. Back then left the app instead of closing the player, or
+      // going back a page. The shell takes every back (see main.dart).
+      child: NotificationListener<NavigationNotification>(
+        onNotification: (_) => true,
+        child: HeroControllerScope.none(
         child: Navigator(
           key: musicProvider.playerNavigatorKey,
           observers: [_playerNavObserver],
@@ -612,6 +618,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
             ),
           ),
         ),
+      ),
       ),
     );
   }

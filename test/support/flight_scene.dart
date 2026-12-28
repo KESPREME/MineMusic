@@ -81,7 +81,15 @@ class _Provider extends MusicProvider {
       ValueNotifier<TransitionUiState>(TransitionUiState.idle);
 
   @override
-  Track? get currentTrack => _track;
+  Track? get currentTrack => restored ? _track : null;
+
+  /// False until the last session's song is back, as at a cold start.
+  bool restored = true;
+
+  void restore() {
+    restored = true;
+    notifyListeners();
+  }
 
   @override
   ValueListenable<TransitionUiState> get transitionState => mix;
@@ -199,7 +207,8 @@ class FlightScene {
   }
 }
 
-Future<FlightScene> mountFlightScene(WidgetTester tester) async {
+Future<FlightScene> mountFlightScene(WidgetTester tester,
+    {bool aboveTheNavigator = false}) async {
   tester.view.physicalSize = flightSceneSize;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -219,6 +228,7 @@ Future<FlightScene> mountFlightScene(WidgetTester tester) async {
     albumArtUrl: _art,
   );
   final provider = (await tester.runAsync(() async => _Provider(track)))!;
+  provider.restored = !aboveTheNavigator;
   final theme = ThemeProvider();
   final boundary = GlobalKey();
   await tester.pumpWidget(RepaintBoundary(
@@ -232,10 +242,21 @@ Future<FlightScene> mountFlightScene(WidgetTester tester) async {
         theme: GlassTheme.build(AccentColors.peach).copyWith(
           splashFactory: NoSplash.splashFactory,
         ),
-        home: const GlobalMusicOverlay(child: _Shell()),
+        // Over the app's navigator, as main.dart has it, with a shell that takes
+        // every back.
+        builder: aboveTheNavigator
+            ? (context, child) => GlobalMusicOverlay(child: child!)
+            : null,
+        home: aboveTheNavigator
+            ? const PopScope(canPop: false, child: _Shell())
+            : const GlobalMusicOverlay(child: _Shell()),
       ),
     ),
   ));
+  if (aboveTheNavigator) {
+    await tester.pump(const Duration(milliseconds: 100));
+    provider.restore();
+  }
   for (var i = 0; i < 12; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
     await tester.pump(const Duration(milliseconds: 100));
