@@ -1752,6 +1752,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// How far into its song the player's current item starts. Only an item a native mix clipped
   /// has an offset (nothing else in the app is a ClippingAudioSource), so the listener's clock
   /// (position, duration, seeks) is the song's, not the clip's.
+  /// The current item's length as the player has it now, null while unknown.
+  Duration? get currentDuration {
+    final d = _audioPlayer.duration;
+    return d == null ? null : d + _clipOffsetOf(_audioPlayer);
+  }
+
   Duration _clipOffsetOf(AudioPlayer p) =>
       _nativeMix ? clipOffsetOfSequence(p.sequence, p.currentIndex) : Duration.zero;
 

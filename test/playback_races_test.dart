@@ -144,6 +144,25 @@ void main() {
     });
   });
 
+  test('a song of unknown length reached by itself does not take the one before',
+      () async {
+    final u = song('U', durationMs: null);
+    await start();
+    resolver
+      ..finish(a.id)
+      ..finish(u.id);
+    await provider.playTrackList([a, u], playlistId: 'first');
+    await settle();
+    audio.reportDuration(const Duration(seconds: 200));
+    await settle();
+
+    await audio.seekToNextInWindow(); // the player moves on by itself
+    await settle();
+
+    expect(provider.currentTrack?.id, u.id);
+    expect(provider.duration, Duration.zero);
+  });
+
   test('next while the tapped song loads plays the one after it', () async {
     await start();
     await playingA();

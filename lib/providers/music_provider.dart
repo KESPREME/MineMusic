@@ -3558,6 +3558,12 @@ for (final track in releases)
     _currentIndex = idx;
     _paletteService.clear();
     _isOfflineTrack = next.source == 'local';
+    // The length still held is the song before's: the lyric lookup must not take it.
+    _duration = _audioService.currentDuration ??
+        Duration(
+          microseconds:
+              (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
+        );
     _currentLyrics = null;
     _lyricsTrackId = null;
     _isLoadingLyrics = true;

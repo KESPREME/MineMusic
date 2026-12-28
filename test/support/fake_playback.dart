@@ -153,6 +153,8 @@ class FakeAudio extends Fake implements AudioService {
   bool get hasPreviousInWindow => window.isNotEmpty && index > 0;
   @override
   bool get hasLoadedSource => loaded;
+  @override
+  Duration? currentDuration;
 
   @override
   Future<void> seekToNextInWindow() async {
