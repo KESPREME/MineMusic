@@ -1571,8 +1571,11 @@ child: Transform.scale(
                 // the two coexist without a line being drawn through a disc.
                 // Favorite Star
                 Positioned(
-                  right: lerpDouble(76.0, 58.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
+                  // Both buttons: 4dp of touch room around the disc, taken
+                  // back out of their position (scaled with it mid-flight).
+                  right: lerpDouble(76.0, 58.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
                   // Built at 42 and scaled while it shrinks (see MorphButton): a
                   // frame of the flight moves it, it does not lay it out again.
                   child: Transform.scale(
@@ -1586,6 +1589,7 @@ child: Transform.scale(
                       semanticLabel: 'Favorite',
                       size: MorphButton.size(t),
                       iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
                       onTap: () {
                         HapticFeedback.lightImpact();
                         musicProvider.toggleLike(currentTrack);
@@ -1596,8 +1600,9 @@ child: Transform.scale(
 
                 // Options Button
                 Positioned(
-                  right: lerpDouble(24.0, 14.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
+                  right: lerpDouble(24.0, 14.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
                   child: Transform.scale(
                     scale: MorphButton.scale(t),
                     alignment: Alignment.topRight,
@@ -1607,6 +1612,7 @@ child: Transform.scale(
                       semanticLabel: 'Options',
                       size: MorphButton.size(t),
                       iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
                       onTap: () {
                         HapticFeedback.lightImpact();
                         GlassOptionsSheet.show(
@@ -1653,22 +1659,34 @@ child: Transform.scale(
         // lookup still running).
         return ValueListenableBuilder<LyricTransformStatus>(
           valueListenable: _transformStatus,
-          builder: (context, transform, _) => LyricCaptionText(
-            data: LyricCaption.resolve(
+          builder: (context, transform, _) {
+            final data = LyricCaption.resolve(
               transform: transform,
               hasLyrics: hasLyrics,
               source: hasLyrics ? musicProv.lyricsSourceName : null,
               loading: musicProv.isLoadingLyrics,
-            ),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              // The live switcher, not the settings list: tapping the caption is
-              // asking "show me this song's words from somewhere else", which is
-              // a request about this track rather than a standing preference
-              // about the app.
-              LyricProvidersSheet.showLive(context);
-            },
-          ),
+            );
+            // While the words are being looked up the panel's skeleton says so;
+            // a second notice crammed under it says nothing more. The line
+            // keeps its room, so nothing moves when the source arrives.
+            final searching = data.kind == LyricCaptionKind.loading;
+            return AnimatedOpacity(
+              opacity: searching ? 0 : 1,
+              duration: Motion.resolve(context, Motion.normal),
+              curve: Motion.standard,
+              child: LyricCaptionText(
+                data: data,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  // The live switcher, not the settings list: tapping the
+                  // caption is asking "show me this song's words from somewhere
+                  // else", which is a request about this track rather than a
+                  // standing preference about the app.
+                  LyricProvidersSheet.showLive(context);
+                },
+              ),
+            );
+          },
         );
       },
     );
@@ -2334,7 +2352,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               left: lerpDouble(24.0, 78.0, q)!,
               top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, q)!,
               width: lerpDouble(
-                  totalW - 48.0 - 104.0, totalW - 78.0 - 228.0, q)!,
+                  totalW - 48.0 - 104.0, totalW - 78.0 - 110.0, q)!,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -2535,6 +2553,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     required VoidCallback onTap,
     double size = 44,
     double iconSize = 24,
+    double hitSlop = 0,
   }) {
     return Semantics(
       label: semanticLabel,
@@ -2545,18 +2564,21 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
         profile: JellyProfile.circle,
         haptic: JellyHaptic.none,
         onTap: onTap,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.6,
+        child: Padding(
+          padding: EdgeInsets.all(hitSlop),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.18),
+                width: 0.6,
+              ),
             ),
+            child: Icon(icon, color: iconColor, size: iconSize),
           ),
-          child: Icon(icon, color: iconColor, size: iconSize),
         ),
       ),
     );

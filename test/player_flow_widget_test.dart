@@ -427,10 +427,10 @@ void main() {
 
     await pumpQueue(tester, provider, embedded: true);
 
-    // These three are the whole point of the flight handing off: the overlay
-    // cannot carry them, so the page header has to. Matched on the widget, not
-    // bySemanticsLabel: the pronunciation button's node merges with its inner
-    // 'a?' label, so the node text is never exactly 'Pronunciation'.
+    // These are the whole point of the flight handing off: the overlay cannot
+    // carry them, so the page header has to. The same two the lyrics header has:
+    // the old third disc opened a sheet whose settings nothing read, and it
+    // cost the title its room.
     Finder labelled(String label) => find.byWidgetPredicate(
           (w) => w is Semantics && w.properties.label == label,
           description: 'Semantics("$label")',
@@ -438,7 +438,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('queueHeaderArt')), findsOneWidget);
     expect(labelled('Favorite'), findsOneWidget);
-    expect(labelled('Pronunciation'), findsOneWidget);
+    expect(labelled('Pronunciation'), findsNothing);
     expect(labelled('Options'), findsOneWidget);
   });
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:music_streaming_app/widgets/player/morph_title.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -964,5 +965,56 @@ void main() {
     expect(find.text('Add to a playlist...'), findsOneWidget);
     expect(find.text('Go to album'), findsOneWidget);
     expect(find.text('Go to artist'), findsOneWidget);
+  });
+
+  testWidgets('Lyrics and Queue share one header, and the song that is playing '
+      'has no remove button', (tester) async {
+    final provider = TestMusicProvider(initialTrack: testTrack());
+    provider._testQueue
+        .add(testTrack().copyWith(id: 'up1_aaaaaaa', trackName: 'Upcoming'));
+
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MusicProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: GlassTheme.build(AccentColors.peach)
+              .copyWith(splashFactory: NoSplash.splashFactory),
+          home: NowPlayingScreen(track: testTrack()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Rect disc(IconData icon, {Finder? within}) {
+      final glyph = find.byIcon(icon);
+      return tester.getRect(find
+          .ancestor(
+              of: within == null
+                  ? glyph
+                  : find.descendant(of: within, matching: glyph),
+              matching: find.byType(Container))
+          .first);
+    }
+
+    await tester.tap(find.bySemanticsLabel('Lyrics tab'));
+    await tester.pumpAndSettle();
+    final lyricsOptions = disc(Icons.more_horiz_rounded);
+    final lyricsTitle = tester.getRect(find.byType(MorphTitleBlock));
+
+    await tester.tap(find.bySemanticsLabel('Queue tab'));
+    await tester.pumpAndSettle();
+    final queue = find.byType(QueueScreen);
+    final queueOptions = disc(Icons.more_horiz_rounded, within: queue);
+    final queueTitle = tester.getRect(
+        find.descendant(of: queue, matching: find.byType(MorphTitleBlock)));
+
+    expect(queueOptions, lyricsOptions);
+    expect(queueTitle.topLeft, lyricsTitle.topLeft);
+    expect(queueTitle.width, closeTo(lyricsTitle.width, 0.5));
+
+    // One removable row: the upcoming one.
+    expect(find.bySemanticsLabel('Remove from queue'), findsOneWidget);
   });
 }
