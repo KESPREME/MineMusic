@@ -4015,6 +4015,8 @@ for (final track in releases)
     // "Once": clearing an autoplay context stops THAT session at its end. A new context the
     // listener starts (Search, a card, an album) gets autoplay again.
     if (setContext) _suppressAutoplayOnce = false;
+    // ...and a list started here is not the downloaded list played before it.
+    if (setContext) _isOfflineContext = false;
     _nativeView.clear(); // a new play ends the mix the screen was showing the end of
     _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
     _clearError();

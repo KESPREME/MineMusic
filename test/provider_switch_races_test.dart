@@ -36,6 +36,15 @@ class _Cast extends Fake implements CastService {
   Future<void> stop() async {}
 }
 
+class _Radio extends QuietInnerTube {
+  _Radio(this.songs);
+  final List<Track> songs;
+
+  @override
+  Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) async =>
+      songs;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -67,7 +76,7 @@ void main() {
     } catch (_) {}
   });
 
-  Future<void> start() async {
+  Future<void> start({QuietInnerTube? tube}) async {
     SharedPreferences.setMockInitialValues({});
     mockPlaybackChannels();
     audio = FakeAudio();
@@ -76,7 +85,7 @@ void main() {
     provider = MusicProvider(
       audioService: audio,
       streamResolution: resolver.service,
-      innerTubeService: QuietInnerTube(),
+      innerTubeService: tube ?? QuietInnerTube(),
       lyricsService: FakeLyricsWorld().service,
       castService: cast,
     );
@@ -206,5 +215,32 @@ void main() {
 
     await connecting;
     expect(cast.loaded, isEmpty);
+  });
+
+  test('a downloaded song played earlier does not turn a streamed list offline',
+      () async {
+    final f = song('F');
+    await start(tube: _Radio([f]));
+    download(a);
+    await provider.playOfflineTrack(a);
+    await settle(200);
+
+    resolver
+      ..finish(c.id)
+      ..finish(e.id)
+      ..fail(f.id); // the station's only song has no stream
+    await provider.playTrackList([c, e], playlistId: 'online');
+    await settle();
+    await provider.skipToNext();
+    await settle(200);
+    final messages = <String>[];
+    provider.addListener(() {
+      final m = provider.errorMessage;
+      if (m != null) messages.add(m);
+    });
+    audio.reportCompleted();
+    await settle(1500);
+
+    expect(messages.join(), isNot(contains('not local or downloaded')));
   });
 }

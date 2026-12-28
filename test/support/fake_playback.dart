@@ -216,6 +216,10 @@ class FakeAudio extends Fake implements AudioService {
   @override
   void dispose() {}
 
+  /// The player has run off the end of what it holds.
+  void reportCompleted() =>
+      _state.add(PlayerState(true, ProcessingState.completed));
+
   /// Pushes what the player would report on its own.
   void reportPosition(Duration d) => _position.add(d);
   void reportDuration(Duration d) => _duration.add(d);
