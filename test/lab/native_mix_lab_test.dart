@@ -109,7 +109,7 @@ void main() {
     final work = Directory(env['MIX_LAB_WORK'] ?? 'build/mix_lab');
     final mixes = Directory('${work.path}/mixes')..createSync(recursive: true);
     Directory('${work.path}/pcm').createSync(recursive: true);
-    final exe = env['MIX_RENDER'] ?? 'build/mix_render/Release/mix_render${Platform.isWindows ? '.exe' : ''}';
+    final exe = File(env['MIX_RENDER'] ?? 'build/mix_render/Release/mix_render${Platform.isWindows ? '.exe' : ''}').absolute.path.replaceAll('/', Platform.pathSeparator);
     final files = Directory(from!)
         .listSync()
         .whereType<File>()
@@ -178,7 +178,11 @@ void main() {
         _frames(b, resume, resume + fr(_aroundMs)),
       ]);
       for (final f in [fa, fb, za, zb, File('$base.mix')]) {
-        f.deleteSync();
+        try {
+          f.deleteSync();
+        } on FileSystemException {
+          // Windows may still be scanning it; the next run overwrites it.
+        }
       }
       final why = MixPlanner.beatRefusal(r);
       // ignore: avoid_print

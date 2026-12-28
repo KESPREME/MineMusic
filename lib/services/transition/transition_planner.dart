@@ -703,6 +703,13 @@ class MixPlanner {
   static const double exitRelease = 0.8;
   static const double exitReleaseDb = 3.0;
 
+  /// Per dB the outgoing song sinks, on average, before the incoming one takes over: nothing fills
+  /// that hole. Read against the [exitLeadMs] before the overlap; the first [exitSagFreeDb] are free.
+  static const double exitSag = 0.25;
+  static const double exitSagFreeDb = 3.0;
+  static const double exitSagMaxDb = 12.0;
+  static const int exitLeadMs = 8000;
+
   /// Cutting a sung line short.
   static const double exitCut = 1.0;
 
@@ -775,7 +782,7 @@ class MixPlanner {
   static const double filterHpOutStartHz = 20;
   static const double filterHpOutMidHz = 400;
   static const double filterHpOutEndHz = 2500;
-  static const double filterHpOutFrom = 0.2;
+  static const double filterHpOutFrom = 0.32;
   static const double filterHpInStartHz = 800;
   static const double filterHpOpenHz = 20;
   static const double filterSwapFraction = 0.5;
@@ -801,6 +808,10 @@ class MixPlanner {
   static const double unchangedMaxBoostDb = 6.0;
   static const double maxCutDb = 12.0;
   static const int levelReleaseMs = 8000;
+
+  /// The incoming song is not cut to follow a dying tail: never further than this under the
+  /// [exitLeadMs] before the overlap.
+  static const double levelFollowDb = 3.0;
 
   /// Points per gain curve of S and the Crossfade style (linear segments of equal power).
   static const int gainSegments = 32;
@@ -1208,6 +1219,7 @@ class MixPlanner {
     final ramp = _round1(math.min(beat, 0.25 * d));
 
     final levelDb = _levelDb(q,
+        heardToMs: o.startMs,
         outFromMs: o.startMs + usedA(0.25 * d).round(),
         outToMs: o.startMs + usedA(0.75 * d).round(),
         inFromMs: o.cueMs + usedB(0.25 * d).round(),
@@ -1531,14 +1543,19 @@ class MixPlanner {
     required int inFromMs,
     required int inToMs,
     required double maxBoost,
+    int? heardToMs,
   }) {
     final out = q.outgoing;
     final inc = q.incoming;
     if (out == null || inc == null || !out.hasLoudness || !inc.hasLoudness) return 0;
-    final outLevel = out.lufsBetween(outFromMs, outToMs);
+    var outLevel = out.lufsBetween(outFromMs, outToMs);
     final inLevel = inc.lufsBetween(inFromMs, inToMs);
     if (outLevel <= LoudnessProfile.silent || inLevel <= LoudnessProfile.silent) {
       return 0;
+    }
+    if (heardToMs != null && outLevel < inLevel) {
+      final heard = out.lufsBetween(math.max(0, heardToMs - exitLeadMs), heardToMs) - levelFollowDb;
+      outLevel = math.min(inLevel, math.max(outLevel, heard));
     }
     final delta = outLevel - inLevel;
     if (delta.abs() < levelDeadbandDb) return 0;

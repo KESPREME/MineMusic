@@ -4,7 +4,7 @@
 
 Per mix: `jump` the biggest change of short-term loudness (1.5 s steps) from 3 s before the mix to 3 s
 after it, `dip` the lowest and `bump` the highest it goes against the straight line between the two songs
-(LU), `peak` the true peak (dBTP), `bass` the share of the overlap in which both songs have a full bass
+(LU), `peak` the true peak of the overlap (dBTP), `bass` the share of the overlap in which both songs have a full bass
 (each within 9 dB of its own loudest), `gap` the longest near-silence (ms).
 """
 import glob, json, os, re, subprocess, sys
@@ -17,8 +17,8 @@ def pcm(p, extra=()):
     return np.frombuffer(r.stdout, np.float32)
 
 
-def short_term(p):
-    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', p, '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True).stderr
+def short_term(p, cut=()):
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', *cut, '-i', p, '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True).stderr
     s = [(float(a), float(b)) for a, b in re.findall(r't:\s*([\d.]+).*?S:\s*(-?[\d.]+)', r)]
     return np.array(s), float(re.findall(r'Peak:\s*(-?[\d.]+|-inf)', r)[-1])
 
@@ -31,16 +31,18 @@ def rms(x, n):
 def one(j):
     b = j[:-5]
     plan = json.load(open(j))
-    end = max(e[-1][0] for e in [plan['envelopes'][k] for k in ('outGain',)]) / 1000 if 'envelopes' in plan else None
-    s, peak = short_term(b + '.wav')
-    t0, t1 = 10.0, 10.0 + (end or 10)
+    end = (plan['outEndMs'] - plan['takeoverMs']) / 1000
+    s, _ = short_term(b + '.wav')
+    t0, t1 = 10.0, 10.0 + end
+    # Only the mixed part: the songs around it are copies, with whatever peaks they were mastered to.
+    peak = short_term(b + '.wav', ('-ss', str(t0), '-t', str(end)))[1]
     # short-term loudness looks back 3 s: read it 1.5 s late to centre it
     at = lambda t: np.interp(t + 1.5, s[:, 0], s[:, 1])
     g = np.arange(t0 - 3, t1 + 3.01, .5)
     v = at(g)
     line = np.interp(g, [t0, t1], [at(t0 - 2), at(t1 + 2)])
     lowA, lowB = (rms(pcm(b + e, ('-af', 'lowpass=150,lowpass=150')), 1000) for e in ('.a.wav', '.b.wav'))
-    k = int((end or 10) * 4)
+    k = int(end * 4)
     both = (lowA[:k] > lowA[:k].max() - 9) & (lowB[:k] > lowB[:k].max() - 9)
     m = rms(pcm(b + '.wav'), 200)
     quiet = m < m.max() - 45

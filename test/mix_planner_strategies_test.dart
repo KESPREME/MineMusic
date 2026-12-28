@@ -74,11 +74,11 @@ void main() {
     List<(double, double, MixCurve)> points(MixEnvelope e) =>
         [for (final q in e.points) (q.tMs, q.value, q.curve)];
 
-    test('the outgoing high-pass rises 20 -> 400 -> 2500 Hz from 0.2, exponential, no low-pass', () {
+    test('the outgoing high-pass rises 20 -> 400 -> 2500 Hz from 0.32, exponential, no low-pass', () {
       final p = lowConf();
       expect(points(p.outHpHz), <(double, double, MixCurve)>[
         (0, 20, MixCurve.linear),
-        (3200, 20, MixCurve.linear),
+        (5120, 20, MixCurve.linear),
         (8000, 400, MixCurve.exp),
         (16000, 2500, MixCurve.exp),
       ]);

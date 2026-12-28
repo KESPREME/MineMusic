@@ -168,7 +168,7 @@ void main() {
       final f = _overlap(p).toDouble();
       final out = p.outHpHz.points;
       expect([for (final q in out) q.value], [20, 20, 400, 2500]);
-      expect(out[1].tMs, closeTo(0.2 * f, 1));
+      expect(out[1].tMs, closeTo(MixPlanner.filterHpOutFrom * f, 1));
       expect(out[2].tMs, closeTo(0.5 * f, 1));
       expect(out.last.tMs, closeTo(f, 1));
       final hp = p.inHpHz.points;

@@ -197,6 +197,14 @@ void main() {
       expect(drop.outEndMs, 176000, reason: 'ends where the chorus drops away');
     });
 
+    test('it does not leave over a song that has already sunk: nothing would fill the hole', () {
+      // The song sinks at 178 s; a start at 176 s would leave 12 s of it under a waiting intro.
+      final p = _plan(fixtureRequest(
+          outgoing: outgoingSong(lufs: -14, levelsLufs: _levels([(0, -14), (178, -22)])), incoming: _in(120)));
+      final middle = (p.takeoverMs + p.outEndMs!) / 2;
+      expect(middle, lessThanOrEqualTo(180000));
+    });
+
     test('a mix-out cue that is not on a phrase still wins when the rest is equal', () {
       // Bar 84 (168 s) opens a 4-bar phrase: 0.5 + outro 1.0 beats the 8-bar start at 176 s.
       final p = _plan(fixtureRequest(outgoing: outgoingSong(mixOutMs: 168000), incoming: _in(120)));
@@ -208,6 +216,18 @@ void main() {
           mixEarly: false, outgoing: outgoingSong(mixOutMs: 150000, vocal: _voice(180)), incoming: _in(120)));
       expect(197000 - p.outEndMs!, lessThanOrEqualTo(12000));
     });
+  });
+
+  group('the level of the incoming song', () {
+    double level(double tail, double inc) => _plan(fixtureRequest(
+          outgoing: outgoingSong(
+              bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels([(0, -14), (180, tail)])),
+          incoming: _in(0, lufs: inc, levels: _levels([(0, inc)])),
+        )).levelDb;
+    test('is not cut to follow a dying tail', () {
+      expect(level(-26, -10), greaterThanOrEqualTo(-14 - MixPlanner.levelFollowDb + 10));
+    });
+    test('is not boosted because the song before it was loud', () => expect(level(-26, -26), 0));
   });
 
   group('a missed mix, re-placed at the end (mixEarly off)', () {
@@ -387,7 +407,7 @@ void main() {
       final p = f();
       expect(p.type, MixType.filter);
       final d = _d(p);
-      expect(_points(p.outHpHz), [(0.0, 20.0), (0.2 * d, 20.0), (0.5 * d, 400.0), (d, 2500.0)]);
+      expect(_points(p.outHpHz), [(0.0, 20.0), (0.32 * d, 20.0), (0.5 * d, 400.0), (d, 2500.0)]);
       expect(p.outHpHz.points.skip(2).every((e) => e.curve == MixCurve.exp), isTrue);
       expect(_points(p.inHpHz), [(0.0, 800.0), (0.5 * d, 20.0)]);
       expect(p.outLpHz.isEmpty, isTrue);

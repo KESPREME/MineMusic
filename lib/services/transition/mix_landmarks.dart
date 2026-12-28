@@ -170,6 +170,14 @@ class MixLandmarks {
       final after = math.min(endMs + two, contentEnd);
       if (after - endMs >= 1000) low = math.min(low, out.lufsBetween(endMs, after));
       if (out.lufsBetween(startMs, startMs + two) - low >= MixPlanner.exitReleaseDb) score += MixPlanner.exitRelease;
+      final heard = out.lufsBetween(math.max(0, startMs - MixPlanner.exitLeadMs), startMs);
+      var sag = 0.0;
+      var n = 0;
+      for (var t = startMs; t + 1000 <= (startMs + endMs) ~/ 2; t += 1000) {
+        sag += (heard - MixPlanner.exitSagFreeDb - out.lufsBetween(t, t + 1000)).clamp(0.0, MixPlanner.exitSagMaxDb);
+        n++;
+      }
+      if (n > 0) score -= MixPlanner.exitSag * sag / n;
     }
     score += MixPlanner.exitBody * body;
 
