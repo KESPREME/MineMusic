@@ -55,10 +55,9 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // ONNX Runtime ships its own .so for four ABIs (36 + 26 + 43 + 45 MB, stored uncompressed and
-        // 16 KB aligned in the APK), and the Flutter plugin's ABI list is always arm, arm64 and x64, even
-        // for `flutter build apk --target-platform android-arm64`. Follow that switch here, so the arm64
-        // APK carries the arm64 runtime and nothing else. (A build with no target-platform keeps all three.)
+        // The Flutter plugin's ABI list is always arm, arm64 and x64, even for
+        // `flutter build apk --target-platform android-arm64`. Follow that switch here, so the arm64
+        // APK carries only arm64 native libraries. (A build with no target-platform keeps all three.)
         val wanted = (project.findProperty("target-platform") as String?)
             ?.split(",")
             ?.mapNotNull {
@@ -124,19 +123,6 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.11.0"))
     implementation("com.google.firebase:firebase-firestore")
 
-    // Beat This! (AutoMix beat and downbeat tracking, docs/PLAN-automix-v2.md P2). MIT. 1.32.0 is
-    // the latest release on Maven Central; its arm64-v8a libraries have 16 KB page-aligned LOAD
-    // segments (checked with the ELF program headers, see THIRD_PARTY/NOTICE and the AM3 report).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-
-    // JVM unit tests (./gradlew :app:testDebugUnitTest). The tests run on the PC, so they get the
-    // desktop build of ONNX Runtime, and the Android one (whose classes load a .so that does not
-    // exist there) is taken off their classpath below.
+    // JVM unit tests (./gradlew :app:testDebugUnitTest).
     testImplementation("junit:junit:4.13.2")
-    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
 }
-
-configurations.matching { it.name.contains("UnitTest") }.configureEach {
-    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
-}
-
