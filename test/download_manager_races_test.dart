@@ -131,6 +131,22 @@ void main() {
     expect(song.existsSync(), isTrue);
   });
 
+  test('with nothing downloaded at all, stray covers are cleared too', () async {
+    SharedPreferences.setMockInitialValues({});
+    final manager = _manager(dir);
+    final downloads = await manager.getDownloadsDirectory();
+    final stray = File('${downloads.path}/streamed.jpg')
+      ..writeAsBytesSync([0])
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+
+    await manager.loadMetadata();
+    for (var i = 0; i < 100 && stray.existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+
+    expect(stray.existsSync(), isFalse);
+  });
+
   test('a cover that never arrives does not hold a finished song at 100%',
       () async {
     SharedPreferences.setMockInitialValues({});

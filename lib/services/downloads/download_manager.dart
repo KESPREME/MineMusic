@@ -168,8 +168,8 @@ class DownloadManager extends ChangeNotifier {
         _invalidateCache();
         notifyListeners();
         if (finishedMeanwhile) await _saveMetadataInternal();
-        unawaited(_sweepStrayCovers());
       }
+      unawaited(_sweepStrayCovers());
     } catch (e) {
       if (kDebugMode) debugPrint("DownloadManager: Error loading download metadata: $e");
       _metadata = {};
