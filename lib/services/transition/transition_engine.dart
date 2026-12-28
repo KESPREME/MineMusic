@@ -501,6 +501,17 @@ class TransitionEngine {
     }
   }
 
+  /// The song coming in (the standby deck, or the window item of a native mix)
+  /// could not be loaded. The mix is given up and not tried again for this pair:
+  /// the playing song runs to its end, then the next one simply starts.
+  void incomingFailed() {
+    if (_disposed) return;
+    final ctx = _ctx ?? hooks.context();
+    if (ctx != null) _block(ctx);
+    // Past the handoff the listener is already on the incoming song.
+    if (!_handedOff || _phase == TransitionPhase.arming) bail();
+  }
+
   /// Fades the song out over [duration] and then stops. Used by the sleep timer.
   void fadeOutNow({Duration duration = const Duration(milliseconds: sleepFadeMs)}) {
     if (_disposed) return;
