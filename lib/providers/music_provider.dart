@@ -4306,6 +4306,9 @@ for (final track in releases)
       _updateCurrentIndex();
       notifyListeners();
 
+      // The head is a windowed song like the others: a mix out of it needs its
+      // analysis, which is looked up here.
+      _rememberWindowedTrack(effectiveTrack);
       // Window is filled in the background; the head is already playing.
       unawaited(_fillWindowAround(sanitizedTrack));
 
@@ -4565,10 +4568,21 @@ for (final track in releases)
         hasNext: _hasNext(),
         hasPrevious: _hasPrevious(),
       );
+      if (gen != _playbackGeneration) return;
       _windowIsStale = false;
 
       _updateRecentlyPlayed(track);
       notifyListeners();
+
+      // As for a streamed song: what follows goes into the player now, so that
+      // it can be mixed or joined without a gap, and the lock screen has a next.
+      _rememberWindowedTrack(track);
+      unawaited(_fillWindowAround(track));
+      if (track.source != 'local' &&
+          !_isOfflineMode &&
+          _networkService.isConnected) {
+        unawaited(_autoFillQueue(track, generation: gen));
+      }
     } catch (e, s) {
       if (gen != _playbackGeneration) return;
       if (kDebugMode) {

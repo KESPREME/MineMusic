@@ -285,6 +285,10 @@ void main() {
     await provider.playOfflineTrack(files[0], contextList: files);
     await settle();
     expect(provider.upcomingCollection.map((t) => t.id), ['local_2', 'local_3']);
+    expect(audio.windowTrackIds, containsAllInOrder(['local_1', 'local_2']),
+        reason: 'the player holds the next file, to mix into');
+    expect(provider.windowedTrack('local_1'), isNotNull,
+        reason: 'the first song can be analysed too');
 
     await provider.skipToNext();
     await settle();
