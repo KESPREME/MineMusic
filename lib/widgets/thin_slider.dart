@@ -218,6 +218,15 @@ class _ThinSliderPainter extends CustomPainter {
     final inactiveRRect = RRect.fromRectAndRadius(track, Radius.circular(radius));
     canvas.drawRRect(inactiveRRect, inactivePaint);
 
+    // A transition has just moved the session on: the pass from the old song's
+    // fill to the new one's, instead of a playhead jumping back.
+    final baton = zone.baton;
+    if (baton != null) {
+      SeekZonePaint.baton(canvas, track, baton,
+          fraction: fraction, fill: activeColor, shape: inactiveRRect);
+      return;
+    }
+
     // 2. The transition's own stretch of the bar: its tint and hatching, inside
     //    the capsule, under the played fill.
     if (zone.zone != null) {

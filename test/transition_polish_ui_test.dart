@@ -257,14 +257,18 @@ void main() {
           child: TrackTextSwap(identity: id, child: Text('Title of $id')),
         ));
 
-    testWidgets('the old words leave and the new ones arrive', (tester) async {
+    testWidgets('the old words leave, then the new ones arrive', (tester) async {
       await tester.pumpWidget(swap('a'));
       expect(find.text('Title of a'), findsOneWidget);
 
       await tester.pumpWidget(swap('b'));
       await tester.pump(const Duration(milliseconds: 60));
       expect(find.text('Title of a'), findsOneWidget, reason: 'still leaving');
-      expect(find.text('Title of b'), findsOneWidget, reason: 'already arriving');
+      expect(find.text('Title of b'), findsNothing, reason: 'never two lines over each other');
+
+      await tester.pump(TrackTextSwap.leave);
+      expect(find.text('Title of a'), findsNothing);
+      expect(find.text('Title of b'), findsOneWidget, reason: 'arriving');
 
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Title of a'), findsNothing);

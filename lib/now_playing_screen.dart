@@ -23,6 +23,7 @@ import '../widgets/glass_options_sheet.dart';
 import '../widgets/glass_snackbar.dart';
 import '../widgets/apple_player_icons.dart';
 import '../widgets/thin_slider.dart';
+import '../widgets/track_swap.dart';
 import '../widgets/seek_zone.dart';
 import '../widgets/device_volume_slider.dart';
 import '../widgets/audio_output_sheet.dart';
@@ -1582,6 +1583,9 @@ child: Transform.scale(
                           ? Icons.star_rounded
                           : Icons.star_border_rounded,
                       iconColor: isLiked ? accentColor : Colors.white,
+                      // The star changes hands with the title when the new
+                      // song's differs; a tap on it changes it at once.
+                      exchange: (currentTrack.id, isLiked),
                       semanticLabel: 'Favorite',
                       size: MorphButton.size(t),
                       iconSize: MorphButton.iconSize(t),
@@ -1722,7 +1726,18 @@ child: Transform.scale(
       stream: provider.positionStream,
       initialData: provider.position,
       builder: (context, snapshot) {
-        final pos = snapshot.data ?? provider.position;
+        final trackId = provider.currentTrack?.id;
+        final handover = provider.sessionHandover.value;
+        final handedOver = handover != null && handover.toId == trackId;
+        // When a transition moves on, the stream's last value is still the old
+        // song's: under the new song's length it would be a place in neither.
+        if (trackId != _scrubTrackId) {
+          _scrubTrackId = trackId;
+          _scrubStale = handedOver ? snapshot.data : null;
+        }
+        final pos = identical(snapshot.data, _scrubStale)
+            ? provider.position
+            : (snapshot.data ?? provider.position);
         final dur = provider.duration;
         final double maxSec =
             dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
@@ -1746,9 +1761,15 @@ child: Transform.scale(
               ui: provider.transitionState,
               totalMs: dur.inMilliseconds,
               mixColor: accentColor ?? Theme.of(context).colorScheme.primary,
+              handover: provider.sessionHandover,
+              trackId: trackId,
+              fraction: fraction,
+              dragging: _isScrubbing,
+              seeks: provider.seekEvents,
               builder: (context, zone) => JumpSmoother(
               value: fraction,
-              enabled: !_isScrubbing,
+              // A baton pass is the bar's movement while it runs.
+              enabled: !_isScrubbing && zone.baton == null,
               builder: (context, smoothed) => ThinSlider(
               zone: zone,
               value: smoothed,
@@ -1795,16 +1816,26 @@ child: Transform.scale(
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        _formatTime(_draggedPositionSec != null
-                            ? Duration(
-                                milliseconds: _draggedPositionSec!.toInt())
-                            : pos),
-                        style: _scrubberTimeStyle,
+                      // At a transition the old song's times leave before the
+                      // new one's arrive; any other change is immediate.
+                      ExchangeSwap(
+                        identity: handover?.serial,
+                        animate: handedOver && !_isScrubbing,
+                        child: Text(
+                          _formatTime(_draggedPositionSec != null
+                              ? Duration(
+                                  milliseconds: _draggedPositionSec!.toInt())
+                              : pos),
+                          style: _scrubberTimeStyle,
+                        ),
                       ),
-                      Text(
-                        '-${_formatTime(remaining)}',
-                        style: _scrubberTimeStyle,
+                      ExchangeSwap(
+                        identity: handover?.serial,
+                        animate: handedOver && !_isScrubbing,
+                        child: Text(
+                          '-${_formatTime(remaining)}',
+                          style: _scrubberTimeStyle,
+                        ),
                       ),
                     ],
                   ),
@@ -1823,6 +1854,11 @@ child: Transform.scale(
     ),
     );
   }
+
+  /// The song the scrubber was last built for, and the position reading that
+  /// still belonged to the one before it.
+  String? _scrubTrackId;
+  Duration? _scrubStale;
 
   String? _backdropArtKey;
   ImageProvider? _backdropProvider;
@@ -1850,7 +1886,7 @@ child: Transform.scale(
         color: Colors.white.withValues(alpha: 0.55),
         fontSize: 12,
         fontWeight: FontWeight.w600,
-      );
+      ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
     }
     return _scrubberTimeStyleCache!;
   }
@@ -2534,7 +2570,9 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     required VoidCallback onTap,
     double size = 44,
     double iconSize = 24,
+    (String, bool)? exchange,
   }) {
+    final glyph = Icon(icon, color: iconColor, size: iconSize);
     return Semantics(
       label: semanticLabel,
       button: true,
@@ -2555,7 +2593,19 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               width: 0.6,
             ),
           ),
-          child: Icon(icon, color: iconColor, size: iconSize),
+          child: exchange == null
+              ? glyph
+              : Center(
+                  child: ExchangeSwap(
+                    identity: exchange,
+                    when: (old, now) {
+                      final a = old as (String, bool);
+                      final b = now as (String, bool);
+                      return a.$1 != b.$1 && a.$2 != b.$2;
+                    },
+                    child: glyph,
+                  ),
+                ),
         ),
       ),
     );

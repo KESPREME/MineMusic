@@ -25,6 +25,7 @@ import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
 import '../models/artist.dart'; // Import new model
 import '../models/album.dart'; // Import new model
+import '../models/session_handover.dart';
 import '../models/bitchord_page_models.dart';
 // import '../models/friend_listening.dart'; // Uncomment if FriendListening model and FirestoreService are used
 
@@ -1640,6 +1641,14 @@ for (final track in releases)
   // the title, times and scrubber show the incoming song and its real position instead of an
   // outgoing item that runs into -0:00. See native_handoff.dart.
   final NativeHandoffView _nativeView = NativeHandoffView();
+
+  // The transition moving the session on, as the pictures are told of it.
+  final ValueNotifier<SessionHandover?> _sessionHandover = ValueNotifier<SessionHandover?>(null);
+  int _handoverSerial = 0;
+
+  /// The last time a transition (not a listener) moved the session to another
+  /// song. The bar, the times and the titles animate their change for this.
+  ValueListenable<SessionHandover?> get sessionHandover => _sessionHandover;
 
   /// The window item the player is on; tests stand in for the player.
   @visibleForTesting
@@ -3552,6 +3561,14 @@ for (final track in releases)
       }
     }
 
+    // The player moving to the song the engine is mixing in, while the mix
+    // runs, is the transition's own move (a skip abandons the mix first).
+    final mix = transitions.ui.value;
+    final mixedInto = previous != null &&
+        mix.phase == TransitionPhase.fading &&
+        mix.outgoingId == previous.id &&
+        mix.incomingId == next.id;
+
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
     _windowIsStale = false; // the player moved there itself
     listeningStats.onTrackChanged(_currentTrack);
@@ -3562,15 +3579,28 @@ for (final track in releases)
     // -1 when the track is not in the context list, which is the honest index:
     // prev/next then come from the window rather than from a list position.
     _currentIndex = idx;
+    if (mixedInto) {
+      // The two-deck engine has swapped decks: the session's clock is the new
+      // deck's already, while the last reading held is the song that left. (A
+      // native mix has set the position itself, see _onNativeHandoff.)
+      if (_nativeView.handoff?.incomingId != next.id) _position = _audioService.activePosition;
+      _sessionHandover.value = SessionHandover(
+          serial: ++_handoverSerial, fromId: previous.id, toId: next.id);
+    }
     _announceOnce(() {
       _paletteService.clear();
       _isOfflineTrack = next.source == 'local';
       // The length still held is the song before's: the lyric lookup must not take it.
-      _duration = _audioService.currentDuration ??
-          Duration(
-            microseconds:
-                (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
-          );
+      // After a native handoff the player is still on the song before too, so its
+      // length is not this one's: the handoff's is, until the splice.
+      final handoff = _nativeView.handoff;
+      _duration = handoff != null && handoff.incomingId == next.id && handoff.incomingDurationMs > 0
+          ? handoff.incomingDuration
+          : _audioService.currentDuration ??
+              Duration(
+                microseconds:
+                    (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
+              );
       _currentLyrics = null;
       _lyricsTrackId = null;
       _isLoadingLyrics = true;
@@ -7414,6 +7444,7 @@ for (final track in releases)
     _audioService.onRecoveryStopped = null;
     _audioService.onIncomingDeckError = null;
     transitions.nativeHandoff.removeListener(_onNativeHandoff);
+    _sessionHandover.dispose();
     transitions.dispose();
     analysisService.dispose();
     _authSessionReset.dispose();

@@ -30,6 +30,10 @@ abstract final class Motion {
   /// playing track, so they arrive together instead of one after another.
   static const Duration colour = Duration(milliseconds: 600);
 
+  /// The seek bar's baton pass, as a transition moves the session on: the song
+  /// that left drains away and the new one's fill comes in, in one movement.
+  static const Duration baton = Duration(milliseconds: 640);
+
   /// Route pop. Shorter than [page]: a page leaves the way it came, and faster
   /// than it arrived.
   static const Duration pageExit = Duration(milliseconds: 300);
@@ -65,6 +69,10 @@ abstract final class Motion {
 
   /// Standard state easing.
   static const Curve standard = Curves.easeOutCubic;
+
+  /// Something emptying out across a distance (the baton pass's old fill): it
+  /// gets going gently and arrives gently.
+  static const Curve drain = Curves.easeInOutCubic;
 
   /// Spring for physical surfaces (glass press, nav pill, sheets).
   static final SpringDescription spring = SpringDescription.withDampingRatio(
