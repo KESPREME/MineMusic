@@ -33,6 +33,7 @@ import '../core/navigation/root_navigator.dart';
 import 'album_detail_screen.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/read_signature.dart';
+import '../widgets/art_placeholder.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
@@ -1278,6 +1279,7 @@ class _RecentSearchRow extends StatelessWidget {
                           width: 64,
                           height: 64,
                           fit: BoxFit.cover,
+                          frameBuilder: fadeInFrame,
                           cacheWidth:
                               (64 * MediaQuery.of(context).devicePixelRatio)
                                   .round(),

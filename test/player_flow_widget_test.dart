@@ -114,7 +114,10 @@ class FakeMusicProvider extends MusicProvider {
   }
 
   @override
-  void removeFromQueue(dynamic item) => queueTracks.remove(item);
+  void removeFromQueue(dynamic item) {
+    queueTracks.remove(item);
+    notifyListeners();
+  }
 
   @override
   void reorderQueueItem(int oldIndex, int newIndex) {
@@ -516,10 +519,16 @@ void main() {
     );
     await tester.pump();
 
+    // The row folds shut first, so the one below slides up instead of jumping.
+    final below = tester.getTopLeft(find.text('Beta')).dy;
     await tester.tap(find.bySemanticsLabel('Remove from queue').first);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getTopLeft(find.text('Beta')).dy, lessThan(below));
+    await tester.pumpAndSettle();
 
     expect(provider.queue.map((t) => t.id).toList(), ['removex_bb2']);
+    expect(find.text('Alpha'), findsNothing);
   });
 
   testWidgets('queue row shows failure snackbar and keeps track',

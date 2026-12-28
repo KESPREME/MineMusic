@@ -269,7 +269,7 @@ class _GlassLibrarySearchScreenState extends State<GlassLibrarySearchScreen> {
           leading: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: playlist.imageUrl.isNotEmpty 
-                ? Image.network(playlist.imageUrl, width: 50, height: 50, fit: BoxFit.cover, errorBuilder: (_,__,___) => const SizedBox.square(dimension: 50, child: ArtPlaceholder()))
+                ? Image.network(playlist.imageUrl, width: 50, height: 50, fit: BoxFit.cover, frameBuilder: fadeInFrame, errorBuilder: (_,__,___) => const SizedBox.square(dimension: 50, child: ArtPlaceholder()))
                 : const SizedBox.square(dimension: 50, child: ArtPlaceholder()),
           ),
           title: Text(playlist.name, style: AppFont.style(color: isDark ? Colors.white : Colors.black)),

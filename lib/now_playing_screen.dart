@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import 'design/tokens/motion.dart';
+import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
@@ -2577,7 +2578,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                 width: 0.6,
               ),
             ),
-            child: Icon(icon, color: iconColor, size: iconSize),
+            child: SwapIcon(icon, color: iconColor, size: iconSize),
           ),
         ),
       ),

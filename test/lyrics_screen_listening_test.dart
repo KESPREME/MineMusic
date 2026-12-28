@@ -221,6 +221,8 @@ void main() {
 
       provider.change(() => provider.likedIds = {'track1234567'});
       await tester.pump();
+      // The star grows into its new state.
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byIcon(Icons.star_rounded), findsOneWidget);
       expect(find.byIcon(Icons.star_outline_rounded), findsNothing);

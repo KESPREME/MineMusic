@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../jelly_press.dart';
+import '../swap_icon.dart';
 
 /// A round button of the player's landed header (favourite, options): the same
 /// 36dp disc the lyrics morph lands on, so switching between Lyrics and Queue
@@ -45,7 +46,7 @@ class HeaderDisc extends StatelessWidget {
                   width: 0.6,
                 ),
               ),
-              child: Icon(icon, color: iconColor, size: icons),
+              child: SwapIcon(icon, color: iconColor, size: icons),
             ),
           ),
         ),

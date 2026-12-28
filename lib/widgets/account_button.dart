@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../design/tokens/motion.dart';
 import '../services/auth_service.dart';
 import 'glass_circle_button.dart';
+import 'art_placeholder.dart';
 
 /// Header avatar: opens the account quick-switch, or steps between channels.
 ///
@@ -193,6 +194,7 @@ class _Avatar extends StatelessWidget {
         width: 24,
         height: 24,
         fit: BoxFit.cover,
+        frameBuilder: fadeInFrame,
         // Falls back to the same glyph an absent URL renders, so a 404 and a
         // missing picture are indistinguishable rather than one looking broken.
         errorBuilder: (context, error, stackTrace) => Icon(

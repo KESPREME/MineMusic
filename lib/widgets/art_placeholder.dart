@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../design/tokens/motion.dart';
+
 /// The one cover for a song, album or playlist that has none: a soft gradient of
 /// the accent with a glyph, the same everywhere. Fills its parent.
 class ArtPlaceholder extends StatelessWidget {
@@ -36,4 +38,17 @@ class ArtPlaceholder extends StatelessWidget {
       ),
     );
   }
+}
+
+/// `Image.frameBuilder` for a cover or avatar off the network: it fades in once
+/// when it arrives. One already in memory is simply there.
+Widget fadeInFrame(BuildContext context, Widget child, int? frame,
+    bool wasSynchronouslyLoaded) {
+  if (wasSynchronouslyLoaded) return child;
+  return AnimatedOpacity(
+    opacity: frame == null ? 0 : 1,
+    duration: Motion.resolve(context, Motion.normal),
+    curve: Motion.enter,
+    child: child,
+  );
 }

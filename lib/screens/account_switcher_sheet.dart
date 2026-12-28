@@ -11,6 +11,7 @@ import '../services/auth_models.dart';
 import '../services/auth_service.dart';
 import '../widgets/themed_settings_screen.dart';
 import 'login_screen.dart';
+import '../widgets/art_placeholder.dart';
 
 /// The account quick-switch, opened from the header avatar.
 ///
@@ -419,6 +420,7 @@ class _Avatar extends StatelessWidget {
         width: 40,
         height: 40,
         fit: BoxFit.cover,
+        frameBuilder: fadeInFrame,
         // Same glyph as the fallback, so a 404 and an absent URL look alike
         // instead of one reading as an error and the other as intent.
         errorBuilder: (context, error, stackTrace) => fallback,

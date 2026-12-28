@@ -24,6 +24,7 @@ import '../utils/app_image_cache.dart';
 import '../utils/image_quality_utils.dart';
 import '../theme/amoled_theme.dart';
 import '../widgets/art_placeholder.dart';
+import '../widgets/collapse_away.dart';
 
 /// Queue / Playing Next Screen with Apple Music / Muzo liquid glass design (Image 4).
 class QueueScreen extends StatelessWidget {
@@ -906,154 +907,159 @@ class QueueScreen extends StatelessWidget {
     final bool isActuallyPlaying = isCurrent && musicProvider.isPlaying;
     final bool isAutoplay = musicProvider.isAutoplayTrack(track.id);
 
-    return Container(
-      key: ValueKey('container_${track.id}'),
-      margin: const EdgeInsets.symmetric(vertical: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      // No card, no fill, no border - not even for the current track. BitChord
-      // keeps every row transparent and marks "now playing" with the title
-      // colour plus the eq glyph alone (InlineQueueRow L711/L756/L766). A
-      // highlight here read as a selected card and, because the row is a
-      // duplicate of the one under the header, looked like a second selection.
-      decoration: const BoxDecoration(),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: _buildAlbumArtImage(track),
+    return CollapseAway(
+      child: Container(
+        key: ValueKey('container_${track.id}'),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        // No card, no fill, no border - not even for the current track. BitChord
+        // keeps every row transparent and marks "now playing" with the title
+        // colour plus the eq glyph alone (InlineQueueRow L711/L756/L766). A
+        // highlight here read as a selected card and, because the row is a
+        // duplicate of the one under the header, looked like a second selection.
+        decoration: const BoxDecoration(),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: _buildAlbumArtImage(track),
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () async {
-                try {
-                  await musicProvider.playTrack(
-                    track,
-                    setContext: false,
-                    clearQueue: false,
-                  );
-                } catch (error) {
-                  if (context.mounted) {
-                    showGlassSnackBar(
-                      context,
-                      'Could not play ${track.trackName}',
+            const SizedBox(width: 12),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () async {
+                  try {
+                    await musicProvider.playTrack(
+                      track,
+                      setContext: false,
+                      clearQueue: false,
                     );
+                  } catch (error) {
+                    if (context.mounted) {
+                      showGlassSnackBar(
+                        context,
+                        'Could not play ${track.trackName}',
+                      );
+                    }
                   }
-                }
-              },
-child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Explicit marker rides on the title line, same as search,
-                    // album detail and playlist detail. A bare title here read
-                    // as a clean song when it was not.
+                },
+  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Explicit marker rides on the title line, same as search,
+                      // album detail and playlist detail. A bare title here read
+                      // as a clean song when it was not.
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              track.trackName,
+                              style: AppFont.style(
+                                // Current track: full white, matching BitChord's
+                                // isCurrent branch rather than an accent tint.
+                                color: isCurrent
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.92),
+                                fontSize: 15,
+                                fontWeight:
+                                    isCurrent ? FontWeight.bold : FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (track.isExplicit) ...[
+                            const SizedBox(width: 6),
+                            const BitchordExplicitBadge(),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
                     Row(
                       children: [
-                        Flexible(
+                        if (isAutoplay) ...[
+                          Icon(
+                            Icons.all_inclusive_rounded,
+                            size: 12,
+                            color: accentColor.withValues(alpha: 0.8),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
                           child: Text(
-                            track.trackName,
+                            track.artistName,
                             style: AppFont.style(
-                              // Current track: full white, matching BitChord's
-                              // isCurrent branch rather than an accent tint.
-                              color: isCurrent
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.92),
-                              fontSize: 15,
-                              fontWeight:
-                                  isCurrent ? FontWeight.bold : FontWeight.w600,
+                              color: Colors.white.withValues(alpha: 0.60),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (track.isExplicit) ...[
-                          const SizedBox(width: 6),
-                          const BitchordExplicitBadge(),
-                        ],
                       ],
                     ),
-                    const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      if (isAutoplay) ...[
-                        Icon(
-                          Icons.all_inclusive_rounded,
-                          size: 12,
-                          color: accentColor.withValues(alpha: 0.8),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      Expanded(
-                        child: Text(
-                          track.artistName,
-                          style: AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.60),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w400,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (showDragHandle && dragIndex != null)
-            ReorderableDragStartListener(
-              index: dragIndex,
-              child: const Padding(
-                padding: EdgeInsets.all(12.0),
-                child: Icon(
-                  Icons.drag_handle_rounded,
-                  color: Color(0xB3FFFFFF),
-                  size: 22,
+                  ],
                 ),
               ),
             ),
-          // Every other row carries a visible remove (the same op as the
-          // swipe). The song that is playing does not: an X there is a mistake
-          // waiting to happen, so it says what it is instead.
-          if (isCurrent)
-            Semantics(
-              label: isActuallyPlaying ? 'Now playing' : 'Paused',
-              child: SizedBox.square(
-                dimension: 48,
-                child: Center(
-                  child: AnimatedEqualizerIcon(
-                    isPlaying: isActuallyPlaying,
-                    color: accentColor,
-                    size: 18,
-                  ),
-                ),
-              ),
-            )
-          else
-            Semantics(
-              label: 'Remove from queue',
-              button: true,
-              child: JellyPress(
-                profile: JellyProfile.icon,
-                haptic: JellyHaptic.light,
-                onTap: () => musicProvider.removeFromQueue(track),
+            if (showDragHandle && dragIndex != null)
+              ReorderableDragStartListener(
+                index: dragIndex,
                 child: const Padding(
-                  padding: EdgeInsets.all(14.0),
+                  padding: EdgeInsets.all(12.0),
                   child: Icon(
-                    Icons.close_rounded,
-                    color: Color(0x99FFFFFF),
-                    size: 20,
+                    Icons.drag_handle_rounded,
+                    color: Color(0xB3FFFFFF),
+                    size: 22,
                   ),
                 ),
               ),
-            ),
-        ],
+            // Every other row carries a visible remove (the same op as the
+            // swipe). The song that is playing does not: an X there is a mistake
+            // waiting to happen, so it says what it is instead.
+            if (isCurrent)
+              Semantics(
+                label: isActuallyPlaying ? 'Now playing' : 'Paused',
+                child: SizedBox.square(
+                  dimension: 48,
+                  child: Center(
+                    child: AnimatedEqualizerIcon(
+                      isPlaying: isActuallyPlaying,
+                      color: accentColor,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Semantics(
+                label: 'Remove from queue',
+                button: true,
+                child: Builder(
+                  builder: (row) => JellyPress(
+                    profile: JellyProfile.icon,
+                    haptic: JellyHaptic.light,
+                    onTap: () => CollapseAway.remove(
+                        row, () => musicProvider.removeFromQueue(track)),
+                    child: const Padding(
+                      padding: EdgeInsets.all(14.0),
+                      child: Icon(
+                        Icons.close_rounded,
+                        color: Color(0x99FFFFFF),
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
