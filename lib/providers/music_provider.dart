@@ -4711,7 +4711,7 @@ for (final track in releases)
 
   Future<void> stopTrack() async {
     // A song still loading must not start after this.
-    _playbackGeneration++;
+    _stopGeneration = ++_playbackGeneration;
     if (_isStopping) return;
     _isStopping = true;
     _nativeView.clear();
@@ -4728,33 +4728,43 @@ for (final track in releases)
     } catch (e) {
       debugPrint('Error stopping service: $e');
     } finally {
-      _isPlaying = false;
-      // Keep _currentTrack: the pill mini player keys off it, so nulling
-      // here made the pill vanish after error-stop cascades ("mini player
-      // goes off when I change songs"). A stopped-but-loaded track is the
-      // honest state — user taps play on the pill to restart.
-      _isOfflineTrack = false;
-      _position = Duration.zero;
-      _duration = Duration.zero;
-      _currentIndex = -1;
-      _currentPlayingTracks = null;
-      _currentPlaylistId = null;
-      _shuffledPlaylist = [];
-      _queue.clear();
-      _autoplayQueue.clear();
-
-      // FIX: Ensure UI is minimized when track stops
-      _isPlayerExpanded = false;
-
       _isStopping = false;
+      // A song asked for while the player was stopping keeps its own state.
+      if (_stopGeneration == _playbackGeneration) _resetStopped();
       notifyListeners();
     }
+  }
+
+  int _stopGeneration = 0;
+
+  void _resetStopped() {
+    _isPlaying = false;
+    // Keep _currentTrack: the pill mini player keys off it, so nulling
+    // here made the pill vanish after error-stop cascades ("mini player
+    // goes off when I change songs"). A stopped-but-loaded track is the
+    // honest state — user taps play on the pill to restart.
+    _isOfflineTrack = false;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    _currentIndex = -1;
+    _currentPlayingTracks = null;
+    _currentPlaylistId = null;
+    _shuffledPlaylist = [];
+    _queue.clear();
+    _autoplayQueue.clear();
+
+    // FIX: Ensure UI is minimized when track stops
+    _isPlayerExpanded = false;
   }
 
   /// Full reset — only for logout/account switches and user-initiated
   /// "close player" flows. Clears the pill too.
   Future<void> stopAndClearTrack() async {
-    await stopTrack();
+    final stopping = stopTrack();
+    final stop = _stopGeneration;
+    await stopping;
+    // A song picked while the player was closing stays.
+    if (stop != _playbackGeneration) return;
     _currentTrack = null;
     _resumeStart = null;
     await _session.clear();

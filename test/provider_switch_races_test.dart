@@ -120,4 +120,27 @@ void main() {
     expect(audio.window, [a.id], reason: 'not a bare file path');
     expect(audio.audible, a.id);
   });
+
+  test('a song tapped while the player is closing keeps playing and its list',
+      () async {
+    await start();
+    await playingA();
+    final gate = audio.stopGate = Completer<void>();
+
+    final closing = provider.stopAndClearTrack();
+    resolver
+      ..finish(b.id)
+      ..finish(e.id);
+    await provider.playTrackList([b, e], playlistId: 'second');
+    await settle();
+    gate.complete();
+    await closing;
+    await settle();
+
+    expect(provider.currentTrack?.id, b.id);
+    expect(audio.audible, b.id);
+    await provider.skipToNext();
+    await settle();
+    expect(audio.audible, e.id);
+  });
 }
