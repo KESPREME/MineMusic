@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:provider/provider.dart';
@@ -17,6 +19,7 @@ import '../utils/image_quality_utils.dart';
 import '../widgets/covered_gate.dart';
 import '../widgets/edge_scrim.dart';
 import '../widgets/fallback_network_image.dart';
+import '../widgets/glass_snackbar.dart';
 import '../widgets/material_you_playback_bar.dart';
 import '../widgets/mini_player.dart';
 import 'player_dock.dart';
@@ -122,6 +125,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// Captured in [initState] so [dispose] can detach the intent listener without
   /// reaching for an inherited widget during teardown.
   late final MusicProvider _provider;
+  late final StreamSubscription<String> _notices;
 
   late final _PlayerNavigatorObserver _playerNavObserver =
       _PlayerNavigatorObserver(onRoutesChanged: _onRoutesChanged);
@@ -135,6 +139,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // either initState or dispose, so one captured reference covers both.
     final provider = Provider.of<MusicProvider>(context, listen: false);
     _provider = provider;
+    _notices = provider.notices.listen((message) {
+      if (!mounted || context.read<ThemeProvider>().isMaterialYou) return;
+      showGlassSnackBar(context, message,
+          duration: const Duration(seconds: 3));
+    });
 
     _panelController.addListener(() {
       final isExpanded = _panelController.value > 0.5;
@@ -210,6 +219,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // listener left attached would keep this State reachable and fire against a
     // disposed controller.
     _provider.removeListener(_onProviderIntentChanged);
+    unawaited(_notices.cancel());
     if (_dock.onPull == _onDockPull) {
       _dock.onPull = null;
       _dock.onPullEnd = null;

@@ -90,6 +90,7 @@ import '../utils/network_config.dart';
 // Your Project Model Imports (Music Source)
 // Your Project Model Imports (Music Source)
 import '../models/music_source.dart'; // Music source enum
+import '../widgets/fallback_network_image.dart' show FallbackNetworkImage;
 
 
 // Enums
@@ -2416,23 +2417,80 @@ for (final track in releases)
         preferStream: fileFailed && !local && !_isOfflineMode);
   }
 
+  // --- Without a connection ----------------------------------------------
+
+  final StreamController<String> _notices = StreamController<String>.broadcast();
+
+  /// One line for the listener about what they just asked for. The shell shows
+  /// it over whatever is on screen.
+  Stream<String> get notices => _notices.stream;
+
+  void _tell(String message) {
+    _errorMessage = message;
+    if (!_notices.isClosed) _notices.add(message);
+    notifyListeners();
+  }
+
+  /// Cut off, by the listener's choice or by the world.
+  bool get _cutOff => _isOfflineMode || !_networkService.isConnected;
+
+  bool _isOnPhone(Track t) =>
+      t.source == 'local' || _downloads.metadata.containsKey(t.id);
+
+  String get _offlineReason => _isOfflineMode && _userManuallySetOffline
+      ? 'Offline mode is on.'
+      : "You're offline.";
+
+  /// The song that was due when the music stopped for want of a connection. It
+  /// starts when there is one, unless the listener has done something since.
+  ({Track track, int generation})? _awaitingNetwork;
+
+  /// [track] is due and nothing else is left to play.
+  Future<void> _waitForNetwork(Track track) async {
+    if (_audioService.hasLoadedSource) await _audioService.stop();
+    _isPlaying = false;
+    _awaitingNetwork = (track: track, generation: _playbackGeneration);
+    _tell('$_offlineReason Music continues when you are back online.');
+  }
+
+  void _playAwaited() {
+    final due = _awaitingNetwork;
+    _awaitingNetwork = null;
+    if (due == null || due.generation != _playbackGeneration || _isPlaying) return;
+    unawaited(_playTrackInternal(due.track, setContext: false, clearQueue: false));
+  }
+
+  /// Whether what a skip leads to can sound without a connection. Asked before
+  /// the skip changes anything: it used to take the song out of the queue, stop
+  /// the one playing, and only then find out.
+  Future<bool> _nextIsOnPhone() async {
+    final windowed = !_windowIsStale && _audioService.hasNextInWindow
+        ? _audioService.nextWindowTrackId
+        : null;
+    if (windowed != null) {
+      final track = _windowedTracks[windowed];
+      return (track != null && _isOnPhone(track)) ||
+          _downloads.metadata.containsKey(windowed) ||
+          await _audioService.cachedAudioFile(windowed) != null;
+    }
+    final next = _peekNextAfter(_currentTrack?.id);
+    // Nothing queued: only the radio could go on, and it needs a connection.
+    if (next == null) return !_autoplayEnabled || _suppressAutoplayOnce;
+    return _isOnPhone(next);
+  }
+
   void _onRecoveryStopped(String id, RecoveryStop why) {
     if (_disposed) return;
     switch (why) {
       case RecoveryStop.unplayable:
-        _errorMessage =
-            "Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.";
-        notifyListeners();
+        _tell("Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.");
         // The window holds the dead item: build a new one from the queue.
         _windowIsStale = true;
         unawaited(skipToNext());
       case RecoveryStop.repeatedFailures:
-        _errorMessage =
-            "Several songs in a row couldn't be played. Playback paused.";
-        notifyListeners();
+        _tell("Several songs in a row couldn't be played. Playback paused.");
       case RecoveryStop.unreachable:
-        _errorMessage = "Can't reach this song. Press play to try again.";
-        notifyListeners();
+        _tell("Can't reach this song. Press play to try again.");
     }
   }
 
@@ -3300,6 +3358,7 @@ for (final track in releases)
       // Updating it here causes playTrack to think we are toggling the current song.
       // _currentTrack = track;
       _updateCurrentIndex();
+      if (_cutOff && !_isOnPhone(track)) return _waitForNetwork(track);
     }
 
     // Check offline status
@@ -3891,6 +3950,10 @@ for (final track in releases)
 
   Future<void> skipToNext() async {
     debugPrint('MusicProvider: SkipNext requested.');
+    if (_currentTrack != null && _cutOff && !await _nextIsOnPhone()) {
+      _tell("$_offlineReason The next song isn't on this phone.");
+      return;
+    }
     final gen = ++_playbackGeneration; // invalidate stale async continuations
     _audioService.abandonRecovery();
     if (_currentTrack == null) return;
@@ -3992,12 +4055,14 @@ for (final track in releases)
     // 1. If in a real curated playlist with a previous index, go back in that playlist
     if (isRealCuratedPlaylist && _currentIndex > 0) {
       final prevTrack = list[_currentIndex - 1];
+      if (_refusedOffline(prevTrack)) return;
       await _playTrackInternal(prevTrack, setContext: false);
       return;
     }
 
     // 2. If we have a session playback history stack (e.g. from autoplay, queue, jump back in, search)
     if (_playbackHistory.isNotEmpty) {
+      if (_refusedOffline(_playbackHistory.last)) return;
       final prevTrack = _playbackHistory.removeLast();
       // Put current track back into the front of queue so 'next' goes back to it
       if (_currentTrack != null) {
@@ -4018,6 +4083,14 @@ for (final track in releases)
     // 4. Default: restart current song
     await seekTo(Duration.zero);
     if (!_isPlaying) await resumeTrack();
+  }
+
+  /// Going back to [track] needs a connection there is not: said, and what is
+  /// playing plays on.
+  bool _refusedOffline(Track track) {
+    if (!_cutOff || _isOnPhone(track)) return false;
+    _tell("$_offlineReason The song before isn't on this phone.");
+    return true;
   }
 
   // --- Helper Methods for Navigation State ---
@@ -4100,13 +4173,10 @@ for (final track in releases)
 
     // A new pick that cannot be had without a connection leaves what is playing,
     // and its queue, alone.
-    if (setContext &&
-        (_isOfflineMode || !_networkService.isConnected) &&
-        track.source != 'local' &&
-        !_downloads.metadata.containsKey(track.id)) {
-      _errorMessage =
-          'Cannot play ${track.trackName} - you are offline and it is not downloaded.';
-      notifyListeners();
+    if (_cutOff && !_isOnPhone(track)) {
+      final message = "$_offlineReason ${track.trackName} isn't on this phone.";
+      _tell(message);
+      if (isQueueRowPlayback) throw StateError(message); // its row stays queued
       return;
     }
 
@@ -4683,6 +4753,10 @@ for (final track in releases)
     // audio service has no loaded source anymore.
     if (_currentTrack != null && !_audioService.hasLoadedSource) {
       final t = _currentTrack!;
+      if (_cutOff && !_isOnPhone(t)) {
+        // Kept on screen, and started when it can be.
+        return _waitForNetwork(_awaitingNetwork?.track ?? t);
+      }
       _currentTrack = null; // force playTrack full path
       await playTrack(t,
           playlistTracks: _currentPlayingTracks,
@@ -5614,6 +5688,8 @@ for (final track in releases)
       _saveSettings();
       _errorMessage = 'You are now online.';
       notifyListeners();
+      _playAwaited();
+      FallbackNetworkImage.retryFailed();
       if (wasOffline) _refreshDataOnReconnect();
       _processRetryQueue();
       _downloads.processQueue();
@@ -5712,12 +5788,11 @@ for (final track in releases)
         }
         return true;
       }
-    } else {
-      await pauseTrack();
-      _errorMessage = "Playback paused: Offline & not downloaded.";
-      notifyListeners();
-      return true;
     }
+    // Not downloaded: it plays on from what is already here, nearly always the
+    // whole song. If that runs out, the player's recovery waits for the
+    // connection and picks up there.
+    return false;
   }
 
   // --- Liked Songs ---
@@ -7504,6 +7579,7 @@ for (final track in releases)
   void dispose() {
     debugPrint('MusicProvider: Disposing...');
     _disposed = true;
+    unawaited(_notices.close());
     _session.dispose();
     WidgetsBinding.instance.removeObserver(this); // Stop lifecycle updates
     _unbindMediaSession();

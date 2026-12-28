@@ -42,6 +42,12 @@ class FallbackNetworkImage extends StatefulWidget {
     this.debugLoader,
   }) : urls = ImageQualityUtils.candidates(url);
 
+  static final _Again _again = _Again();
+
+  /// Every picture on screen that ran out of links tries them again: called when
+  /// the connection is back.
+  static void retryFailed() => _again.fire();
+
   final List<String> urls;
   final Widget placeholder;
   final BoxFit fit;
@@ -76,9 +82,38 @@ class FallbackNetworkImage extends StatefulWidget {
   State<FallbackNetworkImage> createState() => _FallbackNetworkImageState();
 }
 
+class _Again extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
 class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
   int _index = 0;
   bool _advancing = false;
+
+  /// The last link failed too.
+  bool _gaveUp = false;
+  int _round = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    FallbackNetworkImage._again.addListener(_retry);
+  }
+
+  @override
+  void dispose() {
+    FallbackNetworkImage._again.removeListener(_retry);
+    super.dispose();
+  }
+
+  void _retry() {
+    if (!_gaveUp || !mounted) return;
+    setState(() {
+      _gaveUp = false;
+      _index = 0;
+      _round++;
+    });
+  }
 
   List<String> get _urls => [
         for (final u in widget.urls)
@@ -89,7 +124,10 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
   void didUpdateWidget(FallbackNetworkImage old) {
     super.didUpdateWidget(old);
     // A different picture starts again from its best candidate.
-    if (old.urls.join('|') != widget.urls.join('|')) _index = 0;
+    if (old.urls.join('|') != widget.urls.join('|')) {
+      _index = 0;
+      _gaveUp = false;
+    }
   }
 
   void _next() {
@@ -109,11 +147,15 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
     final loader = widget.debugLoader;
     if (loader != null) {
       return loader(context, urls[_index], () {
-        if (_index + 1 < urls.length) _next();
+        if (_index + 1 < urls.length) {
+          _next();
+        } else {
+          _gaveUp = true;
+        }
       });
     }
     return CachedNetworkImage(
-      key: ValueKey('${_index}_${urls[_index]}'),
+      key: ValueKey('${_round}_${_index}_${urls[_index]}'),
       imageUrl: urls[_index],
       fit: widget.fit,
       alignment: widget.alignment,
@@ -125,6 +167,8 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
       errorWidget: (_, __, ___) {
         if (_index + 1 < urls.length) {
           _next();
+        } else {
+          _gaveUp = true;
         }
         return widget.placeholder;
       },
