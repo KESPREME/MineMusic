@@ -12,6 +12,7 @@ import '../../providers/music_provider.dart';
 import '../../services/app_platform.dart';
 import '../../services/update/update_service.dart';
 import '../../theme/app_font.dart';
+import '../../utils/update_format.dart';
 import '../../widgets/home_sections.dart' show PressableScale;
 import '../../widgets/settings/accent_swatches.dart';
 import '../../widgets/settings/glass_card.dart';
@@ -162,7 +163,12 @@ class _UpdateRow extends StatelessWidget {
         return ListenableBuilder(
           listenable: updates,
           builder: (context, _) => updates.hasUpdate
-              ? row(updates.release?.version ?? 'New', waiting: updates)
+              ? row(
+                  updates.release == null
+                      ? 'New'
+                      : releaseLabel(updates.release!.version, updates.release!.build,
+                          installed: installed),
+                  waiting: updates)
               : row(installed),
         );
       },

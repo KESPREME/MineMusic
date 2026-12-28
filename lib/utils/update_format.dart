@@ -67,6 +67,12 @@ String formatDate(DateTime? d) {
   return '${l.day} ${months[l.month - 1]} ${l.year}';
 }
 
+/// How a waiting release is named beside the installed one: "1.2.0", or
+/// "1.1.0 (142)" when only the build differs. "1.1.0 is available" on 1.1.0
+/// reads as a mistake.
+String releaseLabel(String version, int build, {required String installed}) =>
+    version == installed ? versionLabel(version, build) : version;
+
 /// "1.1.0 (142)".
 String versionLabel(String name, int build) =>
     build > 0 ? '$name ($build)' : name;

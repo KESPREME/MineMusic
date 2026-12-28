@@ -661,7 +661,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                   onVerticalDragEnd: (d) =>
                       _handleVerticalDragEnd(d, screenHeight),
                   child: isGlassTheme
-                      ? MiniPlayer(onExpand: () => _animatePanelTo(1.0))
+                      // The margin the nav bar gives it on the main screen.
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: MiniPlayer(onExpand: () => _animatePanelTo(1.0)),
+                        )
                       : MaterialYouPlaybackBar(
                           track: track,
                           provider: musicProvider,

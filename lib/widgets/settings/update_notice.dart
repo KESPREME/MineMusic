@@ -11,6 +11,7 @@ import '../../screens/software_update_screen.dart';
 import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import '../../theme/app_font.dart';
+import '../../utils/update_format.dart';
 import '../home_sections.dart' show PressableScale;
 import '../update/update_copy.dart';
 import 'glass_card.dart';
@@ -75,7 +76,7 @@ class UpdateNotice extends StatelessWidget {
                                     const SizedBox(height: 2),
                                     Text(
                                       available && r != null
-                                          ? 'Mine Music ${r.version} is ready to download'
+                                          ? 'Mine Music ${releaseLabel(r.version, r.build, installed: service.installed.versionName)} is ready to download'
                                           : copy.subtitle,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,

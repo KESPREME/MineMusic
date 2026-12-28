@@ -7,7 +7,6 @@ import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 
-import '../core/navigation/root_navigator.dart';
 import '../design/glass/chrome_glass.dart';
 import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
@@ -208,32 +207,6 @@ class _HairlinePainter extends CustomPainter {
       old.progress != progress || old.fill != fill || old.zone != zone;
 }
 
-/// How the pill arrives when it floats on its own (not hosted in the tab bar):
-/// it rises from below the bottom edge of the screen over 280 ms. Slide only,
-/// with no fade, because a translucent layer above the glass lens flattens it
-/// (CONTEXT invariant 17), and starting below the edge means nothing pops in at
-/// full strength. Under reduce motion, and when [animate] is false, it is just
-/// there.
-@visibleForTesting
-class MiniPillEntrance extends StatelessWidget {
-  const MiniPillEntrance({super.key, required this.animate, required this.child});
-
-  final bool animate;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: animate ? 0.0 : 1.0, end: 1.0),
-      duration: Motion.resolve(context, const Duration(milliseconds: 280)),
-      curve: Motion.enter,
-      builder: (context, t, child) =>
-          SlideOffBottom(progress: 1 - t, child: child!),
-      child: child,
-    );
-  }
-}
-
 class _PillBody extends StatelessWidget {
   const _PillBody({required this.musicProvider, this.onExpand});
 
@@ -281,185 +254,171 @@ class _PillBody extends StatelessWidget {
 
     final placement = lgw.GlassTabBarAccessoryPlacementScope.of(context);
     final isInline = placement == lgw.GlassTabBarAccessoryPlacement.inline;
-    // Always true: of() falls back to `expanded`, never null, so the floating
-    // copy in GlobalMusicOverlay is laid out as hosted too (no 16 dp inset, no
-    // entrance). Kept as it looks today.
-    // ignore: unnecessary_null_comparison
-    final isHostedInTabBar = placement != null;
     final glassSpec = ChromeGlassSpec.of(context);
 
-    final outerPadding = isHostedInTabBar
-        ? EdgeInsets.zero
-        : const EdgeInsets.symmetric(horizontal: 16.0);
     const double pillRadius = 26.0;
 
-    return MiniPillEntrance(
-      animate: !isHostedInTabBar,
-      child: Padding(
-        padding: outerPadding,
-        child: _PressSquish(
-          onTap: () => _openFullPlayer(context),
-          onHorizontalDragEnd: (details) {
-            final vel = details.primaryVelocity;
-            if (vel != null) {
-              if (vel < -200) {
-                musicProvider.skipToNext();
-              } else if (vel > 200) {
-                musicProvider.skipToPrevious();
-              }
-            }
-          },
-          // An upward pull brings the player up under the finger (the overlay
-          // follows it through the dock); without an overlay, a fling opens it.
-          onVerticalDragUpdate: (details) =>
-              PlayerDock.instance.onPull?.call(details.primaryDelta ?? 0),
-          onVerticalDragEnd: (details) {
-            final vel = details.primaryVelocity;
-            final pullEnd = PlayerDock.instance.onPullEnd;
-            if (pullEnd != null) {
-              pullEnd(vel ?? 0);
-            } else if (vel != null && vel < -200) {
-              _openFullPlayer(context);
-            }
-          },
-          child: SizedBox(
-            height: 52.0, // Aligns with 52dp tab and search circle height
-            child: TweenAnimationBuilder<Color?>(
-              tween: ColorTween(
-                begin: vibrantColor,
-                end: vibrantColor,
-              ),
-              duration: Motion.colour,
-              curve: Motion.standard,
-              builder: (context, animColor, _) {
-                final activeVibrant = animColor ?? vibrantColor;
-                return LiquidGlassLens(
-                  key: const ValueKey('mini_player_lens'),
-                  style: LiquidGlassStyle(
-                    shape: LiquidGlassShape.continuousRoundedRectangle(
-                      cornerRadius: pillRadius,
-                      borderWidth: 0.85,
-                      borderColor: Color.lerp(
-                        Colors.white.withValues(alpha: 0.18),
-                        activeVibrant,
-                        0.22,
-                      ),
-                      lightDirection: 135.0,
-                      lightIntensity: 1.15,
-                    ),
-                    appearance: LiquidGlassAppearance(
-                      color: glassSpec.lensTint,
-                      blur: LiquidGlassBlur(
-                          sigmaX: glassSpec.lensBlur, sigmaY: glassSpec.lensBlur),
-                      saturation: glassSpec.frosted ? 1.0 : 1.15,
-                    ),
-                    // Frosted: lite glass (frost + tint + rim) with no
-                    // refraction shader. The lens is the one piece of chrome
-                    // that does not go through lgw, so it needs its own switch.
-                    liteGlass: glassSpec.lensLite,
-                    refraction: const LiquidGlassRefraction(
-                      distortion: 0.08,
-                      distortionWidth: 24,
-                      magnification: 1.02,
-                      chromaticAberration: 0.002,
-                    ),
+    return _PressSquish(
+      onTap: () => _openFullPlayer(context),
+      onHorizontalDragEnd: (details) {
+        final vel = details.primaryVelocity;
+        if (vel != null) {
+          if (vel < -200) {
+            musicProvider.skipToNext();
+          } else if (vel > 200) {
+            musicProvider.skipToPrevious();
+          }
+        }
+      },
+      // An upward pull brings the player up under the finger (the overlay
+      // follows it through the dock); without an overlay, a fling opens it.
+      onVerticalDragUpdate: (details) =>
+          PlayerDock.instance.onPull?.call(details.primaryDelta ?? 0),
+      onVerticalDragEnd: (details) {
+        final vel = details.primaryVelocity;
+        final pullEnd = PlayerDock.instance.onPullEnd;
+        if (pullEnd != null) {
+          pullEnd(vel ?? 0);
+        } else if (vel != null && vel < -200) {
+          _openFullPlayer(context);
+        }
+      },
+      child: SizedBox(
+        height: 52.0, // Aligns with 52dp tab and search circle height
+        child: TweenAnimationBuilder<Color?>(
+          tween: ColorTween(
+            begin: vibrantColor,
+            end: vibrantColor,
+          ),
+          duration: Motion.colour,
+          curve: Motion.standard,
+          builder: (context, animColor, _) {
+            final activeVibrant = animColor ?? vibrantColor;
+            return LiquidGlassLens(
+              key: const ValueKey('mini_player_lens'),
+              style: LiquidGlassStyle(
+                shape: LiquidGlassShape.continuousRoundedRectangle(
+                  cornerRadius: pillRadius,
+                  borderWidth: 0.85,
+                  borderColor: Color.lerp(
+                    Colors.white.withValues(alpha: 0.18),
+                    activeVibrant,
+                    0.22,
                   ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(pillRadius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 16,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
+                  lightDirection: 135.0,
+                  lightIntensity: 1.15,
+                ),
+                appearance: LiquidGlassAppearance(
+                  color: glassSpec.lensTint,
+                  blur: LiquidGlassBlur(
+                      sigmaX: glassSpec.lensBlur, sigmaY: glassSpec.lensBlur),
+                  saturation: glassSpec.frosted ? 1.0 : 1.15,
+                ),
+                // Frosted: lite glass (frost + tint + rim) with no
+                // refraction shader. The lens is the one piece of chrome
+                // that does not go through lgw, so it needs its own switch.
+                liteGlass: glassSpec.lensLite,
+                refraction: const LiquidGlassRefraction(
+                  distortion: 0.08,
+                  distortionWidth: 24,
+                  magnification: 1.02,
+                  chromaticAberration: 0.002,
+                ),
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(pillRadius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 16,
+                      offset: const Offset(0, 5),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(pillRadius),
-                      child: Stack(
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(pillRadius),
+                  child: Stack(
+                    children: [
+                      // ── Soft Color Flowing & Leaking ──
+                      // 1. Soft radial bloom leaking from album art on the left
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(pillRadius),
+                            gradient: RadialGradient(
+                              center: const Alignment(-0.85, -0.2),
+                              radius: 1.45,
+                              colors: [
+                                activeVibrant.withValues(alpha: 0.28),
+                                activeVibrant.withValues(alpha: 0.14),
+                                activeVibrant.withValues(alpha: 0.04),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.32, 0.68, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // 2. Soft horizontal ambient wash bleeding across pill
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(pillRadius),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                activeVibrant.withValues(alpha: 0.12),
+                                activeVibrant.withValues(alpha: 0.03),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.40, 0.85],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // ── Pill Content (Artwork + Metadata + Controls) ──
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          // ── Soft Color Flowing & Leaking ──
-                          // 1. Soft radial bloom leaking from album art on the left
-                          Positioned.fill(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(pillRadius),
-                                gradient: RadialGradient(
-                                  center: const Alignment(-0.85, -0.2),
-                                  radius: 1.45,
-                                  colors: [
-                                    activeVibrant.withValues(alpha: 0.28),
-                                    activeVibrant.withValues(alpha: 0.14),
-                                    activeVibrant.withValues(alpha: 0.04),
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0.0, 0.32, 0.68, 1.0],
-                                ),
+                          Expanded(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                opacity: animation,
+                                child: child,
                               ),
+                              child: isInline
+                                  ? _buildInlineContent(
+                                      currentTrack, musicProvider)
+                                  : _buildExpandedContent(
+                                      currentTrack, musicProvider),
                             ),
                           ),
 
-                          // 2. Soft horizontal ambient wash bleeding across pill
-                          Positioned.fill(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(pillRadius),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    activeVibrant.withValues(alpha: 0.12),
-                                    activeVibrant.withValues(alpha: 0.03),
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0.0, 0.40, 0.85],
-                                ),
+                          // Thin bottom progress bar (only in expanded mode)
+                          if (!isInline)
+                            RepaintBoundary(
+                              child: _PillProgress(
+                                musicProvider: musicProvider,
+                                accent: activeVibrant,
+                                radius: pillRadius,
                               ),
                             ),
-                          ),
-
-                          // ── Pill Content (Artwork + Metadata + Controls) ──
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 200),
-                                  switchInCurve: Curves.easeOutCubic,
-                                  switchOutCurve: Curves.easeInCubic,
-                                  transitionBuilder: (child, animation) =>
-                                      FadeTransition(
-                                    opacity: animation,
-                                    child: child,
-                                  ),
-                                  child: isInline
-                                      ? _buildInlineContent(
-                                          currentTrack, musicProvider)
-                                      : _buildExpandedContent(
-                                          currentTrack, musicProvider),
-                                ),
-                              ),
-
-                              // Thin bottom progress bar (only in expanded mode)
-                              if (!isInline)
-                                RepaintBoundary(
-                                  child: _PillProgress(
-                                    musicProvider: musicProvider,
-                                    accent: activeVibrant,
-                                    radius: pillRadius,
-                                  ),
-                                ),
-                            ],
-                          ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

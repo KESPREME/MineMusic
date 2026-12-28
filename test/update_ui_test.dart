@@ -189,6 +189,11 @@ void main() {
     });
   });
 
+  test('a release with the installed name is told apart by its build', () {
+    expect(releaseLabel('1.1.0', 104, installed: '1.1.0'), '1.1.0 (104)');
+    expect(releaseLabel('1.2.0', 110, installed: '1.1.0'), '1.2.0');
+  });
+
   group('describeUpdate', () {
     const installed = AppInfo(versionName: '1.0.4', versionCode: 100);
     final now = DateTime.utc(2026, 10, 20, 12);

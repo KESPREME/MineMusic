@@ -400,7 +400,9 @@ class UpdateEntryPoint {
   static String subtitle(UpdateService s, DateTime now) {
     final copy = describeUpdate(s.state, s.installed, now);
     return switch (s.status) {
-      UpdateStatus.available => '${s.release?.version ?? ''} is available'.trim(),
+      UpdateStatus.available => s.release == null
+          ? 'An update is available'
+          : '${releaseLabel(s.release!.version, s.release!.build, installed: s.installed.versionName)} is available',
       UpdateStatus.downloading => 'Downloading\u2026 ${(s.progress * 100).round()}%',
       UpdateStatus.ready => 'Ready to install',
       UpdateStatus.failed => copy.title,
