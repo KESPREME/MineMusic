@@ -8,6 +8,26 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:device_info_plus/device_info_plus.dart'; // Import device_info_plus
 import '../models/track.dart';
 
+/// A file's album as its tags give it. For a file with no album tag MediaStore
+/// answers with the name of its folder, so a folder of loose songs ("Music",
+/// "Download") looked like one album: AutoMix never mixed them, because the
+/// tracks of an album play gapless. A folder name counts as an album only
+/// when the file has a track number too.
+String knownAlbum(String? album, {required String path, int? trackNumber}) {
+  final name = album?.trim() ?? '';
+  if (name.isEmpty || name == '<unknown>') return 'Unknown Album';
+  final parts = path.split('/');
+  final folder = parts.length > 1 ? parts[parts.length - 2] : '';
+  if (name == folder && (trackNumber ?? 0) <= 0) return 'Unknown Album';
+  return name;
+}
+
+/// A file's artist, or 'Unknown Artist' for MediaStore's `<unknown>`.
+String knownArtist(String? artist) {
+  final name = artist?.trim() ?? '';
+  return name.isEmpty || name == '<unknown>' ? 'Unknown Artist' : name;
+}
+
 class LocalMusicService {
   final OnAudioQuery _audioQuery = OnAudioQuery();
 
@@ -131,8 +151,8 @@ class LocalMusicService {
         return Track(
           id: song.data, // Use file path as unique ID for local files
           trackName: song.title,
-          artistName: song.artist ?? 'Unknown Artist',
-          albumName: song.album ?? 'Unknown Album',
+          artistName: knownArtist(song.artist),
+          albumName: knownAlbum(song.album, path: song.data, trackNumber: song.track),
           previewUrl: song.data, // Store file path for playback
           albumArtUrl: '', // Leave empty, artwork needs specific handling
           source: 'local',
@@ -198,8 +218,8 @@ class LocalMusicService {
           return Track(
             id: path,
             trackName: song.title,
-            artistName: song.artist ?? 'Unknown Artist',
-            albumName: song.album ?? 'Unknown Album',
+            artistName: knownArtist(song.artist),
+            albumName: knownAlbum(song.album, path: song.data, trackNumber: song.track),
             previewUrl: path,
             albumArtUrl: '', // Placeholder
             source: 'local',
