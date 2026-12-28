@@ -117,4 +117,18 @@ void main() {
 
     expect(audio.audible, isNull);
   });
+
+  test('tapping a card that cannot play does not cancel the loading song',
+      () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    await provider.playTrack(Track(
+        id: 'MPREb_album', trackName: 'An album', artistName: '', albumName: '', previewUrl: ''));
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, b.id);
+  });
 }

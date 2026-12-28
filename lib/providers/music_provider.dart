@@ -3958,18 +3958,6 @@ for (final track in releases)
       return;
     }
 
-    final gen = ++_playbackGeneration; // invalidate stale async continuations
-    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
-    // listener starts (Search, a card, an album) gets autoplay again.
-    if (setContext) _suppressAutoplayOnce = false;
-    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
-    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
-
-    // Resume audio service if it was stopped
-    // await _audioService.resume(); // (Not needed, play() handles it)
-
-    _clearError();
-
     // FIX: Early validation for non-playable track IDs
     // Playlist/Album/Channel IDs cannot be streamed - they need to be browsed first
     final trackId = track.id;
@@ -3991,6 +3979,16 @@ for (final track in releases)
       }
       return; // Don't try to play, don't skip - just return early
     }
+
+    // Only a song that can play supersedes the one loading.
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
+    // listener starts (Search, a card, an album) gets autoplay again.
+    if (setContext) _suppressAutoplayOnce = false;
+    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
+    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
+    _clearError();
+
     try {
       // Stop current playback if any
       if (_isPlaying) {
