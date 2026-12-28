@@ -1405,7 +1405,7 @@ class TransitionEngine {
   // the same source: player positions. Any refusal, failure or abort hands the pair back to the
   // legacy engine; a user's skip or seek abandons the mix like it abandons a legacy one.
 
-  /// Arm this long (wall clock) before the takeover. The region decode is budgeted at 1.5 s but a
+  /// Arm this long (wall clock) before the takeover. The region decode has [NativeMixer.armBudgetMs] and a
   /// refusal must leave the legacy engine its 4 s of arming time, so this is generous.
   static const int nativeArmLeadMs = 30000;
 

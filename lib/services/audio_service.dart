@@ -1749,6 +1749,36 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// The window's next item as the app built it, and the clipped copy standing in for it.
   _NativeClip? _nativeClip;
 
+  /// Clipping and restoring the next item take two edits of the window each. They run one after
+  /// the other: a mix armed again while its predecessor was still being taken back found the window
+  /// half edited and was refused.
+  Future<void> _clipEdits = Future<void>.value();
+
+  Future<T> _editClip<T>(Future<T> Function() edit) {
+    final run = _clipEdits.then((_) => edit());
+    _clipEdits = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Puts [by] where [old] stands in the window. IN FIRST, OUT SECOND: the other way round the
+  /// window has no next item (or the one after it) for an instant, and the transition engine, which
+  /// looks at the window on every change, takes that for a queue edit and abandons the mix it has
+  /// just armed. Both items carry the same tag, so to everyone else nothing changes.
+  Future<void> _swapInWindow(
+    AudioPlayer p,
+    IndexedAudioSource old,
+    IndexedAudioSource by, {
+    void Function()? onInserted,
+  }) async {
+    final at = p.sequence.indexWhere((s) => identical(s, old));
+    if (at < 0) return;
+    await p.insertAudioSource(at, by);
+    onInserted?.call();
+    // Looked up again: the window may have been edited meanwhile.
+    final gone = p.sequence.indexWhere((s) => identical(s, old));
+    if (gone >= 0 && gone != p.currentIndex) await p.removeAudioSourceAt(gone);
+  }
+
   /// How far into its song the player's current item starts. Only an item a native mix clipped
   /// has an offset (nothing else in the app is a ClippingAudioSource), so the listener's clock
   /// (position, duration, seeks) is the song's, not the clip's.
@@ -1769,9 +1799,17 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     required String file,
     required Duration start,
     bool streamed = false,
+  }) =>
+      _editClip(() => _clipNext(nextId: nextId, file: file, start: start, streamed: streamed));
+
+  Future<bool> _clipNext({
+    required String nextId,
+    required String file,
+    required Duration start,
+    required bool streamed,
   }) async {
     if (!_nativeMix) return false;
-    if (_nativeClip != null) await restoreNextAfterNativeMix();
+    if (_nativeClip != null) await _restoreNext();
     final p = _audioPlayer;
     final i = p.currentIndex;
     final seq = p.sequence;
@@ -1793,20 +1831,20 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final record = _NativeClip(original, clipped);
     _nativeClip = record;
     try {
-      await p.removeAudioSourceAt(i + 1);
-      await p.insertAudioSource(i + 1, clipped);
-      record.inserted = true;
-      return true;
+      await _swapInWindow(p, original, clipped, onInserted: () => record.inserted = true);
+      return record.inserted;
     } catch (e) {
       if (kDebugMode) debugPrint('AudioService: clipNext failed: $e');
-      await restoreNextAfterNativeMix();
+      await _restoreNext();
       return false;
     }
   }
 
   /// Puts the original next item back in place of the clipped copy. A no-op when nothing was
   /// clipped, or when the clipped item is the one playing (then it is the song, and stays).
-  Future<void> restoreNextAfterNativeMix() async {
+  Future<void> restoreNextAfterNativeMix() => _editClip(_restoreNext);
+
+  Future<void> _restoreNext() async {
     final clip = _nativeClip;
     _nativeClip = null;
     if (clip == null) return;
@@ -1827,10 +1865,15 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         await p.insertAudioSource(cur + 1, clip.original);
       } catch (_) {}
       return;
-    }    if (cur == null || at != cur + 1) return;
+    }
+    if (cur == null || at != cur + 1) return;
     try {
-      await p.removeAudioSourceAt(at);
-      await p.insertAudioSource(at, clip.original);
+      if (seq.any((s) => identical(s, clip.original))) {
+        // The original never left (the swap failed halfway): only the copy goes.
+        await p.removeAudioSourceAt(at);
+      } else {
+        await _swapInWindow(p, clip.clipped, clip.original);
+      }
     } catch (e) {
       if (kDebugMode) debugPrint('AudioService: restoreNext failed: $e');
     }

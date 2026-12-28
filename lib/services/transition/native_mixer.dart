@@ -203,9 +203,13 @@ class NativeMixer {
 
   static const Duration _timeout = Duration(seconds: 4);
 
-  /// Arming decodes up to half a minute of audio: the native side gives up after its own
-  /// budget (1.5 s), this is only the guard against a channel that never answers.
-  static const Duration _armTimeout = Duration(seconds: 5);
+  /// Arming decodes up to half a minute of audio, and gives up after this long. The engine arms 30 s
+  /// ahead and takes the pair back by itself when the takeover gets near, so a slow phone is
+  /// given the time it needs (1.5 s refused pairs that had 20 s to spare).
+  static const int armBudgetMs = 6000;
+
+  /// The guard against a channel that never answers.
+  static const Duration _armTimeout = Duration(milliseconds: armBudgetMs + 2000);
 
   /// How much of the incoming song beyond the mix the native side decodes (for the splice).
   static const int regionSlackMs = 500;
@@ -282,6 +286,7 @@ class NativeMixer {
         'handoffMs': plan.handoffMs,
         'regionMs': regionMsFor(plan),
         'partial': partial,
+        'budgetMs': armBudgetMs,
       }).timeout(_armTimeout);
       final result = NativeArmResult.fromMap(raw);
       lastArmFailure = result == null ? 'reply' : null;

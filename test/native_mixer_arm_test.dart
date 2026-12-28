@@ -62,6 +62,8 @@ void main() {
       expect(args['takeoverMs'], 93750);
       expect(args['cueMs'], 1200);
       expect(args['handoffMs'], 3000);
+      expect(args['budgetMs'], NativeMixer.armBudgetMs,
+          reason: 'the native default (1.5 s) refused pairs that had 20 s to spare');
       expect(args['regionMs'], 6500, reason: 'the 6 s the mix consumes plus the 0.5 s for the splice');
       expect(MixPlan.decode(args['plan']! as String), plan, reason: 'the native side reads the very plan the planner made');
 

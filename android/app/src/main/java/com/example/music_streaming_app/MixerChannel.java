@@ -62,9 +62,12 @@ final class MixerChannel implements MethodChannel.MethodCallHandler {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final MethodChannel channel;
-    // One arm at a time, off the main thread, and never at the priority of the audio.
+    // One arm at a time, off the main thread, and never at the priority of the audio. NOT
+    // THREAD_PRIORITY_BACKGROUND: that puts the thread in the background cgroup (the small cores, a few
+    // percent of the CPU), where feeding the decoder 20 ms packets one by one took over 1.5 s for a 25 s
+    // region and the mix was refused (OnePlus 13R).
     private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> new Thread(() -> {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE);
         runnable.run();
     }, "mix-arm"));
     private boolean listening;

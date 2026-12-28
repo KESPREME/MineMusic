@@ -92,18 +92,19 @@ final class RegionDecoder {
             int idleSpins = 0;
             while (!outputDone) {
                 if (System.nanoTime() > deadlineNanos) throw new MixException("timeout", "region decode took too long");
-                if (!inputDone) {
-                    final int inIndex = codec.dequeueInputBuffer(DEQUEUE_US);
-                    if (inIndex >= 0) {
-                        final ByteBuffer in = codec.getInputBuffer(inIndex);
-                        final int size = in == null ? -1 : extractor.readSampleData(in, 0);
-                        if (size < 0) {
-                            codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                            inputDone = true;
-                        } else {
-                            codec.queueInputBuffer(inIndex, 0, size, extractor.getSampleTime(), 0);
-                            extractor.advance();
-                        }
+                // Every free input buffer is filled before an output is waited for: with one packet in and
+                // one out per turn the software decoder was never given two packets to work on.
+                while (!inputDone) {
+                    final int inIndex = codec.dequeueInputBuffer(0);
+                    if (inIndex < 0) break;
+                    final ByteBuffer in = codec.getInputBuffer(inIndex);
+                    final int size = in == null ? -1 : extractor.readSampleData(in, 0);
+                    if (size < 0) {
+                        codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        inputDone = true;
+                    } else {
+                        codec.queueInputBuffer(inIndex, 0, size, extractor.getSampleTime(), 0);
+                        extractor.advance();
                     }
                 }
 
