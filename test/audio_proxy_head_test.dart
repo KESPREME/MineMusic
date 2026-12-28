@@ -103,6 +103,20 @@ void main() {
       expect(got.length, r.chunks, reason: 'one request per chunk');
     });
 
+    test('two lengths of one head asked at once are both fetched', () async {
+      await register();
+
+      final runs = await Future.wait([
+        proxy.fetchHead(cachePath, wantMs: 45000, durationMs: durationMs),
+        proxy.fetchHead(cachePath, wantMs: 30000, durationMs: durationMs),
+      ]);
+
+      expect(runs.map((r) => r.outcome), everyElement(HeadOutcome.done));
+      final head = File('$cachePath.head').readAsBytesSync();
+      expect(head, body.sublist(0, head.length), reason: 'not two writes mixed');
+      expect(head.length, anyOf(runs[0].bytes, runs[1].bytes));
+    });
+
     test('a host that ignores Range is reported, and no head file is made', () async {
       upstream.supportRange = false;
       await register();

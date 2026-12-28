@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/home/ytm_home_source.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_playback.dart';
@@ -14,6 +15,11 @@ import 'support/fake_playback.dart';
 class _SearchTube extends QuietInnerTube {
   final Set<String> down = <String>{};
   final List<String> asked = <String>[];
+
+  List<Track> chart = [];
+
+  @override
+  Future<List<Track>> getTrendingTracks({int limit = 20}) async => chart;
 
   /// Queries that answer only when the test says so.
   final Map<String, Completer<List<Track>>> held = {};
@@ -26,6 +32,14 @@ class _SearchTube extends QuietInnerTube {
     if (down.contains(query)) throw Exception('down');
     return [song(query)];
   }
+}
+
+class _NoCharts extends QuietInnerTube {
+  @override
+  Future<List<Track>> getTrendingTracks({int limit = 20}) async =>
+      throw Exception('charts down');
+  @override
+  Future<List<Track>> getNewReleases({int limit = 24}) async => [song('new')];
 }
 
 void main() {
@@ -99,6 +113,22 @@ void main() {
     await provider.searchTracks('abc');
 
     expect(provider.searchedTracks.map((t) => t.id), contains(videoId('abc')));
+  });
+
+  test('an empty chart is asked for again, not cached', () async {
+    await start();
+    tube.chart = [];
+    expect(await provider.fetchTrendingTracks(forceRefresh: true), isEmpty);
+
+    tube.chart = [song('hit')];
+    expect((await provider.fetchTrendingTracks()).map((t) => t.trackName),
+        ['Song hit']);
+  });
+
+  test('new releases still reach Home when the charts fail', () async {
+    final feed = await FallbackHomeSource(_NoCharts()).fetch();
+
+    expect(feed?.sections.map((s) => s.id), ['new_releases']);
   });
 
   test('a slow genre does not land on the genre opened after it', () async {

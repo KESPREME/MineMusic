@@ -1253,6 +1253,8 @@ class LyricsService {
     bool prioritizeSyllable = prioritizeSyllableDefault,
     bool syncedOnly = false,
   }) {
+    // [tracks] is what is coming up now: what was waiting is no longer that.
+    _prefetchQueue.clear();
     for (final track in tracks) {
       final title = track['title'] ?? '';
       final artist = track['artist'] ?? '';

@@ -798,9 +798,15 @@ class FallbackHomeSource {
 
   Future<HomeFeed?> fetch() async {
     try {
-      final trending = await _innerTube
-          .getTrendingTracks(limit: 20)
-          .timeout(const Duration(seconds: 12));
+      // The charts failing must not take the new releases with them.
+      var trending = const <Track>[];
+      try {
+        trending = await _innerTube
+            .getTrendingTracks(limit: 20)
+            .timeout(const Duration(seconds: 12));
+      } catch (e) {
+        if (kDebugMode) debugPrint('FallbackHomeSource: charts failed: $e');
+      }
       final releases = await _innerTube
           .getNewReleases(limit: 12)
           .timeout(const Duration(seconds: 12));

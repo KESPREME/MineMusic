@@ -212,7 +212,6 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
   @override
   Widget build(BuildContext context) {
     final active = context.select<MusicProvider, List<Track>>((p) => p.currentlyDownloadingTracks);
-    final progress = context.select<MusicProvider, Map<String, double>>((p) => p.downloadProgress);
     final currentId = context.select<MusicProvider, String?>((p) => p.currentTrack?.id);
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
     final provider = context.read<MusicProvider>();
@@ -302,12 +301,23 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
                           children: [
                             Text('Downloading', style: CollectionStyle.title(18)),
                             const SizedBox(height: 8),
-                            for (final t in active)
-                              _DownloadingRow(
-                                track: t,
-                                value: progress[t.id],
-                                onCancel: () => provider.cancelDownload(t.id),
-                              ),
+                            // Only these rows follow the bytes arriving.
+                            ListenableBuilder(
+                              listenable: provider.downloadProgressChanges,
+                              builder: (context, _) {
+                                final progress = provider.downloadProgress;
+                                return Column(
+                                  children: [
+                                    for (final t in active)
+                                      _DownloadingRow(
+                                        track: t,
+                                        value: progress[t.id],
+                                        onCancel: () => provider.cancelDownload(t.id),
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
                         ),
                       ),

@@ -87,6 +87,11 @@ class DownloadManager extends ChangeNotifier {
   List<Track>? _downloadedTracksCache;
 
   Map<String, double> get downloadProgress => Map.unmodifiable(_downloadProgress);
+
+  /// Ticks as bytes arrive. The manager's own listeners hear what a download is
+  /// (queued, running, finished, gone), not how far it has got.
+  Listenable get progressChanges => _progressTicks;
+  final ValueNotifier<int> _progressTicks = ValueNotifier<int>(0);
   Map<String, bool> get isDownloading => Map.unmodifiable(_isDownloading);
   List<Track> get currentlyDownloadingTracks =>
       List.unmodifiable(_currentlyDownloadingTracks);
@@ -334,6 +339,8 @@ class DownloadManager extends ChangeNotifier {
         }
       }
     } finally {
+      // A pause that came too late to stop this one says nothing about the next.
+      _pausedIds.remove(id);
       if (_isDownloading.containsKey(id)) {
         _isDownloading.remove(id);
         _downloadProgress.remove(id);
@@ -395,7 +402,7 @@ class DownloadManager extends ChangeNotifier {
     final last = _lastProgressNotify[id];
     if (last == null || now.difference(last) >= _progressThrottle || value >= 1) {
       _lastProgressNotify[id] = now;
-      notifyListeners();
+      _progressTicks.value++;
     }
   }
 

@@ -331,6 +331,41 @@ void main() {
     });
   });
 
+  group('the incoming song cannot be loaded', () {
+    test('while arming: no mix for this pair, the outgoing song plays on',
+        () async {
+      final r = await Rig.make();
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+
+      r.engine.incomingFailed();
+      await r.runUntil(() => r.decks.activePos >= 99000);
+
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.calls.where((c) => c.startsWith('prepare')), hasLength(1),
+          reason: 'not armed again');
+      expect(r.decks.swaps, 0);
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.activePlay, isTrue);
+    });
+
+    test('mid-fade: the outgoing song comes back to full and is not mixed again',
+        () async {
+      final r = await Rig.make();
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+      await r.step(1000);
+
+      r.engine.incomingFailed();
+      await r.runUntil(() => r.decks.activePos >= 99500);
+
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.swaps, 0);
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.calls.where((c) => c.startsWith('prepare')), hasLength(1));
+    });
+  });
+
   group('the listener acts', () {
     test('a skip during the mix ramps out, never hands over, and settles',
         () async {

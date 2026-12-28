@@ -6,6 +6,7 @@
 // stays true on a stopped player and a seek on it still moves the index.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/audio_service.dart';
 import 'package:music_streaming_app/services/innertube/innertube_service.dart';
+import 'package:music_streaming_app/services/playback/playback_recovery.dart';
 import 'package:music_streaming_app/services/stream_resolution_service.dart';
 
 class FakeAudio extends Fake implements AudioService {
@@ -32,7 +34,6 @@ class FakeAudio extends Fake implements AudioService {
   final _window = StreamController<String?>.broadcast();
   final _next = StreamController<void>.broadcast();
   final _previous = StreamController<void>.broadcast();
-  final _errors = StreamController<String>.broadcast();
 
   @override
   Stream<Duration> get onPositionChanged => _position.stream;
@@ -49,7 +50,15 @@ class FakeAudio extends Fake implements AudioService {
   @override
   Stream<void> get onSkipToPrevious => _previous.stream;
   @override
-  Stream<String> get onPlaybackError => _errors.stream;
+  Future<IndexedAudioSource?> Function(String songId,
+      {required bool fileFailed})? freshSource;
+  @override
+  void Function(String songId, RecoveryStop why)? onRecoveryStopped;
+  @override
+  VoidCallback? onIncomingDeckError;
+  int abandoned = 0;
+  @override
+  void abandonRecovery() => abandoned++;
 
   @override
   VoidCallback? beforeTransport;
@@ -61,6 +70,9 @@ class FakeAudio extends Fake implements AudioService {
     _playing.add(value);
   }
 
+  /// Songs whose source cannot be built (a full disk, a bad path).
+  final Set<String> unbuildable = <String>{};
+
   @override
   Future<IndexedAudioSource?> buildSource({
     String? url,
@@ -71,9 +83,11 @@ class FakeAudio extends Fake implements AudioService {
     String? artUri,
     String? id,
     bool cacheWrites = true,
-  }) async =>
-      AudioSource.uri(Uri.parse('http://fake/$id'),
-          tag: MediaItem(id: id!, title: title ?? ''));
+  }) async {
+    if (unbuildable.contains(id)) throw const FileSystemException('no space');
+    return AudioSource.uri(Uri.parse('http://fake/$id'),
+        tag: MediaItem(id: id!, title: title ?? ''));
+  }
 
   String _idOf(AudioSource s) =>
       ((s as IndexedAudioSource).tag as MediaItem).id;
@@ -139,6 +153,8 @@ class FakeAudio extends Fake implements AudioService {
   bool get hasPreviousInWindow => window.isNotEmpty && index > 0;
   @override
   bool get hasLoadedSource => loaded;
+  @override
+  Duration? currentDuration;
 
   @override
   Future<void> seekToNextInWindow() async {
@@ -162,10 +178,17 @@ class FakeAudio extends Fake implements AudioService {
     return true;
   }
 
+  /// The next stop() takes effect at once but answers only when this does, as
+  /// the platform's answer can.
+  Completer<void>? stopGate;
+
   @override
   Future<void> stop() async {
     loaded = false; // the queue and index stay, as in just_audio
     _setPlaying(false);
+    final gate = stopGate;
+    stopGate = null;
+    if (gate != null) await gate.future;
   }
 
   @override
@@ -194,6 +217,10 @@ class FakeAudio extends Fake implements AudioService {
   Future<String?> cachedAudioFile(String id) async => null;
   @override
   void dispose() {}
+
+  /// The player has run off the end of what it holds.
+  void reportCompleted() =>
+      _state.add(PlayerState(true, ProcessingState.completed));
 
   /// Pushes what the player would report on its own.
   void reportPosition(Duration d) => _position.add(d);
