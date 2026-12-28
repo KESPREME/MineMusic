@@ -67,10 +67,15 @@ class QueueScreen extends StatelessWidget {
     final musicProvider = Provider.of<MusicProvider>(context);
     final currentTrack = musicProvider.currentTrack;
     final palette = musicProvider.paletteGenerator;
-    final accentColor = ColorUtils.getVibrantAccent(
+    final vibrant = ColorUtils.getVibrantAccent(
       palette,
       const Color(0xFFE89838), // Apple / Muzo gold-amber accent
     );
+    // Embedded, the player's wash is behind the queue; standalone, its own much
+    // darker scrim is. Either way the accent is lifted until it can be read.
+    final backdrop = ColorUtils.playerBackdrop(palette, vibrant,
+        scrim: isEmbedded ? 0.16 : 0.6);
+    final accentColor = ColorUtils.readableOn(vibrant, backdrop);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -256,6 +261,15 @@ class QueueScreen extends StatelessWidget {
   /// The top inset only has to clear the status bar when the page draws the
   /// landed header itself; when some host owns the header (older embedded
   /// callers) the heading sits below that floating mini instead.
+  /// The colour behind the queue, for the pieces that draw the theme's accent.
+  Color _backdropOf(BuildContext context, MusicProvider musicProvider) =>
+      ColorUtils.playerBackdrop(
+        musicProvider.paletteGenerator,
+        ColorUtils.getVibrantAccent(
+            musicProvider.paletteGenerator, const Color(0xFFE89838)),
+        scrim: isEmbedded ? 0.16 : 0.6,
+      );
+
   Widget _buildQueueHeadingRow(
     BuildContext context,
     MusicProvider musicProvider,
@@ -288,7 +302,10 @@ class QueueScreen extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TransitionChip(settings: musicProvider.transitionSettings),
+              TransitionChip(
+                settings: musicProvider.transitionSettings,
+                backdrop: _backdropOf(context, musicProvider),
+              ),
               if (musicProvider.canClearQueue) ...[
                 const SizedBox(width: 8),
                 JellyPress(
@@ -554,6 +571,7 @@ class QueueScreen extends StatelessWidget {
             child: QueueTransitionConnector(
               upcoming: musicProvider.upcomingMix,
               settings: musicProvider.transitionSettings,
+              backdrop: _backdropOf(context, musicProvider),
             ),
           ),
 
@@ -817,6 +835,12 @@ class QueueScreen extends StatelessWidget {
     MusicProvider musicProvider,
   ) {
     final enabled = musicProvider.autoplayEnabled;
+    // The infinity sits on its own tint of the accent, which is what it has to
+    // be read against.
+    final onDisc = ColorUtils.readableOn(
+        accentColor,
+        Color.alphaBlend(accentColor.withValues(alpha: 0.18),
+            _backdropOf(context, musicProvider)));
     final sublabel = enabled
         ? (hasTracks ? 'Similar tracks' : 'Finding similar tracks...')
         : 'Off - tap to turn on';
@@ -849,7 +873,7 @@ class QueueScreen extends StatelessWidget {
                 child: Icon(
                   Icons.all_inclusive_rounded,
                   size: 14,
-                  color: enabled ? accentColor : Colors.white54,
+                  color: enabled ? onDisc : Colors.white54,
                 ),
               ),
               const SizedBox(width: 8),

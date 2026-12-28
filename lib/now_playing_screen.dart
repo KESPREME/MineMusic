@@ -803,6 +803,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         final palette = data.palette;
         final accentColor =
             ColorUtils.getVibrantAccent(palette, _defaultPrimaryColor);
+        // The washes below are painted in the accent, so anything drawn in it on
+        // top needs lifting off them (a red mark on a red cover vanishes).
+        final glyphAccent = ColorUtils.readableOn(
+            accentColor, ColorUtils.playerBackdrop(palette, accentColor));
         final backdropImage = _backdropProviderFor(currentTrack);
         final isPlaying = data.isPlaying;
         final mq = MediaQuery.of(context);
@@ -1108,7 +1112,7 @@ child: Transform.scale(
                                   context,
                                   currentTrack,
                                   musicProvider,
-                                  accentColor,
+                                  glyphAccent,
                                   isPlaying,
                                   heroH,
                                 ),
@@ -1192,7 +1196,7 @@ child: Transform.scale(
                   _buildPlayerDeck(
                     context,
                     musicProvider,
-                    accentColor,
+                    glyphAccent,
                     isPlaying,
                     currentTrack,
                   ),
@@ -1619,7 +1623,11 @@ child: Transform.scale(
                         GlassOptionsSheet.show(
                           context,
                           track: currentTrack,
-                          accentColor: accentColor,
+                          // The sheet tints itself from the cover's own
+                          // accent, not the one lifted for this backdrop.
+                          accentColor: ColorUtils.getVibrantAccent(
+                              musicProvider.paletteGenerator,
+                              _defaultPrimaryColor),
                           origin: SongSheetOrigin.nowPlaying,
                         );
                       },

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'jelly_press.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_font.dart';
+import '../utils/color_utils.dart';
 
 import '../screens/song_transitions_screen.dart';
 import '../services/transition/transition_settings.dart';
@@ -17,9 +18,12 @@ import 'transition_glyph.dart';
 /// three states and the listener should never have to open a screen to learn
 /// which one they are in.
 class TransitionChip extends StatelessWidget {
-  const TransitionChip({super.key, required this.settings});
+  const TransitionChip({super.key, required this.settings, this.backdrop});
 
   final TransitionSettings settings;
+
+  /// What the chip sits on; the accent is lifted to stay readable on it.
+  final Color? backdrop;
 
   /// What a tap does next, as pure data.
   static ({bool enabled, TransitionStyle style}) next(TransitionSettings s) {
@@ -39,7 +43,10 @@ class TransitionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
+    final primary = Theme.of(context).colorScheme.primary;
+    final accent = backdrop == null
+        ? primary
+        : ColorUtils.readableOn(primary, backdrop!);
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
