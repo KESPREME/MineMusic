@@ -14,6 +14,7 @@ import '../../services/canvas_resolution_service.dart';
 import '../../services/innertube/innertube_service.dart';
 import '../../services/explore/explore_engine.dart';
 import '../../services/explore/explore_palette.dart';
+import 'explore_tokens.dart';
 import '../../utils/app_image_cache.dart';
 import '../../widgets/covered_gate.dart';
 import '../../widgets/blurred_backdrop.dart';
@@ -349,11 +350,19 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
               ),
             ),
 
-          // 5. Bottom-Left Track Information (matches all video frames)
-          Positioned(
+          // 5. Bottom-Left Track Information (matches all video frames). It
+          // clears whatever is at the bottom of the screen: the shell's nav bar
+          // (with the mini player when there is one) and the system buttons, or
+          // this page's own tab bar.
+          AnimatedPositioned(
+            duration: Motion.resolve(context, Motion.normal),
+            curve: Motion.standard,
             left: 24,
             right: 24,
-            bottom: widget.embedded ? 84 : 108,
+            bottom: MediaQuery.paddingOf(context).bottom +
+                (widget.embedded
+                    ? ExploreTokens.titleGap
+                    : ExploreTokens.ownTabBarClearance),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onLongPress: widget.onMore,
