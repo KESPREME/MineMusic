@@ -80,4 +80,17 @@ void main() {
     expect(provider.searchedTracks, isNotEmpty);
     expect(provider.searchPhase, SearchPhase.results);
   });
+
+  test('a search the network failed is asked again, not served from cache',
+      () async {
+    await start();
+    provider.debugSetLocalTracks([song('abc local')]);
+    tube.down.add('abc');
+    await provider.searchTracks('abc');
+    tube.down.clear();
+
+    await provider.searchTracks('abc');
+
+    expect(provider.searchedTracks.map((t) => t.id), contains(videoId('abc')));
+  });
 }

@@ -874,6 +874,10 @@ for (final track in releases)
   // Search Caching (Speed up back/forth)
   final Map<String, List<Track>> _searchCache = {};
 
+  /// Stands in for the device scan, for tests.
+  @visibleForTesting
+  void debugSetLocalTracks(List<Track> tracks) => _localTracks = tracks;
+
   // Services
   final AudioService _audioService;
   final SpotifyService _spotifyService = SpotifyService();
@@ -6792,11 +6796,14 @@ for (final track in releases)
       // Combine results (Local first)
       _searchedTracks = [...localResults, ...onlineResults];
 
-      // Update Search Cache (limit size to 10 entries)
-      if (_searchCache.length >= 10) {
-        _searchCache.remove(_searchCache.keys.first);
+      // Update Search Cache (limit size to 10 entries). Not when the network
+      // half failed: the local matches alone would answer this query from now on.
+      if (!onlineFailed) {
+        if (_searchCache.length >= 10) {
+          _searchCache.remove(_searchCache.keys.first);
+        }
+        _searchCache[cacheKey] = _searchedTracks;
       }
-      _searchCache[cacheKey] = _searchedTracks;
 
       if (kDebugMode) {
         debugPrint(
