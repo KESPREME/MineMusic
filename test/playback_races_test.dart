@@ -295,6 +295,26 @@ void main() {
     expect(provider.currentTrack?.id, 'local_2');
   });
 
+  test('the song just left is not taken out of what follows', () async {
+    await start();
+    // Longer than the player is given at once, with the song just left at the end.
+    final list = [for (var i = 0; i < 8; i++) song('L$i'), c];
+    for (final s in list) {
+      resolver.finish(s.id);
+    }
+    await provider.playTrack(c, playlistTracks: [c], playlistId: 'p0');
+    await settle();
+    await provider.playTrack(list.first, playlistTracks: list, playlistId: 'p1');
+    await settle();
+    for (var i = 1; i < 8; i++) {
+      await audio.seekToNextInWindow();
+      await settle();
+    }
+
+    expect(audio.audible, list[7].id);
+    expect(audio.nextWindowTrackId, c.id);
+  });
+
   test('a playlist song that plays from a file stays in its playlist',
       () async {
     await start();

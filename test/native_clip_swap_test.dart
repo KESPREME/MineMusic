@@ -71,4 +71,17 @@ void main() {
         isFalse);
     expect(platform.deck.uris, ['https://x/a', 'https://x/b', 'https://x/c']);
   });
+
+  test('a skip while the copy is on its way out lands on the next song, not the one after', () async {
+    expect(await clip(), isTrue);
+    await _settle();
+    platform.deck.editDelay = const Duration(milliseconds: 20);
+    final undone = audio.restoreNextAfterNativeMix(); // the engine takes the mix back...
+    await Future<void>.delayed(Duration.zero); // ...and the edit is under way
+    await audio.seekToNextInWindow();
+    await undone;
+    await _settle();
+    expect(platform.deck.uris, ['https://x/a', 'https://x/b', 'https://x/c']);
+    expect(platform.deck.uris[platform.deck.index], 'https://x/b');
+  });
 }

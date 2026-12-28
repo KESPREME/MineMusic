@@ -148,6 +148,8 @@ class FakeAudio extends Fake implements AudioService {
   String? get nextWindowTrackId =>
       index + 1 < window.length ? window[index + 1] : null;
   @override
+  int get windowIndex => window.isEmpty ? -1 : index;
+  @override
   bool get hasNextInWindow => index + 1 < window.length;
   @override
   bool get hasPreviousInWindow => window.isNotEmpty && index > 0;

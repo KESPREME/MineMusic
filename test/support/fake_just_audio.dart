@@ -62,6 +62,10 @@ class FakeDeck extends AudioPlayerPlatform {
   bool disposed = false;
   ProcessingStateMessage state = ProcessingStateMessage.idle;
 
+  /// How long an edit of the playlist takes to reach the player, as over the
+  /// real platform channel.
+  Duration editDelay = Duration.zero;
+
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
 
@@ -144,6 +148,7 @@ class FakeDeck extends AudioPlayerPlatform {
   @override
   Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
       ConcatenatingInsertAllRequest request) async {
+    if (editDelay > Duration.zero) await Future<void>.delayed(editDelay);
     uris.insertAll(request.index, request.children.map(_uriOf));
     if (request.index <= index && uris.length > request.children.length) {
       index += request.children.length;
@@ -155,6 +160,7 @@ class FakeDeck extends AudioPlayerPlatform {
   @override
   Future<ConcatenatingRemoveRangeResponse> concatenatingRemoveRange(
       ConcatenatingRemoveRangeRequest request) async {
+    if (editDelay > Duration.zero) await Future<void>.delayed(editDelay);
     uris.removeRange(request.startIndex, request.endIndex);
     if (request.startIndex < index) index -= 1;
     _emit();

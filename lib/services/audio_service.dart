@@ -1133,14 +1133,14 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     _recovery.cancel();
     // A native mix has put a clipped copy of the next song in the window: it must not be what a
     // skip lands on (it would start mid-song).
-    final restore = _nativeClip == null ? null : restoreNextAfterNativeMix();
+    final restore = _clipInWindow ? restoreNextAfterNativeMix() : null;
     if (restore != null) return restore.then((_) => _audioPlayer.seekToNext());
     return _audioPlayer.seekToNext();
   }
   Future<void> seekToPreviousInWindow() {
     beforeTransport?.call();
     _recovery.cancel();
-    final restore = _nativeClip == null ? null : restoreNextAfterNativeMix();
+    final restore = _clipInWindow ? restoreNextAfterNativeMix() : null;
     if (restore != null) return restore.then((_) => _audioPlayer.seekToPrevious());
     // "Previous" restarts the song when it is past the first few seconds; a song that a native
     // mix resumed restarts from its real start, not from where the clip begins.
@@ -1176,7 +1176,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     if (_recovery.onSeek(position)) return; // it resumes there
     try {
       if (_nativeMix) {
-        if (_nativeClip != null) await restoreNextAfterNativeMix();
+        if (_clipInWindow) await restoreNextAfterNativeMix();
         // A song resumed by a native mix is a clip: its clock starts where the clip does.
         final offset = _clipOffsetOf(_audioPlayer);
         if (offset > Duration.zero) {
@@ -1283,7 +1283,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   Future<bool> advanceIntoWindow() async {
     if (!_audioPlayer.hasNext) return false;
     _recovery.cancel();
-    if (_nativeClip != null) await restoreNextAfterNativeMix();
+    if (_clipInWindow) await restoreNextAfterNativeMix();
     await _audioPlayer.seekToNext();
     await _requestPlay();
     return true;
@@ -1319,7 +1319,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _incomingOnStandby = false;
       _recovery.cancel();
       beforeTransport?.call();
-      if (_nativeClip != null) await restoreNextAfterNativeMix();
+      if (_clipInWindow) await restoreNextAfterNativeMix();
       await _audioPlayer.stop();
       await _decks.standbyIfAny?.stop();
       _activeGain = 1.0;
@@ -1753,12 +1753,19 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// the other: a mix armed again while its predecessor was still being taken back found the window
   /// half edited and was refused.
   Future<void> _clipEdits = Future<void>.value();
+  int _clipEditsOpen = 0;
 
   Future<T> _editClip<T>(Future<T> Function() edit) {
-    final run = _clipEdits.then((_) => edit());
+    _clipEditsOpen++;
+    final run = _clipEdits.then((_) => edit()).whenComplete(() => _clipEditsOpen--);
     _clipEdits = run.then<void>((_) {}, onError: (_) {});
     return run;
   }
+
+  /// A clipped next item is in the window, or on its way in or out of it. A skip or a seek takes
+  /// it back FIRST (and so waits for the edits under way): one that ran in between landed on the
+  /// copy, the copy was then removed, and the player fell through to the song after it.
+  bool get _clipInWindow => _nativeClip != null || _clipEditsOpen > 0;
 
   /// Puts [by] where [old] stands in the window. IN FIRST, OUT SECOND: the other way round the
   /// window has no next item (or the one after it) for an instant, and the transition engine, which

@@ -1712,15 +1712,23 @@ for (final track in releases)
 
   /// Puts the player on the song the screen already shows, before a seek or skip acts on it: while
   /// the handoff is in force the player is still on the outgoing item.
-  Future<void> _landNativeHandoff() async {
+  /// True when the player was moved.
+  Future<bool> _landNativeHandoff() async {
     final h = _nativeView.handoff;
-    if (h == null) return;
+    if (h == null) return false;
     final onOutgoing = _nativeView.active(_playerWindowId());
     _nativeView.clear();
-    if (!onOutgoing) return;
+    if (!onOutgoing) return false;
     _position = Duration.zero;
     await _audioService.seekToNextInWindow();
+    return true;
   }
+
+  /// A "next" this soon after a mix changed the title was meant for the song that
+  /// was leaving: the title changed under the finger. It goes to the new song, not
+  /// past it.
+  static const Duration _handoffGrace = Duration(milliseconds: 1200);
+  final Stopwatch _sinceHandoff = Stopwatch();
 
   /// Every seek the APP makes (a scrub, a line tap, skip-to-start), as the
   /// position it landed on.
@@ -3425,7 +3433,13 @@ for (final track in releases)
     if (_currentTrack?.id != head.id) return; // the user moved on
     final gen = _playbackGeneration;
 
-    final prev = _precedingTrack(head);
+    final before = _precedingTrack(head);
+    // Already in front of it (a mix moved the player on inside its own window).
+    final at = _audioService.windowIndex;
+    final inPlace = before != null &&
+        at > 0 &&
+        _audioService.windowTrackIds.elementAtOrNull(at - 1) == before.id;
+    final prev = inPlace ? null : before;
 
     // Both halves run concurrently and neither is awaited before the other.
     // Awaiting the preceding track's resolve first meant a slow resolve left
@@ -3598,6 +3612,9 @@ for (final track in releases)
       // deck's already, while the last reading held is the song that left. (A
       // native mix has set the position itself, see _onNativeHandoff.)
       if (_nativeView.handoff?.incomingId != next.id) _position = _audioService.activePosition;
+      _sinceHandoff
+        ..reset()
+        ..start();
       _sessionHandover.value = SessionHandover(
           serial: ++_handoverSerial, fromId: previous.id, toId: next.id);
     }
@@ -3779,7 +3796,13 @@ for (final track in releases)
         currentOwner: () => _currentTrack?.id,
         upcoming: () => _upcomingTracks(current, _windowUpcoming),
         idOf: (t) => t.id,
-        loaded: () => _audioService.windowTrackIds.toSet(),
+        // From the playing song on. One BEHIND it (the song it came from) is not
+        // loaded as far as what follows goes, and it was dropped from the queue
+        // it was also next in.
+        loaded: () {
+          final at = _audioService.windowIndex;
+          return _audioService.windowTrackIds.skip(at < 0 ? 0 : at).toSet();
+        },
         resolve: _sourceForTrack,
         append: (source) async {
           await _audioService.appendWindow([source]);
@@ -3869,7 +3892,14 @@ for (final track in releases)
     final gen = ++_playbackGeneration; // invalidate stale async continuations
     _audioService.abandonRecovery();
     if (_currentTrack == null) return;
-    await _landNativeHandoff();
+    final fresh = _sinceHandoff.isRunning && _sinceHandoff.elapsed < _handoffGrace;
+    _sinceHandoff
+      ..stop()
+      ..reset();
+    if (await _landNativeHandoff() && fresh) {
+      notifyListeners();
+      return;
+    }
 
     // The window holds user picks, then the collection, then the station, in
     // the order they will actually play. If the player has a next item, that
