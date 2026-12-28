@@ -182,15 +182,15 @@ void main() {
       ),
       (
         // v4: no glide after the mix, so nothing can overrun (it was F). 50 BPM bars are 4.8 s:
-        // 2 bars. The 8-bar phrase at 153600 beats 34 s of skipped music by the scoring weights.
+        // 2 bars. The 4-bar phrase at 172800 beats the 8-bar one 19 s earlier.
         '50 -> 46.5 BPM: B, 2 bars',
         fixtureRequest(outgoing: outgoingSong(bpm: 50), incoming: incomingSong(bpm: 46.5)),
-        'B take=153600 cue=6161 outEnd=163200 mix=9948 swap=3615.5 rate=1.075313 glide=1989.7-9948.4 level=0.0 handoff=4848'
+        'B take=172800 cue=6161 outEnd=182400 mix=9948 swap=3615.5 rate=1.075313 glide=1989.7-9948.4 level=0.0 handoff=4848'
       ),
       (
         '60 -> 55.8 BPM: B, 2 bars',
         fixtureRequest(outgoing: outgoingSong(bpm: 60), incoming: incomingSong(bpm: 55.8)),
-        'B take=160000 cue=5301 outEnd=168000 mix=8290 swap=3012.9 rate=1.07525 glide=1658.0-8290.1 level=0.0 handoff=4040'
+        'B take=176000 cue=5301 outEnd=184000 mix=8290 swap=3012.9 rate=1.07525 glide=1658.0-8290.1 level=0.0 handoff=4040'
       ),
       (
         // Grid starts at 700 ms: 8-bar boundaries are 700 + 16000k, the latest 176700.

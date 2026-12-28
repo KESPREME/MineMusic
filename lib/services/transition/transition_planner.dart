@@ -700,7 +700,7 @@ class MixPlanner {
   static const double exitBodyDb = 10.0;
 
   /// The song lets go here: a chorus ends, a section drops.
-  static const double exitRelease = 0.5;
+  static const double exitRelease = 0.8;
   static const double exitReleaseDb = 3.0;
 
   /// Cutting a sung line short.
@@ -710,7 +710,7 @@ class MixPlanner {
   static const double exitClash = 1.5;
 
   /// Per [TransitionPlanner.maxSkippedTailMs] of music never heard.
-  static const double exitSkip = 1.0;
+  static const double exitSkip = 1.5;
 
   /// A tail this far under the song is over, whatever the file says.
   static const double deadTailDb = 20.0;

@@ -73,9 +73,9 @@ class NativeFetch {
 }
 
 /// How much of the incoming song the head fetch asks for: the mix's region ends at the cue plus the
-/// overlap (stretched) plus the tempo glide plus a margin. The longest plan the planner makes is a
-/// Long mix: a cue of at most 8 s, a 40 s overlap and an 8 s glide at a rate of up to 1.08, plus the
-/// region slack and the head margin, ~61.4 s (test/native_head_budget_test.dart). A longer plan is
+/// overlap (stretched) plus a margin. The longest plan the planner makes is a
+/// Long mix: MixPlanner.headBudgetMs (63 s) of cue, overlap and what plays on after it, with the
+/// region slack and the head margin (test/native_head_budget_test.dart). A longer plan is
 /// refused as `b_short`, early. About 1.1 MB at 136 kbps Opus.
 const int kHeadMs = 65000;
 

@@ -723,8 +723,10 @@ class TransitionEngine {
   /// without a cue, the 8-bar phrase rule.) Whether the pair is mixed at all stays the legacy
   /// planner's say (too short, album-gapless).
   TransitionPlan _placed(
-      TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) {
-    final request = _planRequestFor(ctx, durMs, outgoing, incoming);
+          TransitionContext ctx, int durMs, TrackAnalysis? outgoing, TrackAnalysis? incoming) =>
+      _place(ctx, _planRequestFor(ctx, durMs, outgoing, incoming));
+
+  TransitionPlan _place(TransitionContext ctx, PlanRequest request) {
     final legacy = TransitionPlanner.plan(request);
     if (!_nativeOn || legacy.isNone) return legacy;
     final mix = MixPlanner.plan(
@@ -788,10 +790,12 @@ class TransitionEngine {
     final pos = decks.activePosition.inMilliseconds;
     // The same pair played again, or a seek back: the decision is made afresh.
     if (key == _earlyKey && pos + 2000 >= _earlyAtMs) return _earlyOk;
-    final early = TransitionPlanner.plan(
-        _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: true));
-    final late = TransitionPlanner.plan(
-        _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: false));
+    // Asked of the planner that places the pair: the native one leaves on a phrase of its own choice,
+    // often before the legacy planner would.
+    final early =
+        _place(ctx, _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: true));
+    final late =
+        _place(ctx, _rawRequestFor(ctx, durMs, outgoing, incoming, mixEarly: false));
     final speed = decks.userSpeed <= 0 ? 1.0 : decks.userSpeed;
     final leadMs = (early.startAtMs - pos) / speed;
     _earlyKey = key;
