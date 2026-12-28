@@ -37,7 +37,12 @@ The script:
 
 Useful options: `-Only tabs,skip5` for a quick run, `-DeviceId <serial>` with several phones,
 `-ReportOnly` to rebuild the report from `build/perf/` without the phone, `-FramePolicy` (see
-Limits). The fixture is pushed once; later runs can leave `-Fixture` out.
+Limits), `-Apk <path>` to measure an APK built earlier from
+`integration_test/perf_scenarios_test.dart` instead of building one (so two builds can be measured
+turn about). The fixture is pushed once; later runs can leave `-Fixture` out.
+
+A run deletes the earlier trace files in `build/perf/`, keeping only the reports: copy the folder
+elsewhere first if the traces are still wanted.
 
 On the very first run the app is not installed yet, so the permission grants are skipped and the
 `_playing` half reads the fixture from the app-folder copy. If it still reports "no readable audio
@@ -64,6 +69,8 @@ audio plays) and `_playing`. The gap between them is what playing audio costs th
 
 Not covered yet: opening the player by drag (T3), scrolling a 200-track playlist (T7). A scenario
 whose UI is missing is written to the report as `skipped: <reason>`; one that threw is `ERROR: ...`.
+An error the app throws outside a scenario's own calls (from a timer or a stream, say) does not end
+the run either: it gets a row of its own, `<scenario>_error`, and the next scenario starts.
 
 ## Reading the table
 
@@ -82,8 +89,13 @@ summary (`<name>.timeline_summary.json`) and trace (`<name>.timeline.json`, open
 https://ui.perfetto.dev) stay in `build/perf/`.
 
 The report header lists the facts the test recorded (frame policy, build mode, the display's
-reported refresh rate, the fixture path). If `display_refresh_rate_hz` is not 120, the phone is not
-running at 120 Hz and `120 Hz %` will be low for that reason alone.
+reported refresh rate, the fixture path). `display_refresh_rate_hz` is read as the app starts and
+`display_refresh_rate_hz_end` as it ends; some phones keep reporting 90 while the panel runs at
+120. `vsync_hz_in_traces` is what the frames really ran at (the deadlines the engine was given): if
+that is not 120, `120 Hz %` will be low for that reason alone.
+
+The skin temperature is the live reading ("Current temperatures from HAL"), not the cached list,
+which some phones never update.
 
 ## Targets (plan section 2)
 
@@ -98,6 +110,21 @@ running at 120 Hz and `120 Hz %` will be low for that reason alone.
 
 For the idle frame rate, install a profile build with `--dart-define=PERF_TRACE=true`, open the
 page, and read `adb logcat -s flutter | findstr PERF_WINDOW`: the `fps=` field is frames per second.
+
+## Pictures and layers of each screen
+
+`integration_test/layer_probe_test.dart` walks the main screens, prints every layer that makes the
+GPU open an offscreen pass (blur, opacity, shader mask) with the widgets that own it, and holds
+still at each screen. `tool/perf/shot_tour.sh <serial> <out-dir>` installs it and takes one
+screenshot per stop:
+
+```bash
+flutter build apk --profile --target-platform android-arm64 \
+  --target=integration_test/layer_probe_test.dart
+tool/perf/shot_tour.sh <serial> build/shots
+```
+
+Run it on two builds to compare them picture by picture; `<out-dir>/layers.txt` has the layers.
 
 ## Compare master and this branch
 
