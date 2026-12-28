@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:provider/provider.dart';
 
 import '../core/navigation/root_navigator.dart';
 import '../design/tokens/motion.dart';
 import '../design/tokens/space.dart';
+import '../providers/music_provider.dart';
 import '../services/account_identity_service.dart';
 import '../services/auth_models.dart';
 import '../services/auth_service.dart';
@@ -102,9 +104,23 @@ class _LoginScreenState extends State<LoginScreen> {
 
   InAppWebViewController? _controller;
 
+  /// The pill floats over every pushed page, and here it lay on the panel with
+  /// the one button this page is for.
+  MusicProvider? _player;
+  bool _pillWasHidden = false;
+
+  void _hidePill() {
+    if (!mounted) return;
+    final player = _player = context.read<MusicProvider?>();
+    if (player == null) return;
+    _pillWasHidden = player.hideMiniPlayer;
+    player.setHideMiniPlayer(true);
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _hidePill());
 
     if (widget.addAnotherAccount) {
       // Scoped to the Google identity cookies: enough for Google to offer the
@@ -120,6 +136,12 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    final player = _player;
+    if (player != null && !_pillWasHidden) {
+      // After the frame that removes this page: a provider may not notify in it.
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => player.setHideMiniPlayer(false));
+    }
     super.dispose();
   }
 
@@ -339,6 +361,11 @@ class _LoginScreenState extends State<LoginScreen> {
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
     final bottomInset = media.padding.bottom;
+    // A band of its own for the close button, from the first frame: over the
+    // page it sat on Google's logo.
+    final pageTop = topInset + 56;
+    // The panel rides up on the keyboard and covered the field being typed in.
+    final typing = media.viewInsets.bottom > 0;
 
     return Scaffold(
       backgroundColor: background,
@@ -350,7 +377,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Positioned.fill(child: ColoredBox(color: background)),
 
           Positioned(
-            top: topInset,
+            top: pageTop,
             left: 0,
             right: 0,
             bottom: 0,
@@ -361,7 +388,7 @@ class _LoginScreenState extends State<LoginScreen> {
           // the user is actually looking at rather than in the padded viewport.
           if (_isLoading)
             Positioned(
-              top: topInset,
+              top: pageTop,
               left: 0,
               right: 0,
               bottom: 0,
@@ -371,16 +398,15 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
 
-          // Chrome floats over the page rather than displacing it, so nothing
-          // reflows when the header appears or the phase changes.
-          if (_pageReady)
-            Positioned(
-              top: topInset + Spacing.xs,
-              left: Spacing.md,
-              child: _CloseButton(onTap: () => Navigator.of(context).maybePop()),
-            ),
+          Positioned(
+            top: topInset + Spacing.xs,
+            left: Spacing.md,
+            child: _CloseButton(onTap: () => Navigator.of(context).maybePop()),
+          ),
 
-          if (_pageReady)
+          // The panel floats over the page rather than displacing it, so nothing
+          // reflows when it appears or the phase changes.
+          if (_pageReady && !typing)
             Positioned(
               left: 0,
               right: 0,
