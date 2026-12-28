@@ -9,9 +9,10 @@
 // painted: the same shape, tint, rim light and inner light, as plain draws with
 // no backdrop, no save layer and no fragment shader.
 //
-// The colours are the ones liquid_glass_widgets puts on a dark theme, worked out
-// from its shader and rim painter for the GlassTokens this app passes, so a
-// painted surface and a live one side by side read as one material.
+// The colours are the ones liquid_glass_widgets puts on a dark theme: worked out
+// from its shader and rim painter for the GlassTokens this app passes, then
+// matched against phone screenshots of the live surfaces, so a painted surface
+// and a live one side by side read as one material.
 //
 // Glass that floats over moving content stays live (GlassPlacement.floating).
 
@@ -19,8 +20,8 @@ import 'package:flutter/material.dart';
 
 /// Which of the two live looks a painted surface copies.
 enum PaintedGlassLook {
-  /// The package's minimal tier (cards, small discs, toggles): a flat 6% white
-  /// tint and a faint rim that shows at the upper left and lower right.
+  /// The package's minimal tier (cards, small discs, toggles): a flat thin white
+  /// tint and a rim so faint it only shows at the upper left and lower right.
   card,
 
   /// The package's standard tier (round header buttons, pills): the tint is a
@@ -100,26 +101,29 @@ class PaintedGlassPainter extends CustomPainter {
 
   // The lit look's body: the shader's frost floor and ambient darkening, which
   // add up to a light grey that thins towards the bottom.
-  static const Color litTop = Color(0x1D767676);
-  static const Color litBottom = Color(0x27575757);
+  static const Color litTop = Color(0x28767676);
+  static const Color litBottom = Color(0x30646464);
 
-  // The card look's body: GlassTokens.glassTint.
-  static const Color cardTint = Color(0x0FFFFFFF);
+  // The card look's body: GlassTokens.glassTint plus what the live surface's
+  // second, saturating pass lifts a dark backdrop by.
+  static const Color cardTint = Color(0x16FFFFFF);
 
   static const Color selectedTint = Color(0x22FFFFFF);
-  static const Color artworkScrim = Color(0x52000000);
+  // Dense enough that lettering in the picture, which live glass would blur away,
+  // does not compete with the glyph.
+  static const Color artworkScrim = Color(0x99000000);
   static const Color artworkShadow = Color(0x47000000);
 
   // Rim of the lit look: a grey hairline, brighter where the light (from the
   // upper left) catches it and, less, where it leaves.
-  static const Color litRim = Color(0xB8707070);
-  static const Color litRimKey = Color(0xE6A8A8A8);
-  static const Color litRimKick = Color(0xD08C8C8C);
-  static const double litRimWidth = 0.7;
+  static const Color litRim = Color(0x8A707070);
+  static const Color litRimKey = Color(0x82A8A8A8);
+  static const Color litRimKick = Color(0x7A8C8C8C);
+  static const double litRimWidth = 1.0;
 
   // Rim of the card look: only the two lit corners show.
-  static const Color cardRimLit = Color(0x2EFFFFFF);
-  static const Color cardRimDim = Color(0x08FFFFFF);
+  static const Color cardRimLit = Color(0x14FFFFFF);
+  static const Color cardRimDim = Color(0x05FFFFFF);
   static const double cardRimWidth = 0.65;
 
   @override
@@ -173,7 +177,7 @@ class PaintedGlassPainter extends CustomPainter {
               ? const [litRimKey, litRim, litRim, litRimKick]
               : const [cardRimLit, cardRimDim, cardRimDim, cardRimLit],
           // The light sits on the corner arcs; the straight edges keep the base.
-          stops: lit ? const [0.12, 0.34, 0.68, 0.88] : const [0.0, 0.42, 0.58, 1.0],
+          stops: lit ? const [0.14, 0.27, 0.73, 0.86] : const [0.0, 0.42, 0.58, 1.0],
         ).createShader(rect),
     );
   }

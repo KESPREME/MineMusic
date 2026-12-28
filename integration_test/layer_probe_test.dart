@@ -131,6 +131,9 @@ void main() {
       await ms(2200);
     }
 
+    // The app opens on the tab it was left on.
+    music.requestTab(0);
+    await ms(1200);
     await stop('home-idle');
     const path = '/sdcard/Music/perf_fixture.mp3';
     final tracks = [

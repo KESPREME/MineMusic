@@ -17,6 +17,8 @@ apk=${APK:-build/app/outputs/flutter-apk/app-profile.apk}
 mkdir -p "$out"
 adb -s "$serial" install -r -d "$apk" >/dev/null
 adb -s "$serial" shell am force-stop $pkg
+# The system's own media messages push the SHOT lines out of a small buffer.
+adb -s "$serial" logcat -G 16M
 adb -s "$serial" logcat -c
 adb -s "$serial" shell am start -n $pkg/$pkg.MainActivity >/dev/null
 seen=""
