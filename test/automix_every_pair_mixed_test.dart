@@ -287,7 +287,8 @@ class _Rig {
   }
 }
 
-TrackAnalysis _out({int mixOutMs = 70000}) => fixtureAnalysis('a',
+// The cue is bar 36, a 4-bar phrase: v4 leaves on a phrase next to the cue (it was 70 s, bar 35).
+TrackAnalysis _out({int mixOutMs = 72000}) => fixtureAnalysis('a',
     durationMs: _songMs,
     outroStartMs: _songMs - 10000,
     contentEndMs: _songMs - 3000,
@@ -396,7 +397,7 @@ void main() {
       r.hooks.analyses['b'] = _in();
       r.abortsAfterStartAs = 'underrun';
       await r.run(30000, 99500);
-      expect(r.nativeStartedAt, closeTo(70000, 200));
+      expect(r.nativeStartedAt, closeTo(72000, 200));
       expect(r.decks.fadeStartedAt, greaterThan(78000), reason: r.how);
       expect(r.pairLines.last, contains('engine=legacy'));
     });
@@ -435,7 +436,7 @@ void main() {
       r.hooks.analyses['b'] = _in();
       await r.run(30000, 99500);
       expect(r.nativeStarted, isTrue, reason: r.how);
-      expect(r.nativeStartedAt, closeTo(70000, 200));
+      expect(r.nativeStartedAt, closeTo(72000, 200));
     });
 
     test('analysis without a cue: the overlap is where it was, at the end', () async {
