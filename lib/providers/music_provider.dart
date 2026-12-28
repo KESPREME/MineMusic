@@ -3560,40 +3560,42 @@ for (final track in releases)
     // -1 when the track is not in the context list, which is the honest index:
     // prev/next then come from the window rather than from a list position.
     _currentIndex = idx;
-    _paletteService.clear();
-    _isOfflineTrack = next.source == 'local';
-    // The length still held is the song before's: the lyric lookup must not take it.
-    _duration = _audioService.currentDuration ??
-        Duration(
-          microseconds:
-              (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
-        );
-    _currentLyrics = null;
-    _lyricsTrackId = null;
-    _isLoadingLyrics = true;
-    _lyricsError = null;
-    notifyListeners();
+    _announceOnce(() {
+      _paletteService.clear();
+      _isOfflineTrack = next.source == 'local';
+      // The length still held is the song before's: the lyric lookup must not take it.
+      _duration = _audioService.currentDuration ??
+          Duration(
+            microseconds:
+                (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
+          );
+      _currentLyrics = null;
+      _lyricsTrackId = null;
+      _isLoadingLyrics = true;
+      _lyricsError = null;
+      notifyListeners();
 
-    if (!_isOfflineMode) {
-      unawaited(fetchLyrics());
-    }
-    updatePalette();
-    _updateRecentlyPlayed(_currentTrack!);
-    _recordSearchFollowup(_currentTrack!);
+      if (!_isOfflineMode) {
+        unawaited(fetchLyrics());
+      }
+      updatePalette();
+      _updateRecentlyPlayed(_currentTrack!);
+      _recordSearchFollowup(_currentTrack!);
 
-    // Keep the window topped up so the player never runs dry.
-    unawaited(_extendWindowFrom(_currentTrack!));
+      // Keep the window topped up so the player never runs dry.
+      unawaited(_extendWindowFrom(_currentTrack!));
 
-    // Re-seed the station from the track that is actually playing now. Without
-    // this the radio is frozen on whatever was playing when it was first
-    // filled, so the queue keeps recommending music for a track that ended
-    // minutes ago. The latch inside makes the extra callbacks from one queue
-    // edit cost nothing.
-    _autoplaySessionHistory.add(next.id);
-    if (_autoplayEnabled && !_isOfflineMode) {
-      unawaited(_autoFillQueue(_currentTrack!, generation: gen));
-    }
-    notifyListeners();
+      // Re-seed the station from the track that is actually playing now. Without
+      // this the radio is frozen on whatever was playing when it was first
+      // filled, so the queue keeps recommending music for a track that ended
+      // minutes ago. The latch inside makes the extra callbacks from one queue
+      // edit cost nothing.
+      _autoplaySessionHistory.add(next.id);
+      if (_autoplayEnabled && !_isOfflineMode) {
+        unawaited(_autoFillQueue(_currentTrack!, generation: gen));
+      }
+      notifyListeners();
+    });
 
     if (gen != _playbackGeneration) return;
   }
@@ -4096,25 +4098,27 @@ for (final track in releases)
             Duration.microsecondsPerMillisecond,
       );
       listeningStats.onTrackChanged(sanitizedTrack);
-      _paletteService.clear(); // Reset palette immediately
-      _isOfflineTrack = false;
-      _updateCurrentIndex();
+      _announceOnce(() {
+        _paletteService.clear(); // Reset palette immediately
+        _isOfflineTrack = false;
+        _updateCurrentIndex();
 
-      // Immediately clear previous lyrics so normal screen preview snippet
-      // never displays stale lyrics from the previous song while the new song loads.
-      _currentLyrics = null;
-      _lyricsTrackId = null;
-      _isLoadingLyrics = true;
-      _lyricsError = null;
-      notifyListeners();
+        // Immediately clear previous lyrics so normal screen preview snippet
+        // never displays stale lyrics from the previous song while the new song loads.
+        _currentLyrics = null;
+        _lyricsTrackId = null;
+        _isLoadingLyrics = true;
+        _lyricsError = null;
+        notifyListeners();
 
-      // Start fetching lyrics in PARALLEL early
-      if (!_isOfflineMode) {
-        unawaited(fetchLyrics());
-      }
+        // Start fetching lyrics in PARALLEL early
+        if (!_isOfflineMode) {
+          unawaited(fetchLyrics());
+        }
 
-      // Start generating palette in parallel (don't await)
-      updatePalette();
+        // Start generating palette in parallel (don't await)
+        updatePalette();
+      });
 
       String playableId = sanitizedTrack.id;
       Track effectiveTrack = sanitizedTrack; // Restored
@@ -4289,8 +4293,9 @@ for (final track in releases)
       // Window is filled in the background; the head is already playing.
       unawaited(_fillWindowAround(sanitizedTrack));
 
-      // Start fetching lyrics in PARALLEL (don't wait)
-      if (!_isOfflineMode) {
+      // Ask again only if the early lookup has already come back with nothing;
+      // one still running needs no second start.
+      if (!_isOfflineMode && !_isLoadingLyrics && _currentLyrics == null) {
         unawaited(fetchLyrics());
       }
 
@@ -4425,19 +4430,21 @@ for (final track in releases)
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
     _windowIsStale = true;
-    _paletteService.clear();
-    _isOfflineTrack = true;
-    _updateCurrentIndex();
+    _announceOnce(() {
+      _paletteService.clear();
+      _isOfflineTrack = true;
+      _updateCurrentIndex();
 
-    // FIX 1: Immediately clear previous lyrics for offline tracks
-    _currentLyrics = null;
-    _lyricsTrackId = track.id;
-    _isLoadingLyrics = false;
-    _lyricsError = null;
-    notifyListeners();
+      // FIX 1: Immediately clear previous lyrics for offline tracks
+      _currentLyrics = null;
+      _lyricsTrackId = track.id;
+      _isLoadingLyrics = false;
+      _lyricsError = null;
+      notifyListeners();
 
-    // Start palette generation in parallel
-    updatePalette();
+      // Start palette generation in parallel
+      updatePalette();
+    });
 
     try {
       // A song still loading over a paused one leaves that one loaded too.
@@ -7434,6 +7441,23 @@ for (final track in releases)
     super.dispose();
   }
 
+  int _holdingNotifications = 0;
+  bool _notificationHeld = false;
+
+  /// Runs [changes], which all happen in this turn, and announces them once.
+  /// Listeners hear them before anything asynchronous can.
+  void _announceOnce(VoidCallback changes) {
+    _holdingNotifications++;
+    try {
+      changes();
+    } finally {
+      if (--_holdingNotifications == 0 && _notificationHeld) {
+        _notificationHeld = false;
+        notifyListeners();
+      }
+    }
+  }
+
   // --- Notification hook ---
   // Single place every provider notification passes through: refreshes local
   // art, notifies listeners, then notes the session.
@@ -7442,6 +7466,10 @@ for (final track in releases)
     // Unawaited async paths (init, local-music scan) can outlive dispose;
     // notifying a dead controller crashes. Drop late notifications.
     if (_disposed) return;
+    if (_holdingNotifications > 0) {
+      _notificationHeld = true;
+      return;
+    }
     _ensureCurrentLocalArt();
     super.notifyListeners();
     // Every change the provider announces is also a chance to note the session.
