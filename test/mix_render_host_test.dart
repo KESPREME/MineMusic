@@ -228,20 +228,24 @@ void main() {
         incoming: incomingSong(bpm: 0, confidence: 0, lufs: -20),
       ))!;
       expect(plan.type, MixType.filter);
-      expect(plan.levelDb, 6.0);
-      expect(plan.outLpHz.isNotEmpty && plan.inHpHz.isNotEmpty, isTrue);
+      expect(plan.levelDb, 3.0, reason: 'a quiet intro is lifted by 3 dB at most');
+      expect(plan.outHpHz.isNotEmpty && plan.inHpHz.isNotEmpty, isTrue);
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
       expect(plan.mixMs, 18000 + MixPlanner.levelReleaseMs, reason: 'no grid: the middle of the Balanced rails, then the release');
     });
 
-    test('the real 32-beat B (8 bars = 16 s) renders: planned length, stretch held for the whole overlap, finite, under the ceiling', () async {
+    test('the real 32-beat B (8 bars = 16 s) renders: planned length, both songs on one tempo curve, finite, under the ceiling', () async {
       final plan = beat();
       expect(plan.type, MixType.beat);
       expect(plan.outEndMs! - plan.takeoverMs, 16000);
-      // The stretch is held to the end of the overlap, then glides back.
-      expect(plan.inRate.points[1].tMs, 16000);
+      // The outgoing tempo is held for the first fifth, the incoming one for the last: no glide after.
+      final d = plan.outGain.endMs;
+      expect(plan.inRate.points[1].tMs, closeTo(0.2 * d, 0.1));
+      expect(plan.outRate.points[2].tMs, closeTo(0.8 * d, 0.1));
+      expect(plan.inRate.points.last.value, 1);
+      expect(plan.mixEndMs, closeTo(d, 0.1));
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       final wav = _readWav(run.out);
@@ -252,13 +256,10 @@ void main() {
         peak = math.max(peak, v.abs());
       }
       expect(peak, lessThan(0.9), reason: 'the -1 dBTP limiter ceiling');
-      // The planner's gains are the shaped equal-power curve the C++ test T11 builds.
-      for (var i = 0; i <= 200; i++) {
-        final u = i / 200;
-        final angle = (u - math.sin(2 * math.pi * u) / (2 * math.pi)) * math.pi / 2;
-        expect(plan.outGain.valueAt(u * 16000), closeTo(math.cos(angle), 0.003), reason: 'at $u');
-        expect(plan.inGain.valueAt(u * 16000), closeTo(math.sin(angle), 0.003), reason: 'at $u');
-      }
+      // The outgoing song is at full level to the middle, the incoming one from 55 %: the EQ makes the room.
+      expect(plan.outGain.valueAt(0.5 * d), 1);
+      expect(plan.outGain.valueAt(d), closeTo(0, 1e-6));
+      expect(plan.inGain.valueAt(0.55 * d), closeTo(1, 1e-6));
     });
 
     test('the real 8-bar F (110 BPM = 17.5 s, no beat match) renders: planned length, sweeps over all of it, finite', () async {
@@ -268,7 +269,7 @@ void main() {
       ))!;
       expect(plan.type, MixType.filter);
       expect(plan.outEndMs! - plan.takeoverMs, closeTo(17455, 1));
-      expect(plan.outLpHz.endMs, closeTo(plan.outGain.endMs, 0.2), reason: 'the sweep runs over the whole overlap');
+      expect(plan.outHpHz.endMs, closeTo(plan.outGain.endMs, 0.2), reason: 'the sweep runs over the whole overlap');
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       final wav = _readWav(run.out);
