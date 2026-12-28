@@ -1269,6 +1269,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
         // serve fresh value by enriching the thin native response for the
         // NEXT attempt only if enrichment would bring it above the floor.
         final enriched = await _enrichSparse(feed);
+        if (_identityTag() != identity) return _current;
         if (enriched != null &&
             enriched.sections.length >= _bestKnown!.sections.length / 2) {
           _current = enriched;
@@ -1312,6 +1313,9 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       // stamped, native shelves always first and untouched.
       if (feed.sections.length < _sparseFloorSections) {
         final enriched = await _enrichSparse(feed);
+        // Checked again: the account can change while the extra shelves are
+        // fetched, and this feed is still the old one's.
+        if (_identityTag() != identity) return _current;
         if (enriched != null) feed = enriched;
       }
 
