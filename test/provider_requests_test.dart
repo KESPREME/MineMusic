@@ -1,5 +1,7 @@
 // Searches and fetches whose answers arrive late, fail, or are retried.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -13,9 +15,14 @@ class _SearchTube extends QuietInnerTube {
   final Set<String> down = <String>{};
   final List<String> asked = <String>[];
 
+  /// Queries that answer only when the test says so.
+  final Map<String, Completer<List<Track>>> held = {};
+
   @override
   Future<List<Track>> searchSongs(String query, {int limit = 20}) async {
     asked.add(query);
+    final wait = held[query];
+    if (wait != null) return wait.future;
     if (down.contains(query)) throw Exception('down');
     return [song(query)];
   }
@@ -92,5 +99,17 @@ void main() {
     await provider.searchTracks('abc');
 
     expect(provider.searchedTracks.map((t) => t.id), contains(videoId('abc')));
+  });
+
+  test('a slow genre does not land on the genre opened after it', () async {
+    await start();
+    final rock = tube.held['rock music'] = Completer<List<Track>>();
+    final first = provider.fetchGenreTracks('rock');
+    await provider.fetchGenreTracks('pop');
+
+    rock.complete([song('rock')]);
+    await first;
+
+    expect(provider.genreTracks.single.id, song('pop music').id);
   });
 }

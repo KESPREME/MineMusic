@@ -7067,9 +7067,13 @@ for (final track in releases)
     return _innerTubeService.getAlbumTracks(albumBrowseId);
   }
 
+  /// The genre last asked for; a slower, older answer is only cached.
+  String? _genreShown;
+
   Future<void> fetchGenreTracks(String genre,
       {bool forceRefresh = false}) async {
     final k = 'genre_$genre';
+    _genreShown = genre;
     if (!forceRefresh && _cachedTracks.containsKey(k)) {
       _genreTracks = _cachedTracks[k]!;
       notifyListeners();
@@ -7085,28 +7089,36 @@ for (final track in releases)
         debugPrint(
             'MusicProvider: Fetching genre tracks for "$genre" using ${_currentMusicSource.displayName}');
       }
+      final List<Track> found;
 
       // Use appropriate service based on current music source
       if (_currentMusicSource == MusicSource.local) {
         // For local, we don't have genre metadata, so search in album/track names
-        _genreTracks = _localTracks.where((track) {
+        found = _localTracks.where((track) {
           final searchLower = genre.toLowerCase();
           return track.trackName.toLowerCase().contains(searchLower) ||
               track.albumName.toLowerCase().contains(searchLower);
         }).toList();
       } else {
         // Use InnerTube for genre tracks
-        _genreTracks =
+        found =
             await _innerTubeService.searchSongs('$genre music', limit: 30);
       }
 
-      _cachedTracks[k] = _genreTracks;
+      _cachedTracks[k] = found;
       _capCache(_cachedTracks, 60);
+      if (genre != _genreShown) return;
+      _genreTracks = found;
       notifyListeners();
     } catch (e) {
+      // Not queued for a genre already left: the retry would bring it back.
+      if (genre != _genreShown) return;
       _errorMessage = 'Failed for $genre.';
-      _addToRetryQueue(_RetryOperation('Fetch genre: $genre',
-          () => fetchGenreTracks(genre, forceRefresh: true)));
+      _addToRetryQueue(_RetryOperation(
+          'Fetch genre: $genre',
+          () => genre == _genreShown
+              ? fetchGenreTracks(genre, forceRefresh: true)
+              : Future<void>.value()));
       notifyListeners();
     }
   }
