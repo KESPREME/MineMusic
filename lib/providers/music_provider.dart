@@ -4748,6 +4748,15 @@ for (final track in releases)
     final clamped = position.isNegative
         ? Duration.zero
         : (dur > Duration.zero && position > dur ? dur : position);
+    if (!_audioService.hasLoadedSource) {
+      // Nothing to seek in yet (a restored session, a song still loading): the
+      // song starts here when it does.
+      _resumeStart = (trackId: _currentTrack!.id, at: clamped);
+      _position = clamped;
+      if (!_seekEvents.isClosed) _seekEvents.add(clamped);
+      notifyListeners();
+      return;
+    }
     try {
       await _audioService.seekTo(clamped);
       _position = clamped;

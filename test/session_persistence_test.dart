@@ -483,6 +483,15 @@ void main() {
       p.dispose();
     });
 
+    test('dragging the bar before play moves where it will start', () async {
+      final p = await boot(saved());
+      await until(() => p.currentTrack != null);
+      await p.seekTo(const Duration(seconds: 20));
+      expect(p.position, const Duration(seconds: 20));
+      expect(p.restoredResumePoint, const Duration(seconds: 20));
+      p.dispose();
+    });
+
     test('the shuffle order comes back as it was', () async {
       final p = await boot(saved(shuffle: true));
       await until(() => p.currentTrack != null);
