@@ -411,6 +411,7 @@ class UpdateService extends ChangeNotifier {
     }
 
     final token = _token = CancelToken();
+    final epoch = _epoch;
     final dir = await _ensureDir();
     if (_disposed) return;
     if (dir == null) {
@@ -451,7 +452,9 @@ class UpdateService extends ChangeNotifier {
       outcome = DownloadOutcome.failed(kDownloadInterruptedMessage);
     }
     _token = null;
-    if (_disposed) return;
+    // The channel changed meanwhile: this release is no longer on offer. (A
+    // cancel is not heard while the file is being verified.)
+    if (_disposed || epoch != _epoch) return;
 
     switch (outcome) {
       case DownloadCompleted(:final file):

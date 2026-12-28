@@ -110,6 +110,28 @@ class FakeDownloader extends UpdateDownloader {
   }
 }
 
+/// Hashing cannot be cancelled: the file is finished whatever happens.
+class _SlowVerify extends FakeDownloader {
+  _SlowVerify() : super(_apk);
+
+  final Completer<void> hashed = Completer<void>();
+
+  @override
+  Future<DownloadOutcome> download(
+    ReleaseAsset asset, {
+    required Directory dir,
+    void Function(DownloadProgress)? onProgress,
+    void Function()? onVerifying,
+    CancelToken? cancel,
+  }) async {
+    onVerifying?.call();
+    await hashed.future;
+    dir.createSync(recursive: true);
+    return DownloadOutcome.completed(
+        File(joinPath(dir, asset.name))..writeAsBytesSync(bytes));
+  }
+}
+
 /// Preferences that fail on every touch.
 class _ThrowingPrefs implements SharedPreferences {
   @override
@@ -1524,6 +1546,21 @@ void main() {
       expect(base.isBusy, isFalse);
       expect(const UpdateState(status: UpdateStatus.downloading).isBusy, isTrue);
     });
+  });
+
+  test('switching channel while a file is verified drops that download', () async {
+    final slow = _SlowVerify();
+    dl = slow;
+    final s = await available();
+    final running = s.download();
+    await until(() => s.status == UpdateStatus.verifying);
+
+    await s.setChannel(UpdateChannel.beta);
+    slow.hashed.complete();
+    await running;
+
+    expect(s.status, UpdateStatus.idle);
+    expect(s.downloadedPath, isNull);
   });
 }
 

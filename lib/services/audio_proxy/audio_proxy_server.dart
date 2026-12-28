@@ -114,6 +114,13 @@ int headBytesFor({
 ///  * Without a cache path the proxy forwards each GET (with its Range) and
 ///    writes nothing.
 class AudioProxyServer {
+  AudioProxyServer({this.stallTimeout = const Duration(seconds: 30)});
+
+  /// No answer, or no byte of one, for this long ends an upstream request. A
+  /// socket can go quiet without ever closing, and a download stuck like that
+  /// was followed by every later request for the same song.
+  final Duration stallTimeout;
+
   late final HttpServer _http;
   late final HttpClient _client;
   final Map<String, _Source> _sources = {};
@@ -152,12 +159,11 @@ class AudioProxyServer {
       cache =
           _caches.putIfAbsent(cachePath, () => _Cache(cachePath, url, headers));
       cache.refs++;
-      // A fresh registration carries a fresh signed URL; a download that is
-      // not running yet (or died on a stale one) should use it.
-      if (cache.download == null) {
-        cache.url = url;
-        cache.headers = headers;
-      }
+      // A fresh registration carries a fresh signed URL. Whatever is running
+      // already holds its own; what starts next (after that one dies on a
+      // stale URL, say) must use this one.
+      cache.url = url;
+      cache.headers = headers;
     }
     _sources[token] = _Source(url, headers, cache);
   }
@@ -229,8 +235,11 @@ class AudioProxyServer {
   Future<HeadFetch> _fetchHead(
       _Cache cache, int wantMs, int durationMs, int chunkBytes, int connections) async {
     final clock = Stopwatch()..start();
+    // One URL for the whole head: a newer one may be another format of the song.
+    final url = cache.url;
+    final headers = cache.headers;
     try {
-      final first = await _getRange(cache, 0, chunkBytes - 1);
+      final first = await _getRange(url, headers, 0, chunkBytes - 1);
       if (first.status == HttpStatus.ok) {
         return HeadFetch(HeadOutcome.noRange, ms: clock.elapsedMilliseconds, ttfbMs: first.ttfbMs);
       }
@@ -265,7 +274,7 @@ class AudioProxyServer {
           if (i >= count) return;
           for (var attempt = 0;; attempt++) {
             try {
-              final got = await _getRange(cache, start(i), endEx(i) - 1);
+              final got = await _getRange(url, headers, start(i), endEx(i) - 1);
               if (got.status != HttpStatus.partialContent || got.bytes.length != endEx(i) - start(i)) {
                 throw HttpException('range ${start(i)}-${endEx(i) - 1} answered ${got.status} '
                     'with ${got.bytes.length} bytes');
@@ -313,12 +322,12 @@ class AudioProxyServer {
     }
   }
 
-  /// One ranged GET of [cache]'s upstream, whole body in memory (a chunk is a few hundred KB). A status
+  /// One ranged GET of an upstream, whole body in memory (a chunk is a few hundred KB). A status
   /// other than 206 is reported, not thrown: 200 means the host ignores Range.
   Future<({int status, int? total, Uint8List bytes, int ttfbMs})> _getRange(
-      _Cache cache, int from, int toInclusive) async {
+      String url, Map<String, String> headers, int from, int toInclusive) async {
     final clock = Stopwatch()..start();
-    final res = await _open(cache.url, cache.headers, range: 'bytes=$from-$toInclusive', anyStatus: true);
+    final res = await _open(url, headers, range: 'bytes=$from-$toInclusive', anyStatus: true);
     final ttfb = clock.elapsedMilliseconds;
     if (res.statusCode != HttpStatus.partialContent) {
       await res.listen(null).cancel(); // frees the connection (a 200 would send the whole song)
@@ -327,7 +336,7 @@ class AudioProxyServer {
     final range = res.headers.value(HttpHeaders.contentRangeHeader);
     final total = range == null ? null : int.tryParse(range.split('/').last.trim());
     final out = BytesBuilder(copy: false);
-    await for (final chunk in res) {
+    await for (final chunk in res.timeout(stallTimeout)) {
       out.add(chunk);
     }
     return (status: res.statusCode, total: total, bytes: out.takeBytes(), ttfbMs: ttfb);
@@ -458,7 +467,8 @@ class AudioProxyServer {
     }
     response.contentLength = upstream.contentLength;
     reader.sent = true;
-    await response.addStream(upstream);
+    // The clock stops while the player is not reading (the stream is paused).
+    await response.addStream(upstream.timeout(stallTimeout));
   }
 
   Future<void> _serveCached(
@@ -528,7 +538,7 @@ class AudioProxyServer {
     _begin(reader, head.contentType,
         rangeOk: true, total: head.total, span: span);
     reader.sent = true;
-    await reader.response.addStream(upstream);
+    await reader.response.addStream(upstream.timeout(stallTimeout));
   }
 
   /// The status line and headers for a 200 (no [span]) or a 206.
@@ -617,7 +627,7 @@ class AudioProxyServer {
       await cache.writeContentType(head.contentType);
       download.head.complete(head);
 
-      await for (final chunk in upstream) {
+      await for (final chunk in upstream.timeout(stallTimeout)) {
         await out.writeFrom(chunk);
         download.written += chunk.length;
         download._wake();
@@ -674,7 +684,10 @@ class AudioProxyServer {
     }
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
-    final response = await request.close();
+    final response = await request.close().timeout(stallTimeout, onTimeout: () {
+      request.abort();
+      throw TimeoutException('the upstream did not answer', stallTimeout);
+    });
     final ok = anyStatus ||
         (expect == null
             ? response.statusCode >= 200 && response.statusCode < 300

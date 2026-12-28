@@ -41,6 +41,7 @@ class DownloadManager extends ChangeNotifier {
     this.onStaleStream,
     ChunkedDownloader? downloader,
     Future<Directory> Function()? baseDirectory,
+    this.artworkTimeout = const Duration(seconds: 20),
   })  : _downloader = downloader ?? ChunkedDownloader(),
         _baseDirectory = baseDirectory ?? getApplicationSupportDirectory;
 
@@ -51,6 +52,9 @@ class DownloadManager extends ChangeNotifier {
   /// A resolved URL turned out to be expired (403/410): forget it so the next
   /// resolve gets a fresh one.
   final void Function(String streamId)? onStaleStream;
+
+  /// How long a cover may go without a byte before the song stops waiting.
+  final Duration artworkTimeout;
 
   final ChunkedDownloader _downloader;
   final Future<Directory> Function() _baseDirectory;
@@ -121,7 +125,8 @@ class DownloadManager extends ChangeNotifier {
         final l = await compute(_jsonDecodeData, s);
         final dDir = await getDownloadsDirectory();
 
-        _metadata = {};
+        // Filled aside: nobody sees (or saves) a half-loaded library.
+        final loaded = <String, Map<String, dynamic>>{};
         for (var i in l) {
           if (i['id'] != null && i['filePath'] != null && i['track'] != null) {
             String storedPath = i['filePath'];
@@ -141,7 +146,7 @@ class DownloadManager extends ChangeNotifier {
               }
             }
 
-            _metadata[id] = {
+            loaded[id] = {
               'track': Track.fromJson(Map<String, dynamic>.from(i['track'] as Map)),
               'filePath': finalPath,
               'artPath': i['artPath'] as String?,
@@ -151,6 +156,13 @@ class DownloadManager extends ChangeNotifier {
             };
           }
         }
+        // A download may have finished meanwhile.
+        final finishedMeanwhile = _metadata.isNotEmpty;
+        _metadata = {...loaded, ..._metadata};
+        // A list read before this point was cached without these songs.
+        _invalidateCache();
+        notifyListeners();
+        if (finishedMeanwhile) await _saveMetadataInternal();
       }
     } catch (e) {
       if (kDebugMode) debugPrint("DownloadManager: Error loading download metadata: $e");
@@ -160,7 +172,12 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> saveMetadata() => _saveMetadataInternal();
 
+  /// Encodes run on other isolates and can finish in either order: only the
+  /// newest save is written. (Not a queue: nothing waits on an earlier save.)
+  int _metadataSaves = 0;
+
   Future<void> _saveMetadataInternal() async {
+    final save = ++_metadataSaves;
     final l = _metadata.values
         .map((m) => {
               'id': (m['track'] as Track).id,
@@ -173,7 +190,8 @@ class DownloadManager extends ChangeNotifier {
         .toList();
     try {
       final p = await SharedPreferences.getInstance();
-      await p.setString(_metadataKey, await compute(_jsonEncodeData, l));
+      final encoded = await compute(_jsonEncodeData, l);
+      if (save == _metadataSaves) await p.setString(_metadataKey, encoded);
     } catch (e) {
       onTransientFailure('Save dl meta', _saveMetadataInternal);
     }
@@ -360,7 +378,9 @@ class DownloadManager extends ChangeNotifier {
     if (track.albumArtUrl.isEmpty || !track.albumArtUrl.contains('://')) return '';
     try {
       final aP = await _buildArtDownloadPath(track.id);
-      await _dio.download(track.albumArtUrl, aP, cancelToken: cT);
+      await _dio.download(track.albumArtUrl, aP,
+          cancelToken: cT,
+          options: Options(receiveTimeout: artworkTimeout));
       return aP;
     } catch (e) {
       if (kDebugMode) debugPrint('DownloadManager: Art download failed: $e');
@@ -454,7 +474,8 @@ class DownloadManager extends ChangeNotifier {
     final cached = _downloadedTracksCache;
     if (cached != null) return cached;
     List<String> missing = [];
-    for (var e in _metadata.entries) {
+    // A copy: downloads finish (and delete) while the files are checked.
+    for (var e in _metadata.entries.toList()) {
       final p = e.value['filePath'] as String?;
       if (p == null || !(await File(p).exists())) missing.add(e.key);
     }

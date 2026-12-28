@@ -1,0 +1,281 @@
+// A scripted player and stream resolver, so the provider's playback races can be
+// driven step by step.
+//
+// [FakeAudio] copies the one behaviour of just_audio that matters here: stop()
+// releases the decoders but KEEPS the queue and the current index, so hasNext
+// stays true on a stopped player and a seek on it still moves the index.
+
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart' show MediaItem;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/services/audio_service.dart';
+import 'package:music_streaming_app/services/innertube/innertube_service.dart';
+import 'package:music_streaming_app/services/stream_resolution_service.dart';
+
+class FakeAudio extends Fake implements AudioService {
+  final List<String> window = <String>[];
+  int index = 0;
+  bool playing = false;
+  bool loaded = false;
+
+  /// What the listener can hear, or null.
+  String? get audible => playing && window.isNotEmpty ? window[index] : null;
+
+  final _position = StreamController<Duration>.broadcast();
+  final _duration = StreamController<Duration>.broadcast();
+  final _playing = StreamController<bool>.broadcast();
+  final _state = StreamController<PlayerState>.broadcast();
+  final _window = StreamController<String?>.broadcast();
+  final _next = StreamController<void>.broadcast();
+  final _previous = StreamController<void>.broadcast();
+  final _errors = StreamController<String>.broadcast();
+
+  @override
+  Stream<Duration> get onPositionChanged => _position.stream;
+  @override
+  Stream<Duration> get onDurationChanged => _duration.stream;
+  @override
+  Stream<bool> get onPlaybackStateChanged => _playing.stream;
+  @override
+  Stream<PlayerState> get playerStateStream => _state.stream;
+  @override
+  Stream<String?> get windowIndexStream => _window.stream;
+  @override
+  Stream<void> get onSkipToNext => _next.stream;
+  @override
+  Stream<void> get onSkipToPrevious => _previous.stream;
+  @override
+  Stream<String> get onPlaybackError => _errors.stream;
+
+  @override
+  VoidCallback? beforeTransport;
+  @override
+  VoidCallback? engineEvent;
+
+  void _setPlaying(bool value) {
+    playing = value;
+    _playing.add(value);
+  }
+
+  @override
+  Future<IndexedAudioSource?> buildSource({
+    String? url,
+    bool isLocal = false,
+    Map<String, String>? headers,
+    String? title,
+    String? artist,
+    String? artUri,
+    String? id,
+    bool cacheWrites = true,
+  }) async =>
+      AudioSource.uri(Uri.parse('http://fake/$id'),
+          tag: MediaItem(id: id!, title: title ?? ''));
+
+  String _idOf(AudioSource s) =>
+      ((s as IndexedAudioSource).tag as MediaItem).id;
+
+  @override
+  Future<void> playSources(
+    List<AudioSource> sources, {
+    int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
+    String? title,
+    String? artist,
+    String? artUri,
+    String? id,
+  }) async {
+    window
+      ..clear()
+      ..addAll(sources.map(_idOf));
+    index = initialIndex;
+    loaded = true;
+    _setPlaying(true);
+    _window.add(window[index]);
+  }
+
+  @override
+  Future<void> playLocalFile(
+    String filePath, {
+    String? title,
+    String? artist,
+    String? artUri,
+    String? id,
+    bool hasPrevious = false,
+    bool hasNext = false,
+  }) async {
+    window
+      ..clear()
+      ..add(id ?? filePath);
+    index = 0;
+    loaded = true;
+    _setPlaying(true);
+  }
+
+  @override
+  Future<void> appendWindow(List<AudioSource> sources) async =>
+      window.addAll(sources.map(_idOf));
+
+  @override
+  Future<void> insertWindowAt(int at, AudioSource source) async {
+    final i = at.clamp(0, window.length);
+    window.insert(i, _idOf(source));
+    if (i <= index && window.length > 1) index++;
+  }
+
+  @override
+  List<String?> get windowTrackIds => List<String?>.of(window);
+  @override
+  String? get currentWindowId => window.isEmpty ? null : window[index];
+  @override
+  String? get nextWindowTrackId =>
+      index + 1 < window.length ? window[index + 1] : null;
+  @override
+  bool get hasNextInWindow => index + 1 < window.length;
+  @override
+  bool get hasPreviousInWindow => window.isNotEmpty && index > 0;
+  @override
+  bool get hasLoadedSource => loaded;
+
+  @override
+  Future<void> seekToNextInWindow() async {
+    if (!hasNextInWindow) return;
+    index++;
+    _window.add(window[index]);
+  }
+
+  @override
+  Future<void> seekToPreviousInWindow() async {
+    if (!hasPreviousInWindow) return;
+    index--;
+    _window.add(window[index]);
+  }
+
+  @override
+  Future<bool> advanceIntoWindow() async {
+    if (!hasNextInWindow) return false;
+    await seekToNextInWindow();
+    _setPlaying(true);
+    return true;
+  }
+
+  @override
+  Future<void> stop() async {
+    loaded = false; // the queue and index stay, as in just_audio
+    _setPlaying(false);
+  }
+
+  @override
+  Future<void> pause() async => _setPlaying(false);
+
+  @override
+  Future<void> resume() async {
+    if (loaded) _setPlaying(true);
+  }
+
+  @override
+  Future<void> seekTo(Duration position) async {}
+  @override
+  Future<void> setSkipSilence(bool enabled) async {}
+  @override
+  Future<void> setSpeed(double speed) async {}
+  @override
+  Future<void> setPitch(double pitch) async {}
+  @override
+  Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> applyRepeatMode({required bool repeatOne}) async {}
+  @override
+  Future<void> setShuffleOn(bool enabled) async {}
+  @override
+  Future<String?> cachedAudioFile(String id) async => null;
+  @override
+  void dispose() {}
+
+  /// Pushes what the player would report on its own.
+  void reportPosition(Duration d) => _position.add(d);
+  void reportDuration(Duration d) => _duration.add(d);
+}
+
+/// A stream resolver the test answers by hand: nothing resolves until [finish].
+class FakeResolver {
+  final Map<String, Completer<LegResult?>> _pending = {};
+  final Set<String> ready = <String>{};
+  final Set<String> failed = <String>{};
+
+  late final StreamResolutionService service = StreamResolutionService(
+    legs: [
+      (r) {
+        if (ready.contains(r.videoId)) return Future.value(_result(r.videoId));
+        if (failed.contains(r.videoId)) return Future.value();
+        return (_pending[r.videoId] ??= Completer<LegResult?>()).future;
+      }
+    ],
+    validate: (_, __) async => true,
+    failureThreshold: 1000,
+  );
+
+  LegResult _result(String id) =>
+      LegResult(url: 'http://stream/$id', source: 'fake');
+
+  /// Answers that there is no stream for [id].
+  void fail(String id) {
+    failed.add(id);
+    _pending.remove(id)?.complete(null);
+  }
+
+  /// Answers the request for [id], whether it has been made yet or not.
+  void finish(String id) {
+    ready.add(id);
+    _pending.remove(id)?.complete(_result(id));
+  }
+}
+
+/// An InnerTube that knows nothing, except what a test overrides.
+class QuietInnerTube extends Fake implements InnerTubeService {
+  @override
+  Future<void> warmUp() async {}
+  @override
+  Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) async =>
+      <Track>[];
+  @override
+  Future<List<Track>> searchSongs(String query, {int limit = 20}) async =>
+      <Track>[];
+  @override
+  Future<List<Track>> getTrendingTracks({int limit = 20}) async => <Track>[];
+  @override
+  Future<List<Track>> getHomeTracks({int limit = 20}) async => <Track>[];
+  @override
+  Future<List<Track>> getNewReleases({int limit = 24}) async => <Track>[];
+  @override
+  Future<Track?> fetchTrackLinks(String videoId) async => null;
+}
+
+/// An eleven-character id, like YouTube's.
+String videoId(String name) => 'vid_${name.padRight(7, '_')}';
+
+Track song(String name, {int? durationMs = 200000}) => Track(
+      id: videoId(name),
+      trackName: 'Song $name',
+      artistName: 'Artist $name',
+      albumName: 'Album $name',
+      previewUrl: '',
+      durationMs: durationMs,
+      source: 'youtube',
+    );
+
+/// The plugin channels a playTrack touches.
+void mockPlaybackChannels() {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+      (call) async => <String>['wifi']);
+}
+
+/// Lets the provider's init and unawaited work run.
+Future<void> settle([int ms = 50]) =>
+    Future<void>.delayed(Duration(milliseconds: ms));

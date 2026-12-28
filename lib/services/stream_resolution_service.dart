@@ -136,11 +136,15 @@ class StreamResolutionService {
     final inFlight = _inFlight[request.videoId];
     if (inFlight != null) return inFlight;
 
-    final future = _resolveUncached(request)
+    late final Future<ResolvedStream?> future;
+    future = _resolveUncached(request)
         // NOTE: block body on purpose — an expression body would return the
         // removed in-flight future and whenComplete would await itself.
         .whenComplete(() {
-          _inFlight.remove(request.videoId);
+          // Only its own entry: [clearCache] may have made room for a newer one.
+          if (identical(_inFlight[request.videoId], future)) {
+            _inFlight.remove(request.videoId);
+          }
         });
     _inFlight[request.videoId] = future;
     return future;
@@ -153,6 +157,7 @@ class StreamResolutionService {
     }
     if (healthy.isEmpty) return null;
 
+    final epoch = _epoch;
     ResolvedStream? winner;
     var outstanding = healthy.length;
     final raceDone = Completer<void>();
@@ -219,7 +224,7 @@ class StreamResolutionService {
 
     await raceDone.future;
 
-    if (winner != null) {
+    if (winner != null && epoch == _epoch) {
       _cache[request.videoId] = (winner!, DateTime.now());
       _evictIfNeeded();
     }
@@ -281,7 +286,15 @@ class StreamResolutionService {
     }
   }
 
-  void clearCache() => _cache.clear();
+  /// Forgets everything, resolves still running included: their URLs are signed
+  /// for the session that is being left.
+  void clearCache() {
+    _epoch++;
+    _cache.clear();
+    _inFlight.clear();
+  }
+
+  int _epoch = 0;
 
   /// Range-GET validation (2 bytes) — HEAD is rejected by some CDNs.
   static Future<bool> _defaultValidator(String url, String? userAgent) async {
@@ -294,8 +307,11 @@ class StreamResolutionService {
           .timeout(const Duration(milliseconds: 2500));
       request.headers.set('Range', 'bytes=0-1');
       if (userAgent != null) request.headers.set('User-Agent', userAgent);
-      final response = await request.close();
-      await response.drain<void>();
+      // Bounded too: a host that takes the request and says nothing would hold
+      // this video's resolve (and everyone sharing it) for ever.
+      final response =
+          await request.close().timeout(const Duration(seconds: 4));
+      await response.drain<void>().timeout(const Duration(seconds: 4));
       return response.statusCode == 200 || response.statusCode == 206;
     } catch (_) {
       return false;

@@ -1,0 +1,270 @@
+// What the listener does while something is still loading. Each test is one
+// interleaving: the stream resolver answers only when the test says so.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_lyrics_world.dart';
+import 'support/fake_playback.dart';
+
+/// A radio the test answers by hand.
+class _SlowRadio extends QuietInnerTube {
+  final Completer<List<Track>> radio = Completer<List<Track>>();
+
+  @override
+  Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) =>
+      radio.future;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeAudio audio;
+  late FakeResolver resolver;
+  late FakeLyricsWorld world;
+  late MusicProvider provider;
+
+  final a = song('A'), c = song('C'), b = song('B'), e = song('E');
+
+  Future<void> start({QuietInnerTube? tube}) async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    audio = FakeAudio();
+    resolver = FakeResolver();
+    world = FakeLyricsWorld();
+    provider = MusicProvider(
+      audioService: audio,
+      streamResolution: resolver.service,
+      innerTubeService: tube ?? QuietInnerTube(),
+      lyricsService: world.service,
+    );
+    await settle(400); // init subscribes to the player
+  }
+
+  tearDown(() {
+    try {
+      provider.dispose();
+    } catch (_) {}
+  });
+
+  /// A is playing from [A, C] and C is already in the player's window.
+  Future<void> playingA() async {
+    resolver
+      ..finish(a.id)
+      ..finish(c.id);
+    await provider.playTrackList([a, c], playlistId: 'first');
+    await settle();
+    expect(audio.audible, a.id);
+    expect(audio.window, [a.id, c.id]);
+  }
+
+  /// B was tapped, from [B, E]; its stream is still being resolved.
+  Future<void> tappedB() async {
+    unawaited(provider.playTrackList([b, e], playlistId: 'second'));
+    await settle();
+    expect(provider.currentTrack?.id, b.id);
+  }
+
+  test('next while the tapped song loads plays the one after it', () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    resolver.finish(e.id);
+    unawaited(provider.skipToNext());
+    await settle();
+
+    expect(audio.audible, e.id, reason: 'not the old list, and not silence');
+    expect(provider.currentTrack?.id, e.id);
+  });
+
+  test('a song that fails to load skips to the next one, not into silence',
+      () async {
+    await start();
+    await playingA();
+    resolver.finish(e.id);
+    // Every leg answers "nothing" for B.
+    provider.addListener(() {});
+    unawaited(provider.playTrackList([b, e], playlistId: 'second'));
+    await settle();
+    resolver.fail(b.id);
+    await settle(1500); // two retry backoffs
+
+    expect(audio.audible, e.id);
+    expect(provider.currentTrack?.id, e.id);
+  });
+
+  test('previous while the tapped song loads goes back, not into silence',
+      () async {
+    await start();
+    await playingA();
+    audio.reportPosition(const Duration(seconds: 30));
+    await settle();
+    await tappedB();
+
+    unawaited(provider.skipToPrevious());
+    await settle();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, a.id);
+    expect(provider.currentTrack?.id, a.id);
+  });
+
+  test('play pressed while a song loads over a paused one', () async {
+    await start();
+    await playingA();
+    await provider.pauseTrack();
+    await settle();
+    await tappedB();
+
+    unawaited(provider.resumeTrack());
+    await settle();
+    expect(audio.audible, isNot(a.id),
+        reason: 'the screen shows B: A must not start sounding under it');
+
+    resolver.finish(b.id);
+    await settle();
+    expect(audio.audible, b.id);
+  });
+
+  test('stop while a song loads stays stopped', () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    await provider.stopTrack();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, isNull);
+  });
+
+  test('a file played from the Library is not replaced by a song that was loading',
+      () async {
+    await start();
+    final dir = Directory.systemTemp.createTempSync('offline');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/song.m4a')
+      ..writeAsBytesSync(List.filled(60 * 1024, 0));
+    final local = Track(
+      id: 'local_1',
+      trackName: 'Mine',
+      artistName: 'Me',
+      albumName: '',
+      previewUrl: file.path,
+      source: 'local',
+    );
+    await playingA();
+    await tappedB();
+
+    await provider.playOfflineTrack(local, contextList: [local]);
+    await settle();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, local.id);
+    expect(provider.currentTrack?.id, local.id);
+  });
+
+  test('a loading song does not show the previous song\'s time or length',
+      () async {
+    await start();
+    await playingA();
+    audio
+      ..reportDuration(const Duration(seconds: 200))
+      ..reportPosition(const Duration(seconds: 90));
+    await settle();
+
+    final unknown = song('U', durationMs: null);
+    unawaited(provider.playTrack(unknown));
+    await settle();
+
+    expect(provider.position, Duration.zero);
+    expect(provider.duration, Duration.zero);
+    expect(
+      world.log.where((call) => call.args['title'] == unknown.trackName),
+      isEmpty,
+      reason: 'lyrics are not asked for with the length of the song before',
+    );
+  });
+
+  test('restarting a song while its lyrics load does not leave them loading',
+      () async {
+    await start();
+    world[LyricsProvider.lrcRed]
+        .reply(wordSyncedLines('words'), delay: const Duration(milliseconds: 200));
+    resolver.finish(a.id);
+    await provider.playTrack(a);
+    audio.reportPosition(const Duration(seconds: 30));
+    await settle();
+    expect(provider.isLoadingLyrics, isTrue);
+
+    await provider.skipToPrevious(); // more than 3 s in: restarts the song
+    await settle(1000);
+
+    expect(provider.currentTrack?.id, a.id);
+    expect(provider.isLoadingLyrics, isFalse);
+    expect(provider.currentLyrics, isNotEmpty);
+  });
+
+  test('next waiting for the radio does not replace a song tapped meanwhile',
+      () async {
+    final tube = _SlowRadio();
+    await start(tube: tube);
+    resolver
+      ..finish(a.id)
+      ..finish(b.id)
+      ..finish(e.id);
+    await provider.playTrack(a); // no list: next has to wait for the radio
+    await settle();
+
+    unawaited(provider.skipToNext());
+    await settle();
+    await provider.playTrack(b);
+    await settle();
+    tube.radio.complete([e]);
+    await settle(200);
+
+    expect(provider.currentTrack?.id, b.id);
+    expect(audio.audible, b.id);
+  });
+
+  test('tapping a card that cannot play does not cancel the loading song',
+      () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    await provider.playTrack(Track(
+        id: 'MPREb_album', trackName: 'An album', artistName: '', albumName: '', previewUrl: ''));
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, b.id);
+  });
+
+  test('losing the network does not start a paused song', () async {
+    await start();
+    final local = Track(
+        id: 'local_2',
+        trackName: 'Mine',
+        artistName: 'Me',
+        albumName: '',
+        previewUrl: '/music/mine.m4a',
+        source: 'local');
+    // As a restored session leaves it: on screen, never started.
+    provider.debugSetCurrentTrack(local);
+
+    provider.goOffline();
+    await settle();
+
+    expect(audio.audible, isNull);
+  });
+}

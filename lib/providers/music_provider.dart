@@ -737,6 +737,14 @@ for (final track in releases)
     notifyListeners();
   }
 
+  /// A retry of a search is only for the search still on screen: run after a
+  /// newer one, it would open a session of its own and replace it.
+  void _retrySearch(String description, Future<dynamic> Function() run) {
+    final gen = _searchGeneration;
+    _addToRetryQueue(_RetryOperation(description,
+        () => _isCurrentSearchSession(gen) ? run() : Future<void>.value()));
+  }
+
   void _resetSearchSession() {
     _searchGeneration++;
     _searchPhase = SearchPhase.idle;
@@ -866,14 +874,17 @@ for (final track in releases)
   // Search Caching (Speed up back/forth)
   final Map<String, List<Track>> _searchCache = {};
 
+  /// Stands in for the device scan, for tests.
+  @visibleForTesting
+  void debugSetLocalTracks(List<Track> tracks) => _localTracks = tracks;
+
   // Services
-  final AudioService _audioService = AudioService();
+  final AudioService _audioService;
   final SpotifyService _spotifyService = SpotifyService();
   final LocalMusicService _localMusicService = LocalMusicService();
   final NetworkService _networkService = NetworkService();
   final InnerTubeService _innerTubeService;
-  final StreamResolutionService _streamResolution =
-      StreamResolutionService.instance;
+  final StreamResolutionService _streamResolution;
   final CastService _castService = CastService(); // Cast Service Instance
 
   /// Download engine (state owner). MusicProvider stays the façade.
@@ -1334,7 +1345,6 @@ for (final track in releases)
     final targetTrack = _currentTrack;
     if (targetTrack == null) return;
     final targetTrackId = targetTrack.id;
-    final int playbackGeneration = _playbackGeneration;
 
     // Return if already loaded for this track AND not forcing refresh
     if (!forceRefresh &&
@@ -1384,7 +1394,6 @@ for (final track in releases)
         unawaited(_runLyricsLookup(
           targetTrack: targetTrack,
           generation: generation,
-          playbackGeneration: playbackGeneration,
           skipLyricsCache: skipLyricsCache,
         ));
       });
@@ -1394,7 +1403,6 @@ for (final track in releases)
     await _runLyricsLookup(
       targetTrack: targetTrack,
       generation: generation,
-      playbackGeneration: playbackGeneration,
       skipLyricsCache: skipLyricsCache,
     );
   }
@@ -1402,13 +1410,13 @@ for (final track in releases)
   Future<void> _runLyricsLookup({
     required Track targetTrack,
     required int generation,
-    required int playbackGeneration,
     required bool skipLyricsCache,
   }) async {
     final targetTrackId = targetTrack.id;
+    // Not the playback generation: previous, next and stop move it while the
+    // same song stays on screen, and its lyrics would then never land.
     bool stale() =>
         generation != _lyricsGeneration ||
-        playbackGeneration != _playbackGeneration ||
         _currentTrack == null ||
         _currentTrack!.id != targetTrackId;
 
@@ -1700,7 +1708,12 @@ for (final track in releases)
     @visibleForTesting TransitionSettings? transitionSettings,
     @visibleForTesting SessionStore? sessionStore,
     @visibleForTesting InnerTubeService? innerTubeService,
+    @visibleForTesting AudioService? audioService,
+    @visibleForTesting StreamResolutionService? streamResolution,
   })  : _accentController = accentController,
+        _audioService = audioService ?? AudioService(),
+        _streamResolution =
+            streamResolution ?? StreamResolutionService.instance,
         _innerTubeService = innerTubeService ?? InnerTubeService.instance,
         _sessionStore = sessionStore ?? SessionStore.instance,
         _lyricsService = lyricsService ?? LyricsService(),
@@ -3509,6 +3522,7 @@ for (final track in releases)
     }
 
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
+    _windowIsStale = false; // the player moved there itself
     listeningStats.onTrackChanged(_currentTrack);
     // A new current track clears the dry-window latch, so whichever track
     // finishes next gets its own repair rather than being skipped as "already
@@ -3762,9 +3776,14 @@ for (final track in releases)
     return null;
   }
 
+  /// True from the moment the screen moves to a new song until the player
+  /// holds it. Until then the player's queue, neighbours and position are the
+  /// previous song's (stop() keeps them), so skip and previous must not use them.
+  bool _windowIsStale = false;
+
   Future<void> skipToNext() async {
     debugPrint('MusicProvider: SkipNext requested.');
-    _playbackGeneration++; // invalidate stale async continuations
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
     if (_currentTrack == null) return;
     await _landNativeHandoff();
 
@@ -3778,7 +3797,7 @@ for (final track in releases)
     // playlist's next, which is almost never what a station-fed window holds,
     // so nearly every skip took the slow, wrong path - and the station had no
     // branch at all, so it was skipped over entirely.
-    if (_audioService.hasNextInWindow) {
+    if (!_windowIsStale && _audioService.hasNextInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: skip inside window');
       await _audioService.seekToNextInWindow();
       return;
@@ -3806,6 +3825,8 @@ for (final track in releases)
       // Last resort before stopping dead: seed the station from the current
       // track, then read the decision again.
       await _autoFillQueue(_currentTrack!);
+      // The radio can take seconds: a tap meanwhile wins.
+      if (gen != _playbackGeneration) return;
       next = _peekNextAfter(_currentTrack?.id);
     }
     if (next == null) {
@@ -3832,7 +3853,7 @@ for (final track in releases)
     _playbackGeneration++;
     if (_currentTrack == null) return;
     await _landNativeHandoff();
-    if (_position > const Duration(seconds: 3)) {
+    if (!_windowIsStale && _position > const Duration(seconds: 3)) {
       await seekTo(Duration.zero);
       if (!_isPlaying) await resumeTrack();
       return;
@@ -3845,7 +3866,7 @@ for (final track in releases)
 
     // 0. If the player already holds the preceding track, going back is a
     // seek inside its own window — instant, and no re-resolve.
-    if (_audioService.hasPreviousInWindow) {
+    if (!_windowIsStale && _audioService.hasPreviousInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: previous inside window');
       await _audioService.seekToPreviousInWindow();
       return;
@@ -3938,18 +3959,6 @@ for (final track in releases)
       return;
     }
 
-    final gen = ++_playbackGeneration; // invalidate stale async continuations
-    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
-    // listener starts (Search, a card, an album) gets autoplay again.
-    if (setContext) _suppressAutoplayOnce = false;
-    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
-    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
-
-    // Resume audio service if it was stopped
-    // await _audioService.resume(); // (Not needed, play() handles it)
-
-    _clearError();
-
     // FIX: Early validation for non-playable track IDs
     // Playlist/Album/Channel IDs cannot be streamed - they need to be browsed first
     final trackId = track.id;
@@ -3971,9 +3980,20 @@ for (final track in releases)
       }
       return; // Don't try to play, don't skip - just return early
     }
+
+    // Only a song that can play supersedes the one loading.
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
+    // listener starts (Search, a card, an album) gets autoplay again.
+    if (setContext) _suppressAutoplayOnce = false;
+    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
+    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
+    _clearError();
+
     try {
-      // Stop current playback if any
-      if (_isPlaying) {
+      // Stop current playback if any. A paused song too: left loaded, the play
+      // button sounds it under the new song's title while that one resolves.
+      if (_isPlaying || _audioService.hasLoadedSource) {
         await _audioService.stop();
       }
 
@@ -4014,6 +4034,14 @@ for (final track in releases)
       }
 
       _currentTrack = sanitizedTrack;
+      _windowIsStale = true;
+      // Time and length belong to the song before: the lyric lookup below must
+      // not take its length, nor the scrubber its position.
+      _position = _resumeStartFor(sanitizedTrack.id);
+      _duration = Duration(
+        microseconds: (sanitizedTrack.durationMs ?? 0) *
+            Duration.microsecondsPerMillisecond,
+      );
       listeningStats.onTrackChanged(sanitizedTrack);
       _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = false;
@@ -4166,6 +4194,7 @@ for (final track in releases)
             artUri: effectiveTrack.albumArtUrl,
             id: effectiveTrack.id,
           );
+          if (gen == _playbackGeneration) _windowIsStale = false;
           // Used: the player started there.
           if (_resumeStart?.trackId == effectiveTrack.id) _resumeStart = null;
           break;
@@ -4322,6 +4351,10 @@ for (final track in releases)
       bool clearQueue = true,
       List<Track>? contextList,
       bool recordHistory = true}) async {
+    // A file started from the Library screens comes straight here: an online
+    // song still resolving must not replace it.
+    final gen = ++_playbackGeneration;
+    _playPrefetchTimer?.cancel();
     _clearError();
     _nativeView.clear();
 
@@ -4335,6 +4368,7 @@ for (final track in releases)
 
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
+    _windowIsStale = true;
     _paletteService.clear();
     _isOfflineTrack = true;
     _updateCurrentIndex();
@@ -4350,7 +4384,11 @@ for (final track in releases)
     updatePalette();
 
     try {
-      if (_isPlaying) await _audioService.stop();
+      // A song still loading over a paused one leaves that one loaded too.
+      if (_isPlaying || _audioService.hasLoadedSource) {
+        await _audioService.stop();
+      }
+      if (gen != _playbackGeneration) return;
 
       String filePath;
       bool isDownloaded = _downloads.metadata.containsKey(track.id);
@@ -4372,6 +4410,7 @@ for (final track in releases)
       // Validate Existence AND Size
       bool fileExists = await file.exists();
       int fileSize = fileExists ? await file.length() : 0;
+      if (gen != _playbackGeneration) return;
 
       if (!fileExists || fileSize < 50 * 1024) {
         // Check for validity (< 50KB assumed corrupt)
@@ -4418,6 +4457,7 @@ for (final track in releases)
         String contextDesc;
         if (isDownloaded) {
           contextTracks = await getDownloadedTracks();
+          if (gen != _playbackGeneration) return;
           contextDesc = "Downloads";
         } else {
           contextTracks = _localTracks;
@@ -4445,10 +4485,12 @@ for (final track in releases)
         hasNext: _hasNext(),
         hasPrevious: _hasPrevious(),
       );
+      _windowIsStale = false;
 
       _updateRecentlyPlayed(track);
       notifyListeners();
     } catch (e, s) {
+      if (gen != _playbackGeneration) return;
       if (kDebugMode) {
         debugPrint('MusicProvider: ERROR PLAYING OFFLINE TRACK');
         debugPrint('Track: ${track.trackName}');
@@ -4638,6 +4680,8 @@ for (final track in releases)
   }
 
   Future<void> stopTrack() async {
+    // A song still loading must not start after this.
+    _playbackGeneration++;
     if (_isStopping) return;
     _isStopping = true;
     _nativeView.clear();
@@ -5449,6 +5493,9 @@ for (final track in releases)
 
   Future<bool> _switchToOfflineVersionIfAvailable() async {
     if (_currentTrack == null || _isOfflineTrack) return false;
+    // Only what is sounding moves over. A paused or just-restored song stays
+    // quiet: a dropped connection is not a press of play.
+    if (!_isPlaying) return false;
     final downloadedPath = await getDownloadedTrackPath(_currentTrack!.id);
     final isLocalSource = _currentTrack!.source == 'local';
     final String? offlinePath =
@@ -5539,13 +5586,23 @@ for (final track in releases)
     }
   }
 
+  /// The library lists are encoded on another isolate, so an older, larger
+  /// save can finish after a newer one: only the newest save of a list is
+  /// written. (Not a queue: nothing here waits on an earlier save.)
+  final Map<String, int> _librarySaves = {};
+
+  Future<void> _writeLibraryList(
+      String key, List<Object?> Function() snapshot) async {
+    final save = _librarySaves[key] = (_librarySaves[key] ?? 0) + 1;
+    final p = await SharedPreferences.getInstance();
+    final encoded = await compute(_jsonEncode, snapshot());
+    if (save == _librarySaves[key]) await p.setString(key, encoded);
+  }
+
   Future<void> _saveLikedSongs() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'likedSongs',
-          await compute(
-              _jsonEncode, _likedSongs.map((t) => t.toJson()).toList()));
+      await _writeLibraryList(
+          'likedSongs', () => _likedSongs.map((t) => t.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save liked', _saveLikedSongs));
     }
@@ -5635,11 +5692,8 @@ for (final track in releases)
 
   Future<void> _saveRecentlyPlayed() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'recentlyPlayed',
-          await compute(
-              _jsonEncode, _recentlyPlayed.map((t) => t.toJson()).toList()));
+      await _writeLibraryList('recentlyPlayed',
+          () => _recentlyPlayed.map((t) => t.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save recent', _saveRecentlyPlayed));
     }
@@ -5869,11 +5923,8 @@ for (final track in releases)
 
   Future<void> saveUserPlaylists() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'userPlaylists',
-          await compute(
-              _jsonEncode, _userPlaylists.map((pl) => pl.toJson()).toList()));
+      await _writeLibraryList('userPlaylists',
+          () => _userPlaylists.map((pl) => pl.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save playlists', saveUserPlaylists));
     }
@@ -6736,8 +6787,8 @@ for (final track in releases)
       if (onlineFailed && localResults.isEmpty) {
         _errorMessage = 'Search failed for "$query". Check your connection.';
         _searchedTracks = [];
-        _addToRetryQueue(_RetryOperation('Search tracks: $query',
-            () => searchTracks(query, forceRefresh: true)));
+        _retrySearch('Search tracks: $query',
+            () => searchTracks(query, forceRefresh: true));
         _finishSearchSession(gen, hasResults: false, error: _errorMessage);
         return [];
       }
@@ -6745,11 +6796,14 @@ for (final track in releases)
       // Combine results (Local first)
       _searchedTracks = [...localResults, ...onlineResults];
 
-      // Update Search Cache (limit size to 10 entries)
-      if (_searchCache.length >= 10) {
-        _searchCache.remove(_searchCache.keys.first);
+      // Update Search Cache (limit size to 10 entries). Not when the network
+      // half failed: the local matches alone would answer this query from now on.
+      if (!onlineFailed) {
+        if (_searchCache.length >= 10) {
+          _searchCache.remove(_searchCache.keys.first);
+        }
+        _searchCache[cacheKey] = _searchedTracks;
       }
-      _searchCache[cacheKey] = _searchedTracks;
 
       if (kDebugMode) {
         debugPrint(
@@ -6762,8 +6816,8 @@ for (final track in releases)
       if (!_isCurrentSearchSession(gen)) return _searchedTracks;
       _errorMessage = 'Search failed for "$query": ${e.toString()}';
       _searchedTracks = []; // Clear results on error
-      _addToRetryQueue(_RetryOperation('Search tracks: $query',
-          () => searchTracks(query, forceRefresh: true)));
+      _retrySearch('Search tracks: $query',
+          () => searchTracks(query, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
       return []; // Return empty list on error
     }
@@ -6849,8 +6903,8 @@ for (final track in releases)
     } catch (e) {
       if (!_isCurrentSearchSession(gen)) return;
       _errorMessage = 'Failed for $artistName.';
-      _addToRetryQueue(_RetryOperation('Fetch artist: $artistName',
-          () => fetchArtistTracks(artistName, forceRefresh: true)));
+      _retrySearch('Fetch artist: $artistName',
+          () => fetchArtistTracks(artistName, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
     }
   }
@@ -7010,9 +7064,13 @@ for (final track in releases)
     return _innerTubeService.getAlbumTracks(albumBrowseId);
   }
 
+  /// The genre last asked for; a slower, older answer is only cached.
+  String? _genreShown;
+
   Future<void> fetchGenreTracks(String genre,
       {bool forceRefresh = false}) async {
     final k = 'genre_$genre';
+    _genreShown = genre;
     if (!forceRefresh && _cachedTracks.containsKey(k)) {
       _genreTracks = _cachedTracks[k]!;
       notifyListeners();
@@ -7028,28 +7086,36 @@ for (final track in releases)
         debugPrint(
             'MusicProvider: Fetching genre tracks for "$genre" using ${_currentMusicSource.displayName}');
       }
+      final List<Track> found;
 
       // Use appropriate service based on current music source
       if (_currentMusicSource == MusicSource.local) {
         // For local, we don't have genre metadata, so search in album/track names
-        _genreTracks = _localTracks.where((track) {
+        found = _localTracks.where((track) {
           final searchLower = genre.toLowerCase();
           return track.trackName.toLowerCase().contains(searchLower) ||
               track.albumName.toLowerCase().contains(searchLower);
         }).toList();
       } else {
         // Use InnerTube for genre tracks
-        _genreTracks =
+        found =
             await _innerTubeService.searchSongs('$genre music', limit: 30);
       }
 
-      _cachedTracks[k] = _genreTracks;
+      _cachedTracks[k] = found;
       _capCache(_cachedTracks, 60);
+      if (genre != _genreShown) return;
+      _genreTracks = found;
       notifyListeners();
     } catch (e) {
+      // Not queued for a genre already left: the retry would bring it back.
+      if (genre != _genreShown) return;
       _errorMessage = 'Failed for $genre.';
-      _addToRetryQueue(_RetryOperation('Fetch genre: $genre',
-          () => fetchGenreTracks(genre, forceRefresh: true)));
+      _addToRetryQueue(_RetryOperation(
+          'Fetch genre: $genre',
+          () => genre == _genreShown
+              ? fetchGenreTracks(genre, forceRefresh: true)
+              : Future<void>.value()));
       notifyListeners();
     }
   }
@@ -7089,12 +7155,25 @@ for (final track in releases)
           !_isOfflineMode &&
           _networkService.isConnected) {
         final op = _retryQueue.removeAt(0);
+        var failed = false;
         try {
           await op.execute();
         } catch (e) {
+          failed = true;
+        }
+        // Most operations do not throw: they catch, and queue themselves again.
+        // That is the same failure, and counts against the same attempts.
+        var next = op;
+        final again =
+            _retryQueue.indexWhere((o) => o.description == op.description);
+        if (again >= 0) {
+          next = _retryQueue.removeAt(again);
+          failed = true;
+        }
+        if (failed) {
           if (op.attempts < _maxRetryAttempts) {
-            op.attempts++;
-            _retryQueue.add(op);
+            next.attempts = op.attempts + 1;
+            _retryQueue.add(next);
           } else {
             _errorMessage = "Failed ${op.description}.";
             notifyListeners();
@@ -7116,11 +7195,13 @@ for (final track in releases)
   }
 
   void clearSearchResults() {
-    _searchedTracks.clear();
-    _artistTracks.clear();
-    _playlistSearchResults.clear();
-    _videoSearchResults.clear();
-    _albumSearchResults.clear();
+    // New lists, not clear(): the caches hold these very objects, and some of
+    // the service's empty answers are const.
+    _searchedTracks = [];
+    _artistTracks = [];
+    _playlistSearchResults = [];
+    _videoSearchResults = [];
+    _albumSearchResults = [];
     _searchSuggestions = const [];
     _resetSearchSession();
     notifyListeners();
