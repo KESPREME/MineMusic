@@ -71,4 +71,22 @@ void main() {
             .timeout(const Duration(seconds: 5)),
         PrefetchOutcome.failed);
   });
+
+  test('a fresh URL given while the old one is downloading is the one kept',
+      () async {
+    final fresh = AudioUpstream(body);
+    await fresh.start();
+    addTearDown(fresh.stop);
+    upstream.holdAfter = 16 * 1024;
+    upstream.gate = Completer<void>();
+    server.register('a', upstream.url.toString(), const {}, cachePath);
+    final first = server.prefetchOutcome(cachePath);
+    await eventually(() => upstream.ranges.isNotEmpty);
+    // The player retries with a new signed URL before the old download dies.
+    server.register('b', fresh.url.toString(), const {}, cachePath);
+    expect(await first, PrefetchOutcome.failed);
+
+    expect(await server.prefetchOutcome(cachePath), PrefetchOutcome.done);
+    expect(fresh.ranges, hasLength(1));
+  });
 }
