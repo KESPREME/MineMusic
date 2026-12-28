@@ -62,4 +62,19 @@ void main() {
 
     expect((await manager.getDownloadedTracks()).length, 3);
   });
+
+  test('a download finishing while the list is read does not fail the read',
+      () async {
+    final ids = await _seed(dir, 5);
+    final manager = _manager(dir);
+    await manager.loadMetadata();
+
+    final read = manager.getDownloadedTracks();
+    manager.metadata['new'] = {
+      'track': _track('new'),
+      'filePath': '${dir.path}/${ids.first}.mp3',
+    };
+
+    expect((await read).map((t) => t.id), containsAll(<String>[...ids, 'new']));
+  });
 }

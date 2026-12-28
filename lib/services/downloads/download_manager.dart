@@ -462,7 +462,8 @@ class DownloadManager extends ChangeNotifier {
     final cached = _downloadedTracksCache;
     if (cached != null) return cached;
     List<String> missing = [];
-    for (var e in _metadata.entries) {
+    // A copy: downloads finish (and delete) while the files are checked.
+    for (var e in _metadata.entries.toList()) {
       final p = e.value['filePath'] as String?;
       if (p == null || !(await File(p).exists())) missing.add(e.key);
     }
