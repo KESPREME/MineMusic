@@ -24,6 +24,9 @@ class CollageArtwork extends StatelessWidget {
         children: [
           Expanded(
             child: Row(
+              // Each cover fills its quarter: a square one would otherwise keep
+              // its own height and leave a band of page colour around it.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
                   child: CachedNetworkImage(
@@ -48,6 +51,7 @@ class CollageArtwork extends StatelessWidget {
           ),
           Expanded(
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
                   child: CachedNetworkImage(
