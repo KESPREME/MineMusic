@@ -360,6 +360,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                             key: ValueKey(title),
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // Full width: the switcher centres a narrower child.
+                              const SizedBox(width: double.infinity),
                               if (open != null)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 4),
