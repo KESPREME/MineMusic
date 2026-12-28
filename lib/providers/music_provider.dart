@@ -5500,6 +5500,9 @@ for (final track in releases)
 
   Future<bool> _switchToOfflineVersionIfAvailable() async {
     if (_currentTrack == null || _isOfflineTrack) return false;
+    // Only what is sounding moves over. A paused or just-restored song stays
+    // quiet: a dropped connection is not a press of play.
+    if (!_isPlaying) return false;
     final downloadedPath = await getDownloadedTrackPath(_currentTrack!.id);
     final isLocalSource = _currentTrack!.source == 'local';
     final String? offlinePath =

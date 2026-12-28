@@ -249,4 +249,22 @@ void main() {
 
     expect(audio.audible, b.id);
   });
+
+  test('losing the network does not start a paused song', () async {
+    await start();
+    final local = Track(
+        id: 'local_2',
+        trackName: 'Mine',
+        artistName: 'Me',
+        albumName: '',
+        previewUrl: '/music/mine.m4a',
+        source: 'local');
+    // As a restored session leaves it: on screen, never started.
+    provider.debugSetCurrentTrack(local);
+
+    provider.goOffline();
+    await settle();
+
+    expect(audio.audible, isNull);
+  });
 }
