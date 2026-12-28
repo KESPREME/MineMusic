@@ -136,6 +136,52 @@ public final class MixNative {
         }
     }
 
+    /** Whether the plan plays the outgoing song at a changing speed: {@link #push} and {@link #pull}. */
+    public static boolean variableRate(long handle) {
+        if (!LOADED) return false;
+        try {
+            return nativeVariableRate(handle);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** A frames, counted from the takeover, needed to render the next {@code outFrames}. */
+    public static long neededInput(long handle, long outFrames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativeNeededInput(handle, outFrames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /**
+     * The outgoing song's next {@code frames} frames ({@code a} null = silence). Returns {@code frames}
+     * or a negative {@code ERR_*} code. Real-time safe.
+     */
+    public static int push(long handle, ByteBuffer a, int frames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativePush(handle, a, frames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
+    /**
+     * Renders what the pushed frames allow, at most {@code maxFrames}. Returns the frames written (0 while
+     * buffering) or a negative {@code ERR_*} code. Real-time safe.
+     */
+    public static int pull(long handle, ByteBuffer out, int maxFrames) {
+        if (!LOADED) return ERR_UNAVAILABLE;
+        try {
+            return nativePull(handle, out, maxFrames);
+        } catch (Throwable t) {
+            return ERR_INTERNAL;
+        }
+    }
+
     /** Releases a renderer from {@link #open}. Safe to call with 0. */
     public static void close(long handle) {
         if (!LOADED || handle == 0) return;
@@ -244,6 +290,14 @@ public final class MixNative {
                                           boolean dither, double[] info);
 
     private static native int nativeProcess(long handle, ByteBuffer a, ByteBuffer out, int frames);
+
+    private static native boolean nativeVariableRate(long handle);
+
+    private static native long nativeNeededInput(long handle, long outFrames);
+
+    private static native int nativePush(long handle, ByteBuffer a, int frames);
+
+    private static native int nativePull(long handle, ByteBuffer out, int maxFrames);
 
     private static native void nativeClose(long handle);
 

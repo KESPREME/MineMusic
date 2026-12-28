@@ -21,6 +21,39 @@ public interface MixRenderer {
      */
     boolean process(ByteBuffer a, ByteBuffer out, int frames);
 
+    /**
+     * True when the outgoing song plays at a changing speed (the plan's outRate): frames in and frames
+     * out then differ, and the three methods below are used instead of {@link #process}.
+     */
+    default boolean variableRate() {
+        return false;
+    }
+
+    /** A frames, counted from the takeover, that must have been pushed to render the next {@code outFrames}. */
+    default long neededInput(long outFrames) {
+        return 0;
+    }
+
+    /**
+     * The outgoing song's next {@code frames} frames, or null for silence. Pull everything ready before
+     * pushing again.
+     *
+     * @return false when the renderer failed.
+     */
+    default boolean push(ByteBuffer a, int frames) {
+        return false;
+    }
+
+    /**
+     * Renders what the pushed frames allow, at most {@code maxFrames}, into {@code out} (delayed by
+     * {@link #latencyFrames()}, as {@link #process}).
+     *
+     * @return the frames written (0 while the renderer is still buffering), negative when it failed.
+     */
+    default int pull(ByteBuffer out, int maxFrames) {
+        return -1;
+    }
+
     /** The deepest limiter gain reduction so far, dB (0 = none, negative = reduced). */
     double deepestGainDb();
 

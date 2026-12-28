@@ -181,6 +181,7 @@ Java_com_ryanheise_just_1audio_mix_MixNative_nativeOpen(JNIEnv* env, jclass, jst
 
 // Renders `frames` frames: `a` = the outgoing song's next frames (null = silence), `out`
 // receives the mix, delayed by the limiter latency (see mix_renderer.h). Real-time safe.
+// Not for a variable-rate plan (nativePush / nativePull).
 JNIEXPORT jint JNICALL
 Java_com_ryanheise_just_1audio_mix_MixNative_nativeProcess(JNIEnv* env, jclass, jlong handle, jobject a, jobject out,
                                                            jint frames) {
@@ -191,6 +192,38 @@ Java_com_ryanheise_just_1audio_mix_MixNative_nativeProcess(JNIEnv* env, jclass, 
   }
   reinterpret_cast<minemix::MixRenderer*>(handle)->process(pa, po, frames);
   return frames;
+}
+
+// ---- a variable outRate (mix_renderer.h): A is pushed, the mix is pulled -------------------
+
+JNIEXPORT jboolean JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeVariableRate(JNIEnv*, jclass, jlong handle) {
+  return handle != 0 && reinterpret_cast<const minemix::MixRenderer*>(handle)->variableRate() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativeNeededInput(JNIEnv*, jclass, jlong handle, jlong outFrames) {
+  if (handle == 0) return kErrInvalid;
+  return static_cast<jlong>(reinterpret_cast<const minemix::MixRenderer*>(handle)->neededInput(outFrames));
+}
+
+// `a` null = `frames` of silence. Returns `frames` or a negative code.
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativePush(JNIEnv* env, jclass, jlong handle, jobject a, jint frames) {
+  if (handle == 0 || frames < 0) return kErrInvalid;
+  float* pa = nullptr;
+  if (a != nullptr && !floatBuffer(env, a, frames, true, "a", &pa)) return kErrBuffer;
+  reinterpret_cast<minemix::MixRenderer*>(handle)->push(pa, frames);
+  return frames;
+}
+
+// Returns the frames written to `out` (0 while buffering) or a negative code.
+JNIEXPORT jint JNICALL
+Java_com_ryanheise_just_1audio_mix_MixNative_nativePull(JNIEnv* env, jclass, jlong handle, jobject out, jint maxFrames) {
+  if (handle == 0) return kErrInvalid;
+  float* po = nullptr;
+  if (!floatBuffer(env, out, maxFrames, true, "out", &po)) return kErrBuffer;
+  return reinterpret_cast<minemix::MixRenderer*>(handle)->pull(po, maxFrames);
 }
 
 JNIEXPORT void JNICALL
