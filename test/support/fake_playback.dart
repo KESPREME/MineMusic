@@ -176,10 +176,17 @@ class FakeAudio extends Fake implements AudioService {
     return true;
   }
 
+  /// The next stop() takes effect at once but answers only when this does, as
+  /// the platform's answer can.
+  Completer<void>? stopGate;
+
   @override
   Future<void> stop() async {
     loaded = false; // the queue and index stay, as in just_audio
     _setPlaying(false);
+    final gate = stopGate;
+    stopGate = null;
+    if (gate != null) await gate.future;
   }
 
   @override

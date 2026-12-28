@@ -5522,19 +5522,34 @@ for (final track in releases)
   }
 
   Future<bool> _switchToOfflineVersionIfAvailable() async {
-    if (_currentTrack == null || _isOfflineTrack) return false;
+    final track = _currentTrack;
+    if (track == null || _isOfflineTrack) return false;
     // Only what is sounding moves over. A paused or just-restored song stays
     // quiet: a dropped connection is not a press of play.
     if (!_isPlaying) return false;
-    final downloadedPath = await getDownloadedTrackPath(_currentTrack!.id);
-    final isLocalSource = _currentTrack!.source == 'local';
+    // A song picked while this works wins.
+    final gen = _playbackGeneration;
+    bool superseded() => gen != _playbackGeneration;
+    final downloadedPath = await getDownloadedTrackPath(track.id);
+    if (superseded() || !_isPlaying) return false;
+    final isLocalSource = track.source == 'local';
     final String? offlinePath =
-        isLocalSource ? _currentTrack!.previewUrl : downloadedPath;
+        isLocalSource ? track.previewUrl : downloadedPath;
     if (offlinePath != null && offlinePath.isNotEmpty) {
       try {
         final currentPosition = _position;
         await _audioService.stop();
-        await _audioService.playLocalFile(offlinePath);
+        if (superseded()) return true;
+        await _audioService.playLocalFile(
+          offlinePath,
+          title: track.trackName,
+          artist: track.artistName,
+          artUri: track.albumArtUrl,
+          id: track.id,
+          hasNext: _hasNext(),
+          hasPrevious: _hasPrevious(),
+        );
+        if (superseded()) return true;
         _isOfflineTrack = true;
         _isPlaying = true;
         if (currentPosition > Duration.zero &&
@@ -5544,7 +5559,9 @@ for (final track in releases)
         notifyListeners();
         return true;
       } catch (e) {
-        await _handlePlaybackError("Error playing offline file.");
+        if (!superseded()) {
+          await _handlePlaybackError("Error playing offline file.");
+        }
         return true;
       }
     } else {
