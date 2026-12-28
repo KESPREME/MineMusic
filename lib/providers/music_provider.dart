@@ -1333,7 +1333,6 @@ for (final track in releases)
     final targetTrack = _currentTrack;
     if (targetTrack == null) return;
     final targetTrackId = targetTrack.id;
-    final int playbackGeneration = _playbackGeneration;
 
     // Return if already loaded for this track AND not forcing refresh
     if (!forceRefresh &&
@@ -1383,7 +1382,6 @@ for (final track in releases)
         unawaited(_runLyricsLookup(
           targetTrack: targetTrack,
           generation: generation,
-          playbackGeneration: playbackGeneration,
           skipLyricsCache: skipLyricsCache,
         ));
       });
@@ -1393,7 +1391,6 @@ for (final track in releases)
     await _runLyricsLookup(
       targetTrack: targetTrack,
       generation: generation,
-      playbackGeneration: playbackGeneration,
       skipLyricsCache: skipLyricsCache,
     );
   }
@@ -1401,13 +1398,13 @@ for (final track in releases)
   Future<void> _runLyricsLookup({
     required Track targetTrack,
     required int generation,
-    required int playbackGeneration,
     required bool skipLyricsCache,
   }) async {
     final targetTrackId = targetTrack.id;
+    // Not the playback generation: previous, next and stop move it while the
+    // same song stays on screen, and its lyrics would then never land.
     bool stale() =>
         generation != _lyricsGeneration ||
-        playbackGeneration != _playbackGeneration ||
         _currentTrack == null ||
         _currentTrack!.id != targetTrackId;
 

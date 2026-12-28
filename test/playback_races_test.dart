@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_lyrics_world.dart';
@@ -183,6 +184,25 @@ void main() {
       isEmpty,
       reason: 'lyrics are not asked for with the length of the song before',
     );
+  });
+
+  test('restarting a song while its lyrics load does not leave them loading',
+      () async {
+    await start();
+    world[LyricsProvider.lrcRed]
+        .reply(wordSyncedLines('words'), delay: const Duration(milliseconds: 200));
+    resolver.finish(a.id);
+    await provider.playTrack(a);
+    audio.reportPosition(const Duration(seconds: 30));
+    await settle();
+    expect(provider.isLoadingLyrics, isTrue);
+
+    await provider.skipToPrevious(); // more than 3 s in: restarts the song
+    await settle(1000);
+
+    expect(provider.currentTrack?.id, a.id);
+    expect(provider.isLoadingLyrics, isFalse);
+    expect(provider.currentLyrics, isNotEmpty);
   });
 
   test('tapping a card that cannot play does not cancel the loading song',
