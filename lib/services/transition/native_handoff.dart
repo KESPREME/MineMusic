@@ -21,6 +21,7 @@ class NativeHandoff {
     required this.resumeMs,
     required this.mixMs,
     required this.incomingDurationMs,
+    this.outgoingDurationMs = 0,
     this.inRate = MixEnvelope.empty,
   });
 
@@ -39,6 +40,22 @@ class NativeHandoff {
 
   /// The incoming song's length, ms (0 when unknown).
   final int incomingDurationMs;
+
+  /// The outgoing song's length, ms (0 when unknown).
+  final int outgoingDurationMs;
+
+  /// How much of the mix is still to come when the outgoing song's file ends (0 when it does not end
+  /// first, or nobody knows): the player is on the incoming item by then, and its clock starts at
+  /// [resumeMs], this much AHEAD of what is heard, until the splice puts it right.
+  int get overhangMs {
+    if (outgoingDurationMs <= 0 || mixMs <= 0) return 0;
+    final over = takeoverMs + mixMs - outgoingDurationMs;
+    return over > 0 ? over : 0;
+  }
+
+  /// The outgoing item's clock when the player, already on the incoming item, says [incoming].
+  Duration outgoingPosition(Duration incoming) =>
+      incoming + _songTime(outgoingDurationMs) - _songTime(resumeMs);
 
   /// The plan's speed of the incoming song over mix time (empty = 1).
   final MixEnvelope inRate;
@@ -66,29 +83,54 @@ class NativeHandoff {
 ///
 /// "In force" lasts while the player is still on the outgoing item. Once it reports the incoming
 /// item (the splice), or anything that is not the outgoing item (a new window, a skip), the real
-/// clock is right again and the handoff is dropped.
+/// clock is right again and the handoff is dropped. One exception: a mix that outlasts the outgoing
+/// song's file ([NativeHandoff.overhangMs]) goes on while the player is already on the incoming item, and
+/// its clock runs ahead of the sound until the splice; it is taken back by that much until then.
 class NativeHandoffView {
+  /// A mix that outlasts the outgoing file by less than this is not worth correcting for.
+  static const int minOverhangMs = 150;
+
   NativeHandoff? _handoff;
+  Duration? _shown;
 
   NativeHandoff? get handoff => _handoff;
 
-  void begin(NativeHandoff handoff) => _handoff = handoff;
+  void begin(NativeHandoff handoff) {
+    _handoff = handoff;
+    _shown = null;
+  }
 
-  void clear() => _handoff = null;
+  void clear() {
+    _handoff = null;
+    _shown = null;
+  }
+
+  bool _overhanging(NativeHandoff h, String? playerId) =>
+      playerId == h.incomingId && _shown != null && h.overhangMs >= minOverhangMs;
 
   /// Whether the incoming song's clock is shown now, [playerId] being the window item the player is on.
   bool active(String? playerId) {
     final h = _handoff;
     if (h == null) return false;
     if (playerId != null && playerId != h.outgoingId) {
-      _handoff = null;
+      if (!_overhanging(h, playerId)) clear();
       return false;
     }
     return true;
   }
 
-  Duration position(Duration raw, String? playerId) =>
-      active(playerId) ? _handoff!.incomingPosition(raw) : raw;
+  Duration position(Duration raw, String? playerId) {
+    if (active(playerId)) return _shown = _handoff!.incomingPosition(raw);
+    final h = _handoff;
+    final shown = _shown;
+    if (h == null || shown == null) return raw;
+    // The splice steps the player's clock back onto the sound: from then on the reading as it is
+    // carries on from what was shown, and the corrected one does not.
+    final corrected = h.incomingPosition(h.outgoingPosition(raw));
+    if ((corrected - shown).abs() <= (raw - shown).abs()) return _shown = corrected;
+    clear();
+    return raw;
+  }
 }
 
 Duration _songTime(int ms) => Duration(microseconds: ms * Duration.microsecondsPerMillisecond);

@@ -1455,6 +1455,9 @@ class TransitionEngine {
   /// the headphones coming out). The guard against a lost end event counts this, not wall time.
   int _nPlayedMs = 0;
 
+  /// The outgoing song's length, noted when its mix begins (the player may be past it when the mix ends).
+  int _nOutDurMs = 0;
+
   /// The incoming song starts downloading this long before the takeover (the audio proxy fetches it
   /// whole, as it would for the player, instead of when ExoPlayer prepares the next item). Started a
   /// minute ahead, 3 of 7 pairs were not whole in time (device run 2); the cause is unconfirmed (host
@@ -1966,6 +1969,7 @@ class TransitionEngine {
     final pos = decks.activePosition.inMilliseconds;
     _cancelRelease();
     _fadeStartPos = plan.takeoverMs;
+    _nOutDurMs = decks.activeDuration?.inMilliseconds ?? 0;
     final overlap = plan.outGain.isNotEmpty ? plan.outGain.endMs : plan.mixEndMs;
     _fadeLen = math.max(1000, overlap.round());
     _nQuietMs = _outgoingQuietMs(plan);
@@ -2032,7 +2036,7 @@ class TransitionEngine {
       return null;
     }
     final now = _nowMs();
-    final pos = decks.activePosition.inMilliseconds;
+    final pos = _nativeMixPos(plan);
     // The same number the legacy engine publishes: how far the outgoing song has come through
     // the overlap, from where the player is (so a pause freezes it, and a stall cannot run it on).
     final p = math.max(_lastP, ((pos - _fadeStartPos) / _fadeLen).clamp(0.0, 1.0));
@@ -2066,6 +2070,16 @@ class TransitionEngine {
     return _ms(fadeTickMs);
   }
 
+  /// Where the mix is, on the outgoing song's clock. A mix can outlast that song's file: the player is on
+  /// the incoming item then, whose clock starts at the resume point.
+  int _nativeMixPos(MixPlan plan) {
+    final pos = decks.activePosition.inMilliseconds;
+    final armed = _nResult;
+    final ctx = _ctx;
+    if (armed == null || ctx == null || _nOutDurMs <= 0 || decks.currentId != ctx.nextId) return pos;
+    return _nOutDurMs + pos - armed.resumeMs.round();
+  }
+
   /// Tells the app the session is on the incoming song now (see [nativeHandoff]).
   void _publishNativeHandoff() {
     final ctx = _ctx;
@@ -2081,6 +2095,7 @@ class TransitionEngine {
       resumeMs: armed?.resumeMs.round() ?? plan.cueMs + plan.inRate.integralTo(mixMs.toDouble(), whenEmpty: 1).round(),
       mixMs: mixMs,
       incomingDurationMs: ctx.nextDurationMs,
+      outgoingDurationMs: _nOutDurMs,
       inRate: plan.inRate,
     );
   }

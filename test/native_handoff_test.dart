@@ -100,6 +100,32 @@ void main() {
       expect(_handoff.incomingPosition(_ms(100250)), _ms(9623), reason: 'trailing frames of the outgoing item');
     });
 
+    test('a mix that outlasts the outgoing file keeps one clock through both items', () {
+      // The file ends 3 s before the mix does: the player goes to the incoming item (raw 41800 there,
+      // the resume point) while 38800 is what is heard, and steps back at the splice.
+      const h = NativeHandoff(
+        outgoingId: 'a', incomingId: 'b', takeoverMs: 180000, cueMs: 17800, resumeMs: 41800,
+        mixMs: 24000, incomingDurationMs: 200000, outgoingDurationMs: 201000,
+      );
+      expect(h.overhangMs, 3000);
+      final view = NativeHandoffView()..begin(h);
+      final shown = <int>[];
+      void at(int raw, String id) => shown.add(view.position(Duration(milliseconds: raw), id).inMilliseconds);
+      for (var t = 199000; t < 201000; t += 200) {
+        at(t, 'a');
+      }
+      for (var t = 41800; t < 45800; t += 200) {
+        at(t, 'b'); // the last second of it on the runway, after the mix
+      }
+      for (var t = 42800; t < 45000; t += 200) {
+        at(t, 'b'); // the splice: the player's clock is the song's now
+      }
+      for (var i = 1; i < shown.length; i++) {
+        expect(shown[i] - shown[i - 1], 200, reason: 'reading $i: ${shown[i - 1]} -> ${shown[i]}');
+      }
+      expect(view.handoff, isNull, reason: 'the correction ends with the splice');
+    });
+
     test('the view drops the handoff once the player leaves the outgoing item', () {
       final view = NativeHandoffView()..begin(_handoff);
       expect(view.position(_ms(99000), 'a'), isNot(_ms(99000)));
