@@ -125,7 +125,16 @@ void main() {
       await ms(900);
     }
 
+    // The app's own "Update available" sheet can open at any time after a launch.
+    Future<void> dismissUpdateSheet() async {
+      final later = find.text('Later').hitTestable();
+      if (later.evaluate().isEmpty) return;
+      await t.tap(later.first, warnIfMissed: false);
+      await ms(900);
+    }
+
     Future<void> stop(String where) async {
+      await dismissUpdateSheet();
       _probe(t, where);
       debugPrint('SHOT $where');
       await ms(2200);
@@ -163,6 +172,7 @@ void main() {
     music.requestTab(2);
     await ms(1200);
     await stop('library');
+    await dismissUpdateSheet();
     await t.tap(find.text('Liked Songs').hitTestable().first, warnIfMissed: false);
     await ms(150);
     _probe(t, 'push-mid');

@@ -18,6 +18,7 @@ import '../../utils/app_image_cache.dart';
 import '../../widgets/covered_gate.dart';
 import '../../widgets/blurred_backdrop.dart';
 import '../../widgets/jelly_press.dart';
+import '../../widgets/baked_shadow.dart';
 
 /// Full-screen discovery card representing a song in the vertical feed.
 /// Features full-bleed blurred album art background or video canvas loop,
@@ -364,7 +365,7 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                     GestureDetector(
                       onTap: widget.onOpenPlayer,
                       behavior: HitTestBehavior.opaque,
-                      child: Text(
+                      child: BakedShadowText(
                         track.trackName,
                         style: const TextStyle(
                           fontSize: 27,
@@ -388,7 +389,7 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                     GestureDetector(
                       onTap: widget.onOpenArtist,
                       behavior: HitTestBehavior.opaque,
-                      child: Text(
+                      child: BakedShadowText(
                         track.artistName,
                         style: TextStyle(
                           fontSize: 16.5,

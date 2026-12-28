@@ -33,6 +33,7 @@ import '../widgets/playlist/add_to_playlist_sheet.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
+import '../widgets/baked_shadow.dart';
 
 const String kLikedContextId = 'liked_songs';
 const String kLikedSortPref = 'liked_sort_v1';
@@ -556,16 +557,30 @@ class _HeartArt extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: CustomPaint(
-          size: Size.square(size * 0.46),
-          painter: const _GradientGlyph(
-            Icons.favorite_rounded,
-            LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // The heart's shadow, under the heart.
+            BakedShadowIcon(
+              Icons.favorite_rounded,
+              size: size * 0.46,
+              color: Colors.transparent,
+              shadows: [
+                Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
+              ],
             ),
-          ),
+            CustomPaint(
+              size: Size.square(size * 0.46),
+              painter: const _GradientGlyph(
+                Icons.favorite_rounded,
+                LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -593,9 +608,6 @@ class _GradientGlyph extends CustomPainter {
           fontSize: size.height,
           height: 1,
           foreground: Paint()..shader = gradient.createShader(Offset.zero & size),
-          shadows: [
-            Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
-          ],
         ),
       ),
     )..layout();

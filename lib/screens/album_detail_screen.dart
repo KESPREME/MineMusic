@@ -24,6 +24,7 @@ import '../widgets/themed_artist_detail_screen.dart';
 import '../widgets/artist_picker_sheet.dart';
 import '../core/navigation/root_navigator.dart';
 import '../services/innertube/track_artist_credit.dart';
+import '../widgets/baked_shadow.dart';
 
 /// Sleeve aspect ratio matching BitChord's SLEEVE_RATIO in DetailScreen.kt
 
@@ -562,7 +563,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Text(
+            child: BakedShadowText(
               title,
               textAlign: TextAlign.center,
               maxLines: 2,

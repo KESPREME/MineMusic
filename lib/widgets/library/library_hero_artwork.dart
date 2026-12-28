@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../design/motion/ambient_loop.dart';
 import '../../theme/app_font.dart';
 import '../../providers/music_provider.dart';
+import '../baked_shadow.dart';
 
 /// Hero editorial typography and living liquid glass depth artwork for LibraryScreen.
 ///
@@ -60,7 +61,7 @@ class LibraryHeroArtwork extends StatelessWidget {
                 isActive: isActive,
                 child: Transform.rotate(
                   angle: -8 * math.pi / 180,
-                  child: Text(
+                  child: BakedShadowText(
                     'Music\nlives\nhere.',
                     style: GoogleFonts.caveat(
                       color: const Color(0xB8FFE8D0),

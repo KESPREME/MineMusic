@@ -347,8 +347,15 @@ class _Harness {
         description: 'key starting "$prefix"',
       );
 
+  /// The app's own "Update available" sheet can open at any time after a launch
+  /// and would be measured in place of the screen under it.
+  Future<void> dismissUpdateSheet() async {
+    if (await tap(find.text('Later'))) await ms(700);
+  }
+
   /// Plays [body] once untraced (warm), then once under `traceAction`.
   Future<void> measure(String name, Future<void> Function() body) async {
+    await dismissUpdateSheet();
     await body();
     await ms(600);
     await binding.traceAction(body, reportKey: '${name}_$phase');
