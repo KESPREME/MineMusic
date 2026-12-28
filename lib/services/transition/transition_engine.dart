@@ -764,7 +764,6 @@ class TransitionEngine {
         crossfadeAlbums: settings.crossfadeAlbums,
         matchTempo: settings.matchTempo,
         albumSequential: ctx.albumSequential,
-        mixLength: settings.mixLength,
         mixEarly: mixEarly,
         outgoing: outgoing,
         incoming: incoming,

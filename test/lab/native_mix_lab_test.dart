@@ -116,7 +116,7 @@ void main() {
         .where((f) => RegExp(r'\.(mp3|m4a|flac|opus|ogg|wav)$', caseSensitive: false).hasMatch(f.path))
         .toList()
       ..sort((a, b) => a.path.compareTo(b.path));
-    final length = MixLength.values.byName(env['MIX_LAB_LENGTH'] ?? 'balanced');
+    final length = env['MIX_LAB_LENGTH'] == null ? null : MixLength.values.byName(env['MIX_LAB_LENGTH']!);
     final pairs = env['MIX_LAB_PAIRS'] == null
         ? [for (var i = 0; i < files.length; i++) (i, (i + 1) % files.length)]
         : [

@@ -826,8 +826,8 @@ void main() {
 
   group('AM2: the mix starts at the outgoing song\'s mix-out cue, not at its end', () {
     // A 100 s song, 120 BPM, music to 97 s, a cue at 72 s (bar 36, a 4-bar phrase); the incoming
-    // one the same tempo. Balanced is 8 bars = 16 s (AM5-B; it was 8 s), the takeover is 72 s (the
-    // cue, 8 s before the 8-bar phrase start at 80 s) and the overlap ends at 88 s. (v4 leaves on
+    // one the same tempo. The pair decides the length: 25 s of outro hold 12 bars = 24 s, so the
+    // takeover is 72 s (the cue) and the overlap ends at 96 s. (v4 leaves on
     // a phrase next to the cue, so the cue here is one; it was 70 s, bar 35.)
     TrackAnalysis outgoing({int mixOutMs = 72000, int songMs = 100000}) => fixtureAnalysis('a',
         durationMs: songMs,
@@ -856,8 +856,8 @@ void main() {
       expect(r.engine.phase, TransitionPhase.arming);
       expect(r.native.armedPlan!.takeoverMs, 72000);
       expect(r.native.armedPlan!.type, MixType.beat);
-      expect(r.native.armedPlan!.outEndMs, 88000);
-      expect(r.native.armedPlan!.handoffMs, 8000, reason: 'the title switches at the middle of the overlap');
+      expect(r.native.armedPlan!.outEndMs, 96000, reason: 'the 25 s outro holds 12 bars');
+      expect(r.native.armedPlan!.handoffMs, 12000, reason: 'the title switches at the middle of the overlap');
     });
 
     test('the incoming song is fetched 120 s before the cue', () async {
@@ -866,13 +866,6 @@ void main() {
       expect(r.native.prefetches, isEmpty);
       await r.seekTo(137000); // 119 s to the cue
       expect(r.native.prefetches, <String>['b']);
-    });
-
-    test('the mix length setting reaches the plan', () async {
-      final r = await rig();
-      await r.engine.settings.setMixLength(MixLength.quick);
-      await r.seekTo(43000);
-      expect(r.native.armedPlan!.outEndMs! - r.native.armedPlan!.takeoverMs, 8000, reason: 'Quick: 4 bars = 8 s');
     });
 
     test('an analysis that arrives with the cue still 25 s ahead is used', () async {

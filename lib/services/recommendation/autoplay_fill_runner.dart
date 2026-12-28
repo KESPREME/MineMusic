@@ -39,8 +39,12 @@ class AutoplayFillRunner {
   }) async {
     while (_job != null) {
       if (_seed == seed) return _job!;
-      _cancel?.complete();
+      // Several later songs can wait here at once (quick skips), so the job may already be cancelled.
+      final cancel = _cancel;
+      if (cancel != null && !cancel.isCompleted) cancel.complete();
       await _job!.catchError((Object _) => false);
+      // Skipped past while waiting: no request for a song that is gone.
+      if (stillWanted != null && !stillWanted()) return false;
     }
     final cancel = Completer<void>();
     final job = _loop(attempt, stillWanted, cancel);
