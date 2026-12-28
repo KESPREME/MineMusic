@@ -132,6 +132,7 @@ class _EditBodyState extends State<_EditBody> {
                 label: 'Use cover ${i + 1}',
                 child: PressableScale(
                   onTap: () {
+                    HapticFeedback.selectionClick();
                     Navigator.pop(context);
                     setState(() => _image = covers[i]);
                   },

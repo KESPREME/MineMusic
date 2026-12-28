@@ -784,6 +784,7 @@ class _MainScreenState extends State<MainScreen> {
                           ? GlassCircleButton(
                               key: const ValueKey('home_circle'),
                               placement: GlassPlacement.floating,
+                              haptic: false,
                               icon: Icons.home_outlined,
                               onTap: () {
                                 _exitSearch();
@@ -794,6 +795,7 @@ class _MainScreenState extends State<MainScreen> {
                           : GlassCircleButton(
                               key: const ValueKey('search_circle'),
                               placement: GlassPlacement.floating,
+                              haptic: false,
                               icon: Icons.search_rounded,
                               onTap: _enterSearch,
                               semanticLabel: 'Search',

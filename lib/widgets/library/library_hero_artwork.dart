@@ -442,7 +442,6 @@ class _LiquidOrbState extends State<LiquidOrb>
   }
 
   void _handlePanDown(DragDownDetails details) {
-    HapticFeedback.lightImpact();
     setState(() {
       _touchNormalizedX =
           (((details.localPosition.dx / widget.size.width) - 0.5) * 2).clamp(-1.0, 1.0);

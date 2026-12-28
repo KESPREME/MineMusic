@@ -47,7 +47,6 @@ class LibraryFilterBar extends StatelessWidget {
   ];
 
   void _showSortSheet(BuildContext context) {
-    HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,

@@ -331,6 +331,8 @@ class CollectionNavBar extends StatelessWidget {
                             size: 44,
                             iconSize: 22,
                             semanticLabel: 'More options',
+                            // Every page's handler ticks as it opens its sheet.
+                            haptic: false,
                             onTap: onMore!,
                           ),
                       ],

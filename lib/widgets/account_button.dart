@@ -127,10 +127,7 @@ class _AccountButtonState extends State<AccountButton>
       child: Transform.translate(
         offset: Offset(0, _dragOffset),
         child: GlassCircleButton(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            widget.onTap();
-          },
+          onTap: widget.onTap,
           semanticLabel: signedIn ? 'Account: $name' : 'Sign in',
           child: _Avatar(url: avatarUrl, name: name, signedIn: signedIn),
         ),
