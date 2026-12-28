@@ -34,6 +34,7 @@ import 'replay_screen.dart';
 import '../widgets/library/library_shelves.dart';
 import '../widgets/collection_options_sheet.dart';
 import '../widgets/collection_play_disc.dart';
+import '../widgets/edge_scrim.dart';
 import '../widgets/playlist/playlist_options_sheet.dart';
 import '../presentation/home/home_collections.dart' show loadCollectionTracks;
 import '../widgets/home_sections.dart' show PressableScale;
@@ -43,6 +44,7 @@ import '../widgets/collection/collection_kit.dart' show CollectionStyle, showCol
 import '../widgets/playlist/open_playlist.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Mine Music — Library Screen.
 ///
@@ -107,11 +109,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Scaffold(
         extendBodyBehindAppBar: true,
         backgroundColor: Colors.transparent, // AMOLED ambient canvas shines through
-        body: SafeArea(
-          bottom: false,
+        // The list runs under the status bar and fades there as it scrolls.
+        body: ScrollEdgeFade(
           child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
+              SliverToBoxAdapter(
+                child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+              ),
               // 1. Top App Bar: Understated 3D Brand Mark + Dual Glass Action Buttons
               SliverToBoxAdapter(
                 child: LibraryHeader(
@@ -684,17 +689,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           width: double.infinity,
                           memCacheWidth: AppImageCache.cardMemCache,
                           memCacheHeight: AppImageCache.cardMemCache,
-                        errorWidget: (_, __, ___) => Container(
-                          color: Colors.white.withValues(alpha: 0.04),
-                          child: const Icon(Icons.music_note_rounded, color: Colors.white38),
-                        ),
+                        errorWidget: (_, __, ___) => const ArtPlaceholder(),
                       )
-                    : Container(
-                        color: Colors.white.withValues(alpha: 0.04),
-                        child: const Center(
-                          child: Icon(Icons.queue_music_rounded, color: Colors.white38, size: 36),
-                        ),
-                      ),
+                    : const ArtPlaceholder(icon: Icons.queue_music_rounded),
               ),
                   // Inside the card's own rounded corner, over the cover.
                   Positioned(right: 4, bottom: 4, child: _playlistDisc(context, playlist)),

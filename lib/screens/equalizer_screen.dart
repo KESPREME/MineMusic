@@ -34,6 +34,7 @@ import '../widgets/jelly_icon_button.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/liquid_switch.dart';
 import '../widgets/settings/glass_settings_group.dart';
+import '../widgets/edge_scrim.dart';
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({super.key, this.service});
@@ -173,8 +174,7 @@ class _EqualizerScreenState extends State<EqualizerScreen>
                 ),
               ),
             ),
-            SafeArea(
-              bottom: false,
+            ScrollEdgeFade(
               child: ListenableBuilder(
                 listenable: _eq,
                 builder: (context, _) => _content(context, accent),
@@ -198,6 +198,9 @@ class _EqualizerScreenState extends State<EqualizerScreen>
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+        ),
         SliverToBoxAdapter(
           child: _Reveal(
             intro: _intro,

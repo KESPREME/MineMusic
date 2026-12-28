@@ -27,6 +27,7 @@ import '../glass_circle_button.dart';
 import '../glass_surface.dart';
 import '../jelly_press.dart';
 import '../home_sections.dart' show PressableScale;
+import '../art_placeholder.dart';
 
 /// Tokens shared by the collection screens.
 abstract final class CollectionStyle {
@@ -180,6 +181,9 @@ class SheetRow extends StatelessWidget {
 
 // ── Nav bar ────────────────────────────────────────────────────────────────
 
+/// How far the bar's backing reaches below the bar while it fades out.
+const double _navBarTail = 24;
+
 /// The top bar: back + breadcrumb that becomes the title as the page scrolls,
 /// optional [actions], an overflow button, and a selection mode.
 class CollectionNavBar extends StatelessWidget {
@@ -225,22 +229,37 @@ class CollectionNavBar extends StatelessWidget {
         final offset = scroll.hasClients ? scroll.offset : 0.0;
         final scrim = (offset / 60).clamp(0.0, 1.0);
         final titleIn = ((offset - titleAppearsAt) / 50).clamp(0.0, 1.0);
-        return Container(
-          padding: EdgeInsets.fromLTRB(12, topInset + 8, 12, 10),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withValues(alpha: 0.92 * scrim),
-                Colors.black.withValues(alpha: 0.75 * scrim),
-              ],
+        final bar = topInset + 8 + 48 + 10;
+        // The backing holds nearly black behind the clock, the back button and
+        // the title, then melts away below the bar: no edge for a row to be
+        // sliced on.
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: -_navBarTail,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.95 * scrim),
+                      Colors.black.withValues(alpha: 0.90 * scrim),
+                      Colors.black.withValues(alpha: 0.55 * scrim),
+                      Colors.black.withValues(alpha: 0),
+                    ],
+                    stops: [0, (bar - 10) / (bar + _navBarTail), bar / (bar + _navBarTail), 1],
+                  ),
+                ),
+              ),
             ),
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06 * scrim), width: 0.6),
-            ),
-          ),
-          child: SizedBox(
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, topInset + 8, 12, 10),
+              child: SizedBox(
             height: 48,
             child: AnimatedSwitcher(
               duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
@@ -278,7 +297,7 @@ class CollectionNavBar extends StatelessWidget {
                           icon: Icons.arrow_back_rounded,
                           size: 44,
                           iconSize: 22,
-                          semanticLabel: 'Back to $backLabel',
+                          semanticLabel: backLabel.isEmpty ? 'Back' : 'Back to $backLabel',
                           onTap: onBack,
                         ),
                         const SizedBox(width: 10),
@@ -293,14 +312,15 @@ class CollectionNavBar extends StatelessWidget {
                                       maxLines: 1, style: CollectionStyle.meta(size: 16, alpha: 0.6, w: FontWeight.w600)),
                                 ),
                               ),
-                              Opacity(
-                                opacity: titleIn,
-                                child: Transform.translate(
-                                  offset: Offset(0, 6 * (1 - titleIn)),
-                                  child: Text(title,
-                                      maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
+                              if (titleIn > 0)
+                                Opacity(
+                                  opacity: titleIn,
+                                  child: Transform.translate(
+                                    offset: Offset(0, 6 * (1 - titleIn)),
+                                    child: Text(title,
+                                        maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -316,7 +336,9 @@ class CollectionNavBar extends StatelessWidget {
                       ],
                     ),
             ),
-          ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -657,10 +679,7 @@ class CollectionTrackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final art = track.albumArtUrl;
-    final placeholder = Container(
-      color: Colors.white.withValues(alpha: 0.06),
-      child: const Icon(Icons.music_note_rounded, color: Colors.white24),
-    );
+    const placeholder = ArtPlaceholder();
 
     final songArea = Semantics(
       button: true,

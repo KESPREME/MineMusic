@@ -32,15 +32,16 @@ Widget _host(ScrollController controller, {String title = 'Dawn FM'}) => Materia
       ),
     );
 
-/// The scrim and the title today, copied from the old `AnimatedBuilder`.
-double _scrimAt(double off) => (off / _titleAppearsAt).clamp(0.0, 1.0);
+/// The backing is full once rows are under the bar (72 px); the title keeps its
+/// own, later, offset.
+double _scrimAt(double off) => (off / 72).clamp(0.0, 1.0);
 double _titleAt(double off) => ((off - _titleAppearsAt) / 60).clamp(0.0, 1.0);
 
-/// The top-bar scrim: the only three-stop vertical gradient in the tree.
+/// The top-bar scrim: the only four-stop vertical gradient in the tree.
 Finder _scrim() => find.byWidgetPredicate((w) {
       if (w is! DecoratedBox) return false;
       final d = w.decoration;
-      return d is BoxDecoration && d.gradient is LinearGradient && (d.gradient! as LinearGradient).colors.length == 3;
+      return d is BoxDecoration && d.gradient is LinearGradient && (d.gradient! as LinearGradient).colors.length == 4;
     });
 
 List<double> _scrimAlphas(WidgetTester tester) =>
@@ -61,7 +62,7 @@ double _titleAlpha(WidgetTester tester) {
 void main() {
   tearDown(() => debugOnRebuildDirtyWidget = null);
 
-  testWidgets('scrim and title keep today\'s alphas at every offset', (tester) async {
+  testWidgets('scrim and title alphas at every offset', (tester) async {
     final controller = ScrollController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(_host(controller));
@@ -72,7 +73,7 @@ void main() {
       final scrim = _scrimAt(off);
       expect(
         _scrimAlphas(tester),
-        [0.92 * scrim, 0.55 * scrim, 0.0].map((a) => closeTo(a, 1e-9)).toList(),
+        [0.95 * scrim, 0.90 * scrim, 0.55 * scrim, 0.0].map((a) => closeTo(a, 1e-9)).toList(),
         reason: 'scrim at $off',
       );
       expect(_titleAlpha(tester), closeTo(_titleAt(off), 1e-9), reason: 'title at $off');
@@ -127,7 +128,7 @@ void main() {
     expect(identical(tester.widgetList(find.byType(DetailGlassScope)).single, scope), isTrue);
 
     // And the values really did move (the parity test pins them exactly).
-    expect(_scrimAlphas(tester).first, closeTo(0.92, 1e-9));
+    expect(_scrimAlphas(tester).first, closeTo(0.95, 1e-9));
     expect(_titleAlpha(tester), 1.0);
   });
 
@@ -177,14 +178,14 @@ void main() {
     await tester.pumpWidget(host(first));
     first.jumpTo(240);
     await tester.pump();
-    expect(_scrimAlphas(tester).first, closeTo(0.92, 1e-9));
+    expect(_scrimAlphas(tester).first, closeTo(0.95, 1e-9));
 
     await tester.pumpWidget(host(second));
     await tester.pump();
     // The list keeps its position under the new controller, so 240 carries over.
-    expect(_scrimAlphas(tester).first, closeTo(0.92, 1e-9));
-    second.jumpTo(120);
+    expect(_scrimAlphas(tester).first, closeTo(0.95, 1e-9));
+    second.jumpTo(36);
     await tester.pump();
-    expect(_scrimAlphas(tester).first, closeTo(0.92 * 0.5, 1e-9), reason: 'the bar follows the new controller');
+    expect(_scrimAlphas(tester).first, closeTo(0.95 * 0.5, 1e-9), reason: 'the bar follows the new controller');
   });
 }
