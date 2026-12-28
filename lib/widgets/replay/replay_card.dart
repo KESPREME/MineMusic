@@ -422,10 +422,17 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
                       : 0.0;
                   final delta = (i - page).clamp(-1.0, 1.0);
                   final t = delta.abs();
-                  return Opacity(
-                    opacity: 1 - t * 0.35,
-                    child: Transform.scale(
-                      scale: 1 - t * 0.06,
+                  // The neighbour is dimmed by a shade over it, not an Opacity
+                  // around it: that was an offscreen pass on every frame, for as
+                  // long as a second card peeked in from the edge.
+                  return Transform.scale(
+                    scale: 1 - t * 0.06,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: t * 0.35),
+                        borderRadius: BorderRadius.circular(ReplayStyle.cardRadius),
+                      ),
                       child: ReplayCard(
                         face: faces[i],
                         holder: holder,

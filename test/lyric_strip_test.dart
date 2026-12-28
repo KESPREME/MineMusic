@@ -199,9 +199,13 @@ void main() {
       );
       await tester.pump();
 
+      // Where the fade is headed; it is drawn as the text colour's alpha.
       double opacity() => tester
-          .widget<AnimatedOpacity>(find.byType(AnimatedOpacity))
-          .opacity;
+          .widget<TweenAnimationBuilder<double>>(
+              find.byKey(const ValueKey('lyric-strip-unavailable')))
+          .tween
+          .end!;
+      double drawn() => tester.widget<Text>(find.text('No lyrics found')).style!.color!.a;
 
       expect(opacity(), closeTo(0.55, 0.001));
       await tester.pump(const Duration(seconds: 4));
@@ -209,6 +213,8 @@ void main() {
       await tester.pump(const Duration(seconds: 2)); // the 5s hold ends
       expect(opacity(), 0.0, reason: 'then it fades out');
       await tester.pump(const Duration(milliseconds: 950));
+      expect(drawn(), 0.0);
+      expect(find.byType(Opacity), findsNothing, reason: 'no offscreen layer for a line of text');
     });
   });
 

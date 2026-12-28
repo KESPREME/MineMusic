@@ -556,24 +556,55 @@ class _HeartArt extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: ShaderMask(
-          shaderCallback: (r) => const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
-          ).createShader(r),
-          child: Icon(
+        child: CustomPaint(
+          size: Size.square(size * 0.46),
+          painter: const _GradientGlyph(
             Icons.favorite_rounded,
-            size: size * 0.46,
-            color: Colors.white,
-            shadows: [
-              Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
-            ],
+            LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// An icon filled with a gradient, painted with the gradient as the glyph's own
+/// paint. A ShaderMask did the same with an offscreen layer on every frame the
+/// page drew, the push that brings the page in included.
+class _GradientGlyph extends CustomPainter {
+  const _GradientGlyph(this.icon, this.gradient);
+
+  final IconData icon;
+  final Gradient gradient;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glyph = TextPainter(
+      textDirection: TextDirection.ltr,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          fontSize: size.height,
+          height: 1,
+          foreground: Paint()..shader = gradient.createShader(Offset.zero & size),
+          shadows: [
+            Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
+          ],
+        ),
+      ),
+    )..layout();
+    glyph.paint(canvas, Offset((size.width - glyph.width) / 2, (size.height - glyph.height) / 2));
+    glyph.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_GradientGlyph old) => old.icon != icon || old.gradient != gradient;
 }
 
 class _Hero extends StatelessWidget {
