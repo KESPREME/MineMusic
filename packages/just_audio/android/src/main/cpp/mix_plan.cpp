@@ -307,7 +307,9 @@ bool parsePlanJson(const std::string& json, MixPlanData* out, std::string* error
       !readNumber(root, "cueMs", &plan.cueMs, true, &err) ||
       !readNumber(root, "levelDb", &plan.levelDb, false, &err) ||
       !readNumber(root, "limiterCeilingDb", &plan.limiterCeilingDb, false, &err) ||
-      !readNumber(root, "handoffMs", &plan.handoffMs, false, &err)) {
+      !readNumber(root, "handoffMs", &plan.handoffMs, false, &err) ||
+      !readNumber(root, "echoMs", &plan.echoMs, false, &err) ||
+      !readNumber(root, "echoFeedback", &plan.echoFeedback, false, &err)) {
     return false;
   }
   const JVal* outEnd = root.get("outEndMs");
@@ -325,7 +327,14 @@ bool parsePlanJson(const std::string& json, MixPlanData* out, std::string* error
         !readEnvelope(*env, "outLpHz", &plan.outLpHz, &err) ||
         !readEnvelope(*env, "outHpHz", &plan.outHpHz, &err) ||
         !readEnvelope(*env, "inHpHz", &plan.inHpHz, &err) ||
-        !readEnvelope(*env, "inRate", &plan.inRate, &err)) {
+        !readEnvelope(*env, "inRate", &plan.inRate, &err) ||
+        !readEnvelope(*env, "outMidDb", &plan.outMidDb, &err) ||
+        !readEnvelope(*env, "inMidDb", &plan.inMidDb, &err) ||
+        !readEnvelope(*env, "outHighDb", &plan.outHighDb, &err) ||
+        !readEnvelope(*env, "inHighDb", &plan.inHighDb, &err) ||
+        !readEnvelope(*env, "outRate", &plan.outRate, &err) ||
+        !readEnvelope(*env, "outEcho", &plan.outEcho, &err) ||
+        !readEnvelope(*env, "outWidth", &plan.outWidth, &err)) {
       return false;
     }
   } else if (env != nullptr && env->t != JVal::T::kNull) {
@@ -348,6 +357,13 @@ bool validatePlan(const MixPlanData& p, std::string* error) {
   }
   if (!inRange(p.levelDb, -24, 12)) { err = "plan: levelDb outside -24..12"; return false; }
   if (!inRange(p.limiterCeilingDb, -12, 0)) { err = "plan: limiterCeilingDb outside -12..0"; return false; }
+  if (p.echoMs != 0 && !inRange(p.echoMs, 60, 2000)) { err = "plan: echoMs outside 60..2000"; return false; }
+  if (!inRange(p.echoFeedback, 0, 0.9)) { err = "plan: echoFeedback outside 0..0.9"; return false; }
+  if (!p.outEcho.empty() && p.echoMs == 0) { err = "plan: outEcho needs echoMs"; return false; }
+  if (!p.outRate.empty() && std::fabs(p.outRate.pts.front().value - 1.0) > 1e-6) {
+    err = "plan: outRate must start at 1";
+    return false;
+  }
   return validateEnvelope(p.outGain, "outGain", 0, 4, &err) &&
          validateEnvelope(p.inGain, "inGain", 0, 4, &err) &&
          validateEnvelope(p.outLowDb, "outLowDb", -36, 12, &err) &&
@@ -355,7 +371,14 @@ bool validatePlan(const MixPlanData& p, std::string* error) {
          validateEnvelope(p.outLpHz, "outLpHz", 20, 20000, &err) &&
          validateEnvelope(p.outHpHz, "outHpHz", 20, 20000, &err) &&
          validateEnvelope(p.inHpHz, "inHpHz", 20, 20000, &err) &&
-         validateEnvelope(p.inRate, "inRate", 0.5, 2.0, &err);
+         validateEnvelope(p.inRate, "inRate", 0.5, 2.0, &err) &&
+         validateEnvelope(p.outMidDb, "outMidDb", -24, 12, &err) &&
+         validateEnvelope(p.inMidDb, "inMidDb", -24, 12, &err) &&
+         validateEnvelope(p.outHighDb, "outHighDb", -36, 12, &err) &&
+         validateEnvelope(p.inHighDb, "inHighDb", -36, 12, &err) &&
+         validateEnvelope(p.outRate, "outRate", 0.5, 2.0, &err) &&
+         validateEnvelope(p.outEcho, "outEcho", 0, 1, &err) &&
+         validateEnvelope(p.outWidth, "outWidth", 0, 1, &err);
 }
 
 double envelopeValue(const Envelope& env, double tMs, double whenEmpty) {
@@ -377,7 +400,8 @@ double envelopeValue(const Envelope& env, double tMs, double whenEmpty) {
 double planMixMs(const MixPlanData& p) {
   double end = 0;
   for (const Envelope* e : {&p.outGain, &p.inGain, &p.outLowDb, &p.inLowDb, &p.outLpHz, &p.outHpHz,
-                            &p.inHpHz, &p.inRate}) {
+                            &p.inHpHz, &p.inRate, &p.outMidDb, &p.inMidDb, &p.outHighDb, &p.inHighDb,
+                            &p.outRate, &p.outEcho, &p.outWidth}) {
     if (!e->pts.empty()) end = std::max(end, e->pts.back().tMs);
   }
   return end;

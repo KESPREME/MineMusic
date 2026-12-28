@@ -192,4 +192,20 @@ void main() {
           0);
     });
   });
+
+  test('v3 fields: round trip, count towards mixMs, and their rules', () {
+    const env = MixEnvelope([MixPoint(0, 1), MixPoint(4000, 0.5)]);
+    const db = MixEnvelope([MixPoint(0, 0), MixPoint(9000, -6)]);
+    MixPlan make({MixEnvelope rate = env, double echoMs = 500}) => MixPlan(
+          id: 'a->b', type: MixType.beat, outId: 'a', inId: 'b', takeoverMs: 1000, cueMs: 0,
+          outMidDb: db, inMidDb: db, outHighDb: db, inHighDb: db,
+          outRate: rate, outEcho: env, outWidth: env, echoMs: echoMs, echoFeedback: 0.5);
+    final plan = make();
+    expect(plan.validate(), isEmpty);
+    expect(plan.mixMs, 9000);
+    expect(MixPlan.decode(plan.encode()), plan);
+    expect(make(echoMs: 0).isValid, isFalse, reason: 'an echo send needs a delay time');
+    expect(make(rate: const MixEnvelope([MixPoint(0, 0.9)])).isValid, isFalse,
+        reason: 'the outgoing song is already playing at 1.0');
+  });
 }

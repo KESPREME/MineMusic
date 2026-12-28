@@ -172,6 +172,15 @@ class MixPlan {
     this.outHpHz = MixEnvelope.empty,
     this.inHpHz = MixEnvelope.empty,
     this.inRate = MixEnvelope.empty,
+    this.outMidDb = MixEnvelope.empty,
+    this.inMidDb = MixEnvelope.empty,
+    this.outHighDb = MixEnvelope.empty,
+    this.inHighDb = MixEnvelope.empty,
+    this.outRate = MixEnvelope.empty,
+    this.outEcho = MixEnvelope.empty,
+    this.outWidth = MixEnvelope.empty,
+    this.echoMs = 0,
+    this.echoFeedback = defaultEchoFeedback,
   });
 
   static const int version = 1;
@@ -179,6 +188,9 @@ class MixPlan {
   static const double minRampMs = 5;
   static const double maxTimeMs = 600000;
   static const double defaultLimiterCeilingDb = -1.0;
+  static const double defaultEchoFeedback = 0.45;
+  static const double minEchoMs = 60;
+  static const double maxEchoMs = 2000;
 
   final String id;
   final MixType type;
@@ -218,6 +230,34 @@ class MixPlan {
   /// Speed multiplier of the incoming song: it advances inRate ms per mix ms.
   final MixEnvelope inRate;
 
+  /// The three-band EQ's other two bands (the low one is [outLowDb] / [inLowDb]), dB: a broad
+  /// peak at 1 kHz (about 250 Hz to 3.5 kHz) and a high shelf at 3.5 kHz.
+  final MixEnvelope outMidDb;
+  final MixEnvelope inMidDb;
+  final MixEnvelope outHighDb;
+  final MixEnvelope inHighDb;
+
+  /// Speed multiplier of the OUTGOING song: it advances outRate ms per mix ms. It must start at
+  /// 1.0 (the song is already playing when the renderer takes over).
+  final MixEnvelope outRate;
+
+  /// How much of the outgoing song (after its EQ, BEFORE outGain) is sent into a feedback delay of
+  /// [echoMs], 0..1. The repeats are high-passed and are not touched by outGain, so they
+  /// ring on after the song itself is gone; the plan must leave them time to die away (its last
+  /// point, value 0, sits at the end of the tail). Needs [echoMs] > 0.
+  final MixEnvelope outEcho;
+
+  /// Stereo width of the outgoing song: the gain of its side signal (L-R), 1 = as recorded, 0 =
+  /// centre only. A lead vocal sits in the centre, so a narrowed, bass-less outgoing song leaves
+  /// mostly its voice over the incoming one.
+  final MixEnvelope outWidth;
+
+  /// Delay time of the echo, ms (a musical fraction of the beat), 0 = no echo.
+  final double echoMs;
+
+  /// Share of each repeat fed back into the delay, 0..0.9.
+  final double echoFeedback;
+
   Iterable<MapEntry<String, MixEnvelope>> get _envelopes => <MapEntry<String, MixEnvelope>>[
         MapEntry('outGain', outGain),
         MapEntry('inGain', inGain),
@@ -227,6 +267,13 @@ class MixPlan {
         MapEntry('outHpHz', outHpHz),
         MapEntry('inHpHz', inHpHz),
         MapEntry('inRate', inRate),
+        MapEntry('outMidDb', outMidDb),
+        MapEntry('inMidDb', inMidDb),
+        MapEntry('outHighDb', outHighDb),
+        MapEntry('inHighDb', inHighDb),
+        MapEntry('outRate', outRate),
+        MapEntry('outEcho', outEcho),
+        MapEntry('outWidth', outWidth),
       ];
 
   /// Length of the render, ms: the last envelope point of any envelope, exact (the renderer
@@ -294,6 +341,23 @@ class MixPlan {
     check('outHpHz', outHpHz, 20, 20000);
     check('inHpHz', inHpHz, 20, 20000);
     check('inRate', inRate, 0.5, 2.0);
+    check('outMidDb', outMidDb, -24, 12);
+    check('inMidDb', inMidDb, -24, 12);
+    check('outHighDb', outHighDb, -36, 12);
+    check('inHighDb', inHighDb, -36, 12);
+    check('outRate', outRate, 0.5, 2.0);
+    check('outEcho', outEcho, 0, 1);
+    check('outWidth', outWidth, 0, 1);
+    if (outRate.isNotEmpty && (outRate.points.first.value - 1).abs() > 1e-6) {
+      problems.add('outRate must start at 1');
+    }
+    if (echoMs.isNaN || (echoMs != 0 && (echoMs < minEchoMs || echoMs > maxEchoMs))) {
+      problems.add('echoMs outside $minEchoMs..$maxEchoMs');
+    }
+    if (outEcho.isNotEmpty && echoMs == 0) problems.add('outEcho needs echoMs');
+    if (echoFeedback.isNaN || echoFeedback < 0 || echoFeedback > 0.9) {
+      problems.add('echoFeedback outside 0..0.9');
+    }
     return problems;
   }
 
@@ -317,6 +381,8 @@ class MixPlan {
       'levelDb': levelDb,
       'limiterCeilingDb': limiterCeilingDb,
       'handoffMs': handoffMs,
+      if (echoMs != 0) 'echoMs': echoMs,
+      if (echoMs != 0) 'echoFeedback': echoFeedback,
       'env': env,
     };
   }
@@ -363,6 +429,15 @@ class MixPlan {
       outHpHz: MixEnvelope.fromJson(e['outHpHz'], 'outHpHz'),
       inHpHz: MixEnvelope.fromJson(e['inHpHz'], 'inHpHz'),
       inRate: MixEnvelope.fromJson(e['inRate'], 'inRate'),
+      outMidDb: MixEnvelope.fromJson(e['outMidDb'], 'outMidDb'),
+      inMidDb: MixEnvelope.fromJson(e['inMidDb'], 'inMidDb'),
+      outHighDb: MixEnvelope.fromJson(e['outHighDb'], 'outHighDb'),
+      inHighDb: MixEnvelope.fromJson(e['inHighDb'], 'inHighDb'),
+      outRate: MixEnvelope.fromJson(e['outRate'], 'outRate'),
+      outEcho: MixEnvelope.fromJson(e['outEcho'], 'outEcho'),
+      outWidth: MixEnvelope.fromJson(e['outWidth'], 'outWidth'),
+      echoMs: (m['echoMs'] as num?)?.toDouble() ?? 0,
+      echoFeedback: (m['echoFeedback'] as num?)?.toDouble() ?? defaultEchoFeedback,
     );
   }
 

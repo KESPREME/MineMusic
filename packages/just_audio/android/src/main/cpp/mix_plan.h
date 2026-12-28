@@ -62,6 +62,15 @@ struct MixPlanData {
   Envelope outHpHz;  // high-pass on the outgoing song
   Envelope inHpHz;   // high-pass on the incoming song
   Envelope inRate;   // incoming speed multiplier: B source advances inRate ms per mix ms
+  Envelope outMidDb;   // broad peak at 1 kHz on the outgoing song, dB
+  Envelope inMidDb;    // same, incoming
+  Envelope outHighDb;  // 3.5 kHz high-shelf gain on the outgoing song, dB
+  Envelope inHighDb;   // same, incoming
+  Envelope outRate;    // outgoing speed multiplier; starts at 1.0
+  Envelope outEcho;    // send (0..1) of the outgoing song, post EQ and pre outGain, into the echo
+  Envelope outWidth;   // gain (0..1) of the outgoing song's side signal, 1 = as recorded
+  double echoMs = 0;   // echo delay time, 0 = none
+  double echoFeedback = 0.45;
 };
 
 // Parses a plan. On failure returns false and fills `error` (never throws).
