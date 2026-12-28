@@ -15,6 +15,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/audio_service.dart';
 import 'package:music_streaming_app/services/innertube/innertube_service.dart';
+import 'package:music_streaming_app/services/playback/playback_recovery.dart';
 import 'package:music_streaming_app/services/stream_resolution_service.dart';
 
 class FakeAudio extends Fake implements AudioService {
@@ -33,7 +34,6 @@ class FakeAudio extends Fake implements AudioService {
   final _window = StreamController<String?>.broadcast();
   final _next = StreamController<void>.broadcast();
   final _previous = StreamController<void>.broadcast();
-  final _errors = StreamController<String>.broadcast();
 
   @override
   Stream<Duration> get onPositionChanged => _position.stream;
@@ -50,7 +50,15 @@ class FakeAudio extends Fake implements AudioService {
   @override
   Stream<void> get onSkipToPrevious => _previous.stream;
   @override
-  Stream<String> get onPlaybackError => _errors.stream;
+  Future<IndexedAudioSource?> Function(String songId,
+      {required bool fileFailed})? freshSource;
+  @override
+  void Function(String songId, RecoveryStop why)? onRecoveryStopped;
+  @override
+  VoidCallback? onIncomingDeckError;
+  int abandoned = 0;
+  @override
+  void abandonRecovery() => abandoned++;
 
   @override
   VoidCallback? beforeTransport;

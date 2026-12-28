@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
+import 'package:music_streaming_app/services/playback/playback_recovery.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_lyrics_world.dart';
@@ -85,6 +86,62 @@ void main() {
 
     expect(audio.audible, c.id);
     expect(audio.window, [c.id]);
+  });
+
+  group('playback error recovery asks the provider', () {
+    test('a fresh source is resolved again, not served from the cache',
+        () async {
+      await start();
+      await playingA();
+      resolver.ready.remove(a.id);
+
+      var done = false;
+      final source = audio.freshSource!(a.id, fileFailed: false)
+        ..whenComplete(() => done = true);
+      await settle();
+      expect(done, isFalse, reason: 'the old URL was not reused');
+
+      resolver.finish(a.id);
+      expect((await source)?.tag, isNotNull);
+    });
+
+    test('a song given up is skipped, and the listener is told', () async {
+      await start();
+      await playingA();
+      final messages = <String>[];
+      provider.addListener(() {
+        final m = provider.errorMessage;
+        if (m != null) messages.add(m);
+      });
+
+      audio.onRecoveryStopped!(a.id, RecoveryStop.unplayable);
+      await settle();
+
+      expect(audio.audible, c.id);
+      expect(provider.currentTrack?.id, c.id);
+      expect(messages, contains("Couldn't play Song A. Skipping."));
+    });
+
+    test('a pause for repeated failures does not skip', () async {
+      await start();
+      await playingA();
+
+      audio.onRecoveryStopped!(a.id, RecoveryStop.repeatedFailures);
+      await settle();
+
+      expect(provider.currentTrack?.id, a.id);
+      expect(provider.errorMessage, contains('Playback paused'));
+    });
+
+    test('tapping another song leaves the failed one alone', () async {
+      await start();
+      await playingA();
+      final before = audio.abandoned;
+
+      await tappedB();
+
+      expect(audio.abandoned, greaterThan(before));
+    });
   });
 
   test('next while the tapped song loads plays the one after it', () async {

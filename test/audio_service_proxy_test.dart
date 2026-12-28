@@ -209,26 +209,13 @@ void main() {
     expect((await getBytes(uri)).bytes, body);
   });
 
-  test('a network retry rebuilds from the song\'s own URL, not the local one',
+  test('error recovery looks at the song\'s own URL, not the local one',
       () async {
     final svc = AudioService();
     addTearDown(svc.dispose);
     final source = await build(svc);
 
-    svc.debugAdoptHead(source);
-
-    expect(svc.debugCurrentUrl, upstream.url.toString());
-  });
-
-  test('a local file head still maps to its path', () async {
-    final svc = AudioService();
-    addTearDown(svc.dispose);
-    final source = AudioSource.file('${temp.path}/x.mp3',
-        tag: const MediaItem(id: 'x', title: 'x'));
-
-    svc.debugAdoptHead(source);
-
-    expect(svc.debugCurrentUrl, Uri.file('${temp.path}/x.mp3').toFilePath());
+    expect(svc.debugUpstreamOf(source), upstream.url.toString());
   });
 
   group('when the byte proxy cannot start', () {

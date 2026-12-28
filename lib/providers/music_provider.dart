@@ -50,6 +50,7 @@ import '../services/transition/native_mix_port.dart' show kAutomixNative, Native
 import '../services/transition/native_mixer.dart';
 import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
+import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/home/home_diagnostics.dart';
@@ -2345,35 +2346,53 @@ for (final track in releases)
       skipToPrevious();
     }));
 
-    // Listen for Critical Playback Errors (Corrupt Files)
-    _audioSubscriptions.add(_audioService.onPlaybackError.listen((error) async {
-      if (error == "Source error" && _currentTrack != null) {
-        if (kDebugMode)
-          debugPrint(
-              "MusicProvider: Source error detected for ${_currentTrack!.trackName}");
-        final id = _currentTrack!.id;
-        final isDownloaded = _downloads.metadata.containsKey(id);
+    // Playback errors are recovered inside AudioService. What needs to know
+    // the app (a fresh stream, moving on, telling the listener) comes back here.
+    _audioService.freshSource = _freshSourceFor;
+    _audioService.onRecoveryStopped = _onRecoveryStopped;
+    _audioService.onIncomingDeckError = () => transitions.incomingFailed();
+  }
 
-        if (isDownloaded || _currentTrack!.source == 'local') {
-          final path = _currentTrack!.source == 'local'
-              ? _currentTrack!.previewUrl
-              : (_downloads.metadata[id]?['filePath'] ?? '');
+  /// The song at the head of the player, as it was resolved. For a Spotify
+  /// song this is the YouTube track standing in for it.
+  Track? _playableHead;
 
-          if (path.isNotEmpty) {
-            await _downloads.handleMissingFile(id, path);
-            if (!_isOfflineMode && _networkService.isConnected) {
-              playTrack(_currentTrack!);
-            } else {
-              await stopTrack();
-            }
-          }
-        } else {
-          _handlePlaybackError("Source error: Stream unrecognized.");
-        }
-      } else {
-        _handlePlaybackError(error);
-      }
-    }));
+  Future<IndexedAudioSource?> _freshSourceFor(String id,
+      {required bool fileFailed}) async {
+    final head = _playableHead;
+    final track = head?.id == id
+        ? head
+        : _windowedTracks[id] ??
+            (_currentTrack?.id == id ? _currentTrack : null);
+    if (track == null) return null;
+    _streamResolution.invalidate(id);
+    final local = track.source == 'local';
+    if (_isOfflineMode && !local && !await isTrackDownloaded(id)) return null;
+    // A download the player could not read is streamed instead when it can be;
+    // the file is kept. The listener's own file has nowhere else to come from.
+    return _sourceForTrack(track,
+        remember: false,
+        preferStream: fileFailed && !local && !_isOfflineMode);
+  }
+
+  void _onRecoveryStopped(String id, RecoveryStop why) {
+    if (_disposed) return;
+    switch (why) {
+      case RecoveryStop.unplayable:
+        _errorMessage =
+            "Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.";
+        notifyListeners();
+        // The window holds the dead item: build a new one from the queue.
+        _windowIsStale = true;
+        unawaited(skipToNext());
+      case RecoveryStop.repeatedFailures:
+        _errorMessage =
+            "Several songs in a row couldn't be played. Playback paused.";
+        notifyListeners();
+      case RecoveryStop.unreachable:
+        _errorMessage = "Can't reach this song. Press play to try again.";
+        notifyListeners();
+    }
   }
 
   // --- Settings Persistence ---
@@ -3315,10 +3334,13 @@ for (final track in releases)
   }
 
   Future<IndexedAudioSource?> _sourceForTrack(Track t,
-      {bool forTransition = false}) async {
-    _rememberWindowedTrack(t);
+      {bool forTransition = false,
+      bool remember = true,
+      bool preferStream = false}) async {
+    if (remember) _rememberWindowedTrack(t);
     try {
-      if (t.source == 'local' || await isTrackDownloaded(t.id)) {
+      if (!preferStream &&
+          (t.source == 'local' || await isTrackDownloaded(t.id))) {
         final path = await _localFileFor(t);
         if (path == null || path.isEmpty) return null;
         // A local file's cover lives in the file: give the lock screen and the
@@ -3785,6 +3807,7 @@ for (final track in releases)
   Future<void> skipToNext() async {
     debugPrint('MusicProvider: SkipNext requested.');
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    _audioService.abandonRecovery();
     if (_currentTrack == null) return;
     await _landNativeHandoff();
 
@@ -3852,6 +3875,7 @@ for (final track in releases)
   Future<void> skipToPrevious() async {
     debugPrint('SkipPrevious requested.');
     _playbackGeneration++;
+    _audioService.abandonRecovery();
     if (_currentTrack == null) return;
     await _landNativeHandoff();
     if (!_windowIsStale && _position > const Duration(seconds: 3)) {
@@ -3984,6 +4008,8 @@ for (final track in releases)
 
     // Only a song that can play supersedes the one loading.
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // The old song is being left: its recovery must not skip over this request.
+    _audioService.abandonRecovery();
     // "Once": clearing an autoplay context stops THAT session at its end. A new context the
     // listener starts (Search, a card, an album) gets autoplay again.
     if (setContext) _suppressAutoplayOnce = false;
@@ -4090,6 +4116,8 @@ for (final track in releases)
               "Could not find playable version of '${track.trackName}'.");
         }
       }
+
+      _playableHead = effectiveTrack;
 
       // Await the bitrate that was started earlier
       final bitrate = await bitrateFuture;
@@ -4355,6 +4383,7 @@ for (final track in releases)
     // A file started from the Library screens comes straight here: an online
     // song still resolving must not replace it.
     final gen = ++_playbackGeneration;
+    _audioService.abandonRecovery();
     _playPrefetchTimer?.cancel();
     _clearError();
     _nativeView.clear();
@@ -7313,6 +7342,9 @@ for (final track in releases)
     transitionSettings.removeListener(_applyTransitionPrefs);
     _audioService.beforeTransport = null;
     _audioService.engineEvent = null;
+    _audioService.freshSource = null;
+    _audioService.onRecoveryStopped = null;
+    _audioService.onIncomingDeckError = null;
     transitions.nativeHandoff.removeListener(_onNativeHandoff);
     transitions.dispose();
     analysisService.dispose();
