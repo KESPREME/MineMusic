@@ -8,6 +8,8 @@
 
 import 'package:flutter/foundation.dart';
 
+import 'mix_plan.dart';
+
 /// Positions are song time (ms), the clock the scrubber uses.
 @immutable
 class NativeHandoff {
@@ -19,6 +21,7 @@ class NativeHandoff {
     required this.resumeMs,
     required this.mixMs,
     required this.incomingDurationMs,
+    this.inRate = MixEnvelope.empty,
   });
 
   final String outgoingId;
@@ -37,17 +40,25 @@ class NativeHandoff {
   /// The incoming song's length, ms (0 when unknown).
   final int incomingDurationMs;
 
+  /// The plan's speed of the incoming song over mix time (empty = 1).
+  final MixEnvelope inRate;
+
   /// The incoming song's length, or zero when unknown.
   Duration get incomingDuration => _songTime(incomingDurationMs);
 
-  /// The incoming song's position when the outgoing item is at [outgoing]: cue to resume across
-  /// the mix, then on at normal speed through the outgoing item's trailing frames.
+  /// The incoming song's position when the outgoing item is at [outgoing]. The player's clock counts
+  /// emitted frames, so what has passed since the takeover is mix time: the position is the cue plus
+  /// the integral of [inRate], then on at normal speed through the outgoing item's trailing frames.
+  /// The integral is scaled to end on [resumeMs] (the renderer's own number, equal to it but for
+  /// rounding), so the splice never steps.
   Duration incomingPosition(Duration outgoing) {
     final t = outgoing.inMilliseconds - takeoverMs;
     if (t <= 0) return _songTime(cueMs);
     if (mixMs <= 0) return _songTime(resumeMs + t);
     if (t >= mixMs) return _songTime(resumeMs + t - mixMs);
-    return _songTime(cueMs + ((resumeMs - cueMs) * t / mixMs).round());
+    final share = inRate.integralTo(t.toDouble(), whenEmpty: 1) /
+        inRate.integralTo(mixMs.toDouble(), whenEmpty: 1);
+    return _songTime(cueMs + ((resumeMs - cueMs) * share).round());
   }
 }
 
