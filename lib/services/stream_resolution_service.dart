@@ -60,9 +60,13 @@ typedef UrlValidator = Future<bool> Function(String url, String? userAgent);
 ///   conservative (30 min) and callers re-resolve once on 403.
 /// - Concurrent resolves for the same videoId share one in-flight future
 ///   (request coalescing) to prevent duplicate network stampedes.
-/// - A leg with [failureThreshold] consecutive failures is skipped for
-///   [cooldown], then given one clean retry window — a dead upstream never
-///   blocks the race, and a recovered upstream rejoins automatically.
+/// - A leg that failed for [failureThreshold] different songs in a row is
+///   skipped for [cooldown], then given one clean retry window — a dead
+///   upstream never blocks the race, and a recovered upstream rejoins
+///   automatically. Asking again for the same song counts once: the player
+///   tries a song three times, and one unavailable song says nothing about
+///   the next. With every leg demoted there is nothing better to try, so all
+///   of them are asked.
 class StreamResolutionService {
   StreamResolutionService({
     List<ResolutionLeg>? legs,
@@ -91,7 +95,7 @@ class StreamResolutionService {
   final Map<String, Future<ResolvedStream?>> _inFlight = {};
 
   // --- Health tracking (parallel to _legs) ---
-  final List<int> _failures = [];
+  final List<Set<String>> _failures = [];
   final List<DateTime?> _demotedAt = [];
 
   /// Default legs: direct InnerTube ANDROID_VR (~200ms, no cipher, no PO
@@ -155,7 +159,7 @@ class StreamResolutionService {
     for (var i = 0; i < _legs.length; i++) {
       if (!_isDemoted(i)) healthy[i] = _legs[i];
     }
-    if (healthy.isEmpty) return null;
+    if (healthy.isEmpty) healthy.addAll(_legs.asMap());
 
     final epoch = _epoch;
     ResolvedStream? winner;
@@ -180,7 +184,7 @@ class StreamResolutionService {
               debugPrint(
                   'StreamResolution: leg $index returned null');
             }
-            _recordFailure(index);
+            _recordFailure(index, request.videoId);
           } else {
             final valid =
                 await _validate(legResult.url, legResult.userAgent);
@@ -201,7 +205,7 @@ class StreamResolutionService {
                   debugPrint(
                       'StreamResolution: leg $index failed validation');
                 }
-                _recordFailure(index);
+                _recordFailure(index, request.videoId);
               }
             }
           }
@@ -233,12 +237,12 @@ class StreamResolutionService {
 
   bool _isDemoted(int index) {
     if (index >= _failures.length) return false;
-    if (_failures[index] < failureThreshold) return false;
+    if (_failures[index].length < failureThreshold) return false;
     final at = _demotedAt[index];
     if (at == null) return false;
     if (DateTime.now().difference(at) >= cooldown) {
       // Cooldown elapsed — give the leg a clean retry window.
-      _failures[index] = 0;
+      _failures[index].clear();
       _demotedAt[index] = null;
       return false;
     }
@@ -247,21 +251,21 @@ class StreamResolutionService {
 
   void _recordSuccess(int index) {
     _ensureHealthLists();
-    _failures[index] = 0;
+    _failures[index].clear();
     _demotedAt[index] = null;
   }
 
-  void _recordFailure(int index) {
+  void _recordFailure(int index, String videoId) {
     _ensureHealthLists();
-    _failures[index]++;
-    if (_failures[index] >= failureThreshold) {
+    _failures[index].add(videoId);
+    if (_failures[index].length >= failureThreshold) {
       _demotedAt[index] = DateTime.now();
     }
   }
 
   void _ensureHealthLists() {
     while (_failures.length < _legs.length) {
-      _failures.add(0);
+      _failures.add({});
       _demotedAt.add(null);
     }
   }

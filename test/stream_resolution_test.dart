@@ -164,6 +164,41 @@ void main() {
       expect(bCalls, 3);
     });
 
+    test('one unavailable song, tried again and again, demotes nothing',
+        () async {
+      final service = StreamResolutionService(
+        legs: [
+          (request) async => request.videoId == 'gone'
+              ? null
+              : LegResult(url: 'https://a.example/ok', source: 'a'),
+        ],
+        validate: (url, ua) async => true,
+      );
+      for (var i = 0; i < 5; i++) {
+        expect(await service.resolve(const ResolveRequest(videoId: 'gone')),
+            isNull);
+      }
+      expect(await service.resolve(const ResolveRequest(videoId: 'next')),
+          isNotNull);
+    });
+
+    test('with every leg demoted a song is still tried', () async {
+      var up = false;
+      final service = StreamResolutionService(
+        legs: [
+          (request) async =>
+              up ? LegResult(url: 'https://a.example/ok', source: 'a') : null,
+        ],
+        validate: (url, ua) async => true,
+        failureThreshold: 2,
+      );
+      await service.resolve(const ResolveRequest(videoId: 'x1'));
+      await service.resolve(const ResolveRequest(videoId: 'x2'));
+      up = true;
+      expect(await service.resolve(const ResolveRequest(videoId: 'x3')),
+          isNotNull);
+    });
+
     test('returns null when all legs fail or are demoted', () async {
       final service = StreamResolutionService(
         legs: [
