@@ -11,41 +11,6 @@ import '../widgets/themed_artist_detail_screen.dart';
 import '../widgets/skeleton.dart';
 import '../theme/amoled_theme.dart';
 
-// A simple tile for displaying an artist
-class ArtistListTile extends StatelessWidget {
-  final String name;
-  final String imageUrl;
-  final VoidCallback onTap;
-
-  const ArtistListTile({
-    super.key,
-    required this.name,
-    required this.imageUrl,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      elevation: 2,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: ListTile(
-        leading: CircleAvatar(
-          radius: 25,
-          backgroundColor: theme.colorScheme.surfaceContainerHighest,
-          backgroundImage: imageUrl.isNotEmpty ? NetworkImage(imageUrl) : null,
-          child: imageUrl.isEmpty ? Icon(Icons.person, color: theme.colorScheme.onSurfaceVariant) : null,
-        ),
-        title: Text(name, style: theme.textTheme.titleMedium),
-        trailing: Icon(Icons.arrow_forward_ios, size: 16, color: theme.iconTheme.color?.withValues(alpha: 0.6)),
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
-
 class AllArtistsScreen extends StatefulWidget {
   const AllArtistsScreen({super.key});
 

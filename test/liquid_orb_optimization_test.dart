@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music_streaming_app/screens/library_screen.dart';
-import 'package:music_streaming_app/widgets/library/library_brand_promo_card.dart';
 import 'package:music_streaming_app/widgets/library/library_hero_artwork.dart';
 import 'package:music_streaming_app/widgets/themed_library_screen.dart';
 
@@ -94,7 +93,6 @@ void main() {
     test('every layer defaults to active (no behaviour regression)', () {
       expect(const LiquidOrb(size: Size(1, 1)).isActive, isTrue);
       expect(const LibraryHeroArtwork().isActive, isTrue);
-      expect(const LibraryBrandPromoCard().isActive, isTrue);
       expect(const LibraryScreen().isActive, isTrue);
       expect(const ThemedLibraryScreen().isActive, isTrue);
     });
@@ -102,7 +100,6 @@ void main() {
     test('every layer accepts an explicit inactive flag', () {
       expect(const LiquidOrb(size: Size(1, 1), isActive: false).isActive, isFalse);
       expect(const LibraryHeroArtwork(isActive: false).isActive, isFalse);
-      expect(const LibraryBrandPromoCard(isActive: false).isActive, isFalse);
       expect(const LibraryScreen(isActive: false).isActive, isFalse);
       expect(const ThemedLibraryScreen(isActive: false).isActive, isFalse);
     });

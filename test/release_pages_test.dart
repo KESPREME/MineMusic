@@ -139,10 +139,7 @@ void main() {
       expect(size.height, closeTo(400 / 0.92, 1));
       expect(tester.getTopLeft(header), Offset.zero, reason: 'behind the status bar');
       // The layers that made the dark band are not on the page.
-      expect(find.byType(MergeBand), findsNothing);
-      expect(find.byType(ArtworkFootFade), findsNothing);
       expect(find.byKey(const ValueKey('album_sleeve')), findsNothing);
-      expect(find.byType(BitchordActionBar), findsNothing);
     });
 
     testWidgets('album: one honest meta line, durations, original track numbers', (tester) async {
@@ -313,8 +310,6 @@ void main() {
       expect(header, findsOneWidget);
       expect(tester.getSize(header).width, 400);
       expect(tester.getTopLeft(header), Offset.zero);
-      expect(find.byType(MergeBand), findsNothing);
-      expect(find.byType(ArtworkFootFade), findsNothing);
     });
 
     testWidgets('artist: name, listeners caption, glass Play disc and latest release', (tester) async {

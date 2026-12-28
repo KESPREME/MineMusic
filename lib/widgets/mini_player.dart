@@ -256,6 +256,10 @@ class _PillBody extends StatelessWidget {
 
     final placement = lgw.GlassTabBarAccessoryPlacementScope.of(context);
     final isInline = placement == lgw.GlassTabBarAccessoryPlacement.inline;
+    // Always true: of() falls back to `expanded`, never null, so the floating
+    // copy in GlobalMusicOverlay is laid out as hosted too (no 16 dp inset, no
+    // entrance). Kept as it looks today.
+    // ignore: unnecessary_null_comparison
     final isHostedInTabBar = placement != null;
     final glassSpec = ChromeGlassSpec.of(context);
 

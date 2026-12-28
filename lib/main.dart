@@ -594,8 +594,6 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
 
-    final mainNav = mainNavigatorKey.currentState;
-    final canPopInner = ShellPageTracker.canPop.value || (mainNav != null && mainNav.canPop());
     final showSearchOverlay = _searchMode && !_searchSuspended;
 
     return PopScope(

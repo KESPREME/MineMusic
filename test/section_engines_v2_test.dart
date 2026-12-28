@@ -6,7 +6,7 @@ import 'package:music_streaming_app/services/recommendation/candidate_metadata.d
 import 'package:music_streaming_app/services/recommendation/section_engines_v2.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
-Track _t(String id, String title, String artist, {int? year}) => Track(
+Track _t(String id, String title, String artist) => Track(
       id: id,
       trackName: title,
       artistName: artist,

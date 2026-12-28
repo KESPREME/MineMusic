@@ -563,25 +563,6 @@ class EditorialMoodTile extends StatelessWidget {
   }
 }
 
-/// Quiet inline hint for sections with nothing to show (offline/empty).
-class SectionHint extends StatelessWidget {
-  const SectionHint({super.key, required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-      child: Text(
-        message,
-        style: t.HomeTokens.cardMetadata(context)
-            .copyWith(color: Colors.white.withValues(alpha: 0.35)),
-      ),
-    );
-  }
-}
-
 /// Staged Home entry choreography: one controller, per-section intervals.
 /// Collapses to instant opacity when the OS requests reduced motion.
 class StaggerIn extends StatelessWidget {

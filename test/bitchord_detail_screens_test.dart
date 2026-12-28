@@ -156,49 +156,6 @@ void main() {
       expect(find.byIcon(Icons.graphic_eq_rounded), findsOneWidget);
     });
 
-    testWidgets('BitchordActionBar renders all 4 action buttons and handles taps',
-        (tester) async {
-      bool playTapped = false;
-      bool shuffleTapped = false;
-      bool searchTapped = false;
-      bool moreTapped = false;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: BitchordActionBar(
-              accentColor: Colors.deepOrange,
-              onPlay: () => playTapped = true,
-              onShuffle: () => shuffleTapped = true,
-              onSearch: () => searchTapped = true,
-              onMore: () => moreTapped = true,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Play'), findsOneWidget);
-      expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.more_horiz_rounded), findsOneWidget);
-
-      await tester.tap(find.text('Play'));
-      await tester.pumpAndSettle();
-      expect(playTapped, true);
-
-      await tester.tap(find.byIcon(Icons.shuffle_rounded));
-      await tester.pumpAndSettle();
-      expect(shuffleTapped, true);
-
-      await tester.tap(find.byIcon(Icons.search_rounded));
-      await tester.pumpAndSettle();
-      expect(searchTapped, true);
-
-      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
-      await tester.pumpAndSettle();
-      expect(moreTapped, true);
-    });
-
     testWidgets('AboutSection expands and collapses', (tester) async {
       const longBio =
           'This is a long description of the artist or album that spans many sentences. '

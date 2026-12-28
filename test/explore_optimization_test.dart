@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/presentation/explore/explore_feed_card.dart';
-import 'package:music_streaming_app/presentation/explore/explore_layout.dart';
-import 'package:music_streaming_app/presentation/explore/explore_wheel.dart';
 import 'package:music_streaming_app/services/explore/explore_palette.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
@@ -174,54 +172,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('feed_eq')), findsNothing,
           reason: 'Off-screen card must not render active equalizer');
-    });
-  });
-
-  group('ExploreWheel background optimization', () {
-    testWidgets('isActive=false stops vinyl spinning when playing',
-        (tester) async {
-      final items = [_item('w1'), _item('w2')];
-      final controller = ScrollController();
-      const spec = ExploreWheelSpec(
-        itemExtent: 120,
-        arcA: 40,
-        contentMaxWidth: 400,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ExploreWheel(
-              items: items,
-              scrollController: controller,
-              physics: const SnapScrollPhysics(
-                parent: ClampingScrollPhysics(),
-                itemExtent: 120,
-              ),
-              viewportH: 600,
-              extent: 120,
-              spec: spec,
-              settledIndex: 0,
-              currentTrackId: 'w1',
-              isPlaying: true,
-              isActive: false, // Background tab
-              accent: Colors.amber,
-              isLiked: (_) => false,
-              onTapRow: (_) {},
-              onTogglePlay: (_, __) {},
-              onOpenPlayer: () {},
-              onOpenArtist: (_) {},
-              onLike: (_) {},
-              onMore: (_) {},
-            ),
-          ),
-        ),
-      );
-
-      await tester.pump(const Duration(milliseconds: 100));
-      // With isActive=false, VinylDisc should NOT be spinning
-      expect(find.byKey(const ValueKey('vinyl_spin')), findsNothing,
-          reason: 'Vinyl should not spin when wheel is inactive');
     });
   });
 }

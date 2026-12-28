@@ -9,10 +9,9 @@ class GenreSongsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final musicProvider = Provider.of<MusicProvider>(context);
     final theme = Theme.of(context);
     // Ensure fetchGenreTracks was called before navigating here.
-    // Data is expected to be in musicProvider.genreTracks
+    // Data is expected to be in MusicProvider.genreTracks
 
     return Scaffold(
       appBar: AppBar(

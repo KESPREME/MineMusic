@@ -6,8 +6,9 @@
 //
 // It draws from the STRUCTURED notes (sections, gallery) the updater already
 // parsed; only when a release has no sections does it fall back to the markdown
-// text, rendered with a small inline renderer (**bold**, `code`, [links]) - not a
-// markdown package, because release notes need nothing else.
+// text. Every string of notes goes through one small inline renderer
+// ([ReleaseNoteText]) - not a markdown package, because release notes need
+// nothing else.
 //
 // Images fail soft: a banner or screenshot that does not load simply is not
 // there. Nothing on this screen may wait on, or break because of, a picture.
@@ -17,6 +18,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/update/release_notes.dart' show plainFromMarkdown;
 import '../../services/update/update_models.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
@@ -70,7 +72,7 @@ class ReleaseNotesView extends StatelessWidget {
         ],
         if (notes.title != null && notes.title!.isNotEmpty)
           Text(
-            notes.title!,
+            plainFromMarkdown(notes.title!),
             style: AppFont.style(
               color: Colors.white,
               fontSize: 22,
@@ -81,10 +83,11 @@ class ReleaseNotesView extends StatelessWidget {
           ),
         if (notes.summary != null && notes.summary!.isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text(
+          ReleaseNoteText(
             notes.summary!,
             style: AppFont.style(
                 color: Colors.white.withValues(alpha: 0.65), fontSize: 14.5, height: 1.4),
+            accent: tone,
           ),
         ],
         if (sections.isNotEmpty) const SizedBox(height: 18),
@@ -141,7 +144,7 @@ class _SectionBlock extends StatelessWidget {
                 child: Icon(style.icon, size: 16, color: style.color),
               ),
               const SizedBox(width: 10),
-              Text(section.title,
+              Text(plainFromMarkdown(section.title),
                   style: AppFont.style(
                       color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
             ],
@@ -161,7 +164,7 @@ class _SectionBlock extends StatelessWidget {
                       decoration: BoxDecoration(color: style.color, shape: BoxShape.circle),
                     ),
                   ),
-                  Expanded(child: _InlineText(text: item, accent: style.color)),
+                  Expanded(child: _bodyText(item, style.color)),
                 ],
               ),
             ),
@@ -171,82 +174,137 @@ class _SectionBlock extends StatelessWidget {
   }
 }
 
-/// **bold**, `code` and [label](url), nothing more.
-class _InlineText extends StatefulWidget {
-  const _InlineText({required this.text, required this.accent});
+/// One line of release-note text with its inline markdown rendered: bold stays
+/// bold, links show their text, and every other marker is dropped.
+class ReleaseNoteText extends StatefulWidget {
+  const ReleaseNoteText(this.text,
+      {super.key, required this.style, required this.accent});
 
   final String text;
+  final TextStyle style;
+
+  /// The colour of links.
   final Color accent;
 
   @override
-  State<_InlineText> createState() => _InlineTextState();
+  State<ReleaseNoteText> createState() => _ReleaseNoteTextState();
 }
 
-class _InlineTextState extends State<_InlineText> {
+class _ReleaseNoteTextState extends State<ReleaseNoteText> {
   final List<TapGestureRecognizer> _taps = [];
 
-  @override
-  void dispose() {
+  void _disposeTaps() {
     for (final t in _taps) {
       t.dispose();
     }
+    _taps.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeTaps();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    for (final t in _taps) {
-      t.dispose();
-    }
-    _taps.clear();
-    final base = AppFont.style(
-        color: Colors.white.withValues(alpha: 0.86), fontSize: 14.5, height: 1.42);
-    return Text.rich(TextSpan(style: base, children: inlineSpans(widget.text, base, widget.accent, _taps)));
+    _disposeTaps();
+    return Text.rich(TextSpan(
+      style: widget.style,
+      children: inlineSpans(widget.text, widget.accent, _taps),
+    ));
   }
 }
 
-final RegExp _inline = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?://[^)\s]+)\)');
+/// Code, image, link, autolink, HTML tag, bold, strike, italic - in that order.
+/// Emphasis needs a non-space on both inner sides, and underscores must not
+/// touch a word, so `5 * 3` and `snake_case` are left alone.
+final RegExp _inline = RegExp(
+  r'`([^`\n]+)`'
+  r'|!\[[^\]\n]*\]\([^)\n]*\)'
+  r'|\[([^\]\n]*)\]\(([^)\n]*)\)'
+  r'|<(https?://[^>\s]+)>'
+  r'|</?[a-zA-Z][^>\n]*>'
+  r'|\*\*(?=\S)(.+?)(?<=\S)\*\*'
+  r'|(?<![A-Za-z0-9_])__(?=\S)(.+?)(?<=\S)__(?![A-Za-z0-9_])'
+  r'|~~(.+?)~~'
+  r'|\*(?=[^\s*])([^*\n]*?[^\s*])\*'
+  r'|(?<![A-Za-z0-9_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![A-Za-z0-9_])',
+);
+
+final RegExp _headingMarks = RegExp(r'^\s{0,3}#{1,6}\s+');
 
 /// Spans for the inline markdown in [text]. Link taps are registered in [taps]
 /// so the caller can dispose them.
 List<InlineSpan> inlineSpans(
   String text,
-  TextStyle base,
   Color accent,
   List<TapGestureRecognizer> taps,
 ) {
+  // A pathological line is shown as it is rather than scanned.
+  if (text.length > 2000) return [TextSpan(text: text)];
+  final source = text.replaceFirst(_headingMarks, '');
   final spans = <InlineSpan>[];
+  void plain(String s) {
+    // A `**` with no partner (a cut-off line) says nothing to a reader.
+    final clean = s.replaceAll('**', '');
+    if (clean.isNotEmpty) spans.add(TextSpan(text: clean));
+  }
+
   var last = 0;
-  for (final m in _inline.allMatches(text)) {
-    if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
-    if (m.group(1) != null) {
-      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w800)));
-    } else if (m.group(2) != null) {
+  for (final m in _inline.allMatches(source)) {
+    if (m.start > last) plain(source.substring(last, m.start));
+    last = m.end;
+    final bold = m[5] ?? m[6];
+    final inner = m[7] ?? m[8] ?? m[9];
+    if (m[1] != null) {
       spans.add(TextSpan(
-        text: m.group(2),
+        text: m[1],
         style: TextStyle(
           fontFamily: 'monospace',
           backgroundColor: Colors.white.withValues(alpha: 0.1),
         ),
       ));
-    } else {
-      final url = Uri.tryParse(m.group(4)!);
-      final tap = TapGestureRecognizer()
-        ..onTap = () {
-          if (url != null) launchUrl(url, mode: LaunchMode.externalApplication);
-        };
-      taps.add(tap);
+    } else if (m[2] != null) {
+      final url = Uri.tryParse(m[3]!.trim());
+      TapGestureRecognizer? tap;
+      if (url != null && (url.isScheme('http') || url.isScheme('https'))) {
+        tap = TapGestureRecognizer()
+          ..onTap =
+              () => launchUrl(url, mode: LaunchMode.externalApplication);
+        taps.add(tap);
+      }
       spans.add(TextSpan(
-        text: m.group(3),
-        style: TextStyle(color: accent, decoration: TextDecoration.underline),
+        text: plainFromMarkdown(m[2]!),
+        style: tap == null
+            ? null
+            : TextStyle(color: accent, decoration: TextDecoration.underline),
         recognizer: tap,
       ));
+    } else if (m[4] != null) {
+      plain(m[4]!);
+    } else if (bold != null) {
+      spans.add(TextSpan(
+        style: const TextStyle(fontWeight: FontWeight.w800),
+        children: inlineSpans(bold, accent, taps),
+      ));
+    } else if (inner != null) {
+      spans.addAll(inlineSpans(inner, accent, taps));
     }
-    last = m.end;
   }
-  if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
+  if (last < source.length) plain(source.substring(last));
   return spans;
 }
+
+/// A line of the notes body.
+Widget _bodyText(String text, Color accent) => ReleaseNoteText(
+      text,
+      style: AppFont.style(
+          color: Colors.white.withValues(alpha: 0.86),
+          fontSize: 14.5,
+          height: 1.42),
+      accent: accent,
+    );
 
 /// The markdown body when a release has no structured sections: paragraphs,
 /// `#` headings and bullets, with inline formatting.
@@ -260,13 +318,17 @@ class _InlineMarkdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final blocks = <Widget>[];
     for (final raw in text.replaceAll('\r\n', '\n').split('\n')) {
-      final line = raw.trim();
-      if (line.isEmpty) continue;
+      final line = raw.trim().replaceFirst(RegExp(r'^>\s*'), '');
+      // Rules and code fences are layout markers, not words.
+      if (line.isEmpty ||
+          RegExp(r'^(```|~~~|(?:[-*_]\s*){3,}$)').hasMatch(line)) {
+        continue;
+      }
       final h = RegExp(r'^#{1,6}\s+(.+)$').firstMatch(line);
       if (h != null) {
         blocks.add(Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 6),
-          child: Text(h.group(1)!,
+          child: Text(plainFromMarkdown(h.group(1)!),
               style: AppFont.style(
                   color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
         ));
@@ -276,7 +338,7 @@ class _InlineMarkdown extends StatelessWidget {
       blocks.add(Padding(
         padding: const EdgeInsets.only(bottom: 7),
         child: b == null
-            ? _InlineText(text: line, accent: accent)
+            ? _bodyText(line, accent)
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -288,7 +350,7 @@ class _InlineMarkdown extends StatelessWidget {
                       decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
                     ),
                   ),
-                  Expanded(child: _InlineText(text: b.group(1)!, accent: accent)),
+                  Expanded(child: _bodyText(b.group(1)!, accent)),
                 ],
               ),
       ));
@@ -332,7 +394,7 @@ class _Gallery extends StatelessWidget {
                   ),
                   if (g.caption != null && g.caption!.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    Text(g.caption!,
+                    Text(plainFromMarkdown(g.caption!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppFont.style(

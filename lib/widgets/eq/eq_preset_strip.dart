@@ -19,12 +19,11 @@ import '../../theme/app_font.dart';
 import '../jelly_press.dart';
 
 class _Entry {
-  const _Entry(this.id, this.name, this.gains, {this.user = false, this.custom = false});
+  const _Entry(this.id, this.name, this.gains, {this.user = false});
   final String id;
   final String name;
   final List<double> gains;
   final bool user;
-  final bool custom;
 }
 
 class EqPresetStrip extends StatefulWidget {
@@ -95,7 +94,7 @@ class _EqPresetStripState extends State<EqPresetStrip>
     final centers = [for (final b in widget.bands) b.centerHz];
     return [
       if (widget.selectedId == 'custom')
-        _Entry('custom', 'Custom', widget.currentGains, custom: true),
+        _Entry('custom', 'Custom', widget.currentGains),
       for (final u in widget.userPresets)
         _Entry(u.presetId, u.name, resamplePoints(u.points, centers), user: true),
       for (final p in kEqPresets) _Entry(p.id, p.name, p.gainsFor(centers)),
