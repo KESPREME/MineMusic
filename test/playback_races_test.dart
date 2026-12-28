@@ -265,6 +265,55 @@ void main() {
     expect(provider.currentTrack?.id, local.id);
   });
 
+  test('after a file from Local Files comes the next file, not the radio',
+      () async {
+    await start();
+    final dir = Directory.systemTemp.createTempSync('offline');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Track local(int n) => Track(
+          id: 'local_$n',
+          trackName: 'Mine $n',
+          artistName: 'Me',
+          albumName: '',
+          previewUrl: (File('${dir.path}/$n.m4a')
+                ..writeAsBytesSync(List.filled(60 * 1024, 0)))
+              .path,
+          source: 'local',
+        );
+    final files = [local(1), local(2), local(3)];
+
+    await provider.playOfflineTrack(files[0], contextList: files);
+    await settle();
+    expect(provider.upcomingCollection.map((t) => t.id), ['local_2', 'local_3']);
+
+    await provider.skipToNext();
+    await settle();
+    expect(provider.currentTrack?.id, 'local_2');
+  });
+
+  test('a playlist song that plays from a file stays in its playlist',
+      () async {
+    await start();
+    final dir = Directory.systemTemp.createTempSync('offline');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = Track(
+      id: 'local_1',
+      trackName: 'Mine',
+      artistName: 'Me',
+      albumName: '',
+      previewUrl: (File('${dir.path}/1.m4a')
+            ..writeAsBytesSync(List.filled(60 * 1024, 0)))
+          .path,
+      source: 'local',
+    );
+
+    await provider.playTrack(file, playlistTracks: [file, a, b], playlistId: 'p1');
+    await settle();
+
+    expect(provider.currentPlaylistId, 'p1');
+    expect(provider.upcomingCollection.map((t) => t.id), [a.id, b.id]);
+  });
+
   test('a loading song does not show the previous song\'s time or length',
       () async {
     await start();

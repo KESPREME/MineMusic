@@ -122,6 +122,10 @@ String _jsonEncode(Object data) => jsonEncode(data);
 
 List<dynamic> _jsonDecode(String s) => jsonDecode(s) as List<dynamic>;
 
+/// The context of a list played from Local Files or Downloads. An ordered list like
+/// any other: the next song is the next file, not the radio.
+const String kOnDeviceContextId = 'on_device';
+
 class MusicProvider
     with ChangeNotifier, WidgetsBindingObserver {
   /// Album-art accent feed (null when not injected).
@@ -1586,6 +1590,7 @@ for (final track in releases)
     if (_isAutoQueueContext || id == 'auto_queue') return 'Autoplay';
     if (id == 'jump_back_in') return 'Jump Back In';
     if (id == 'recently_played') return 'Recently Played';
+    if (id == kOnDeviceContextId) return 'This phone';
     if (_isRealCuratedPlaylist) return 'Playlist';
     return 'My Music';
   }
@@ -4073,7 +4078,7 @@ for (final track in releases)
       bool playOffline = await _shouldPlayOffline(track);
       if (playOffline) {
         await playOfflineTrack(track,
-            setContext: setContext,
+            setContext: false, // set above: a playlist stays that playlist
             clearQueue: clearQueue,
             recordHistory: recordHistory);
         return;
@@ -4406,15 +4411,16 @@ for (final track in releases)
     }
 
     _isOfflineContext = true; // Set explicit offline flag
+    // Before the song loads, so that its window is built from this list.
+    if (setContext && contextList != null) {
+      _setPlaybackContext(contextList,
+          playlistId: kOnDeviceContextId, clearQueue: clearQueue);
+    }
     await _playOfflineTrackInternal(track,
         setContext: setContext,
         clearQueue: clearQueue,
         contextList: contextList,
         recordHistory: recordHistory);
-
-    if (setContext && contextList != null) {
-      _setPlaybackContext(contextList, clearQueue: clearQueue);
-    }
   }
 
   Future<void> _playOfflineTrackInternal(Track track,
@@ -4526,7 +4532,7 @@ for (final track in releases)
       _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = true;
 
-      if (setContext) {
+      if (setContext && contextList == null) {
         List<Track> contextTracks;
         String contextDesc;
         if (isDownloaded) {
