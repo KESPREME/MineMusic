@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import '../jelly_icon_button.dart';
 
 import '../../design/tokens/space.dart';
-import '../../design/tokens/type.dart' as type;
+import '../../theme/app_font.dart';
+import 'settings_style.dart';
 
 /// One searchable row in Settings.
 class SettingsEntry {
@@ -71,56 +72,7 @@ class SettingsSearchIndex {
   }
 }
 
-/// Makes the index available to the groups below it.
-class SettingsSearchScope extends InheritedWidget {
-  const SettingsSearchScope({
-    super.key,
-    required this.index,
-    required super.child,
-  });
-
-  final SettingsSearchIndex index;
-
-  static SettingsSearchIndex? of(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<SettingsSearchScope>()
-      ?.index;
-
-  @override
-  bool updateShouldNotify(SettingsSearchScope oldWidget) =>
-      oldWidget.index.query != index.query;
-}
-
-/// Hides a group when nothing in it matches.
-///
-/// The group header is treated as a keyword for every row beneath it, which is
-/// what makes searching "playback" return the whole Playback group rather than
-/// the one row that happens to contain the word.
-class SettingsSearchGate extends StatelessWidget {
-  const SettingsSearchGate({
-    super.key,
-    required this.index,
-    required this.entries,
-    required this.child,
-  });
-
-  final SettingsSearchIndex index;
-
-  /// The rows this group contains. [SettingsEntry.keywords] should already
-  /// include the group header, so the caller decides that once per group.
-  final List<SettingsEntry> entries;
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!index.matchesAny(entries.map((e) => e.id))) {
-      return const SizedBox.shrink();
-    }
-    return child;
-  }
-}
-
-/// The search field, matching the Settings header in the reference app.
+/// The search pill at the top of Settings.
 ///
 /// Plain text with no debounce: the index is a handful of entries, so filtering
 /// is instant and a debounce would only add latency to a list that is already
@@ -141,21 +93,26 @@ class SettingsSearchField extends StatefulWidget {
 
 class _SettingsSearchFieldState extends State<SettingsSearchField> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode();
 
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final style = AppFont.style(
+        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Spacing.screenX),
       child: TextField(
         controller: _controller,
+        focusNode: _focus,
+        onTapOutside: (_) => _focus.unfocus(),
         // Rebuilds on every keystroke. Without it the clear affordance never
         // appears while typing, because nothing marks this subtree dirty - the
         // suffix is decided from _controller.text, which is not an input the
@@ -165,19 +122,25 @@ class _SettingsSearchFieldState extends State<SettingsSearchField> {
           widget.onChanged(value);
         },
         textInputAction: TextInputAction.search,
-        style: type.Type.body(context),
+        textAlignVertical: TextAlignVertical.center,
+        style: style,
         decoration: InputDecoration(
           hintText: widget.hint,
-          hintStyle: type.Type.body(context)
-              .copyWith(color: theme.colorScheme.onSurfaceVariant),
-          prefixIcon: Icon(Icons.search_rounded,
-              color: theme.colorScheme.onSurfaceVariant, size: 20),
+          hintStyle: style.copyWith(color: SettingsStyle.secondary),
+          hintMaxLines: 1,
+          prefixIcon: const Padding(
+            padding: EdgeInsetsDirectional.only(start: 16, end: 10),
+            child: Icon(Icons.search_rounded,
+                color: SettingsStyle.secondary, size: 20),
+          ),
+          prefixIconConstraints:
+              const BoxConstraints(minWidth: 46, minHeight: 48),
           suffixIcon: _controller.text.isEmpty
               ? null
               : JellyIconButton(
                   tooltip: 'Clear',
-                  icon: Icon(Icons.close_rounded,
-                      size: 18, color: theme.colorScheme.onSurfaceVariant),
+                  icon: const Icon(Icons.close_rounded,
+                      size: 18, color: SettingsStyle.secondary),
                   // Clears the field AND the filter: leaving text behind while
                   // the list is unfiltered is a state that reads as broken.
                   onPressed: () {
@@ -187,19 +150,23 @@ class _SettingsSearchFieldState extends State<SettingsSearchField> {
                   },
                 ),
           filled: true,
-          fillColor: theme.colorScheme.surfaceContainerHighest
-              .withValues(alpha: 0.5),
+          fillColor: const Color(0x14FFFFFF),
           isDense: true,
+          constraints: const BoxConstraints(minHeight: 48),
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none,
-          ),
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          border: _pill,
+          enabledBorder: _pill,
+          focusedBorder: _pill,
         ),
       ),
     );
   }
+
+  static final OutlineInputBorder _pill = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(Radii.pill),
+    borderSide: BorderSide.none,
+  );
 }
 
 /// Honest "nothing found" state, with the query echoed back.
@@ -215,17 +182,22 @@ class SettingsSearchEmpty extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(
-          horizontal: Spacing.screenX, vertical: Spacing.xxxl),
+          horizontal: Spacing.screenX, vertical: Spacing.huge),
       child: Column(
         children: [
-          Icon(Icons.search_off_rounded,
-              size: 32, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const Icon(Icons.search_off_rounded,
+              size: 32, color: SettingsStyle.secondary),
           const SizedBox(height: Spacing.md),
           Text(
             'No settings match "$query"',
             textAlign: TextAlign.center,
-            style: type.Type.body(context)
-                .copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+            style: SettingsStyle.title(),
+          ),
+          const SizedBox(height: Spacing.xs),
+          Text(
+            'Try a word for what it does, like "data" or "black".',
+            textAlign: TextAlign.center,
+            style: SettingsStyle.detail(),
           ),
         ],
       ),

@@ -9,6 +9,7 @@ import 'package:music_streaming_app/screens/settings_screen.dart';
 import 'package:music_streaming_app/services/auth_service.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/widgets/liquid_switch.dart';
+import 'package:music_streaming_app/widgets/settings/look_miniature.dart';
 import 'package:music_streaming_app/widgets/settings/settings_search.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,7 +18,7 @@ import 'muzo_enhancements_test.dart' show MockMusicProvider;
 
 /// THE SETTING, ON THE SCREEN.
 ///
-/// The row is in Appearance, off until asked for, toggles the real
+/// The row is on the Appearance page, off until asked for, toggles the real
 /// `ThemeProvider`, is found by the words people type for it, and is announced
 /// to a screen reader as one labelled switch.
 
@@ -33,26 +34,8 @@ void main() {
   });
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
 
-  /// Two debug-mode assertions the Settings screen raises that have nothing to do
-  /// with this setting, and that are artefacts of the test environment or already
-  /// there: the placeholder test font is far wider than the real one (so the
-  /// profile card's title row "overflows"), and a ListTile sits inside a coloured
-  /// group box. Anything else still fails the test.
-  void tolerateKnownSettingsNoise() {
-    final previous = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final message = details.exceptionAsString();
-      if (message.contains('overflowed by') ||
-          message.contains('ListTile background color or ink splashes')) {
-        return;
-      }
-      previous?.call(details);
-    };
-    addTearDown(() => FlutterError.onError = previous);
-  }
-
-  Future<ThemeProvider> pumpSettings(WidgetTester tester) async {
-    tolerateKnownSettingsNoise();
+  Future<ThemeProvider> pumpSettings(WidgetTester tester,
+      {bool appearance = true}) async {
     final themeProvider = ThemeProvider();
     await themeProvider.initialize();
     await tester.binding.setSurfaceSize(const Size(400, 2400));
@@ -72,16 +55,21 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 600));
+    if (appearance) {
+      await tester.tap(find.byType(LookMiniature));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1000));
+    }
     return themeProvider;
   }
 
-  final row = find.text('Pure black (AMOLED)');
+  final row = find.text('Pure black');
 
   testWidgets('the row is there, and says it is off', (tester) async {
     final theme = await pumpSettings(tester);
     expect(row, findsOneWidget);
-    expect(find.text('Off · backgrounds follow the album art'), findsOneWidget);
+    expect(find.text('Backgrounds follow the album art'), findsOneWidget);
     expect(theme.isAmoled, isFalse);
   });
 
@@ -98,8 +86,7 @@ void main() {
     await tester.pump();
 
     expect(theme.isAmoled, isTrue);
-    expect(find.text('On · true black, saves power on OLED screens'),
-        findsOneWidget);
+    expect(find.text('True black, saves power on OLED screens'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('amoled_black_enabled'), isTrue);
   });
@@ -117,7 +104,7 @@ void main() {
   testWidgets('it is one labelled switch for a screen reader', (tester) async {
     final handle = tester.ensureSemantics();
     final theme = await pumpSettings(tester);
-    final label = find.bySemanticsLabel('Pure black (AMOLED)');
+    final label = find.bySemanticsLabel('Pure black');
 
     final off = tester.getSemantics(label).getSemanticsData().flagsCollection;
     // Tristate.none would mean it is not a toggle at all.
@@ -153,16 +140,16 @@ void main() {
       expect(search('crossfade').matches('prefs.amoled'), isFalse);
     });
 
-    testWidgets('searching "oled" keeps the Appearance group on screen',
-        (tester) async {
-      await pumpSettings(tester);
+    testWidgets('searching "oled" shows the switch itself', (tester) async {
+      await pumpSettings(tester, appearance: false);
       await tester.enterText(find.byType(TextField).first, 'oled');
       await tester.pump(const Duration(milliseconds: 400));
       expect(row, findsOneWidget);
     });
 
-    testWidgets('searching for something else hides it', (tester) async {
-      await pumpSettings(tester);
+    testWidgets('searching for something else does not show it',
+        (tester) async {
+      await pumpSettings(tester, appearance: false);
       await tester.enterText(find.byType(TextField).first, 'crossfade');
       await tester.pump(const Duration(milliseconds: 400));
       expect(row, findsNothing);

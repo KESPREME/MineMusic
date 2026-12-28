@@ -22,7 +22,7 @@ class SettingsSegmented<T> extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onChanged,
-    this.height = 44,
+    this.height = 48,
     this.semanticPrefix,
   });
 
@@ -55,7 +55,7 @@ class SettingsSegmented<T> extends StatelessWidget {
         children: [
           if (index >= 0)
             AnimatedAlign(
-              duration: reduce ? Duration.zero : const Duration(milliseconds: 340),
+              duration: reduce ? Duration.zero : Motion.emphasized,
               curve: Motion.standard,
               alignment: Alignment(n == 1 ? 0 : -1 + 2 * index / (n - 1), 0),
               child: FractionallySizedBox(
@@ -81,6 +81,7 @@ class SettingsSegmented<T> extends StatelessWidget {
               ),
             ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final o in options)
                 Expanded(
@@ -99,14 +100,21 @@ class SettingsSegmented<T> extends StatelessWidget {
                       },
                       child: Center(
                         child: AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 220),
+                          duration: Motion.normal,
                           style: AppFont.style(
                             fontSize: 13.5,
                             fontWeight:
                                 o.$1 == selected ? FontWeight.w800 : FontWeight.w600,
                             color: o.$1 == selected ? Colors.white : Colors.white54,
                           ),
-                          child: Text(o.$2, maxLines: 1, overflow: TextOverflow.fade),
+                          // Shrinks rather than clips at large text sizes.
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(o.$2, maxLines: 1),
+                            ),
+                          ),
                         ),
                       ),
                     ),
