@@ -172,14 +172,12 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> saveMetadata() => _saveMetadataInternal();
 
-  Future<void> _saving = Future<void>.value();
+  /// Encodes run on other isolates and can finish in either order: only the
+  /// newest save is written. (Not a queue: nothing waits on an earlier save.)
+  int _metadataSaves = 0;
 
-  /// One write at a time, each taking its snapshot when its turn comes: two
-  /// encodes running side by side can finish in either order.
-  Future<void> _saveMetadataInternal() =>
-      _saving = _saving.then((_) => _writeMetadata());
-
-  Future<void> _writeMetadata() async {
+  Future<void> _saveMetadataInternal() async {
+    final save = ++_metadataSaves;
     final l = _metadata.values
         .map((m) => {
               'id': (m['track'] as Track).id,
@@ -192,7 +190,8 @@ class DownloadManager extends ChangeNotifier {
         .toList();
     try {
       final p = await SharedPreferences.getInstance();
-      await p.setString(_metadataKey, await compute(_jsonEncodeData, l));
+      final encoded = await compute(_jsonEncodeData, l);
+      if (save == _metadataSaves) await p.setString(_metadataKey, encoded);
     } catch (e) {
       onTransientFailure('Save dl meta', _saveMetadataInternal);
     }

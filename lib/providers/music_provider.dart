@@ -5593,23 +5593,23 @@ for (final track in releases)
     }
   }
 
-  /// The library lists are encoded on another isolate, so saves run one at a
-  /// time: side by side, an older and larger one can be written last. Each
-  /// takes its snapshot when its turn comes. [write] must not throw.
-  Future<void> _libraryWrites = Future<void>.value();
+  /// The library lists are encoded on another isolate, so an older, larger
+  /// save can finish after a newer one: only the newest save of a list is
+  /// written. (Not a queue: nothing here waits on an earlier save.)
+  final Map<String, int> _librarySaves = {};
 
-  Future<void> _inWriteOrder(Future<void> Function() write) =>
-      _libraryWrites = _libraryWrites.then((_) => write());
+  Future<void> _writeLibraryList(
+      String key, List<Object?> Function() snapshot) async {
+    final save = _librarySaves[key] = (_librarySaves[key] ?? 0) + 1;
+    final p = await SharedPreferences.getInstance();
+    final encoded = await compute(_jsonEncode, snapshot());
+    if (save == _librarySaves[key]) await p.setString(key, encoded);
+  }
 
-  Future<void> _saveLikedSongs() => _inWriteOrder(_writeLikedSongs);
-
-  Future<void> _writeLikedSongs() async {
+  Future<void> _saveLikedSongs() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'likedSongs',
-          await compute(
-              _jsonEncode, _likedSongs.map((t) => t.toJson()).toList()));
+      await _writeLibraryList(
+          'likedSongs', () => _likedSongs.map((t) => t.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save liked', _saveLikedSongs));
     }
@@ -5697,15 +5697,10 @@ for (final track in releases)
     }
   }
 
-  Future<void> _saveRecentlyPlayed() => _inWriteOrder(_writeRecentlyPlayed);
-
-  Future<void> _writeRecentlyPlayed() async {
+  Future<void> _saveRecentlyPlayed() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'recentlyPlayed',
-          await compute(
-              _jsonEncode, _recentlyPlayed.map((t) => t.toJson()).toList()));
+      await _writeLibraryList('recentlyPlayed',
+          () => _recentlyPlayed.map((t) => t.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save recent', _saveRecentlyPlayed));
     }
@@ -5933,15 +5928,10 @@ for (final track in releases)
     }
   }
 
-  Future<void> saveUserPlaylists() => _inWriteOrder(_writeUserPlaylists);
-
-  Future<void> _writeUserPlaylists() async {
+  Future<void> saveUserPlaylists() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'userPlaylists',
-          await compute(
-              _jsonEncode, _userPlaylists.map((pl) => pl.toJson()).toList()));
+      await _writeLibraryList('userPlaylists',
+          () => _userPlaylists.map((pl) => pl.toJson()).toList());
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save playlists', saveUserPlaylists));
     }
