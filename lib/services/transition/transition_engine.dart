@@ -1424,8 +1424,8 @@ class TransitionEngine {
   static const int nativeDecideByMs = armLeadMs + legacyArmBudgetMs + nativeTickMs;
 
   /// An arm attempt (file lookup, region decode, the window clip) that starts too late to end by
-  /// [nativeDecideByMs] is given this long.
-  static const int nativeArmBudgetMs = 3000;
+  /// [nativeDecideByMs] is given this long. (3 s was less than a 24 s mix took on a OnePlus 13R: 4.7 s.)
+  static const int nativeArmBudgetMs = 6000;
 
   /// Less than this before the takeover there is no time to arm: the legacy engine takes the pair.
   static const int nativeMinArmMs = 2500;

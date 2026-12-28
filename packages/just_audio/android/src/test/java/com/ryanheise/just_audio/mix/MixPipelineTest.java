@@ -558,7 +558,7 @@ public class MixPipelineTest {
         final long cueIdx = 200_000;
         final FakeRenderer r = arm(m, cueIdx, takeoverMs);
         final long resumeIdx = cueIdx + m;
-        final int extNeeded = 4096 + 960; // the sink's splice window + lag at 48 kHz
+        final int extNeeded = 4096 + 1536; // the sink's splice window + lag at 48 kHz
         final long needA = L + m + extNeeded; // A frames the renderer wants after the takeover
         final long aTotal = aEndsEarly ? t + 2500 : t + needA + 4000;
         feedA(0, aTotal);
@@ -659,7 +659,7 @@ public class MixPipelineTest {
         final long cueIdx = 200_000;
         final FakeRenderer r = arm(m, cueIdx, 500);
         r.runway = runwayFrames;
-        final long rendered = t + L + m + 4096 + 960;
+        final long rendered = t + L + m + 4096 + 1536;
         feedA(0, rendered - 100);
         // From here on the track has room for 320 ms and plays 10 ms a tick.
         final long capacity = 15360 * 8;
@@ -735,7 +735,7 @@ public class MixPipelineTest {
             feedA(t + prime + 3000, t + prime + 8000);
             assertNotNull(event("handoff"));
 
-            final long extNeeded = 4096 + 960;
+            final long extNeeded = 4096 + 1536;
             final long wanted = Math.round((L + m + extNeeded) * rate) + prime;
             feedA(t + prime + 8000, t + wanted + 4000);
             assertEquals("the renderer got exactly the A frames it asked for", wanted, r.pushed);
@@ -1178,7 +1178,7 @@ public class MixPipelineTest {
         final long cueIdx = 200_000;
         final FakeRenderer r = arm(m, cueIdx, takeoverMs);
         final long resumeIdx = cueIdx + m;
-        feedA(0, aEndsEarly ? t + 2500 : t + L + m + 4096 + 960 + 4000);
+        feedA(0, aEndsEarly ? t + 2500 : t + L + m + 4096 + 1536 + 4000);
         sink.setOutputStreamOffsetUs(OFFSET_B);
         sink.handleDiscontinuity();
         feed(k -> bFull(resumeIdx + k), 0, 12000, OFFSET_B + CLIP_START_US, 0);

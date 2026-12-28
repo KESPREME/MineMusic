@@ -1683,6 +1683,18 @@ for (final track in releases)
     unawaited(_onPlayerAdvancedTo(h.incomingId));
   }
 
+  /// The player says which window item it is on: usually a new one, and that is a new song.
+  @visibleForTesting
+  void debugOnWindowItem(String? id) {
+    if (id == null) return;
+    if (_currentTrack?.id == id) return; // our own head, already applied
+    // Between a native mix's handoff and its splice the player IS on the outgoing item, and says so
+    // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
+    // put the outgoing song back on screen, in the history and in the statistics until the splice.
+    if (id == _nativeView.handoff?.outgoingId && _nativeView.active(id)) return;
+    unawaited(_onPlayerAdvancedTo(id));
+  }
+
   /// Puts the player on the song the screen already shows, before a seek or skip acts on it: while
   /// the handoff is in force the player is still on the outgoing item.
   Future<void> _landNativeHandoff() async {
@@ -2334,11 +2346,7 @@ for (final track in releases)
     // is the primary "the track changed" signal — not a synthetic skip event.
     // Everything the old dummy machine used to drive (current track, lyrics,
     // palette, history, prefetch) is driven from here instead.
-    _audioSubscriptions.add(_audioService.windowIndexStream.listen((id) {
-      if (id == null) return;
-      if (_currentTrack?.id == id) return; // our own head, already applied
-      unawaited(_onPlayerAdvancedTo(id));
-    }));
+    _audioSubscriptions.add(_audioService.windowIndexStream.listen(debugOnWindowItem));
 
     _audioSubscriptions.add(_audioService.onSkipToNext.listen((_) {
       if (kDebugMode)

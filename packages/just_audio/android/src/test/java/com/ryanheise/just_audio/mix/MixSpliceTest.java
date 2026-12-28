@@ -8,7 +8,7 @@ import org.junit.Test;
 /** T6 at the unit level: the splice's lag search and crossfade (docs/PLAN-automix-v2.md section 4). */
 public class MixSpliceTest {
     private static final int N = 4096;
-    private static final int MAX_LAG = 960;
+    private static final int MAX_LAG = 1536;
 
     /** Music-like and aperiodic: a tone with noise on it, as a pure function of the frame index. */
     private static float song(long m) {
@@ -32,7 +32,7 @@ public class MixSpliceTest {
     @Test
     public void recoversEveryLagInRangeToOneSample() {
         final float[] r = frames(1000, MAX_LAG + N, 1f);
-        for (int lag : new int[] {-960, -576, -480, -37, -1, 0, 1, 2, 37, 480, 576, 959, 960}) {
+        for (int lag : new int[] {-1536, -960, -576, -480, -37, -1, 0, 1, 2, 37, 480, 576, 959, 960, 1536}) {
             // The player's copy: e[eStart + lag + j] is r[rStart + j].
             final float[] e = frames(1000 - lag, N + 2 * MAX_LAG, 0.9f);
             final MixSplice.Lag found = MixSplice.findLag(r, MAX_LAG, e, MAX_LAG, N, MAX_LAG);
@@ -95,7 +95,7 @@ public class MixSpliceTest {
     @Test
     public void thePipelinesLagAndSpliceConstantsMatchThePlan() {
         assertEquals(4096, MixAudioSink.SPLICE_WINDOW_FRAMES_48K);
-        assertEquals(960, MixAudioSink.SPLICE_LAG_FRAMES_48K);
+        assertEquals(1536, MixAudioSink.SPLICE_LAG_FRAMES_48K);
         assertEquals(10, MixAudioSink.SPLICE_CROSSFADE_MS);
         assertEquals(120, MixAudioSink.ABORT_RAMP_MS);
     }

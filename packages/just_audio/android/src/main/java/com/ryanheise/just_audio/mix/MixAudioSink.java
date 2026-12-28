@@ -74,7 +74,12 @@ public final class MixAudioSink extends ForwardingAudioSink {
     static final int ABORT_FADE_IN_MS = 10;
     /** Splice search window and lag range at 48 kHz (scaled with the rate), and the crossfade. */
     static final int SPLICE_WINDOW_FRAMES_48K = 4096;
-    static final int SPLICE_LAG_FRAMES_48K = 960;
+    /**
+     * The player starts the incoming song on the first whole packet after the resume point, so its copy is up
+     * to a packet behind, and a little more when the container rounds its timestamps: 20 ms of Opus, 23 ms
+     * of AAC, 26 ms of MP3. (20 ms of range missed the lag now and then and joined the copies out of step.)
+     */
+    static final int SPLICE_LAG_FRAMES_48K = 1536;
     static final int SPLICE_CROSSFADE_MS = 10;
     /** A block that takes longer than this share of its own duration counts as an underrun. */
     static final double UNDERRUN_SHARE = 0.8;

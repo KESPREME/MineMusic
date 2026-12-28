@@ -194,6 +194,28 @@ void main() {
       expect(provider.currentTrack?.id, 'b');
     });
 
+    test('the outgoing item naming itself after the handoff does not bring its song back', () async {
+      provider.debugOnPlayerPosition(_ms(96750));
+      provider.transitions.nativeHandoff.value = _handoff;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider.currentTrack?.id, 'b');
+
+      provider.debugOnWindowItem('a'); // the window was topped up; the player is still on a
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider.currentTrack?.id, 'b', reason: 'the title flipped back until the splice');
+
+      playerId = 'b'; // the splice
+      provider.debugOnWindowItem('b');
+      provider.debugOnPlayerPosition(_ms(9700));
+      expect(provider.currentTrack?.id, 'b');
+
+      provider.debugRegisterWindowed(_track('a'));
+      playerId = 'a'; // and from then on going back to a is a real change
+      provider.debugOnWindowItem('a');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider.currentTrack?.id, 'a');
+    });
+
     test('a handoff for a song that is not the one playing is ignored', () async {
       provider.debugSetCurrentTrack(_track('z'));
       provider.debugOnPlayerPosition(_ms(96750));
