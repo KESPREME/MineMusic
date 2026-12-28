@@ -578,8 +578,7 @@ effect is not in the pipeline, which would hang init forever).
     `progress` of the distance that carries it off the bottom edge. Nothing is
     laid out or faded, so a lens keeps sampling what is behind it all the way
     down (17). `StepAsideForModals` uses it to clear the nav bar and pill for a
-    sheet or dialog, and `MiniPillEntrance` (`lib/widgets/mini_player.dart`) for
-    the pill's entrance.
+    sheet or dialog.
 23. **Large Dart work stays off the UI isolate around a track change.**
     AutoMix analysis: the decoder writes PCM to a file and one background isolate
     reads and measures it (`AnalysisService`, `analyzePcmFile`,
@@ -802,7 +801,7 @@ Deliberately NOT done (and why) is recorded in docs/PLAN-perf-battery.md.
 
 ## SONG TRANSITIONS (crossfade + AutoMix; docs/PLAN-transitions-automix.md)
 
-Off by default. Settings > Player & Playback > Song Transitions, or the chip in the
+Off by default. Settings > Transitions, or the chip in the
 queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
 
 - Playback is two `AudioPlayer`s (`DeckPair`, `services/playback/decks.dart`) under one
@@ -848,13 +847,52 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `beat_model_cleanup.dart` deletes the model older installs downloaded. Rows are
   `TrackAnalysis.src` `tb`, version 4; older rows are measured again. Confidence >= 0.55 means the
   bar lines are right about 84 % of the time; 3/4 songs are capped below it on purpose. The key is
-  `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: keys >= 4 Camelot steps apart
-  cap a B overlap at 8 beats, Mix length Long needs keys <= 1 step apart; an unknown or weak key
-  changes nothing.
+  `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: a key
+  clash shortens the mix; an unknown or weak key changes nothing.
 - NOT verified on a device: any audio behaviour, the decoder on real cache files, the
   handoff, lock-screen controls, whether the beat lock lands on the beat the listener hears.
 
   Checklist: plan sections 11 and 12.
+
+### Native mixes on a real phone (2026-12-28)
+
+- AutoMix has NO length setting. The pair decides (`MixPlanner.naturalMs`: the smaller of
+  the outro and intro room, 8-32 s, x0.75 on a key clash). `PlanRequest.mixLength` is for
+  the lab and tests only.
+- After a mix the renderer keeps playing the incoming song (the "runway") until the
+  player's own copy is spliced in. Without it the song stopped for 3-4 s.
+- The window swap inserts the clipped item first and removes the old one second. Nothing
+  else may count or insert while `_clipInWindow` / `_clipEditsOpen` say an edit is open.
+- One clock and one title from handoff to splice: `NativeHandoffView`. Do not read the
+  player's position directly in that stretch.
+- `SessionHandover` (`lib/models/session_handover.dart`) announces a move the transition
+  itself made. The seek bar's baton pass, the cover dissolve and the text swap key on it;
+  a tap on Next does not announce one.
+- Files and downloads play in the context `kOnDeviceContextId`. A null context means
+  "one song, then radio".
+- Log lines: `AUTOMIX arm|pair|mix`; `MixSink ... corr=` near 1.0 and `underruns=0` is a
+  clean splice.
+
+## WITHOUT A CONNECTION (2026-12-28)
+
+- A dropped connection never pauses or stops a song: it is nearly always whole in the
+  cache, and `PlaybackRecovery` waits if it runs dry.
+- `skipToNext` / `skipToPrevious` ask whether the target can sound BEFORE they change the
+  queue or the player. `playTrack` for a queue row throws, so the row stays queued.
+- A song that was due but cannot load goes through `_waitForNetwork`; `goOnline` starts
+  it, unless `_playbackGeneration` has moved on.
+- `MusicProvider.notices` is the only way a playback message reaches the glass theme
+  (`GlobalMusicOverlay` shows it). `errorMessage` alone is silent there.
+- `FallbackNetworkImage.retryFailed()` reloads covers that failed.
+
+## SHELL FACTS THAT COST A BUG EACH (2026-12-28)
+
+- The player's navigator stands beside the app's. Its `NavigationNotification`s are
+  swallowed in `GlobalMusicOverlay`, or system Back leaves the app.
+- Opening a search result unmounts `SearchScreen`. Its filter, scope and scroll live in
+  the shell's `_searchPlace` bucket, replaced when search closes.
+- `offline_music/` holds covers of downloaded songs only, and is swept at start-up. The
+  first analysis of a run clears old `automix_*` working files.
 
 ## HOME SHELVES: ONE SHELF PER JOB (ece046e, dd2001e)
 
