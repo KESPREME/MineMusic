@@ -135,6 +135,28 @@ void main() {
     expect(audio.audible, isNull);
   });
 
+  test('a loading song does not show the previous song\'s time or length',
+      () async {
+    await start();
+    await playingA();
+    audio
+      ..reportDuration(const Duration(seconds: 200))
+      ..reportPosition(const Duration(seconds: 90));
+    await settle();
+
+    final unknown = song('U', durationMs: null);
+    unawaited(provider.playTrack(unknown));
+    await settle();
+
+    expect(provider.position, Duration.zero);
+    expect(provider.duration, Duration.zero);
+    expect(
+      world.log.where((call) => call.args['title'] == unknown.trackName),
+      isEmpty,
+      reason: 'lyrics are not asked for with the length of the song before',
+    );
+  });
+
   test('tapping a card that cannot play does not cancel the loading song',
       () async {
     await start();
