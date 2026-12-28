@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/potoken/po_token_webview.dart';
 
@@ -51,6 +53,32 @@ const _almost = Duration(milliseconds: 1999);
 const _tick = Duration(milliseconds: 2);
 
 void main() {
+  test('a session is rebuilt once it is 6 hours old, not before', () async {
+    var now = DateTime(2026);
+    var starts = 0;
+    final ops = _FakeOps();
+    late final PoTokenWebGenerator gen;
+    gen = PoTokenWebGenerator.forTesting(
+      ops,
+      now: () => now,
+      start: () async {
+        starts++;
+        unawaited(gen.debugOnJsCall(['onMinterCreated']));
+      },
+    );
+    ops.generator = gen;
+
+    await gen.ensureReady();
+    now = now.add(const Duration(hours: 5, minutes: 59));
+    await gen.ensureReady();
+    expect(starts, 1);
+
+    now = now.add(const Duration(minutes: 1));
+    expect(await gen.generate('video'), isNotEmpty);
+    expect(starts, 2);
+    await gen.dispose();
+  });
+
   testWidgets('pauses the WebView 2 s after BotGuard is ready', (t) async {
     final (_, ops) = await _readyGenerator();
     await t.pump(_almost);
@@ -148,6 +176,49 @@ void main() {
 
     expect(await gen.generate('abc'), isNotEmpty);
     expect(ops.log, ['pause', 'resume', 'evaluate']);
+    await gen.dispose();
+  });
+
+  testWidgets('a set-up that fails once is tried again by the next request', (t) async {
+    final ops = _FakeOps();
+    var starts = 0;
+    late final PoTokenWebGenerator gen;
+    gen = PoTokenWebGenerator.forTesting(ops, start: () async {
+      if (++starts == 1) throw Exception('no network');
+      await gen.debugOnJsCall(['onMinterCreated']);
+    });
+    await expectLater(gen.ensureReady(), throwsException);
+    await gen.ensureReady();
+    expect(gen.isReady, isTrue);
+    expect(starts, 2);
+    await gen.dispose();
+  });
+
+  testWidgets('a set-up the page reports as failed is not taken for ready', (t) async {
+    final ops = _FakeOps();
+    var starts = 0;
+    late final PoTokenWebGenerator gen;
+    gen = PoTokenWebGenerator.forTesting(ops, start: () async {
+      await gen.debugOnJsCall(
+          ++starts == 1 ? ['onJsInitializationError', 'bad'] : ['onMinterCreated']);
+    });
+    await expectLater(gen.ensureReady(), throwsException);
+    expect(gen.isReady, isFalse);
+    await gen.ensureReady();
+    expect(starts, 2);
+    await gen.dispose();
+  });
+
+  testWidgets('two requests at once share one set-up', (t) async {
+    final ops = _FakeOps();
+    var starts = 0;
+    late final PoTokenWebGenerator gen;
+    gen = PoTokenWebGenerator.forTesting(ops, start: () async {
+      starts++;
+      await gen.debugOnJsCall(['onMinterCreated']);
+    });
+    await Future.wait([gen.ensureReady(), gen.ensureReady()]);
+    expect(starts, 1);
     await gen.dispose();
   });
 }

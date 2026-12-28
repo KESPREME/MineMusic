@@ -216,19 +216,6 @@ class SectionMemoryPolicy {
 /// playback) MUST render as navigation cards, never be discarded.
 enum SupportLevel { fullySupported, partiallySupported, unsupported }
 
-/// Semantic section type (spec #2): content type ≠ playability. A playlist
-/// shelf is valid content even though it is not a song.
-enum HomeSectionType {
-  songShelf,
-  albumShelf,
-  artistShelf,
-  playlistShelf,
-  videoShelf,
-  episodeShelf,
-  mixedShelf,
-  unknownContent,
-}
-
 /// Aggregate accounting for one parse pass.
 class ParseReport {
   const ParseReport({

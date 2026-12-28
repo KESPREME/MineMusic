@@ -167,7 +167,6 @@ class DeterministicRanker implements RecommendationRanker {
     Map<String, double> searchGraphAffinity = const {},
     Map<String, double> personalFloor = const {},
   }) {
-    final now = DateTime.now();
     final scored = <ScoredCandidate>[];
 
     for (final candidate in candidates) {

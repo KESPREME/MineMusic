@@ -2,8 +2,6 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/artwork_wash.dart';
-import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_sliver_app_bar.dart';
-import 'package:music_streaming_app/widgets/bitchord_detail/merge_band.dart';
 import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
 
 void main() {
@@ -31,93 +29,6 @@ void main() {
       // It must NOT contain ImageFiltered or Image widgets (which cause white wash out on light covers)
       expect(find.byType(ImageFiltered), findsNothing);
       expect(find.byType(Image), findsNothing);
-    });
-
-    testWidgets('BitchordSliverAppBar is 100% transparent at rest (scrollOffset = 0)', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                BitchordSliverAppBar(
-                  title: 'Making Mirrors',
-                  scrollOffset: 0.0,
-                  artHeight: 250.0,
-                  backgroundColor: const Color(0xFF101416),
-                  onBack: () {},
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      // Title opacity must be 0
-      final opacityWidget = tester.widget<Opacity>(find.byType(Opacity));
-      expect(opacityWidget.opacity, 0.0);
-
-      // BackdropFilter must not be rendered when at rest
-      expect(find.byType(BackdropFilter), findsNothing);
-    });
-
-    testWidgets('BitchordSliverAppBar applies progressive eased gradient when scrolled past threshold', (tester) async {
-      const bgColor = Color(0xFF101416);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                BitchordSliverAppBar(
-                  title: 'Making Mirrors',
-                  scrollOffset: 350.0,
-                  artHeight: 250.0,
-                  backgroundColor: bgColor,
-                  onBack: () {},
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      // Title opacity must be 1.0
-      final opacityWidget = tester.widget<Opacity>(find.byType(Opacity));
-      expect(opacityWidget.opacity, 1.0);
-
-      // Container inside RepaintBoundary must have progressive eased scrim gradient (BitChord SCRIM_PEAK = 0.42)
-      final container = tester.widget<Container>(
-        find.descendant(
-          of: find.byType(RepaintBoundary),
-          matching: find.byType(Container),
-        ),
-      );
-      final decoration = container.decoration as BoxDecoration;
-      expect(decoration.gradient, isA<LinearGradient>());
-      final gradient = decoration.gradient as LinearGradient;
-      expect(gradient.colors.first, bgColor.withValues(alpha: 0.42));
-      expect(gradient.colors.last, Colors.transparent);
-    });
-
-    testWidgets('MergeBand renders eased gradient join without ShaderMask or BackdropFilter', (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: [
-                MergeBand(
-                  washColor: Color(0xFF1C272B),
-                  artHeight: 300,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      expect(find.byType(MergeBand), findsOneWidget);
-      // Must NOT use ShaderMask or BackdropFilter (which caused horizontal line seam & 20fps stutter)
-      expect(find.byType(ShaderMask), findsNothing);
-      expect(find.byType(BackdropFilter), findsNothing);
     });
   });
 

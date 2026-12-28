@@ -185,11 +185,12 @@ class _PromptBody extends StatelessWidget {
                           ),
                         ),
                         Expanded(
-                          child: Text(line,
+                          child: ReleaseNoteText(line,
                               style: AppFont.style(
                                   color: Colors.white.withValues(alpha: 0.85),
                                   fontSize: 14.5,
-                                  height: 1.4)),
+                                  height: 1.4),
+                              accent: accent),
                         ),
                       ],
                     ),

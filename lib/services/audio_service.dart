@@ -43,10 +43,7 @@ class AudioService {
   /// The in-flight session configuration, shared so it only ever runs once.
   Future<void>? _sessionInitFuture;
   String? _currentUrl;
-  String? _currentFilePath;
   bool _isLocalFile = false;
-  bool _hasPrevious = false; // State to persist window
-  bool _hasNext = false;     // State to persist window
   
   // The equalizer is not part of this player: it is a native effect attached to
   // each deck's audio session (see EqualizerService / EqualizerChannel.java), so
@@ -339,20 +336,6 @@ class AudioService {
   /// provider to distinguish paused-with-source from stopped.
   bool get hasLoadedSource => _audioPlayer.processingState != ProcessingState.idle;
 
-  /// True when parked on a silent padding item (prev/next dummy) rather than
-  /// real content. With the always-windowed playlist, ProcessingState.
-  /// completed fires only when a dummy finishes — i.e. it is always a
-  /// trailing echo of the real track's end, never a fresh completion.
-  bool get isOnPaddingItem {
-    final index = _audioPlayer.currentIndex;
-    if (index == null) return false;
-    final sequence = _audioPlayer.sequence;
-    if (sequence == null || index < 0 || index >= sequence.length) return false;
-    final tag = sequence[index].tag;
-    return tag is MediaItem &&
-        (tag.id == 'prev_dummy' || tag.id == 'next_dummy');
-  }
-
   // Navigation Streams
   final _onSkipToNextController = StreamController<void>.broadcast();
   Stream<void> get onSkipToNext => _onSkipToNextController.stream;
@@ -642,8 +625,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       cancelPendingRetry();
       _currentUrl = url;
       _isLocalFile = isLocal;
-      _hasPrevious = hasPrevious;
-      _hasNext = hasNext;
 
       final source = customSource ??
           await buildSource(
@@ -1150,7 +1131,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _activeGain = 1.0;
       _standbyGain = 0.0;
       _currentUrl = null;
-      _currentFilePath = null;
       _isLocalFile = false;
       _preloadedUrl = null;
       _preloadedSource = null;
@@ -1367,8 +1347,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
     debugPrint('All retry attempts failed');
   }
-
-  bool get _isPlaying => _audioPlayer.playing;
 
   // --- Preloading ---
   LockCachingAudioSource? _preloadedSource;

@@ -78,4 +78,24 @@ void main() {
     final found = await runner.run('a', () async => ++calls == 2).timeout(const Duration(seconds: 5));
     expect(found, isTrue);
   });
+
+  test('quick skips: many songs waiting on one fill do not break it, and only the last one asks', () async {
+    final runner = make();
+    var current = 'a';
+    final gate = Completer<bool>();
+    final asked = <String>[];
+    Future<bool> ask(String id) => runner.run(id, () async {
+          asked.add(id);
+          return id == 'a' ? await gate.future : true;
+        }, stillWanted: () => current == id);
+    final all = <Future<bool>>[ask('a')];
+    for (final id in ['b', 'c', 'd', 'e']) {
+      current = id;
+      all.add(ask(id));
+    }
+    gate.complete(false);
+    expect(await Future.wait(all), [false, false, false, false, true]);
+    expect(asked, ['a', 'e']);
+    expect(runner.isRunning, isFalse);
+  });
 }

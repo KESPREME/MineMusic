@@ -101,7 +101,6 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                   _GroupLabel(account),
                   for (final profile in _rowsOf(account))
                     _ProfileRow(
-                      accountId: account.accountId,
                       profile: profile,
                       avatarUrl: profile.avatarUrl ??
                           (account.activeProfile?.profileId == profile.profileId
@@ -247,7 +246,6 @@ class _GroupLabel extends StatelessWidget {
 
 class _ProfileRow extends StatelessWidget {
   const _ProfileRow({
-    required this.accountId,
     required this.profile,
     required this.avatarUrl,
     required this.selected,
@@ -255,7 +253,6 @@ class _ProfileRow extends StatelessWidget {
     required this.onTap,
   });
 
-  final String accountId;
   final YouTubeProfile profile;
   final String? avatarUrl;
   final bool selected;

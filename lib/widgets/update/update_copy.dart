@@ -8,6 +8,7 @@
 // sentence is covered by a table test instead of being found on a phone.
 
 import '../../services/app_platform.dart';
+import '../../services/update/release_notes.dart' show plainFromMarkdown;
 import '../../services/update/update_models.dart';
 import '../../utils/update_format.dart';
 
@@ -108,7 +109,10 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       return UpdateCopy(
         title: r == null ? 'Update available' : 'Mine Music ${r.version}',
         subtitle: _releaseLine(r),
-        detail: s.error ?? r?.notes.summary,
+        detail: s.error ??
+            (r?.notes.summary == null
+                ? null
+                : plainFromMarkdown(r!.notes.summary!)),
         action: UpdateAction.download,
         actionLabel: size.isEmpty ? 'Download' : 'Download \u00b7 $size',
         tone: UpdateTone.attention,

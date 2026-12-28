@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
-import 'package:provider/provider.dart';
 
 import '../theme/app_font.dart';
 import '../design/glass/glass_surface.dart';
-import '../providers/music_provider.dart';
-import '../utils/color_utils.dart';
 import 'jelly_press.dart';
 
 /// Muzo-parity glass pills for Search: scope segmented, filter chips, dock.
@@ -13,18 +10,6 @@ enum SearchScope { mineMusic, library }
 
 /// Reference mauve-taupe both selected pills are made of.
 const Color muzoMauve = Color(0xFF6E5B62);
-
-/// Pill accent following the bottom nav bar's language: vibrant color pulled
-/// off the current track's artwork palette, falling back to [muzoMauve]
-/// (so top nav and bottom nav always speak the same accent).
-Color searchPillAccentOf(BuildContext context) {
-  try {
-    final p = Provider.of<MusicProvider>(context, listen: true);
-    return ColorUtils.getVibrantAccent(p.paletteGenerator, muzoMauve);
-  } catch (_) {
-    return muzoMauve;
-  }
-}
 
 /// Press interaction shared by search pills: the house jelly (compress, lean
 /// after the finger, wobble on release) + one selection tick.

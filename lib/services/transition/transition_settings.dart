@@ -64,12 +64,6 @@ enum MixLength {
         MixLength.balanced => MixLength.quick,
         MixLength.long => MixLength.balanced,
       };
-
-  String get label => switch (this) {
-        MixLength.quick => 'Quick',
-        MixLength.balanced => 'Balanced',
-        MixLength.long => 'Long',
-      };
 }
 
 class TransitionSettings extends ChangeNotifier {
@@ -89,7 +83,6 @@ class TransitionSettings extends ChangeNotifier {
   static const String keyAnalyzeCellular = 'transitions_analyze_cellular';
   static const String keyLevelMatching = 'transitions_level_matching';
   static const String keyTipSeen = 'transitions_tip_seen';
-  static const String keyMixLength = 'transitions_mix_length';
 
   static const int minSeconds = 1;
   static const int maxSeconds = 12;
@@ -106,7 +99,6 @@ class TransitionSettings extends ChangeNotifier {
   bool _matchTempo = true;
   bool _levelMatching = true;
   bool _tipSeen = false;
-  MixLength _mixLength = MixLength.balanced;
   bool _sleepFade = true;
   bool _skipSilence = false;
   bool _analyzeOnCellular = false;
@@ -122,19 +114,15 @@ class TransitionSettings extends ChangeNotifier {
   int get crossfadeSeconds => _crossfadeSeconds;
   Duration get crossfade => Duration(seconds: _crossfadeSeconds);
 
-  /// AutoMix only: how long the two songs overlap (see [MixLength]).
-  MixLength get mixLength => _mixLength;
-
   /// Whether consecutive tracks of one album are crossfaded. Off: they stay
   /// gapless, because live and concept albums are written to run into each
   /// other.
   bool get crossfadeAlbums => _crossfadeAlbums;
 
-  /// AutoMix only: speed the incoming song by a few percent (never more than
-  /// 4 %) so its tempo matches the outgoing one's, and start both on a bar line.
-  /// This is what AutoMix IS in Apple Music, so it is on; without it AutoMix can
-  /// only place a fade well and align bars when two songs already agree to 1 %.
-  /// Still a judgement call on analysis, hence the beta label.
+  /// AutoMix only: both songs meet on one gliding tempo (up to about 16 % apart)
+  /// and start on a bar line. This is what AutoMix IS in Apple Music, so it is
+  /// on; without it AutoMix can only place a fade well and align bars when two
+  /// songs already agree to 1 %.
   bool get matchTempo => _matchTempo;
 
   /// The one-time hint in the queue ("Blend your songs") has been dealt with:
@@ -170,13 +158,6 @@ class TransitionSettings extends ChangeNotifier {
     final p = _prefs ??= await SharedPreferences.getInstance();
     _enabled = p.getBool(keyEnabled) ?? false;
     final style = p.getString(keyStyle);
-    // Nobody has chosen a length yet (or the value is not one we know): Balanced, which is what
-    // AutoMix did before the choice existed, more or less.
-    final length = p.getString(keyMixLength);
-    _mixLength = MixLength.values.firstWhere(
-      (l) => l.name == length,
-      orElse: () => MixLength.balanced,
-    );
     _style = TransitionStyle.values.firstWhere(
       (s) => s.name == style,
       orElse: () => TransitionStyle.crossfade,
@@ -205,9 +186,6 @@ class TransitionSettings extends ChangeNotifier {
     return _set(v, _crossfadeSeconds, (x) => _crossfadeSeconds = x,
         (p) => p.setInt(keyCrossfadeSeconds, v));
   }
-
-  Future<void> setMixLength(MixLength value) => _set(value, _mixLength,
-      (v) => _mixLength = v, (p) => p.setString(keyMixLength, value.name));
 
   Future<void> setCrossfadeAlbums(bool value) => _set(value, _crossfadeAlbums,
       (v) => _crossfadeAlbums = v, (p) => p.setBool(keyAlbums, value));
@@ -249,5 +227,5 @@ class TransitionSettings extends ChangeNotifier {
   /// A value that changes whenever anything that changes a PLAN changes. The
   /// engine caches plans against it.
   int get planVersion => Object.hash(_enabled, _style, _crossfadeSeconds,
-      _crossfadeAlbums, _matchTempo, _levelMatching, _mixLength);
+      _crossfadeAlbums, _matchTempo, _levelMatching);
 }

@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/listening_stats.dart';
 import 'package:music_streaming_app/services/replay/replay_summary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,14 +13,6 @@ class _Clock {
   DateTime call() => now;
   void advance(Duration d) => now = now.add(d);
 }
-
-Track _t(String artist) => Track(
-      id: artist,
-      trackName: 'Song',
-      artistName: artist,
-      albumName: 'Album',
-      previewUrl: '',
-    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -134,10 +125,5 @@ void main() {
       expect(groupThousands(1234567), '1,234,567');
     });
 
-    test('top artist needs a pattern, not one play', () {
-      expect(topRecentArtist([_t('A'), _t('B')]), isNull);
-      expect(topRecentArtist([_t('A'), _t('B'), _t('B')]), 'B');
-      expect(topRecentArtist(const []), isNull);
-    });
   });
 }

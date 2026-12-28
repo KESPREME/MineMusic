@@ -20,7 +20,6 @@ class SearchFollowupGraph {
 
   /// Spec #9: minimum evidence before a transition is "confident".
   static const int _minConfidenceObservations = 1;
-  static const double _confidenceBoostThreshold = 3;
 
   DateTime? _lastLoaded;
 

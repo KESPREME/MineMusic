@@ -49,10 +49,22 @@ class _ControllerOps implements PoTokenWebViewOps {
 /// a headless WebView and mints per-video PO tokens, unlocking WEB_REMIX
 /// playback (all token-less clients are bot-gated as of Aug 2026).
 class PoTokenWebGenerator {
-  PoTokenWebGenerator._();
+  PoTokenWebGenerator._()
+      : _startOverride = null,
+        _now = DateTime.now;
 
   @visibleForTesting
-  PoTokenWebGenerator.forTesting(PoTokenWebViewOps ops) : _ops = ops;
+  PoTokenWebGenerator.forTesting(
+    PoTokenWebViewOps ops, {
+    Future<void> Function()? start,
+    DateTime Function()? now,
+  })  : _ops = ops,
+        _startOverride = start,
+        _now = now ?? DateTime.now;
+
+  /// Test seam: replaces [_init], which needs a platform WebView.
+  final Future<void> Function()? _startOverride;
+  final DateTime Function() _now;
 
   // Google's own public WEB key: it is sent by youtube.com in the clear on
   // every request and cannot be rotated by us. Secret scanning flags it; it is
@@ -62,7 +74,7 @@ class PoTokenWebGenerator {
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3';
 
-  static const Duration _initTimeout = Duration(seconds: 45);
+  static const Duration _initTimeout = Duration(seconds: 50);
   static const Duration _generateTimeout = Duration(seconds: 15);
 
   /// Idle time after the last mint before the WebView is paused. Its headless
@@ -79,7 +91,7 @@ class PoTokenWebGenerator {
   bool _paused = false;
   bool _disposed = false;
   DateTime? _expiresAt;
-  final _ready = Completer<void>();
+  Completer<void> _ready = Completer<void>();
   bool _readyCompleted = false;
   final Map<String, Completer<String>> _pending = {};
   int _requestCounter = 0;
@@ -90,9 +102,44 @@ class PoTokenWebGenerator {
   /// Initialize the BotGuard session (idempotent). Safe to call before every
   /// token request.
   Future<void> ensureReady() async {
-    if (isReady) return;
-    await _init();
-    await _ready.future.timeout(const Duration(seconds: 50));
+    final expiresAt = _expiresAt;
+    // A mint still in flight keeps its session; the next call replaces it.
+    if (expiresAt != null && !_now().isBefore(expiresAt) && _pending.isEmpty) {
+      _retireSession();
+    }
+    if (isReady && _starting == null) return;
+    await (_starting ??= _start().whenComplete(() => _starting = null));
+  }
+
+  /// The set-up in flight: two songs resolving at once share one WebView.
+  Future<void>? _starting;
+
+  Future<void> _start() async {
+    try {
+      // The wait begins first: a set-up that fails while loading completes
+      // [_ready] with an error, which must have a listener by then.
+      final ready = _ready.future.timeout(_initTimeout);
+      await Future.wait<void>([(_startOverride ?? _init)(), ready], eagerError: true);
+    } catch (e) {
+      if (!_ready.isCompleted) _ready.completeError(e); // ends the wait above
+      // One bad load (no network, a slow page) is not for ever: the next
+      // request starts over with a fresh WebView.
+      _retireSession();
+      rethrow;
+    }
+  }
+
+  /// Drops an expired or failed BotGuard session so the next [ensureReady] builds one.
+  void _retireSession() {
+    _expiresAt = null;
+    _ready = Completer<void>();
+    _readyCompleted = false;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _paused = false;
+    final old = _webView;
+    _webView = null;
+    if (old != null) unawaited(old.dispose());
   }
 
   /// Mint a PO token bound to [identifier] (a videoId or visitorData).
@@ -243,7 +290,7 @@ class PoTokenWebGenerator {
         case 'onMinterCreated':
           if (!_readyCompleted) {
             _readyCompleted = true;
-            _expiresAt = DateTime.now().add(const Duration(hours: 6));
+            _expiresAt = _now().add(const Duration(hours: 6));
             _ready.complete();
             _schedulePause();
           }
@@ -273,6 +320,11 @@ class PoTokenWebGenerator {
       }
     } catch (e) {
       debugPrint('PoTokenWebGenerator handler error: $e');
+      // During set-up nothing else will report it: fail now, not at the timeout.
+      if (!_readyCompleted) {
+        _readyCompleted = true;
+        _ready.completeError(e);
+      }
     }
     return null;
   }

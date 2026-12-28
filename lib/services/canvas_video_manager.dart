@@ -56,7 +56,6 @@ class CanvasVideoManager with WidgetsBindingObserver {
 
   VideoPlayerController? _controller;
   String? _currentTrackId;
-  String? _resolvedUrl;
   bool _isInitializing = false;
 
   final ValueNotifier<VideoPlayerController?> controllerNotifier =
@@ -109,7 +108,6 @@ class CanvasVideoManager with WidgetsBindingObserver {
 
     _isInitializing = true;
     _currentTrackId = track.id;
-    _resolvedUrl = null;
     isRenderedNotifier.value = false;
 
     // Detach previous controller safely
@@ -142,7 +140,6 @@ class CanvasVideoManager with WidgetsBindingObserver {
         _isInitializing = false;
         return;
       }
-      _resolvedUrl = resolved;
 
       final isLocal = resolved.startsWith('/') ||
           resolved.startsWith('file://') ||
@@ -255,7 +252,6 @@ class CanvasVideoManager with WidgetsBindingObserver {
   Future<void> detach() async {
     _isInitializing = false;
     _currentTrackId = null;
-    _resolvedUrl = null;
     isRenderedNotifier.value = false;
     final c = _controller;
     _controller = null;

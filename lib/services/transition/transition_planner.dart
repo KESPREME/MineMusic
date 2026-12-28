@@ -82,7 +82,7 @@ class PlanRequest {
     this.crossfadeAlbums = false,
     this.matchTempo = false,
     this.albumSequential = false,
-    this.mixLength = MixLength.balanced,
+    this.mixLength,
     this.mixEarly = true,
     this.outgoing,
     this.incoming,
@@ -98,8 +98,9 @@ class PlanRequest {
   /// True when this pair is consecutive tracks of one album.
   final bool albumSequential;
 
-  /// AutoMix: how long the overlap lasts (see [MixLength]).
-  final MixLength mixLength;
+  /// AutoMix: null, as the app plays it, lets every pair find its own length
+  /// ([MixPlanner.naturalMs]); the mix lab and the tests can pin one.
+  final MixLength? mixLength;
 
   /// AutoMix: may the overlap start at the outgoing song's mix-out cue (its outro) rather than
   /// at its end? The engine turns this off for a pair whose analysis arrived too late to use the
@@ -202,7 +203,7 @@ class TransitionPlanner {
     // allow it; the overlap is then the Mix length in bars, from a phrase of the outgoing song.
     MixPlacement? place(_BeatGate? gate) {
       final enter = gate?.cue ?? cue;
-      final length = chooseLength(r.mixLength, out, inc,
+      final length = chooseLength(r.mixLength ?? MixLength.balanced, out, inc,
           fromMs: early ? out.mixOutMs : contentEnd - instrumentalWindowMs,
           contentEnd: contentEnd,
           cue: enter,
@@ -335,7 +336,7 @@ class TransitionPlanner {
   /// The AutoMix overlap with no analysis at all, ms: the old seconds (Quick 5 s, Balanced 10 s;
   /// Long needs both songs measured as bare, so with nothing measured it is Balanced). A song that
   /// was not analysed has no content end to put a long mix against, so this stays short.
-  static int unanalysedMixMs(MixLength wanted) => wanted == MixLength.quick ? 5000 : 10000;
+  static int unanalysedMixMs(MixLength? wanted) => wanted == MixLength.quick ? 5000 : 10000;
 
   // -- Placing an overlap ------------------------------------------------------------------
 
@@ -722,6 +723,23 @@ class MixPlanner {
   /// A tail this far under the song is over, whatever the file says.
   static const double deadTailDb = 20.0;
 
+  // -- The natural length ---------------------------------------------------------
+
+  static const List<int> naturalBars = <int>[4, 8, 12, 16];
+
+  /// What a pair may ask for, and what bars may make of it.
+  static const int naturalMinMs = 8000;
+  static const int naturalMaxMs = 32000;
+  static const int naturalFloorMs = 6000;
+  static const int naturalCeilingMs = 40000;
+
+  /// A pair that says nothing: about what Apple's mixes run.
+  static const int naturalDefaultMs = 16000;
+  static const double naturalClashFactor = 0.75;
+
+  /// Cost of being off by an octave (half or double the natural length); a good exit can outbid it.
+  static const double naturalFit = 1.2;
+
   // -- Curves (u = mix time / overlap) --------------------------------------------
 
   /// The outgoing song is at full level to here, the incoming one from here: EQ makes the room.
@@ -940,36 +958,113 @@ class MixPlanner {
       return _no(why, 'no_cue');
     }
 
-    // The length is the listener's Mix length (Long only where both sides are bare and the keys
-    // are near), one step shorter for clashing keys.
-    final early = _leavesEarly(q, out, end);
-    final length = TransitionPlanner.chooseLength(q.mixLength, out, inc,
-        fromMs: early ? out.mixOutMs : end - TransitionPlanner.instrumentalWindowMs,
-        contentEnd: end,
-        cue: cue,
-        keyClash: true);
-    return _mix(r, MixType.beat, length: length, contentEnd: end, floorCue: cue) ?? _no(why, 'no_phrase');
+    return _mix(r, MixType.beat, length: _pinned(q, out, inc, end, cue, keyClash: true), contentEnd: end, floorCue: cue) ?? _no(why, 'no_phrase');
   }
 
   static bool _leavesEarly(PlanRequest q, TrackAnalysis out, int contentEnd) =>
       q.mixEarly && out.mixOutMs > 0 && out.mixOutMs < contentEnd - TransitionPlanner.smartMinFadeMs;
 
+  // -- How long the songs overlap -------------------------------------------------
+
+  /// A pinned [PlanRequest.mixLength] for this pair, or null: the pair decides.
+  static MixLength? _pinned(PlanRequest q, TrackAnalysis out, TrackAnalysis inc, int end, int cue,
+      {bool keyClash = false}) {
+    final wanted = q.mixLength;
+    if (wanted == null) return null;
+    return TransitionPlanner.chooseLength(wanted, out, inc,
+        fromMs: _leavesEarly(q, out, end) ? out.mixOutMs : end - TransitionPlanner.instrumentalWindowMs,
+        contentEnd: end,
+        cue: cue,
+        keyClash: keyClash);
+  }
+
+  /// The length this pair asks for, ms: the room the two songs leave each other. The outgoing one's
+  /// outro ([outroMs], from its mix-out cue to the end of its music) and the incoming one's intro
+  /// ([introMs], from its cue to its first voice or drop) are where a mix can live without either
+  /// being talked over; the shorter one decides. Neither known: [naturalDefaultMs]. Keys that clash
+  /// are held together for less.
+  static double naturalMs({int? outroMs, int? introMs, bool keyClash = false}) {
+    final room = <int>[if (outroMs != null) outroMs, if (introMs != null) introMs];
+    final ms = room.isEmpty ? naturalDefaultMs : room.reduce(math.min);
+    return ms.clamp(naturalMinMs, naturalMaxMs) * (keyClash ? naturalClashFactor : 1.0);
+  }
+
+  /// The best of 4, 8, 12 and 16 bars for this pair: how good the bar lines are to leave on, less
+  /// how far the length is from [naturalMs].
+  static MixPlan? _natural(
+    MixPlanRequest r,
+    MixType type, {
+    required int contentEnd,
+    required int floorCue,
+    bool Function(MixPlan plan)? accept,
+  }) {
+    final q = r.request;
+    final out = q.outgoing!;
+    final inc = q.incoming!;
+    final anchor = MixLandmarks.anchorMs(inc);
+    final early = _leavesEarly(q, out, contentEnd);
+    final keys = TransitionPlanner.keyDistance(out, inc);
+    final want = naturalMs(
+      outroMs: early ? contentEnd - out.mixOutMs : null,
+      introMs: anchor != null && anchor > floorCue ? anchor - floorCue : null,
+      keyClash: keys != null && keys >= TransitionPlanner.clashKeyDistance,
+    );
+    MixPlan? best;
+    var bestScore = double.negativeInfinity;
+    for (final bars in naturalBars) {
+      final spec = _PlaceSpec(null, bars, naturalFloorMs, naturalCeilingMs, want.round());
+      final o = _place(r, type, spec, contentEnd: contentEnd, floorCue: floorCue, anchor: anchor);
+      if (o == null) continue;
+      final plan = _compose(r, type, o);
+      if (!_headFits(o, plan) || (accept != null && !accept(plan))) continue;
+      final end = o.startMs + o.aMs.round();
+      var score = -naturalFit * (math.log(o.aMs / want) / math.ln2).abs();
+      if (o.bars > 0) {
+        score += MixLandmarks.exitScore(out, inc,
+            startMs: o.startMs,
+            endMs: end,
+            contentEnd: contentEnd,
+            phrase: out.downbeatsMs.indexOf(o.startMs) - MixLandmarks.firstBar(out),
+            barMs: 240000.0 / out.bpm,
+            cueMs: o.cueMs,
+            bMs: o.bMs,
+            early: early);
+      }
+      if (score > bestScore) {
+        best = plan;
+        bestScore = score;
+      }
+      if (o.bars == 0) break; // without a grid every candidate is the same
+    }
+    return best;
+  }
+
+  /// The head fetch: the cue, the mix's share of the incoming song, and what plays on after.
+  static bool _headFits(_Overlap o, MixPlan plan) =>
+      o.cueMs + o.bMs + plan.mixEndMs - plan.outGain.endMs <= headBudgetMs;
+
   // -- Placing a B, F or X overlap ----------------------------------------------
 
-  /// The plan for [length] of overlap (shorter ones when it does not fit, as
-  /// [TransitionPlanner.placeMix]), or null when none fits.
+  /// The plan for [length] of overlap (null: the pair's own, [_natural]; shorter ones when it does
+  /// not fit, as [TransitionPlanner.placeMix]), or null when none fits. A natural length [accept]
+  /// refuses is passed over for the next best one.
   static MixPlan? _mix(
     MixPlanRequest r,
     MixType type, {
-    required MixLength length,
+    required MixLength? length,
     required int contentEnd,
     required int floorCue,
+    bool Function(MixPlan plan)? accept,
   }) {
+    if (length == null) {
+      final plan = _natural(r, type, contentEnd: contentEnd, floorCue: floorCue, accept: accept);
+      if (plan != null) return plan;
+    }
     final out = r.request.outgoing!;
     final inc = r.request.incoming!;
     final anchor = MixLandmarks.anchorMs(inc);
 
-    (MixPlan, _Overlap, MixLength?)? from(MixLength start) {
+    (MixPlan, _Overlap, MixLength?)? from(MixLength? start) {
       for (final spec in <_PlaceSpec>[
         for (MixLength? l = start; l != null; l = l.stepDown) _PlaceSpec.of(l),
         ..._PlaceSpec.adaptive,
@@ -977,8 +1072,7 @@ class MixPlanner {
         final o = _place(r, type, spec, contentEnd: contentEnd, floorCue: floorCue, anchor: anchor);
         if (o == null) continue;
         final plan = _compose(r, type, o);
-        // The head fetch: the cue, the mix's share of the incoming song, and what plays on after.
-        if (o.cueMs + o.bMs + plan.mixEndMs - plan.outGain.endMs > headBudgetMs) continue;
+        if (!_headFits(o, plan)) continue;
         return (plan, o, spec.length);
       }
       return null;
@@ -1402,19 +1496,15 @@ class MixPlanner {
     final end = _musicEnd(q, out, contentEnd);
     final (enter, haveMixIn) = _enterCue(inc!);
 
-    final early = _leavesEarly(q, out, end);
-    var length = TransitionPlanner.chooseLength(q.mixLength, out, inc,
-        fromMs: early ? out.mixOutMs : end - TransitionPlanner.instrumentalWindowMs,
-        contentEnd: end,
-        cue: enter);
+    var length = _pinned(q, out, inc, end, enter);
     if (length == MixLength.long) length = MixLength.balanced;
-    final plan = _mix(r, MixType.filter, length: length, contentEnd: end, floorCue: _snapCue(inc, enter, haveMixIn));
-    if (plan == null) return null; // never mid-song, never without room
-    final fade = plan.outEndMs! - plan.takeoverMs;
-    if (!_hasMusic(out, plan.takeoverMs, plan.outEndMs!) || !_hasMusic(inc, plan.cueMs, plan.cueMs + fade)) {
-      return null;
-    }
-    return plan;
+    bool alive(MixPlan p) =>
+        _hasMusic(out, p.takeoverMs, p.outEndMs!) &&
+        _hasMusic(inc, p.cueMs, p.cueMs + p.outEndMs! - p.takeoverMs);
+    final plan = _mix(r, MixType.filter,
+        length: length, contentEnd: end, floorCue: _snapCue(inc, enter, haveMixIn), accept: alive);
+    // Null: never mid-song, never without room.
+    return plan != null && alive(plan) ? plan : null;
   }
 
   /// Whether [a] is playing music (not a faded or silent stretch) in [fromMs, toMs): its level
@@ -1442,12 +1532,7 @@ class MixPlanner {
     // The enter point: the incoming song's mix-in cue when the analysis has one.
     final (enter, haveMixIn) = _enterCue(inc!);
 
-    final early = _leavesEarly(q, out, end);
-    final length = TransitionPlanner.chooseLength(q.mixLength, out, inc,
-        fromMs: early ? out.mixOutMs : end - TransitionPlanner.instrumentalWindowMs,
-        contentEnd: end,
-        cue: enter);
-    return _mix(r, MixType.crossfade, length: length, contentEnd: end, floorCue: _snapCue(inc, enter, haveMixIn));
+    return _mix(r, MixType.crossfade, length: _pinned(q, out, inc, end, enter), contentEnd: end, floorCue: _snapCue(inc, enter, haveMixIn));
   }
 
   /// Where the incoming song enters: its mix-in cue when it has a usable one, else its first
