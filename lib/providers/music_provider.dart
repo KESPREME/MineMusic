@@ -4008,6 +4008,18 @@ for (final track in releases)
       return; // Don't try to play, don't skip - just return early
     }
 
+    // A new pick that cannot be had without a connection leaves what is playing,
+    // and its queue, alone.
+    if (setContext &&
+        (_isOfflineMode || !_networkService.isConnected) &&
+        track.source != 'local' &&
+        !_downloads.metadata.containsKey(track.id)) {
+      _errorMessage =
+          'Cannot play ${track.trackName} - you are offline and it is not downloaded.';
+      notifyListeners();
+      return;
+    }
+
     // Only a song that can play supersedes the one loading.
     final gen = ++_playbackGeneration; // invalidate stale async continuations
     // The old song is being left: its recovery must not skip over this request.

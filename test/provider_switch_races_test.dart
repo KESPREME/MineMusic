@@ -243,4 +243,26 @@ void main() {
 
     expect(messages.join(), isNot(contains('not local or downloaded')));
   });
+
+  test('a song that cannot be had offline does not stop the one playing',
+      () async {
+    await start();
+    download(a);
+    download(c);
+    provider.goOffline();
+    await provider.playOfflineTrack(a);
+    provider.addToQueue(c);
+    await settle(200);
+    expect(audio.audible, a.id);
+
+    await provider.playTrackList([b, e], playlistId: 'search');
+    await settle(200);
+
+    expect(audio.audible, a.id);
+    expect(provider.currentTrack?.id, a.id);
+    expect(provider.errorMessage, contains('offline'));
+    await provider.skipToNext();
+    await settle(200);
+    expect(provider.currentTrack?.id, c.id, reason: 'the queue is still there');
+  });
 }
