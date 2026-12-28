@@ -260,7 +260,7 @@ void main() {
 
     expect(audio.audible, a.id);
     expect(provider.currentTrack?.id, a.id);
-    expect(provider.errorMessage, contains('offline'));
+    expect(provider.errorMessage, contains("isn't on this phone"));
     await provider.skipToNext();
     await settle(200);
     expect(provider.currentTrack?.id, c.id, reason: 'the queue is still there');
