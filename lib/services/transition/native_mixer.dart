@@ -205,8 +205,9 @@ class NativeMixer {
 
   /// Arming decodes up to half a minute of audio, and gives up after this long. The engine arms 30 s
   /// ahead and takes the pair back by itself when the takeover gets near, so a slow phone is
-  /// given the time it needs (1.5 s refused pairs that had 20 s to spare).
-  static const int armBudgetMs = 6000;
+  /// given the time it needs (1.5 s refused pairs that had 20 s to spare; a OnePlus 13R took up
+  /// to 4.7 s for a 24 s mix).
+  static const int armBudgetMs = 10000;
 
   /// The guard against a channel that never answers.
   static const Duration _armTimeout = Duration(milliseconds: armBudgetMs + 2000);

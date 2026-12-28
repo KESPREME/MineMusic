@@ -7,14 +7,16 @@ final class NativeMixRenderer implements MixRenderer {
     private final long handle;
     private final int latencyFrames;
     private final int mixFrames;
+    private final int runwayFrames;
     private final boolean variableRate;
     private final double[] stats = new double[3];
     private boolean closed;
 
-    NativeMixRenderer(long handle, int latencyFrames, int mixFrames) {
+    NativeMixRenderer(long handle, int latencyFrames, int mixFrames, int runwayFrames) {
         this.handle = handle;
         this.latencyFrames = latencyFrames;
         this.mixFrames = mixFrames;
+        this.runwayFrames = Math.max(0, runwayFrames);
         this.variableRate = MixNative.variableRate(handle);
     }
 
@@ -26,6 +28,11 @@ final class NativeMixRenderer implements MixRenderer {
     @Override
     public int mixFrames() {
         return mixFrames;
+    }
+
+    @Override
+    public int runwayFrames() {
+        return runwayFrames;
     }
 
     @Override

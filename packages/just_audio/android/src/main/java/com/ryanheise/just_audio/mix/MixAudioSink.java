@@ -50,6 +50,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *        read the next song's first frames, find the lag, crossfade 10 ms, back to PASS
  * </pre>
  *
+ * <p>In DROP and COLLECT the renderer plays on: the incoming song alone, from the decoded region (the
+ * RUNWAY). The player needs a second or more to get past what is left of A and have its own copy of
+ * the next song decoded, the AudioTrack holds a third of one, and the difference used to be heard as the
+ * song stopping dead after its mix. The splice happens wherever the runway has got to.
+ *
  * <p>A renderer with a {@link MixRenderer#variableRate variable rate} plays A faster or slower than it
  * arrives: A's frames are pushed (input frames) and the mix pulled (output frames), so the two are
  * counted apart. Such a renderer produces nothing for its first ~150 ms of input while it buffers;
@@ -176,6 +181,14 @@ public final class MixAudioSink extends ForwardingAudioSink {
     private int rampPos;
     private String rampReason;
     private int underruns;
+    /** Frames of the incoming song alone played after the mix, and how many there can be. */
+    private int runwayOut;
+    private int runwayMax;
+    // When the mix was rendered to its end, when the incoming song's first frames came, and how many
+    // buffers they took: what lies between them and the splice is silence once the AudioTrack runs dry.
+    private long renderedNs;
+    private long collectNs;
+    private int collected;
     private int foundLag;
     private double foundCorrelation;
     private boolean spliceDone;
@@ -327,6 +340,14 @@ public final class MixAudioSink extends ForwardingAudioSink {
         super.handleDiscontinuity();
     }
 
+    /**
+     * Whether the stream with this offset is the outgoing song after its mix: everything still to come of
+     * it is dropped here, so its packets need not be decoded. Playback thread.
+     */
+    boolean isDropping(long streamOffsetUs) {
+        return state == State.DROP && !aEnded && streamOffsetUs == latestOffsetUs;
+    }
+
     /** The next buffers belong to another item (or the stream jumped). */
     private void onStreamBoundary() {
         needBase = true;
@@ -363,14 +384,20 @@ public final class MixAudioSink extends ForwardingAudioSink {
             return done;
         }
 
-        // What we already owe the delegate goes first, and nothing new is taken until it is in.
-        if (!tryWrite()) return false;
+        // What we already owe the delegate goes first, and nothing new is taken until it is in. Except on
+        // the runway: that keeps the delegate full on purpose, and what comes in is not played as it is.
+        if (!tryWrite() && state != State.DROP && state != State.COLLECT) return false;
         applyRequests();
 
         if (aEnded) {
             if (state == State.RENDER) state = State.TAIL;
             if (state == State.TAIL && !pumpTail()) return false;
             if (state == State.DROP) enterCollect();
+        }
+        if (state == State.COLLECT && canSplice()) {
+            // Enough of the player's copy is in; it waits here until the delegate has taken the runway.
+            maybeSplice();
+            if (state == State.COLLECT || !tryWrite()) return false;
         }
         if (state == State.COLLECT) {
             final int start = buffer.position();
@@ -380,6 +407,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
             }
             maybeSplice();
             tryWrite();
+            pumpRunway();
             return true;
         }
 
@@ -393,6 +421,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
             dump.record(buffer, start, buffer.position(), presentationTimeUs, true);
         }
         tryWrite();
+        pumpRunway();
         return true;
     }
 
@@ -568,7 +597,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
         rPushed = 0;
         rQ = 0;
         mixEmitted = 0;
-        ext = new float[2 * extFrames];
+        ext = new float[2 * (extFrames + BLOCK)];
+        runwayOut = 0;
+        runwayMax = a.renderer.runwayFrames();
         extCount = 0;
         eCount = 0;
         eBaseSet = false;
@@ -576,6 +607,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
         handoffSent = false;
         ramping = false;
         underruns = 0;
+        renderedNs = 0;
+        collectNs = 0;
+        collected = 0;
         foundLag = 0;
         foundCorrelation = 0;
         spliceDone = false;
@@ -640,6 +674,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
         if (rQ >= rOutLimit && state == State.RENDER) {
             // The renderer has everything it needs; what is left of A is not played.
             state = State.DROP;
+            renderedNs = System.nanoTime();
         }
     }
 
@@ -748,7 +783,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
             if (q < l) continue;
             if (q < mixEnd) {
                 emitMixFrame(i);
-            } else if (extCount < extFrames) {
+            } else if (2 * extCount < ext.length) {
                 ext[2 * extCount] = rBlock[2 * i];
                 ext[2 * extCount + 1] = rBlock[2 * i + 1];
                 extCount++;
@@ -794,11 +829,79 @@ public final class MixAudioSink extends ForwardingAudioSink {
             }
             if (!tryWrite()) return false;
         }
-        if (state == State.TAIL) state = State.DROP;
+        if (state == State.TAIL) {
+            state = State.DROP;
+            renderedNs = System.nanoTime();
+        }
         return true;
     }
 
+    // ---- the runway --------------------------------------------------------------------------------
+
+    /**
+     * After the mix, until the splice: plays the incoming song from the renderer for as long as the
+     * delegate takes it, always keeping the splice's own frames in {@link #ext}. Called with every
+     * buffer and every time the player asks for the position, for there are no buffers while it gets the
+     * next song ready.
+     */
+    private void pumpRunway() throws InitializationException, WriteException {
+        while (state == State.DROP || state == State.COLLECT) {
+            if (!tryWrite()) return;
+            if (state == State.COLLECT && canSplice()) {
+                maybeSplice();
+                return;
+            }
+            final int n = Math.min(BLOCK, runwayMax - runwayOut);
+            if (n <= 0 || extCount < extFrames) return;
+            if (!renderExt(n)) return;
+            emit(ext, 0, n, 1f, false);
+            extCount -= n;
+            System.arraycopy(ext, 2 * n, ext, 0, 2 * extCount);
+            runwayOut += n;
+        }
+    }
+
+    /** {@code n} more frames of the incoming song alone, onto the end of {@link #ext}. */
+    private boolean renderExt(int n) {
+        rOutLimit += n;
+        while (rQ < rOutLimit) {
+            if (!variableRate) {
+                if (renderBlock(null, 0, n) != RB_OK) return false;
+                continue;
+            }
+            final long before = rQ;
+            final long wanted = armed.renderer.neededInput(rOutLimit - rQ) - rPushed;
+            if (wanted > 0 && !push(null, 0, (int) Math.min(BLOCK, wanted))) {
+                abortNow("error");
+                return false;
+            }
+            if (pullReady() != RB_OK) return false;
+            if (wanted <= 0 && rQ == before) {
+                abortNow("error");
+                return false;
+            }
+        }
+        return armed != null;
+    }
+
+    @Override
+    public long getCurrentPositionUs(boolean sourceEnded) {
+        if (pipe && (state == State.DROP || state == State.COLLECT)) {
+            try {
+                pumpRunway();
+            } catch (InitializationException | WriteException e) {
+                // The delegate reports it again with the next buffer, where the player handles it.
+            }
+        }
+        return super.getCurrentPositionUs(sourceEnded);
+    }
+
     // ---- RESUME ------------------------------------------------------------------------------------
+
+    /** Whether enough of the player's copy is in to splice where the runway has got to. */
+    private boolean canSplice() {
+        return eCount >= runwayOut + spliceWindow + 2 * spliceLag;
+    }
 
     private void enterCollect() {
         state = State.COLLECT;
@@ -816,7 +919,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
         if (!eBaseSet) {
             eBaseSet = true;
             ePtsUs = ptsUs;
+            collectNs = System.nanoTime();
         }
+        collected++;
         final int bytesPerFrame = floatPcm ? 8 : 4;
         int frames = buffer.remaining() / bytesPerFrame;
         final ByteBuffer view = buffer.duplicate();
@@ -871,23 +976,23 @@ public final class MixAudioSink extends ForwardingAudioSink {
      */
     private void maybeSplice() throws InitializationException, WriteException {
         if (state != State.COLLECT) return;
-        if (eCount < spliceWindow + 2 * spliceLag) return;
+        if (!canSplice()) return;
         if (!tryWrite() || staged.position() > 0) return; // the next call tries again
 
-        final MixSplice.Lag lag = MixSplice.findLag(ext, spliceLag, eStore, spliceLag, spliceWindow, spliceLag);
+        final MixSplice.Lag lag = MixSplice.findLag(ext, spliceLag, eStore, runwayOut + spliceLag, spliceWindow, spliceLag);
         foundLag = lag.correlation >= MIN_CORRELATION ? lag.lag : 0;
         foundCorrelation = lag.correlation;
         final boolean coherent = lag.correlation >= COHERENT_CORRELATION;
 
         // From here on the frames carry the incoming song's own timeline.
         anchorEmitIdx = emitIdx;
-        anchorPtsUs = ePtsUs + framesToUs(foundLag);
+        anchorPtsUs = ePtsUs + framesToUs(runwayOut + foundLag);
 
         emit(ext, 0, spliceLag, 1f, false);
         final float[] fade = new float[2 * spliceFade];
-        MixSplice.crossfade(ext, spliceLag, eStore, spliceLag + foundLag, fade, 0, spliceFade, coherent);
+        MixSplice.crossfade(ext, spliceLag, eStore, runwayOut + spliceLag + foundLag, fade, 0, spliceFade, coherent);
         emit(fade, 0, spliceFade, 1f, false);
-        final int next = spliceLag + spliceFade + foundLag;
+        final int next = runwayOut + spliceLag + spliceFade + foundLag;
         spliceDone = true;
 
         // The player's copy continues from here; the FIFO starts empty, as after a takeover.
@@ -1045,6 +1150,8 @@ public final class MixAudioSink extends ForwardingAudioSink {
         Log.i(TAG, "mix " + a.id + " type=" + a.type + " takeoverFrame=" + takeoverFrameForLog
                 + " resumeLag=" + foundLag + " (corr " + String.format(Locale.US, "%.3f", foundCorrelation) + ")"
                 + " limiterDb=" + String.format(Locale.US, "%.2f", limiterDb)
+                + (renderedNs == 0 || collectNs == 0 ? "" : " tailMs=" + (collectNs - renderedNs) / 1_000_000L
+                        + " collectMs=" + (System.nanoTime() - collectNs) / 1_000_000L + "/" + collected + " runwayMs=" + framesToUs(runwayOut) / 1000)
                 + " underruns=" + underruns + " region=" + (exhausted ? "exhausted" : "ok")
                 + " from=" + was + " outcome=" + outcome);
         raiseFor(a, done ? MixEvent.DONE : MixEvent.ABORTED, done ? null : outcome, info);

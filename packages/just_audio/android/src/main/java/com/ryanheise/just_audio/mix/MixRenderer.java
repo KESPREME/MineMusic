@@ -54,6 +54,14 @@ public interface MixRenderer {
         return -1;
     }
 
+    /**
+     * How many frames of the incoming song alone the renderer can still make after the mix and the splice's
+     * own: the runway the sink plays while the player gets its copy of the song ready.
+     */
+    default int runwayFrames() {
+        return 0;
+    }
+
     /** The deepest limiter gain reduction so far, dB (0 = none, negative = reduced). */
     double deepestGainDb();
 

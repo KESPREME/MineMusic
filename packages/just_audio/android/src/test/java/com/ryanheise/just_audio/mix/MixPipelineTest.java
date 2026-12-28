@@ -62,6 +62,8 @@ public class MixPipelineTest {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         final List<Long> ptsOfFirstCall = new ArrayList<>();
         int acceptPerCall = Integer.MAX_VALUE;
+        /** An AudioTrack of a real size: bytes free in it; unbounded unless a test plays it out. */
+        long room = Long.MAX_VALUE;
         int handleCalls;
         boolean ended;
         int flushes;
@@ -95,6 +97,7 @@ public class MixPipelineTest {
                                 final ByteBuffer b = (ByteBuffer) args[0];
                                 handleCalls++;
                                 lastBuffer = b;
+                                if (room <= 0) return false;
                                 if (b.position() == 0) {
                                     final long pts = (Long) args[1];
                                     ptsOfFirstCall.add(pts);
@@ -116,7 +119,8 @@ public class MixPipelineTest {
                                     }
                                     submittedFrames += b.remaining() / frameBytes;
                                 }
-                                final int n = Math.min(b.remaining(), acceptPerCall);
+                                final int n = (int) Math.min(Math.min(b.remaining(), acceptPerCall), room);
+                                if (room != Long.MAX_VALUE) room -= n;
                                 if (keepBytes) {
                                     final byte[] chunk = new byte[n];
                                     b.get(chunk);
@@ -172,12 +176,18 @@ public class MixPipelineTest {
      * it is given (null = silence), so what the sink feeds it is what the test sees.
      */
     private static final class FakeRenderer implements MixRenderer {
+        @Override
+        public int runwayFrames() {
+            return runway;
+        }
+
         final int mixFrames;
         final long cueIdx;
         final double[] delay = new double[2 * L];
         long q;
         boolean closed;
         boolean fail;
+        int runway;
         long fedFrames;
         long nullFrames;
 
@@ -636,6 +646,70 @@ public class MixPipelineTest {
                 worstSecondDiff <= 1.2 * ref);
         // Nothing from A's silent tail or from before the mix was lost or doubled: the frames before the mix are A.
         for (int n = 0; n < t; n++) assertEquals(a(n), out[2 * n], 0f);
+    }
+
+    /**
+     * The phone's case: an AudioTrack of 320 ms that plays all the time, a player that comes with the next
+     * song 1.5 s after the mix has ended, and then decodes it at eight times its speed.
+     */
+    private int silentTicksAfterAMix(int runwayFrames) throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final int m = 6000;
+        final long cueIdx = 200_000;
+        final FakeRenderer r = arm(m, cueIdx, 500);
+        r.runway = runwayFrames;
+        final long rendered = t + L + m + 4096 + 960;
+        feedA(0, rendered - 100);
+        // From here on the track has room for 320 ms and plays 10 ms a tick.
+        final long capacity = 15360 * 8;
+        final long tick = 480 * 8;
+        delegate.room = capacity;
+        feedA(rendered - 100, rendered + 4000); // the rest of A, which is not played
+        int silent = 0;
+        long fed = 0;
+        for (int i = 0; i < 400 && sink.stateForTest() != MixAudioSink.State.PASS; i++) {
+            sink.getCurrentPositionUs(false);
+            if (i == 150) {
+                sink.setOutputStreamOffsetUs(OFFSET_B);
+                sink.handleDiscontinuity();
+            }
+            if (i >= 150) {
+                for (int k = 0; k < 4; k++) {
+                    final ByteBuffer b = ByteBuffer.allocate(960 * 8).order(ByteOrder.LITTLE_ENDIAN);
+                    for (int j = 0; j < 960; j++) {
+                        final float v = bFull(cueIdx + m + fed + j);
+                        b.putFloat(v);
+                        b.putFloat(v);
+                    }
+                    b.flip();
+                    if (!sink.handleBuffer(b, OFFSET_B + fed * 1_000_000L / RATE, 1)) break;
+                    fed += 960;
+                }
+            }
+            if (delegate.room >= capacity) silent++;
+            delegate.room = Math.min(capacity, delegate.room + tick);
+        }
+        assertEquals("the splice was made", MixAudioSink.State.PASS, sink.stateForTest());
+        assertEquals(true, event("done").info.get("spliced"));
+        delegate.room = Long.MAX_VALUE;
+        feed(k -> bFull(cueIdx + m + k), fed, fed + 12000, OFFSET_B, 0);
+        sink.playToEndOfStream();
+        return silent;
+    }
+
+    @Test
+    public void theRunwayCoversAPlayerThatIsLateWithTheNextSong() throws Exception {
+        assertEquals("ticks with nothing to play", 0, silentTicksAfterAMix(4 * RATE));
+        // One song from the mix to the end, whatever part of it came from whom.
+        checkContinuousB(delegate.floats());
+        assertEquals(0, delegate.discontinuityErrors);
+    }
+
+    @Test
+    public void withoutARunwayTheSongStopsAfterItsMix() throws Exception {
+        assertTrue(silentTicksAfterAMix(0) > 100);
+        checkContinuousB(delegate.floats());
     }
 
     // ---- A at a variable speed (outRate) -----------------------------------------------------------

@@ -17,6 +17,12 @@ public final class MixChannel {
     public static final long DEFAULT_BUDGET_MS = 1500;
 
     /**
+     * Decoded beyond the region the mix needs, when the file has it: what the sink plays of the incoming
+     * song between the end of the mix and the player's own copy being ready ({@link MixRenderer#runwayFrames}).
+     */
+    static final long RUNWAY_MS = 4000;
+
+    /**
      * How long an arm waits for a sink that is going back to PASS (the abort of an abandoned mix is
      * applied by the playback thread at its next call). Part of the arm's own budget, not on top of it.
      */
@@ -105,6 +111,14 @@ public final class MixChannel {
         return frames + tolerance < target;
     }
 
+    /**
+     * What is left of a region of {@code frames} frames after the {@code consumedMs} the mix takes of it, the
+     * splice's own frames and a little for the renderer's rounding.
+     */
+    static int runwayFrames(int frames, double consumedMs, int outRate) {
+        return Math.max(0, frames - (int) Math.ceil(consumedMs * outRate / 1000.0) - outRate / 5);
+    }
+
     private static Result armUnlogged(int sessionId, String id, String type, String planJson, String inFile,
                                       long takeoverMs, long cueMs, long handoffMs, long regionMs, long budgetMs,
                                       boolean partial)
@@ -126,7 +140,7 @@ public final class MixChannel {
 
         final RegionDecoder.Region region;
         try {
-            region = RegionDecoder.decode(inFile, cueMs, regionMs, target.sampleRate, RateConverter.NATIVE, deadline);
+            region = RegionDecoder.decode(inFile, cueMs, regionMs + RUNWAY_MS, target.sampleRate, RateConverter.NATIVE, deadline);
         } catch (RegionDecoder.MixException e) {
             throw new ArmException(e.reason, e.getMessage());
         } catch (RuntimeException e) {
@@ -143,7 +157,8 @@ public final class MixChannel {
         if (handle == 0) throw new ArmException("plan", MixNative.lastError());
         final int mixFrames = (int) info[0];
         final int latency = (int) info[2];
-        final NativeMixRenderer renderer = new NativeMixRenderer(handle, latency, mixFrames);
+        final NativeMixRenderer renderer = new NativeMixRenderer(handle, latency, mixFrames,
+                runwayFrames(region.frames, info[1] - cueMs, target.sampleRate));
 
         if (System.nanoTime() > deadline) {
             renderer.close();

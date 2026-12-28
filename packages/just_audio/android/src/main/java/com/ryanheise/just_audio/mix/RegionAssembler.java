@@ -32,6 +32,8 @@ final class RegionAssembler {
     private int frames;
 
     private final float[] stereo = new float[2 * CHUNK];
+    private final short[] pcm16 = new short[2 * CHUNK];
+    private final float[] monoF = new float[CHUNK];
     private ByteBuffer convIn;
     private ByteBuffer convOut;
     private FloatBuffer convInF;
@@ -114,21 +116,25 @@ final class RegionAssembler {
         }
     }
 
+    /** Copied out of the buffer in one go: read sample by sample, each one is a call. */
     private void toStereo(ByteBuffer src, int at, int n) {
-        int p = at;
-        for (int i = 0; i < n; i++) {
-            float l, r;
-            if (floatPcm) {
-                l = src.getFloat(p);
-                r = channels == 2 ? src.getFloat(p + 4) : l;
-                p += 4 * channels;
-            } else {
-                l = src.getShort(p) / 32768f;
-                r = channels == 2 ? src.getShort(p + 2) / 32768f : l;
-                p += 2 * channels;
+        src.position(at);
+        final int samples = n * channels;
+        if (floatPcm) {
+            final FloatBuffer in = src.slice().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+            if (channels == 2) {
+                in.get(stereo, 0, samples);
+                return;
             }
-            stereo[2 * i] = l;
-            stereo[2 * i + 1] = r;
+            in.get(monoF, 0, samples);
+            for (int i = 0; i < n; i++) stereo[2 * i] = stereo[2 * i + 1] = monoF[i];
+            return;
+        }
+        src.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm16, 0, samples);
+        if (channels == 2) {
+            for (int i = 0; i < samples; i++) stereo[i] = pcm16[i] / 32768f;
+        } else {
+            for (int i = 0; i < n; i++) stereo[2 * i] = stereo[2 * i + 1] = pcm16[i] / 32768f;
         }
     }
 
