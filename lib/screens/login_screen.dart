@@ -459,6 +459,8 @@ class _CloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassCircleButton(
+      // Over a web page (a platform view), which only a live surface can frost.
+      placement: GlassPlacement.floating,
       onTap: onTap,
       icon: Icons.close_rounded,
       semanticLabel: 'Close',

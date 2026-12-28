@@ -2439,6 +2439,10 @@ class _TopPickCardState extends State<_TopPickCard> {
                     const SizedBox(width: 10),
                     GlassSurface(
                       tier: GlassTier.floating,
+                      // Part of the hero card: it moves with the picture, so
+                      // there is nothing under it to read.
+                      placement: GlassPlacement.content,
+                      overArtwork: true,
                       borderRadius: 30,
                       padding: EdgeInsets.zero,
                       child: SizedBox(

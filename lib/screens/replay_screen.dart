@@ -265,6 +265,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
               child: Row(
                 children: [
                   GlassCircleButton(
+                    placement: GlassPlacement.floating,
                     icon: Icons.arrow_back_rounded,
                     size: 48,
                     iconSize: 22,
