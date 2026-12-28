@@ -168,7 +168,14 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> saveMetadata() => _saveMetadataInternal();
 
-  Future<void> _saveMetadataInternal() async {
+  Future<void> _saving = Future<void>.value();
+
+  /// One write at a time, each taking its snapshot when its turn comes: two
+  /// encodes running side by side can finish in either order.
+  Future<void> _saveMetadataInternal() =>
+      _saving = _saving.then((_) => _writeMetadata());
+
+  Future<void> _writeMetadata() async {
     final l = _metadata.values
         .map((m) => {
               'id': (m['track'] as Track).id,

@@ -77,4 +77,25 @@ void main() {
 
     expect((await read).map((t) => t.id), containsAll(<String>[...ids, 'new']));
   });
+
+  test('an older, slower metadata save does not overwrite a newer one',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final manager = _manager(dir);
+    for (var i = 0; i < 20000; i++) {
+      manager.metadata['song$i'] = {
+        'track': _track('song$i'),
+        'filePath': '/music/song$i.mp3',
+      };
+    }
+
+    final older = manager.saveMetadata();
+    manager.metadata.removeWhere((id, _) => id != 'song0');
+    final newer = manager.saveMetadata();
+    await Future.wait([older, newer]);
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(prefs.getString('downloadedTracks')!) as List;
+    expect(saved.length, 1);
+  });
 }
