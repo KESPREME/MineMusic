@@ -127,14 +127,15 @@ class LibraryFilterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(horizontalPadding, 5, horizontalPadding, 5),
+      padding: EdgeInsets.fromLTRB(horizontalPadding, 3, horizontalPadding, 3),
       child: Row(
         children: [
           // Segmented Liquid Glass Capsule
           Expanded(
             child: Container(
-              height: 44,
-              padding: const EdgeInsets.all(3.0),
+              // 48dp: the cells are the touch targets and fill it; only the
+              // sliding pill is inset.
+              height: 48,
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.04), // Darker, translucent
                 borderRadius: BorderRadius.circular(999),
@@ -155,10 +156,10 @@ class LibraryFilterBar extends StatelessWidget {
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
-                        left: segmentWidth * selectedIndex,
-                        top: 0,
-                        width: segmentWidth,
-                        height: constraints.maxHeight,
+                        left: segmentWidth * selectedIndex + 3,
+                        top: 3,
+                        width: segmentWidth - 6,
+                        height: constraints.maxHeight - 6,
                         child: Container(
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(999),
@@ -186,6 +187,7 @@ class LibraryFilterBar extends StatelessWidget {
                       ),
                       // Text Segments Row
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (int i = 0; i < categories.length; i++)
                             Expanded(
@@ -233,7 +235,7 @@ class LibraryFilterBar extends StatelessWidget {
           // Companion Sort Button (Integrated material)
           GlassCircleButton(
             icon: Icons.swap_vert_rounded,
-            size: 44,
+            size: 48,
             iconSize: 20,
             onTap: () => _showSortSheet(context),
             semanticLabel: 'Sort library items',
