@@ -4347,6 +4347,10 @@ for (final track in releases)
       bool clearQueue = true,
       List<Track>? contextList,
       bool recordHistory = true}) async {
+    // A file started from the Library screens comes straight here: an online
+    // song still resolving must not replace it.
+    final gen = ++_playbackGeneration;
+    _playPrefetchTimer?.cancel();
     _clearError();
     _nativeView.clear();
 
@@ -4376,7 +4380,11 @@ for (final track in releases)
     updatePalette();
 
     try {
-      if (_isPlaying) await _audioService.stop();
+      // A song still loading over a paused one leaves that one loaded too.
+      if (_isPlaying || _audioService.hasLoadedSource) {
+        await _audioService.stop();
+      }
+      if (gen != _playbackGeneration) return;
 
       String filePath;
       bool isDownloaded = _downloads.metadata.containsKey(track.id);
@@ -4398,6 +4406,7 @@ for (final track in releases)
       // Validate Existence AND Size
       bool fileExists = await file.exists();
       int fileSize = fileExists ? await file.length() : 0;
+      if (gen != _playbackGeneration) return;
 
       if (!fileExists || fileSize < 50 * 1024) {
         // Check for validity (< 50KB assumed corrupt)
@@ -4444,6 +4453,7 @@ for (final track in releases)
         String contextDesc;
         if (isDownloaded) {
           contextTracks = await getDownloadedTracks();
+          if (gen != _playbackGeneration) return;
           contextDesc = "Downloads";
         } else {
           contextTracks = _localTracks;
@@ -4476,6 +4486,7 @@ for (final track in releases)
       _updateRecentlyPlayed(track);
       notifyListeners();
     } catch (e, s) {
+      if (gen != _playbackGeneration) return;
       if (kDebugMode) {
         debugPrint('MusicProvider: ERROR PLAYING OFFLINE TRACK');
         debugPrint('Track: ${track.trackName}');

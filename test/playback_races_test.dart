@@ -2,6 +2,7 @@
 // interleaving: the stream resolver answers only when the test says so.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
@@ -133,6 +134,33 @@ void main() {
     await settle();
 
     expect(audio.audible, isNull);
+  });
+
+  test('a file played from the Library is not replaced by a song that was loading',
+      () async {
+    await start();
+    final dir = Directory.systemTemp.createTempSync('offline');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/song.m4a')
+      ..writeAsBytesSync(List.filled(60 * 1024, 0));
+    final local = Track(
+      id: 'local_1',
+      trackName: 'Mine',
+      artistName: 'Me',
+      albumName: '',
+      previewUrl: file.path,
+      source: 'local',
+    );
+    await playingA();
+    await tappedB();
+
+    await provider.playOfflineTrack(local, contextList: [local]);
+    await settle();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, local.id);
+    expect(provider.currentTrack?.id, local.id);
   });
 
   test('a loading song does not show the previous song\'s time or length',
