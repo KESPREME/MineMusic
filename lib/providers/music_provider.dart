@@ -5593,7 +5593,17 @@ for (final track in releases)
     }
   }
 
-  Future<void> _saveLikedSongs() async {
+  /// The library lists are encoded on another isolate, so saves run one at a
+  /// time: side by side, an older and larger one can be written last. Each
+  /// takes its snapshot when its turn comes. [write] must not throw.
+  Future<void> _libraryWrites = Future<void>.value();
+
+  Future<void> _inWriteOrder(Future<void> Function() write) =>
+      _libraryWrites = _libraryWrites.then((_) => write());
+
+  Future<void> _saveLikedSongs() => _inWriteOrder(_writeLikedSongs);
+
+  Future<void> _writeLikedSongs() async {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString(
@@ -5687,7 +5697,9 @@ for (final track in releases)
     }
   }
 
-  Future<void> _saveRecentlyPlayed() async {
+  Future<void> _saveRecentlyPlayed() => _inWriteOrder(_writeRecentlyPlayed);
+
+  Future<void> _writeRecentlyPlayed() async {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString(
@@ -5921,7 +5933,9 @@ for (final track in releases)
     }
   }
 
-  Future<void> saveUserPlaylists() async {
+  Future<void> saveUserPlaylists() => _inWriteOrder(_writeUserPlaylists);
+
+  Future<void> _writeUserPlaylists() async {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString(
