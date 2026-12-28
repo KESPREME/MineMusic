@@ -15,6 +15,7 @@ import '../utils/app_image_cache.dart';
 import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import '../widgets/covered_gate.dart';
+import '../widgets/edge_scrim.dart';
 import '../widgets/fallback_network_image.dart';
 import '../widgets/material_you_playback_bar.dart';
 import '../widgets/mini_player.dart';
@@ -633,14 +634,14 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
           // On MainScreen the nav bar hosts the pill as its bottom accessory; a
           // second copy here would be a duplicate pill directly on top of it.
           // Everywhere else - pushed routes with no nav bar - this is the host.
-          if ((isGlassTheme && isAtRoot) || musicProvider.hideMiniPlayer) {
+          final showPill = !musicProvider.hideMiniPlayer;
+          if ((isGlassTheme && isAtRoot) || (!isGlassTheme && !showPill)) {
             return const SizedBox.shrink();
           }
 
           // Painted above the root navigator, so a sheet or dialog could never
           // cover it: it steps aside while one is open.
-          return StepAsideForModals(
-            child: Material(
+          final pill = Material(
             type: MaterialType.transparency,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -667,6 +668,23 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                 const SizedBox(height: GlassTokens.playerBottomInset),
               ],
             ),
+          );
+          if (!isGlassTheme) return StepAsideForModals(child: pill);
+
+          // A pushed page has no shell fade of its own: its content melts into
+          // black under the pill and the system buttons here.
+          final inset = MediaQuery.paddingOf(context).bottom;
+          return StepAsideForModals(
+            child: Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                BottomEdgeScrim(
+                  lead: showPill
+                      ? GlassTokens.playerBottomInset + GlassTokens.playerPillHeight + 24 - inset
+                      : 16,
+                ),
+                if (showPill) pill,
+              ],
             ),
           );
         },

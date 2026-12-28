@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'design/glass/chrome_glass.dart';
+import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
 import 'services/update/update_service.dart';
 import 'widgets/update/update_coordinator.dart';
@@ -40,6 +41,7 @@ import 'widgets/fade_indexed_stack.dart';
 import 'widgets/themed_library_screen.dart';
 import 'widgets/global_music_overlay.dart'; // Import Global Overlay
 import 'widgets/ambient_backdrop.dart';
+import 'widgets/edge_scrim.dart';
 import 'widgets/covered_gate.dart';
 import 'widgets/search_reveal_probe.dart';
 
@@ -139,12 +141,8 @@ void main() async {
     debugPrint('EqualizerService init failed (non-fatal): $e');
   }));
 
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: AppColors.background,
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  // Edge to edge, both system bars see-through (design/tokens/system_ui.dart).
+  setUpSystemBars();
   
   // Restore the saved session BEFORE the first MusicProvider is constructed.
   //
@@ -365,11 +363,13 @@ class _MyAppState extends State<MyApp> {
       // with no Material above it renders with debug yellow underlines. It paints
       // nothing, so the ambient canvas behind every screen still shows through.
       builder: (context, child) {
-        return Material(
-          type: MaterialType.transparency,
-          // Checks for an update after the first frame and, politely, tells
-          // you about it once (see UpdateCoordinator).
-          child: UpdateCoordinator(child: GlobalMusicOverlay(child: child!)),
+        return SystemBarsStyle(
+          child: Material(
+            type: MaterialType.transparency,
+            // Checks for an update after the first frame and, politely, tells
+            // you about it once (see UpdateCoordinator).
+            child: UpdateCoordinator(child: GlobalMusicOverlay(child: child!)),
+          ),
         );
       },
       home: const MainScreen(),
@@ -739,6 +739,16 @@ class _MainScreenState extends State<MainScreen> {
                       )
                     : const SizedBox.shrink(key: ValueKey('search_gone')),
               ),
+              // Content fades into black under the nav bar and pill, which are
+              // drawn over it (and refract what is left). Below a sheet, it
+              // steps aside with them.
+              if (!themeProvider.isMaterialYou)
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: StepAsideForModals(child: BottomEdgeScrim()),
+                ),
             ],
           ),
         ),
