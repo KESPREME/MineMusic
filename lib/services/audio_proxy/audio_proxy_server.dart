@@ -211,11 +211,17 @@ class AudioProxyServer {
       return HeadFetch(HeadOutcome.whole, bytes: await cache.finalFile.length(), ranged: true);
     }
     final key = '$wantMs|$durationMs';
-    final running = cache.headRun;
-    if (running != null && cache.headKey == key) return running;
+    // There is one head file, and one temporary name for it: another length waits for the fetch
+    // in flight instead of writing over it.
+    for (var running = cache.headRun; running != null; running = cache.headRun) {
+      if (cache.headKey == key) return running;
+      await running;
+    }
     final memo = cache.head;
+    // A finished head serves any request for as much of the song, or less.
     if (memo != null &&
-        cache.headKey == key &&
+        cache.headDurationMs == durationMs &&
+        cache.headWantMs >= wantMs &&
         await cache.headFile.exists() &&
         await cache.headFile.length() == memo.bytes) {
       return memo;
@@ -226,6 +232,8 @@ class AudioProxyServer {
     try {
       final result = await run;
       cache.head = result.outcome == HeadOutcome.done ? result : null;
+      cache.headWantMs = wantMs;
+      cache.headDurationMs = durationMs;
       return result;
     } finally {
       if (identical(cache.headRun, run)) cache.headRun = null;
@@ -741,6 +749,7 @@ class _Cache {
   Future<HeadFetch>? headRun;
   HeadFetch? head;
   String? headKey;
+  int headWantMs = 0, headDurationMs = 0; // what [head] was fetched for
 
   /// The content type recorded when the song was fetched (the same sidecar
   /// `LockCachingAudioSource` keeps), or the same default it falls back to.
