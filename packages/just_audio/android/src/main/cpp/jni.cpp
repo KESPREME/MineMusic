@@ -186,7 +186,7 @@ Java_com_ryanheise_just_1audio_mix_MixNative_nativeProcess(JNIEnv* env, jclass, 
                                                            jint frames) {
   if (handle == 0) return kErrInvalid;
   float *pa = nullptr, *po = nullptr;
-  if (!floatBuffer(env, a, frames, false, "a", &pa) || !floatBuffer(env, out, frames, true, "out", &po)) {
+  if ((a != nullptr && !floatBuffer(env, a, frames, true, "a", &pa)) || !floatBuffer(env, out, frames, true, "out", &po)) {
     return kErrBuffer;
   }
   reinterpret_cast<minemix::MixRenderer*>(handle)->process(pa, po, frames);
