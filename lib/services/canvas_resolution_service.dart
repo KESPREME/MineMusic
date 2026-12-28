@@ -48,6 +48,8 @@ class CanvasResolutionService {
   @visibleForTesting
   Future<({String? url, bool transient})> Function(Track track)? debugResolver;
   @visibleForTesting
+  InnerTubeService? debugInnerTube;
+  @visibleForTesting
   bool debugAllowInTests = false;
   @visibleForTesting
   DateTime Function() debugNow = DateTime.now;
@@ -58,6 +60,7 @@ class CanvasResolutionService {
     _inFlight.clear();
     _failedAt.clear();
     debugResolver = null;
+    debugInnerTube = null;
     debugAllowInTests = false;
     debugNow = DateTime.now;
   }
@@ -226,8 +229,9 @@ class CanvasResolutionService {
     if (track.trackName.isNotEmpty) {
       try {
         final query = '${track.trackName} ${track.artistName} Official Video'.trim();
-        final videoResults = await InnerTubeService.instance
-            .searchVideos(query, limit: 6)
+        final videoResults = await (debugInnerTube ?? InnerTubeService.instance)
+            // Strict: a failed search must not read as "no video exists".
+            .searchVideos(query, limit: 6, strict: true)
             .timeout(const Duration(seconds: 4));
         if (videoResults.isNotEmpty) {
           // Score candidates to prioritize official artist/label videos
