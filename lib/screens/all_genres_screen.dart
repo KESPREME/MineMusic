@@ -6,8 +6,9 @@ import '../widgets/themed_genre_songs_screen.dart';
 class AllGenresScreen extends StatelessWidget {
   const AllGenresScreen({super.key});
 
-  // Using the same genre list as in HomeScreen for consistency
-  static final List<Map<String, dynamic>> _genres = [
+  // Using the same genre list as in HomeScreen for consistency. Search's start
+  // page offers these too.
+  static final List<Map<String, dynamic>> genres = [
     {'name': 'Pop', 'color': Colors.pinkAccent, 'icon': Icons.music_note},
     {'name': 'Rock', 'color': Colors.lightBlueAccent, 'icon': Icons.album },
     {'name': 'Hip-Hop', 'color': Colors.tealAccent, 'icon': Icons.mic_external_on},
@@ -40,9 +41,9 @@ class AllGenresScreen extends StatelessWidget {
           mainAxisSpacing: 16,
           childAspectRatio: 16 / 7, // Adjust for desired height
         ),
-        itemCount: _genres.length,
+        itemCount: genres.length,
         itemBuilder: (context, index) {
-          final genre = _genres[index];
+          final genre = genres[index];
           final genreName = genre['name'] as String;
           final genreColor = genre['color'] as Color;
           final genreIcon = genre['icon'] as IconData?;
