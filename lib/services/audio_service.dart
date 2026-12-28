@@ -201,6 +201,9 @@ class AudioService {
     };
   }
 
+  @visibleForTesting
+  int audioCacheBudgetBytes = 350 * 1024 * 1024;
+
   DateTime? _lastAudioPrune;
   Future<void> _pruneAudioCacheIfNeeded() async {
     final now = DateTime.now();
@@ -223,13 +226,20 @@ class AudioService {
           fileStats[f] = stat.modified;
         } catch (_) {}
       }
-      // 350 MB budget for cached audio streams
-      const maxBudget = 350 * 1024 * 1024;
-      if (totalBytes > maxBudget) {
+      // The budget for cached audio streams (350 MB); trimmed to 5/7 of it.
+      if (totalBytes > audioCacheBudgetBytes) {
+        // A song loaded or queued in a player reads its file when it gets there.
+        final held = [
+          for (final player in [_audioPlayer, _decks.standbyIfAny].nonNulls)
+            for (final source in player.sequence)
+              if (source.tag case final MediaItem item)
+                'audio_${item.id.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_')}.'
+        ];
         files.sort((a, b) =>
             (fileStats[a] ?? DateTime(2000)).compareTo(fileStats[b] ?? DateTime(2000)));
         for (final f in files) {
-          if (totalBytes <= 250 * 1024 * 1024) break;
+          if (totalBytes <= audioCacheBudgetBytes * 5 ~/ 7) break;
+          if (held.any(f.uri.pathSegments.last.startsWith)) continue;
           try {
             final len = await f.length();
             await f.delete();
