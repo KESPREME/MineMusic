@@ -87,7 +87,7 @@ void main() {
       expect(find.text('Match tempo'), findsOneWidget);
       expect(find.text('Analyse on mobile data'), findsOneWidget);
       expect(find.text('Crossfade length'), findsNothing,
-          reason: 'under AutoMix the mix length is the only length control');
+          reason: 'AutoMix works its own length out');
       expect(find.text('Fallback length'), findsNothing);
       expect(find.byType(ThinSlider), findsNothing);
 
@@ -151,54 +151,21 @@ void main() {
     });
   });
 
-  group('Mix length (AutoMix)', () {
-    testWidgets('Crossfade has no mix length; AutoMix has Quick, Balanced and Long',
+  group('AutoMix has no length to set', () {
+    testWidgets('it explains that each mix finds its own, and offers no choice',
         (tester) async {
       await _tall(tester);
-      final s = await _settings(enabled: true);
-      await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
-      expect(find.text('Mix length'), findsNothing);
-
-      await tester.tap(find.text('AutoMix').first);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Mix length'), findsOneWidget);
-      for (final l in const ['Quick', 'Balanced', 'Long']) {
-        expect(find.text(l), findsOneWidget);
-      }
-      expect(s.mixLength, MixLength.balanced, reason: 'the default and the migration');
-    });
-
-    testWidgets('choosing one is stored and explained', (tester) async {
-      await _tall(tester);
       final s = await _settings(enabled: true, style: TransitionStyle.automix);
       await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.textContaining('8 bars (32 beats), about 16 seconds'), findsOneWidget);
-
-      await tester.tap(find.text('Quick'));
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(s.mixLength, MixLength.quick);
-      expect(find.textContaining('4 bars (16 beats), about 8 seconds'), findsOneWidget);
-      final p = await SharedPreferences.getInstance();
-      expect(p.getString(TransitionSettings.keyMixLength), 'quick');
-
-      await tester.tap(find.text('Long'));
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(s.mixLength, MixLength.long);
-      expect(find.textContaining('Otherwise Balanced'), findsOneWidget);
-    });
-
-    testWidgets('picking one never moves what is below it', (tester) async {
-      await _tall(tester);
-      final s = await _settings(enabled: true, style: TransitionStyle.automix);
-      await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
-      await tester.pump(const Duration(milliseconds: 400));
-      final before = tester.getTopLeft(find.text('Balance loudness')).dy;
-      for (final l in const ['Long', 'Quick', 'Balanced']) {
-        await tester.tap(find.text(l));
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(tester.getTopLeft(find.text('Balance loudness')).dy, before, reason: l);
+      expect(
+          find.text('Every mix finds its own length, from the end of one song '
+              'and the start of the next.'),
+          findsOneWidget);
+      for (final gone in const ['Mix length', 'Quick', 'Balanced', 'Long']) {
+        expect(find.text(gone), findsNothing, reason: gone);
       }
+      expect(find.byType(ThinSlider), findsNothing);
     });
 
     testWidgets('the seconds slider is hidden for AutoMix and shown for Crossfade; the value survives',
@@ -214,18 +181,26 @@ void main() {
 
       await tester.tap(find.text('AutoMix').first);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(s.style, TransitionStyle.automix);
       expect(find.byType(ThinSlider), findsNothing);
       expect(find.text('Crossfade length'), findsNothing);
-      expect(find.text('Fallback length'), findsNothing);
-      expect(find.text('Mix length'), findsOneWidget);
-      expect(s.crossfadeSeconds, 9, reason: 'hiding the card keeps the stored seconds');
+      expect(find.textContaining('finds its own length'), findsOneWidget);
 
       await tester.tap(find.text('Crossfade').first);
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(ThinSlider), findsOneWidget);
       expect(find.text('9 s'), findsOneWidget);
       expect(s.crossfadeSeconds, 9);
+    });
+
+    testWidgets('Match tempo says what it does now, with no beta label',
+        (tester) async {
+      await _tall(tester);
+      final s = await _settings(enabled: true, style: TransitionStyle.automix);
+      await tester.pumpWidget(_app(SongTransitionsScreen(settings: s)));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.textContaining('about 16 % apart'), findsOneWidget);
+      expect(find.textContaining('4 %'), findsNothing);
+      expect(find.text('BETA'), findsNothing);
     });
   });
 
@@ -246,6 +221,18 @@ void main() {
       await tester.pumpWidget(diagram(false));
       await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('AutoMix is never given a number of seconds', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_app(const Scaffold(
+        body: TransitionDiagram(
+            seconds: 6, style: TransitionStyle.automix, enabled: true),
+      )));
+      expect(find.bySemanticsLabel(RegExp('Preview: AutoMix between two songs')),
+          findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      handle.dispose();
     });
 
     testWidgets('respects reduced motion', (tester) async {
