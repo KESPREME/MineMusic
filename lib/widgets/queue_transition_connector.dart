@@ -30,6 +30,12 @@ import 'transition_glyph.dart';
 ({String label, String? detail})? describeUpcoming(
     UpcomingMix u, TransitionSettings s) {
   final secs = (u.fadeMs / 1000).round();
+  // AutoMix takes its length from the pair, so until both songs have been
+  // analysed there is no length to state: the plan in hand is a placeholder.
+  final automix = u.kind == PlanKind.smart || u.reason == 'automix-fallback';
+  if (automix && !u.analysed) {
+    return (label: 'AutoMix', detail: 'Listening to both songs first');
+  }
   switch (u.kind) {
     case PlanKind.none:
       return u.reason == 'album-gapless'
@@ -39,9 +45,7 @@ import 'transition_glyph.dart';
       if (u.reason == 'automix-fallback') {
         return (
           label: 'AutoMix · $secs s',
-          detail: u.analysed
-              ? 'No clear ending to mix over, so a plain fade'
-              : 'Listening to both songs first',
+          detail: 'No clear ending to mix over, so a plain fade',
         );
       }
       return (label: 'Crossfade · $secs s', detail: null);
