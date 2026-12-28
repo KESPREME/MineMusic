@@ -318,7 +318,18 @@ class UpdateDownloader {
 
     final http.StreamedResponse res;
     try {
-      res = await _http.send(request).timeout(connectTimeout);
+      final sending = _http.send(request).timeout(connectTimeout);
+      final answer = await Future.any<http.StreamedResponse?>([
+        sending,
+        if (cancel != null) cancel.onCancel.then((_) => null),
+      ]);
+      if (answer == null) {
+        // Cancelled before the server answered: hang up if it ever does.
+        unawaited(sending.then<void>((r) => r.stream.listen(null).cancel(),
+            onError: (Object _) {}));
+        return const _Transfer(_Step.cancelled);
+      }
+      res = answer;
     } catch (e) {
       logUpdate('connect failed: $e');
       return _Transfer(_Step.failed, looksOffline(e) ? kOfflineMessage : kDownloadInterruptedMessage);

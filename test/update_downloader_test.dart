@@ -499,6 +499,21 @@ void main() {
       unawaited(live.close());
     });
 
+    test('a cancel while the server has not answered ends at once', () async {
+      final body = _bytes(1024);
+      final silent = MockClient.streaming(
+          (_, __) => Completer<http.StreamedResponse>().future);
+      final token = CancelToken();
+      final running = UpdateDownloader(client: silent)
+          .download(_assetFor(body), dir: tmp, cancel: token);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      token.cancel();
+
+      expect(await running.timeout(const Duration(seconds: 3)),
+          same(DownloadOutcome.cancelled));
+    });
+
     test('a token cancelled before the start does nothing at all', () async {
       final body = _bytes(1000);
       final server = _Server(body);
