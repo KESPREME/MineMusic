@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:music_streaming_app/services/transition/loudness.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/transition_planner.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
@@ -78,8 +77,8 @@ void main() {
     });
 
     test('Quick: 16 beats = 8 s', () {
-      // The 8-bar boundary 176000 would throw away 13 s of the end (over 12 s), so a 4-bar one.
-      expect(_span(_plan(_b(length: MixLength.quick))), 'B take=184000 end=192000 mix=8000');
+      // v4: the exit is scored: the 8-bar boundary 176000 (13 s skipped) beats the 4-bar 184000.
+      expect(_span(_plan(_b(length: MixLength.quick))), 'B take=176000 end=184000 mix=8000');
     });
 
     test('70 BPM Long: 64 beats = 55 s is over the 40 s rail, so it steps down; nothing longer than the rails comes out', () {
@@ -109,8 +108,8 @@ void main() {
     });
 
     test('the mix-out cue moves the start earlier (a phrase before the end), never makes the mix shorter', () {
-      // 170000 is a bar line before the 176000 default: the overlap starts there and lasts 16 s.
-      expect(_span(_plan(_b(mixOutMs: 170000))), 'B take=170000 end=186000 mix=16000');
+      // v4: bar 84 (168000) is a 4-bar phrase within a bar of the 170000 cue, and lasts 16 s.
+      expect(_span(_plan(_b(mixOutMs: 170000))), 'B take=168000 end=184000 mix=16000');
       // A cue after the latest start (190 s + 16 s is past the music) is not used, and the mix is not shortened.
       expect(_span(_plan(_b(mixOutMs: 190000))), 'B take=176000 end=192000 mix=16000');
     });
@@ -118,8 +117,9 @@ void main() {
     test('a cue that would skip more than min(35 %, 45 s) of the outgoing is not used', () {
       // 100 s + 16 s = 116 s: it would throw away 81 s of the music (cap 45 s).
       expect(_plan(_b(mixOutMs: 100000)).takeoverMs, 176000);
-      // 150 s + 16 s: 31 s skipped, inside the cap.
-      expect(_plan(_b(mixOutMs: 150000)).takeoverMs, 150000);
+      // 160 s + 16 s: 21 s skipped, inside the cap. (v4: the cue is one term of the score, so it is
+      // checked on a phrase; off one, a phrase nearer the end can outscore it.)
+      expect(_plan(_b(mixOutMs: 160000)).takeoverMs, 160000);
     });
 
     test('never starts before 30 % of the song', () {
@@ -162,30 +162,31 @@ void main() {
       expect(p.takeoverMs % bar, anyOf(lessThan(1.5), greaterThan(bar - 1.5)), reason: 'a bar line');
     });
 
-    test('F: the sweeps stretch over the long overlap with the same frequencies; the incoming high-pass is open by 0.6', () {
+    test('F: the sweeps stretch over the long overlap; the incoming high-pass is open by the middle', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(bpm: 110, confidence: 0.4), incoming: incomingSong(bpm: 110)));
       final f = _overlap(p).toDouble();
-      final lp = p.outLpHz.points;
-      expect([lp.first.value, lp[1].value, lp.last.value], [7000, 4800, 300]);
-      expect(lp[1].tMs, closeTo(0.35 * f, 1));
-      expect(lp.last.tMs, closeTo(f, 1));
+      final out = p.outHpHz.points;
+      expect([for (final q in out) q.value], [20, 20, 400, 2500]);
+      expect(out[1].tMs, closeTo(0.2 * f, 1));
+      expect(out[2].tMs, closeTo(0.5 * f, 1));
+      expect(out.last.tMs, closeTo(f, 1));
       final hp = p.inHpHz.points;
-      expect([hp.first.value, hp.last.value], [1200, 20]);
-      expect(hp.last.tMs, closeTo(0.6 * f, 1));
+      expect([hp.first.value, hp.last.value], [800, 20]);
+      expect(hp.last.tMs, closeTo(0.5 * f, 1));
     });
 
     test('X with no grid, Balanced: 18 s, ending at the last audible ms', () {
       final p = _plan(fixtureRequest(
         outgoing: outgoingSong(
-            bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels(-14, 170, LoudnessProfile.silent)),
+            bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels(-14, 170, -30)),
         incoming: incomingSong(bpm: 0, confidence: 0),
       ));
       expect(p.type, MixType.crossfade);
       expect(_span(p), 'X take=179000 end=197000 mix=18000');
     });
 
-    test('F with no grid: the middle of the rail too (Quick 8 s, Balanced 18 s, Long 30 s when bare)', () {
+    test('F with no grid: the middle of the rail too (Quick 8 s, Balanced 18 s; no Long)', () {
       MixPlan f(MixLength l) => _plan(fixtureRequest(
             mixLength: l,
             outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels(-14, 170, -20)),
@@ -194,13 +195,13 @@ void main() {
       expect(f(MixLength.quick).type, MixType.filter);
       expect(_overlap(f(MixLength.quick)), 8000);
       expect(_overlap(f(MixLength.balanced)), 18000);
-      expect(_overlap(f(MixLength.long)), 30000);
+      expect(_overlap(f(MixLength.long)), 18000, reason: 'v4: F is never longer than Balanced');
     });
 
     test('a grid trusted only to 0.2 places on bars; under it the start is the last audible ms minus the length', () {
       MixPlan x(double conf) => _plan(fixtureRequest(
             outgoing: outgoingSong(
-                confidence: conf, lufs: -14, levelsLufs: _levels(-14, 170, LoudnessProfile.silent)),
+                confidence: conf, lufs: -14, levelsLufs: _levels(-14, 170, -30)),
             incoming: incomingSong(confidence: conf),
           ));
       expect(x(0.2).takeoverMs % 2000, 0);
@@ -241,29 +242,25 @@ void main() {
   group('gains and bass swap over a long overlap', () {
     final p = _plan(_b());
 
-    test('equal power, the outgoing near full for the first 40 %, the incoming under it until 0.5', () {
+    test('v4: EQ makes the room: the outgoing is full to the middle, the incoming from just after it', () {
       final o = p.outGain, n = p.inGain;
       final f = _overlap(p).toDouble();
-      for (var i = 0; i <= 400; i++) {
-        final t = f * i / 400;
-        expect(o.valueAt(t) * o.valueAt(t) + n.valueAt(t) * n.valueAt(t), closeTo(1.0, 0.005), reason: 'at $t');
+      for (var u = 0.0; u <= 0.5; u += 0.02) {
+        expect(o.valueAt(u * f), closeTo(1, 1e-6), reason: 'at $u');
       }
-      expect(o.valueAt(0.4 * f), greaterThan(0.85), reason: 'near full: under 1.4 dB down');
-      expect(n.valueAt(0.4 * f), lessThan(0.55));
-      for (var u = 0.02; u < 0.49; u += 0.02) {
-        expect(n.valueAt(u * f), lessThan(o.valueAt(u * f)), reason: 'B arrives quietly at $u');
+      for (var u = 0.56; u <= 1.0; u += 0.02) {
+        expect(n.valueAt(u * f), closeTo(1, 1e-6), reason: 'at $u');
       }
-      expect(n.valueAt(0.5 * f), closeTo(o.valueAt(0.5 * f), 0.01), reason: 'they meet at the handoff');
       expect(o.valueAt(f), 0);
-      expect(n.valueAt(f), closeTo(1, 1e-6));
+      expect(n.valueAt(0), 0);
     });
 
-    test('the bass swap sits on the bar line nearest 0.5-0.6 of the overlap, one beat wide', () {
-      final swapAt = p.outLowDb.points[1].tMs;
+    test('the bass swap completes on the bar line at the middle, one beat wide', () {
+      final swapAt = p.outLowDb.points.last.tMs;
       final f = _overlap(p).toDouble();
       expect(swapAt / f, inInclusiveRange(0.5, 0.6));
       expect(swapAt % 2000, 0, reason: 'a bar line of the 120 BPM grid');
-      expect(p.outLowDb.points.last.tMs - swapAt, closeTo(500, 0.2));
+      expect(swapAt - p.outLowDb.points[1].tMs, closeTo(500, 0.2));
     });
 
     test('the plan stays valid, small and survives JSON for every length', () {
@@ -276,46 +273,29 @@ void main() {
     });
   });
 
-  group('B: the stretch is held for the whole overlap, then glides back', () {
+  group('B: one tempo curve, nothing after the mix (v4)', () {
     final r = fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong());
     final p = _plan(r);
-    final f = _overlap(p).toDouble();
+    final d = p.outGain.endMs;
 
-    test('120 -> 126: rate 0.9524 from the first sample to the end of the overlap', () {
+    test('120 -> 126: the incoming starts at 0.9524 and is at its own speed from 0.8 of the overlap', () {
       expect(p.type, MixType.beat);
       final pts = p.inRate.points;
       expect(pts.first.value, closeTo(0.9524, 1e-4));
       expect(pts[1].value, pts.first.value);
-      expect(pts[1].tMs, f, reason: 'held for the whole overlap');
-      expect(pts.last.value, 1.0);
-      // 4.76 % at 0.75 %/beat is 6.35 beats = 3175 ms of glide after the overlap.
-      expect(pts.last.tMs - f, closeTo(3175, 5));
-      for (var u = 0.0; u <= 1.0; u += 0.05) {
-        expect(p.inRate.valueAt(u * f), closeTo(0.9524, 1e-4));
-      }
+      expect(pts[1].tMs, closeTo(0.2 * d, 0.2));
+      expect(pts[2].tMs, closeTo(0.8 * d, 0.2));
+      expect([pts[2].value, pts.last.value, pts.last.tMs], [1.0, 1.0, d]);
     });
 
-    test('the incoming stays within +-8 % over the overlap', () {
-      for (final bpm in <double>[111.2, 112, 120, 126, 129.5]) {
+    test('both rates stay within the window over the overlap', () {
+      for (final bpm in <double>[104, 111.2, 120, 126, 138]) {
         final q = _plan(fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(bpm: bpm)));
-        if (q.type != MixType.beat || q.inRate.isEmpty) continue;
-        for (final pt in q.inRate.points) {
-          expect(pt.value, inInclusiveRange(0.92, 1.08));
+        expect(q.type, MixType.beat);
+        for (final pt in [...q.inRate.points, ...q.outRate.points]) {
+          expect(pt.value, inInclusiveRange(1 / 1.16, 1.16));
         }
       }
-    });
-
-    test('a slow pair whose glide would overrun by more than 8 s starts it earlier (but not before the outgoing is 10 dB down)', () {
-      // 60 -> 64.4 BPM: r = 0.932, a glide of 9.1 beats = 9.1 s (the overlap itself is two bars
-      // of 4 s: 60 BPM bars are too long for the Balanced and Quick rails).
-      final q = _plan(fixtureRequest(
-          outgoing: outgoingSong(bpm: 60), incoming: incomingSong(bpm: 64.4)));
-      expect(q.type, MixType.beat);
-      final f2 = _overlap(q).toDouble();
-      final glideStart = q.inRate.points[1].tMs;
-      expect(q.inRate.points.last.tMs - f2, lessThanOrEqualTo(8000 + 1));
-      expect(glideStart, lessThan(f2), reason: 'started early to stay inside the 8 s overrun');
-      expect(q.outGain.valueAt(glideStart), lessThanOrEqualTo(math.pow(10, -10 / 20) + 0.01));
     });
   });
 
