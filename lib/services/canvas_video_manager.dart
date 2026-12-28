@@ -63,6 +63,10 @@ class CanvasVideoManager with WidgetsBindingObserver {
   /// an older number has been replaced and must leave nothing behind.
   int _generation = 0;
 
+  /// The last play state asked for. A clip still loading starts by this, not
+  /// by what was true when its load began.
+  bool _wantsPlaying = false;
+
   final ValueNotifier<VideoPlayerController?> controllerNotifier =
       ValueNotifier<VideoPlayerController?>(null);
   final ValueNotifier<bool> isRenderedNotifier = ValueNotifier<bool>(false);
@@ -100,6 +104,7 @@ class CanvasVideoManager with WidgetsBindingObserver {
       await detach();
       return;
     }
+    _wantsPlaying = isPlaying;
 
     if (_currentTrackId == track.id && _controller != null) {
       if (_controller!.value.isInitialized) {
@@ -179,7 +184,8 @@ class CanvasVideoManager with WidgetsBindingObserver {
       await c.setVolume(0.0);
       await c.setLooping(true);
 
-      if (isPlaying) {
+      // Off screen (the resume on return starts it) or paused meanwhile.
+      if (_wantsPlaying && !_backgrounded) {
         await c.play();
       }
       if (generation != _generation) return;
@@ -206,6 +212,7 @@ class CanvasVideoManager with WidgetsBindingObserver {
 
   /// Synchronizes playback state (play/pause) without re-initializing.
   void setPlaying(bool isPlaying) {
+    _wantsPlaying = isPlaying;
     _syncPlayback(isPlaying);
   }
 

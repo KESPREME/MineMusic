@@ -145,4 +145,28 @@ void main() {
     expect(manager.currentController?.dataSource, _url('b'));
     expect(platform.alive, hasLength(1));
   });
+
+  test('a clip that loads while the app is off screen does not start',
+      () async {
+    final attach = manager.attachTrack(_track('a'), isPlaying: true);
+    manager.didChangeAppLifecycleState(AppLifecycleState.paused);
+    addTearDown(() =>
+        manager.didChangeAppLifecycleState(AppLifecycleState.resumed));
+    resolve('a');
+    await attach;
+    await _settle();
+
+    expect(platform.played, isEmpty);
+  });
+
+  test('a clip whose song was paused while it loaded does not start', () async {
+    final attach = manager.attachTrack(_track('a'), isPlaying: true);
+    manager.setPlaying(false);
+    resolve('a');
+    await attach;
+    await _settle();
+
+    expect(platform.played, isEmpty);
+    expect(manager.currentController, isNotNull);
+  });
 }
