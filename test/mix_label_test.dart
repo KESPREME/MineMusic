@@ -25,7 +25,8 @@ final TextStyle _timeStyle = TextStyle(
 
 const double _restAlpha = 0.55;
 
-TransitionUiState _fading({bool mix = true, double progress = 0.3}) => TransitionUiState(
+TransitionUiState _fading({bool mix = true, double progress = 0.3, bool gone = false}) => TransitionUiState(
+      outgoingGone: gone,
       phase: TransitionPhase.fading,
       progress: progress,
       outgoingId: 'a',
@@ -57,6 +58,15 @@ double _glowAt(LinearGradient g, double f, {required double width, required doub
     _alphaAt(g, ((margin + f * width) / (width + 2 * margin)).clamp(0.0, 1.0));
 
 void main() {
+  test('the art and colour cross over from where the handoff really was', () {
+    expect(dissolveAt(0.46, 20000, 0.47), 0);
+    // 4 s of 20 s after the handoff at 0.47.
+    expect(dissolveAt(0.57, 20000, 0.47), closeTo(0.5, 1e-9));
+    expect(dissolveAt(0.67, 20000, 0.47), closeTo(1, 1e-5));
+    // A handoff at the very end leaves no window: done, not NaN.
+    expect(dissolveAt(1, 20000, 1), 1);
+  });
+
   final state = ValueNotifier<TransitionUiState>(TransitionUiState.idle);
   tearDown(() => state.value = TransitionUiState.idle);
 
@@ -740,5 +750,17 @@ void main() {
     // The engine goes on publishing: nothing listens.
     state.value = TransitionUiState.idle;
     state.value = _fading();
+  });
+
+  testWidgets('the label leaves when the outgoing song is gone, though the mix is still on', (tester) async {
+    await tester.pumpWidget(scrubber(reduceMotion: true));
+    state.value = _fading(progress: 0.9);
+    await tester.pump();
+    expect(label(), findsOneWidget);
+    state.value = _fading(progress: 1.0, gone: true);
+    await tester.pump();
+    expect(label(), findsNothing);
+    state.value = TransitionUiState.idle;
+    await tester.pump();
   });
 }

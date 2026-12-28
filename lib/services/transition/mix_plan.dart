@@ -114,6 +114,27 @@ class MixEnvelope {
     return a.value + (b.value - a.value) * u;
   }
 
+  /// The exact integral of [valueAt] from 0 to [tMs] (ms of song for a rate envelope over [tMs] ms of mix).
+  double integralTo(double tMs, {double whenEmpty = 0}) {
+    if (tMs <= 0) return 0;
+    if (points.isEmpty) return whenEmpty * tMs;
+    var sum = points.first.value * math.min(tMs, points.first.tMs);
+    for (var i = 1; i < points.length && tMs > points[i - 1].tMs; i++) {
+      final a = points[i - 1];
+      final b = points[i];
+      final d = math.min(tMs, b.tMs) - a.tMs;
+      final u = d / (b.tMs - a.tMs);
+      final exp = b.curve == MixCurve.exp && a.value > 0 && b.value > 0 && a.value != b.value;
+      if (exp) {
+        final k = math.log(b.value / a.value);
+        sum += a.value * (b.tMs - a.tMs) * (math.exp(k * u) - 1) / k;
+      } else {
+        sum += (a.value + (b.value - a.value) * u / 2) * d;
+      }
+    }
+    return sum + points.last.value * math.max(0.0, tMs - points.last.tMs);
+  }
+
   List<List<Object>> toJson() => [for (final p in points) p.toJson()];
 
   static MixEnvelope fromJson(Object? raw, String name) {

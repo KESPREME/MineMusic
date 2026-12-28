@@ -27,11 +27,14 @@
 //   * how a line is drawn. That is `LyricLine`, one render object per line.
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/lyrics_entry.dart';
 import '../models/track.dart';
@@ -169,6 +172,77 @@ class _LyricsScreenState extends State<LyricsScreen>
   /// never starts it, and a finger that arrives ends it.
   late final LyricStagger _stagger = LyricStagger(vsync: this);
 
+  // ── The song handover ──────────────────────────────────────────────────────
+  //
+  // A mix hands the session over while the outgoing song's last line is on screen; the provider
+  // drops its words in the same notification. The picture of the words as they were is taken then,
+  // before anything rebuilds, and cross-fades into the incoming song's.
+
+  final GlobalKey _wordsKey = GlobalKey();
+  late final AnimationController _swap =
+      AnimationController(vsync: this, duration: Motion.sheet, value: 1)
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed && _outgoingWords != null) {
+            setState(_dropOutgoingWords);
+          }
+        });
+  late final CurvedAnimation _swapIn = CurvedAnimation(parent: _swap, curve: Motion.enter);
+  ui.Image? _outgoingWords;
+  MusicProvider? _watched;
+  String? _watchedTrackId;
+
+  void _onProviderChanged() {
+    final id = _watched?.currentTrack?.id;
+    if (id == null || id == _watchedTrackId) return;
+    final first = _watchedTrackId == null;
+    _watchedTrackId = id;
+    // Nobody is looking (a hidden panel), or motion is reduced: the words just change.
+    if (first || !mounted || !_listeningToClock || MediaQuery.disableAnimationsOf(context)) {
+      return;
+    }
+    final boundary = _wordsKey.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary) return;
+    var dirty = false;
+    assert(() {
+      dirty = boundary.debugNeedsPaint;
+      return true;
+    }());
+    if (dirty) return;
+    setState(() {
+      _dropOutgoingWords();
+      _outgoingWords = boundary.toImageSync(pixelRatio: MediaQuery.devicePixelRatioOf(context));
+    });
+    _swap.forward(from: 0);
+  }
+
+  void _dropOutgoingWords() {
+    _outgoingWords?.dispose();
+    _outgoingWords = null;
+  }
+
+  /// [words] (the list, the skeleton or the empty state) under the outgoing song's fading picture.
+  /// Only the words fade: the discs, glass and all, are outside.
+  Widget _handover(Widget words) {
+    final outgoing = _outgoingWords;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        FadeTransition(
+          opacity: _swapIn,
+          child: RepaintBoundary(key: _wordsKey, child: words),
+        ),
+        if (outgoing != null)
+          IgnorePointer(
+            child: FadeTransition(
+              key: const ValueKey<String>('lyrics-outgoing'),
+              opacity: ReverseAnimation(_swapIn),
+              child: RawImage(image: outgoing, fit: BoxFit.fill),
+            ),
+          ),
+      ],
+    );
+  }
+
   // ── Sub-lines ──────────────────────────────────────────────────────────────
 
   final SubLineController _subController = SubLineController();
@@ -201,6 +275,12 @@ class _LyricsScreenState extends State<LyricsScreen>
     super.didChangeDependencies();
     final provider = Provider.of<MusicProvider>(context, listen: false);
     final track = provider.currentTrack;
+
+    if (!identical(_watched, provider)) {
+      _watched?.removeListener(_onProviderChanged);
+      _watched = provider..addListener(_onProviderChanged);
+      _watchedTrackId = track?.id;
+    }
 
     // A stand-alone panel feeds its own clock; inside the player the player does.
     if (_ownsClock && _feed == null) {
@@ -265,6 +345,10 @@ class _LyricsScreenState extends State<LyricsScreen>
   @override
   void dispose() {
     _syncClockListener(false);
+    _watched?.removeListener(_onProviderChanged);
+    _dropOutgoingWords();
+    _swapIn.dispose();
+    _swap.dispose();
     _browseTimer?.cancel();
     _discIdleTimer?.cancel();
     _stagger.dispose();
@@ -965,15 +1049,15 @@ class _LyricsScreenState extends State<LyricsScreen>
       // came back empty says so. With lyrics already on screen (a provider
       // switch) neither applies: the list stays put until the new one lands.
       if (isLoadingLyrics) {
-        return const Align(
+        return _handover(const Align(
           alignment: Alignment.topCenter,
           child: Padding(
             padding: EdgeInsets.only(top: _listTopPadding),
             child: LyricsSkeleton(),
           ),
-        );
+        ));
       }
-      return Center(
+      return _handover(Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -993,7 +1077,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             ),
           ],
         ),
-      );
+      ));
     }
 
     final isSynced = lyrics.any((e) => e.timeMs > 0);
@@ -1044,7 +1128,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                         if (!_discsLocallyVisible) _pokeDiscs();
                       }
                     : null,
-                child: _FadingEdges(height: viewportHeight, child: list),
+                child: _handover(_FadingEdges(height: viewportHeight, child: list)),
               ),
             ),
             // Floated over the foot of the panel: they cost the lyric no height.

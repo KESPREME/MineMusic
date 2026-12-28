@@ -35,11 +35,12 @@ const int mixCrossoverMs = 4000;
 
 /// How far the art and colour crossover has got, 0..1, at [progress] of an overlap that lasts
 /// [spanMs] (0 when unknown: it is then taken to run to the end of the mix). Nothing happens
-/// before the handoff; from it the crossover takes [mixCrossoverMs], or whatever is left of the
-/// overlap when that is shorter (half of it, so never past progress 1). Eased, never overshoots.
-double dissolveAt(double progress, [int spanMs = 0]) {
-  const handoff = TransitionEngine.handoffAt;
-  final window = spanMs > 0 ? (mixCrossoverMs / spanMs).clamp(0.0, 1 - handoff) : 1 - handoff;
+/// before the [handoff]; from it the crossover takes [mixCrossoverMs], or whatever is left of the
+/// overlap when that is shorter (so never past progress 1). Eased, never overshoots.
+double dissolveAt(double progress, [int spanMs = 0, double handoff = TransitionEngine.handoffAt]) {
+  final left = 1.0 - handoff;
+  if (left <= 0) return progress >= handoff ? 1.0 : 0.0;
+  final window = spanMs > 0 ? (mixCrossoverMs / spanMs).clamp(0.0, left) : left;
   return Curves.easeInOut.transform(((progress - handoff) / window).clamp(0.0, 1.0));
 }
 
@@ -51,10 +52,11 @@ bool _crossing(TransitionUiState s) =>
 /// [child] at the outgoing song's remaining opacity (1 at the handoff, 0 when the crossover is
 /// done), following [progress] frame by frame without rebuilding [child].
 class _Dissolve extends StatelessWidget {
-  const _Dissolve({required this.progress, required this.spanMs, required this.child});
+  const _Dissolve({required this.progress, required this.spanMs, required this.handoff, required this.child});
 
   final ValueListenable<double> progress;
   final int spanMs;
+  final double handoff;
   final Widget child;
 
   @override
@@ -63,7 +65,7 @@ class _Dissolve extends StatelessWidget {
       valueListenable: progress,
       child: child,
       builder: (context, p, child) =>
-          Opacity(opacity: 1.0 - dissolveAt(p, spanMs), child: child),
+          Opacity(opacity: 1.0 - dissolveAt(p, spanMs, handoff), child: child),
     );
   }
 }
@@ -98,6 +100,7 @@ class MixOutgoingArt extends StatelessWidget {
             child: _Dissolve(
               progress: progress,
               spanMs: s.spanMs,
+              handoff: s.handoffProgress,
               child: SizedBox.expand(child: buildArt(track)),
             ),
           ),
@@ -135,6 +138,7 @@ class MixOutgoingBackdrop extends StatelessWidget {
             child: _Dissolve(
               progress: progress,
               spanMs: s.spanMs,
+              handoff: s.handoffProgress,
               // Its own fade is off: the dissolve IS the progress.
               child: BlurredBackdrop(
                 image: image,
@@ -151,7 +155,8 @@ class MixOutgoingBackdrop extends StatelessWidget {
   }
 }
 
-/// "Mixing" between the two scrubber times, while a REAL mix (not a plain fade) is running:
+/// "Mixing" between the two scrubber times, while a REAL mix (not a plain fade) is running and the
+/// outgoing song can still be heard:
 /// Apple Music's word, in the slot its audio-quality tag has (this player has no tag there, so the
 /// slot is the space between the times), with the AutoMix glyph (two overlapping waves) before it.
 ///
@@ -264,7 +269,8 @@ class _MixLabelState extends State<MixLabel>
   /// The halo gradient as last painted, for tests.
   LinearGradient? _paintedGlow;
 
-  static bool _shows(TransitionUiState s) => s.phase == TransitionPhase.fading && s.isMix;
+  static bool _shows(TransitionUiState s) =>
+      s.phase == TransitionPhase.fading && s.isMix && !s.outgoingGone;
 
   @override
   void initState() {

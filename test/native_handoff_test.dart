@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/native_handoff.dart';
 import 'package:music_streaming_app/widgets/mix_overlays.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +44,53 @@ String _remaining(Duration dur, Duration pos) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('the incoming song at a changing speed (v4)', () {
+    // Linear down, exp, then held: the shapes a plan's rate envelope can take.
+    const rate = MixEnvelope([
+      MixPoint(1000, 1.08),
+      MixPoint(6000, 1.04),
+      MixPoint(12000, 1.0, MixCurve.exp),
+    ]);
+
+    double numeric(double t) {
+      var sum = 0.0;
+      const step = 0.25;
+      for (var x = 0.0; x < t; x += step) {
+        final d = (t - x) < step ? t - x : step;
+        sum += rate.valueAt(x + d / 2) * d;
+      }
+      return sum;
+    }
+
+    test('integralTo is the numeric integral of valueAt, held before and after the points', () {
+      for (final t in <double>[0, 500, 1000, 3500, 6000, 9000, 12000, 17400]) {
+        expect(rate.integralTo(t), closeTo(numeric(t), 0.01), reason: 't=$t');
+      }
+      expect(rate.integralTo(-5), 0);
+      expect(MixEnvelope.empty.integralTo(5000, whenEmpty: 1), 5000);
+    });
+
+    test('the position across the mix follows the integral, not a straight line', () {
+      const mixMs = 17400;
+      final h = NativeHandoff(
+        outgoingId: 'a',
+        incomingId: 'b',
+        takeoverMs: 50000,
+        cueMs: 2000,
+        resumeMs: 2000 + numeric(mixMs.toDouble()).round(),
+        mixMs: mixMs,
+        incomingDurationMs: 200000,
+        inRate: rate,
+      );
+      for (final q in <int>[1, 2, 3, 4]) {
+        final t = mixMs * q ~/ 4;
+        expect(h.incomingPosition(_ms(50000 + t)).inMilliseconds, closeTo(2000 + numeric(t.toDouble()), 1),
+            reason: '${q * 25} %');
+      }
+      expect(h.incomingPosition(_ms(50000 + mixMs + 700)).inMilliseconds, h.resumeMs + 700);
+    });
+  });
 
   group('NativeHandoff clock', () {
     test('runs from the cue to the resume point across the mix, then on at normal speed', () {

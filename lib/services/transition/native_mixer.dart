@@ -247,17 +247,7 @@ class NativeMixer {
   /// How much of the incoming song the renderer needs for [plan]: what the mix consumes (the
   /// integral of the plan's rate over the mix) plus [regionSlackMs].
   static int regionMsFor(MixPlan plan) {
-    final end = plan.mixEndMs;
-    var consumed = 0.0;
-    if (plan.inRate.isEmpty) {
-      consumed = end;
-    } else {
-      const step = 0.5;
-      for (var t = 0.0; t < end; t += step) {
-        final dt = (end - t) < step ? end - t : step;
-        consumed += plan.inRate.valueAt(t + dt / 2, whenEmpty: 1.0) * dt;
-      }
-    }
+    final consumed = plan.inRate.integralTo(plan.mixEndMs, whenEmpty: 1.0);
     return consumed.ceil() + regionSlackMs;
   }
 
