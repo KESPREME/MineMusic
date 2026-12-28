@@ -15,7 +15,8 @@ Track _track(String id, {String art = ''}) => Track(
       previewUrl: '',
     );
 
-DownloadManager _manager(Directory dir) => DownloadManager(
+DownloadManager _manager(Directory dir, {String? cachedFile}) =>
+    DownloadManager(
       resolveStreamForTrack: (_) async => null,
       onMessage: (_) {},
       onTransientFailure: (_, __) {},
@@ -24,6 +25,8 @@ DownloadManager _manager(Directory dir) => DownloadManager(
       stopActiveTrack: (_) async {},
       removeLocalTrackByPath: (_) {},
       baseDirectory: () async => dir,
+      cachedStreamFile: (_) async => cachedFile,
+      artworkTimeout: const Duration(milliseconds: 300),
     );
 
 /// Saved metadata for [count] songs whose files exist.
@@ -97,5 +100,31 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final saved = jsonDecode(prefs.getString('downloadedTracks')!) as List;
     expect(saved.length, 1);
+  });
+
+  test('a cover that never arrives does not hold a finished song at 100%',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    // Accepts the request and says nothing.
+    final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final held = <Socket>[];
+    silent.listen(held.add);
+    addTearDown(() async {
+      for (final socket in held) {
+        socket.destroy();
+      }
+      await silent.close();
+    });
+    final played = File('${dir.path}/played')
+      ..writeAsBytesSync(List.filled(60 * 1024, 0));
+    final manager = _manager(dir, cachedFile: played.path);
+
+    await manager
+        .downloadTrack(
+            _track('song', art: 'http://127.0.0.1:${silent.port}/a.jpg'))
+        .timeout(const Duration(seconds: 5));
+
+    expect(manager.isDownloadedMetadataSync('song'), isTrue);
+    expect(manager.isDownloadingSync('song'), isFalse);
   });
 }

@@ -41,6 +41,7 @@ class DownloadManager extends ChangeNotifier {
     this.onStaleStream,
     ChunkedDownloader? downloader,
     Future<Directory> Function()? baseDirectory,
+    this.artworkTimeout = const Duration(seconds: 20),
   })  : _downloader = downloader ?? ChunkedDownloader(),
         _baseDirectory = baseDirectory ?? getApplicationSupportDirectory;
 
@@ -51,6 +52,9 @@ class DownloadManager extends ChangeNotifier {
   /// A resolved URL turned out to be expired (403/410): forget it so the next
   /// resolve gets a fresh one.
   final void Function(String streamId)? onStaleStream;
+
+  /// How long a cover may go without a byte before the song stops waiting.
+  final Duration artworkTimeout;
 
   final ChunkedDownloader _downloader;
   final Future<Directory> Function() _baseDirectory;
@@ -375,7 +379,9 @@ class DownloadManager extends ChangeNotifier {
     if (track.albumArtUrl.isEmpty || !track.albumArtUrl.contains('://')) return '';
     try {
       final aP = await _buildArtDownloadPath(track.id);
-      await _dio.download(track.albumArtUrl, aP, cancelToken: cT);
+      await _dio.download(track.albumArtUrl, aP,
+          cancelToken: cT,
+          options: Options(receiveTimeout: artworkTimeout));
       return aP;
     } catch (e) {
       if (kDebugMode) debugPrint('DownloadManager: Art download failed: $e');
