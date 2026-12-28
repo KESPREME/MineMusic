@@ -121,7 +121,8 @@ class DownloadManager extends ChangeNotifier {
         final l = await compute(_jsonDecodeData, s);
         final dDir = await getDownloadsDirectory();
 
-        _metadata = {};
+        // Filled aside: nobody sees (or saves) a half-loaded library.
+        final loaded = <String, Map<String, dynamic>>{};
         for (var i in l) {
           if (i['id'] != null && i['filePath'] != null && i['track'] != null) {
             String storedPath = i['filePath'];
@@ -141,7 +142,7 @@ class DownloadManager extends ChangeNotifier {
               }
             }
 
-            _metadata[id] = {
+            loaded[id] = {
               'track': Track.fromJson(Map<String, dynamic>.from(i['track'] as Map)),
               'filePath': finalPath,
               'artPath': i['artPath'] as String?,
@@ -151,6 +152,13 @@ class DownloadManager extends ChangeNotifier {
             };
           }
         }
+        // A download may have finished meanwhile.
+        final finishedMeanwhile = _metadata.isNotEmpty;
+        _metadata = {...loaded, ..._metadata};
+        // A list read before this point was cached without these songs.
+        _invalidateCache();
+        notifyListeners();
+        if (finishedMeanwhile) await _saveMetadataInternal();
       }
     } catch (e) {
       if (kDebugMode) debugPrint("DownloadManager: Error loading download metadata: $e");
