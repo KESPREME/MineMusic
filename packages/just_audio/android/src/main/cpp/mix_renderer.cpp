@@ -16,6 +16,13 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kBlock = 256;           // frames per internal block (5.3 ms at 48 kHz)
 constexpr int kShelfSub = 16;         // shelf coefficients are re-derived this often
 constexpr double kShelfHz = 200.0;    // low-shelf corner
+constexpr double kMidHz = 1000.0;     // mid peak, Q 0.5: about 250 Hz to 3.5 kHz
+constexpr double kMidQ = 0.5;
+constexpr double kHighHz = 3500.0;    // high-shelf corner
+constexpr double kEchoHpHz = 500.0;   // in the echo loop: each repeat gets thinner
+constexpr double kEchoLpHz = 5000.0;
+constexpr double kEchoFadeMs = 50.0;  // the wet is faded to 0 at the mix end
+constexpr double kSeamMs = 20.0;      // dry -> stretched crossfade at the takeover (variable outRate)
 constexpr int kTpHalfTaps = 16;       // true-peak interpolator: 2 * 16 taps per phase
 constexpr int kTpPhases = 3;          // 4x oversampling: three interpolated points per sample
 constexpr double kLimiterLookaheadMs = 1.5;
@@ -184,25 +191,47 @@ class RateIntegral {
   bool unity_ = true;
 };
 
-// ---- RBJ low shelf, stereo, coefficients interpolated between sub-blocks ----------------
+// ---- RBJ EQ band (low shelf, peak, high shelf), stereo, coefficients interpolated ------
 
 struct Coef {
   double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
-Coef lowShelfCoef(double sr, double f0, double db) {
+enum class EqKind { kLowShelf, kPeak, kHighShelf };
+
+Coef eqCoef(EqKind kind, double sr, double f0, double db) {
   const double A = std::pow(10.0, db / 40.0);
   const double w0 = 2.0 * kPi * f0 / sr;
   const double cw = std::cos(w0);
   const double sw = std::sin(w0);
-  const double alpha = sw / 2.0 * std::sqrt(2.0);  // shelf slope S = 1 (monotonic)
-  const double sq = 2.0 * std::sqrt(A) * alpha;
-  const double b0 = A * ((A + 1) - (A - 1) * cw + sq);
-  const double b1 = 2 * A * ((A - 1) - (A + 1) * cw);
-  const double b2 = A * ((A + 1) - (A - 1) * cw - sq);
-  const double a0 = (A + 1) + (A - 1) * cw + sq;
-  const double a1 = -2 * ((A - 1) + (A + 1) * cw);
-  const double a2 = (A + 1) + (A - 1) * cw - sq;
+  double b0, b1, b2, a0, a1, a2;
+  if (kind == EqKind::kPeak) {
+    const double alpha = sw / (2.0 * kMidQ);
+    b0 = 1 + alpha * A;
+    b1 = -2 * cw;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cw;
+    a2 = 1 - alpha / A;
+  } else {
+    const double alpha = sw / 2.0 * std::sqrt(2.0);  // shelf slope S = 1 (monotonic)
+    const double sq = 2.0 * std::sqrt(A) * alpha;
+    if (kind == EqKind::kLowShelf) {
+      b0 = A * ((A + 1) - (A - 1) * cw + sq);
+      b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+      b2 = A * ((A + 1) - (A - 1) * cw - sq);
+      a0 = (A + 1) + (A - 1) * cw + sq;
+      a1 = -2 * ((A - 1) + (A + 1) * cw);
+      a2 = (A + 1) + (A - 1) * cw - sq;
+    } else {
+      b0 = A * ((A + 1) + (A - 1) * cw + sq);
+      b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+      b2 = A * ((A + 1) + (A - 1) * cw - sq);
+      a0 = (A + 1) - (A - 1) * cw + sq;
+      a1 = 2 * ((A - 1) - (A + 1) * cw);
+      a2 = (A + 1) - (A - 1) * cw - sq;
+    }
+  }
   Coef c;
   c.b0 = b0 / a0;
   c.b1 = b1 / a0;
@@ -212,20 +241,22 @@ Coef lowShelfCoef(double sr, double f0, double db) {
   return c;
 }
 
-class LowShelf {
+class EqBand {
  public:
-  void prepare(double sr) {
+  void prepare(double sr, EqKind kind, double f0) {
     sr_ = sr;
+    kind_ = kind;
+    f0_ = f0;
     cur_ = Coef();
     lastDb_ = 0;
     started_ = false;
     for (double& z : z_) z = 0;
   }
 
-  // `db[i]` is the shelf gain at sample i. Transposed direct form II in double.
+  // `db[i]` is the band's gain at sample i. Transposed direct form II in double.
   void process(float* l, float* r, const float* db, int n) {
     if (!started_) {
-      cur_ = lowShelfCoef(sr_, kShelfHz, db[0]);
+      cur_ = eqCoef(kind_, sr_, f0_, db[0]);
       lastDb_ = db[0];
       started_ = true;
     }
@@ -235,7 +266,7 @@ class LowShelf {
       const double target = db[i + len - 1];
       Coef t = cur_;
       if (target != lastDb_) {
-        t = lowShelfCoef(sr_, kShelfHz, target);
+        t = eqCoef(kind_, sr_, f0_, target);
         lastDb_ = target;
       }
       const double inv = 1.0 / len;
@@ -262,6 +293,8 @@ class LowShelf {
 
  private:
   double sr_ = 48000;
+  EqKind kind_ = EqKind::kLowShelf;
+  double f0_ = kShelfHz;
   Coef cur_;
   double lastDb_ = 0;
   bool started_ = false;
@@ -409,11 +442,15 @@ class FilterMakeup {
   }
 
   // The share of the programme's power a chain keeps: a 4th-order low-pass at lpHz (<= 0: none),
-  // a 4th-order high-pass at hpHz (<= 0: none), the 200 Hz low shelf at lowDb.
-  double kept(double lpHz, double hpHz, double lowDb) const {
+  // a 4th-order high-pass at hpHz (<= 0: none), the 200 Hz low shelf at lowDb, the mid peak at
+  // midDb and the high shelf at highDb.
+  double kept(double lpHz, double hpHz, double lowDb, double midDb = 0, double highDb = 0) const {
     double total = 0;
     const bool shelf = std::fabs(lowDb) > 0.01;
+    const bool mid = std::fabs(midDb) > 0.01, high = std::fabs(highDb) > 0.01;
     const double a = std::pow(10.0, lowDb / 40.0);
+    const Coef m = mid ? eqCoef(EqKind::kPeak, kModelRate, kMidHz, midDb) : Coef();
+    const Coef t = high ? eqCoef(EqKind::kHighShelf, kModelRate, kHighHz, highDb) : Coef();
     for (int i = 0; i < kN; ++i) {
       const double f = f_[i];
       double h = 1.0;
@@ -426,6 +463,9 @@ class FilterMakeup {
         h *= x8 / (1.0 + x8);
       }
       if (shelf) h *= shelfPower(f, a);
+      const double w = 2.0 * kPi * f / kModelRate;
+      if (mid) h *= biquadPower(m.b0, m.b1, m.b2, m.a1, m.a2, w);
+      if (high) h *= biquadPower(t.b0, t.b1, t.b2, t.a1, t.a2, w);
       total += w_[i] * h;
     }
     return total;
@@ -438,6 +478,12 @@ class FilterMakeup {
     const double got = gOut * gOut * kept(lpOut, hpOut, lowOutDb) + gIn * gIn * kept(0.0, hpIn, lowInDb);
     if (want < 1e-9 || got < 1e-12) return 1.0;
     return std::min(1.5849, std::max(1.0, std::sqrt(want / got)));
+  }
+
+  // The v4 rule: the factor (-4..+4 dB) that puts the sum's modelled power `got` at one song's (1).
+  static double hold(double got) {
+    if (got < 1e-9 || std::fabs(got - 1.0) < 1e-5) return 1.0;  // exactly 1 for one song as recorded
+    return std::min(1.5849, std::max(1.0 / 1.5849, std::sqrt(1.0 / got)));
   }
 
  private:
@@ -622,6 +668,67 @@ class TruePeakLimiter {
   float prevReq_ = 1.0f;
 };
 
+// ---- the echo ------------------------------------------------------------------------------
+//
+// A stereo feedback delay. The high-pass and low-pass sit inside the loop, before both the output
+// and the feedback, so the first repeat is already thinner and each one more so, and no DC can
+// circulate (and with feedback <= 0.9 and filters that never gain, it always dies away).
+
+class Echo {
+ public:
+  void prepare(double sr, double ms, double feedback) {
+    const size_t len = static_cast<size_t>(std::max<int64_t>(1, msToFrames(ms, sr)));
+    for (std::vector<float>& d : line_) d.assign(len, 0.0f);
+    pos_ = 0;
+    fb_ = feedback;
+    const double q = std::sqrt(0.5);
+    c_[0] = passCoef(PassKind::kHigh, sr, kEchoHpHz, q);
+    c_[1] = passCoef(PassKind::kLow, sr, kEchoLpHz, q);
+    for (double& z : z_) z = 0;
+  }
+
+  // `l`/`r` hold the send on the way in and the repeats on the way out.
+  void process(float* l, float* r, int n) {
+    for (int i = 0; i < n; ++i) {
+      float* io[2] = {l + i, r + i};
+      for (int ch = 0; ch < 2; ++ch) {
+        double y = line_[ch][pos_];
+        for (int s = 0; s < 2; ++s) {
+          const Coef& c = c_[s];
+          double* z = z_ + 4 * ch + 2 * s;
+          const double out = c.b0 * y + z[0];
+          z[0] = c.b1 * y - c.a1 * out + z[1];
+          z[1] = c.b2 * y - c.a2 * out;
+          y = out;
+        }
+        const float next = static_cast<float>(*io[ch] + fb_ * y);
+        line_[ch][pos_] = std::fabs(next) < 1e-15f ? 0.0f : next;  // no denormals in a dying tail
+        *io[ch] = static_cast<float>(y);
+      }
+      if (++pos_ == line_[0].size()) pos_ = 0;
+    }
+  }
+
+ private:
+  std::vector<float> line_[2];
+  size_t pos_ = 0;
+  double fb_ = 0;
+  Coef c_[2];
+  double z_[8] = {};
+};
+
+// Planar view over a power-of-two ring of A frames, from `start`, for Signalsmith.
+struct RingChannel {
+  const float* data;
+  int64_t start, mask;
+  float operator[](int i) const { return data[(start + i) & mask]; }
+};
+struct RingIn {
+  const float* ch[2];
+  int64_t start, mask;
+  RingChannel operator[](int c) const { return {ch[c], start, mask}; }
+};
+
 // Planar view over the B region for Signalsmith: view[channel][frame].
 struct PlanarIn {
   const float* ch[2];
@@ -649,9 +756,22 @@ struct MixRenderer::Impl {
   // envelopes
   CompiledEnv cOutGain, cInGain, cOutLow, cInLow, cOutLp, cOutHp, cInHp;
   EnvCursor curOutGain, curInGain, curOutLow, curInLow, curOutLp, curOutHp, curInHp;
+  CompiledEnv cOutMid, cInMid, cOutHigh, cInHigh, cOutWidth, cOutEcho;
+  EnvCursor curOutMid, curInMid, curOutHigh, curInHigh, curOutWidth, curOutEcho;
   bool hasLow = false;
   bool hasOutLp = false, hasOutHp = false, hasInHp = false;
+  bool hasOutMid = false, hasInMid = false, hasOutHigh = false, hasInHigh = false;
+  bool hasWidth = false, hasEcho = false;
+  bool holdUnity = false;  // the v4 loudness rule
   double levelLin = 1.0;
+
+  // A at a variable speed: a ring of pushed frames, and the dry start kept for the seam.
+  bool variable = false, primed = false;
+  RateIntegral rateA;
+  signalsmith::stretch::SignalsmithStretch<float> stretchA{2};
+  int lInA = 0, lOutA = 0;
+  int64_t consumedA = 0, pushed = 0, seamFrames = 0;
+  std::vector<float> ringL, ringR, dryL, dryR;
 
   // B source, planar, zero padded
   std::vector<float> srcL, srcR;
@@ -668,8 +788,11 @@ struct MixRenderer::Impl {
   // per-block scratch (preallocated)
   std::vector<float> aL, aR, bL, bR, mL, mR;
   std::vector<float> gOut, gIn, dbOut, dbIn, hzOutLp, hzOutHp, hzInHp;
+  std::vector<float> dbOutMid, dbInMid, dbOutHigh, dbInHigh, width, send, eL, eR;
 
-  LowShelf shelfOut, shelfIn;
+  EqBand shelfOut, shelfIn, midOut, midIn, highOut, highIn;
+  Echo echo;
+  int64_t echoFadeFrames = 1;
   ButterPass lpOut, hpOut, hpIn;
   FilterMakeup makeup;
   double makeupPrev = 1.0;
@@ -679,11 +802,27 @@ struct MixRenderer::Impl {
   int64_t consumedAt(int64_t m) const {
     return static_cast<int64_t>(std::llround(rate.sourceFrames(static_cast<double>(m + lOut)))) + lIn;
   }
+  int64_t consumedAtA(int64_t m) const {
+    return static_cast<int64_t>(std::llround(rateA.sourceFrames(static_cast<double>(m + lOutA)))) + lInA;
+  }
 
   void processChunk(const float* a, float* out, int n) {
     const size_t un = static_cast<size_t>(n);
-    // A, deinterleaved.
-    if (a != nullptr) {
+    // A: stretched from the ring, or deinterleaved.
+    if (variable) {
+      const int64_t c1 = std::max(consumedA, consumedAtA(pos + n));
+      const RingIn in{{ringL.data(), ringR.data()}, consumedA, static_cast<int64_t>(ringL.size()) - 1};
+      PlanarOut o{{aL.data(), aR.data()}};
+      stretchA.process(in, static_cast<int>(c1 - consumedA), o, n);
+      consumedA = c1;
+      // The seam: the rate is 1 here, so the dry frame at the same index is the same moment.
+      for (int i = 0; i < n && pos + i < seamFrames; ++i) {
+        const size_t f = static_cast<size_t>(pos + i);
+        const float w = static_cast<float>(pos + i) / static_cast<float>(seamFrames);
+        aL[static_cast<size_t>(i)] = dryL[f] * (1.0f - w) + aL[static_cast<size_t>(i)] * w;
+        aR[static_cast<size_t>(i)] = dryR[f] * (1.0f - w) + aR[static_cast<size_t>(i)] * w;
+      }
+    } else if (a != nullptr) {
       // A non-finite sample (a corrupt decode) would poison the shelf filters for good:
       // it becomes silence here.
       for (int i = 0; i < n; ++i) {
@@ -728,10 +867,20 @@ struct MixRenderer::Impl {
     }
 
     // Envelopes, per sample.
+    const int midAt = n / 2;
+    double inShapeMid = 0;  // the incoming gain without the level offset, for the v4 loudness rule
     for (int i = 0; i < n; ++i) {
       const size_t k = static_cast<size_t>(i);
       gOut[k] = static_cast<float>(curOutGain.next());
-      gIn[k] = static_cast<float>(curInGain.next() * levelLin);
+      const double inShape = curInGain.next();
+      if (i == midAt) inShapeMid = inShape;
+      gIn[k] = static_cast<float>(inShape * levelLin);
+      if (hasOutMid) dbOutMid[k] = static_cast<float>(curOutMid.next());
+      if (hasInMid) dbInMid[k] = static_cast<float>(curInMid.next());
+      if (hasOutHigh) dbOutHigh[k] = static_cast<float>(curOutHigh.next());
+      if (hasInHigh) dbInHigh[k] = static_cast<float>(curInHigh.next());
+      if (hasWidth) width[k] = static_cast<float>(curOutWidth.next());
+      if (hasEcho) send[k] = static_cast<float>(curOutEcho.next());
       if (hasLow) {
         dbOut[k] = static_cast<float>(curOutLow.next());
         dbIn[k] = static_cast<float>(curInLow.next());
@@ -740,12 +889,24 @@ struct MixRenderer::Impl {
       if (hasOutHp) hzOutHp[k] = static_cast<float>(curOutHp.next());
       if (hasInHp) hzInHp[k] = static_cast<float>(curInHp.next());
     }
+    // With an echo the outgoing gain moves behind the EQ (the send is taken before it); without
+    // one it stays here, so older plans keep their bits.
     for (int i = 0; i < n; ++i) {
       const size_t k = static_cast<size_t>(i);
-      aL[k] *= gOut[k];
-      aR[k] *= gOut[k];
+      if (!hasEcho) {
+        aL[k] *= gOut[k];
+        aR[k] *= gOut[k];
+      }
       bL[k] *= gIn[k];
       bR[k] *= gIn[k];
+    }
+    if (hasWidth) {
+      for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        const float mid = 0.5f * (aL[k] + aR[k]), side = 0.5f * (aL[k] - aR[k]) * width[k];
+        aL[k] = mid + side;
+        aR[k] = mid - side;
+      }
     }
     // The F blend's sweeps: the outgoing song's top closes, the incoming song's bottom opens.
     if (hasOutHp) hpOut.process(aL.data(), aR.data(), hzOutHp.data(), n);
@@ -755,12 +916,44 @@ struct MixRenderer::Impl {
       shelfOut.process(aL.data(), aR.data(), dbOut.data(), n);
       shelfIn.process(bL.data(), bR.data(), dbIn.data(), n);
     }
-    if (hasOutLp || hasOutHp || hasInHp) {
+    if (hasOutMid) midOut.process(aL.data(), aR.data(), dbOutMid.data(), n);
+    if (hasInMid) midIn.process(bL.data(), bR.data(), dbInMid.data(), n);
+    if (hasOutHigh) highOut.process(aL.data(), aR.data(), dbOutHigh.data(), n);
+    if (hasInHigh) highIn.process(bL.data(), bR.data(), dbInHigh.data(), n);
+    if (hasEcho) {
+      for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        eL[k] = aL[k] * send[k];
+        eR[k] = aR[k] * send[k];
+        aL[k] *= gOut[k];
+        aR[k] *= gOut[k];
+      }
+      echo.process(eL.data(), eR.data(), n);
+      for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        const float fade = static_cast<float>(
+            std::min(1.0, std::max(0.0, static_cast<double>(mixFrames - 1 - (pos + i)) / static_cast<double>(echoFadeFrames))));
+        eL[k] *= fade;
+        eR[k] *= fade;
+      }
+    }
+    if (hasOutLp || hasOutHp || hasInHp || holdUnity) {
       // Loudness makeup, evaluated at the middle of the block and ramped to over its length.
-      const size_t mid = static_cast<size_t>(n / 2);
-      const double lift = makeup.lift(gOut[mid], gIn[mid], hasOutLp ? hzOutLp[mid] : 0.0,
-                                      hasOutHp ? hzOutHp[mid] : 0.0, hasLow ? dbOut[mid] : 0.0,
-                                      hasInHp ? hzInHp[mid] : 0.0, hasLow ? dbIn[mid] : 0.0);
+      const size_t mid = static_cast<size_t>(midAt);
+      double lift;
+      if (holdUnity) {
+        const double a = gOut[mid];
+        // Once A is silent the incoming song stands alone, level release and all: its gain is not ours.
+        const double b = a > 0 ? inShapeMid : 1.0;
+        lift = FilterMakeup::hold(
+            a * a * makeup.kept(hasOutLp ? hzOutLp[mid] : 0.0, hasOutHp ? hzOutHp[mid] : 0.0, hasLow ? dbOut[mid] : 0.0,
+                                hasOutMid ? dbOutMid[mid] : 0.0, hasOutHigh ? dbOutHigh[mid] : 0.0) +
+            b * b * makeup.kept(0.0, hasInHp ? hzInHp[mid] : 0.0, hasLow ? dbIn[mid] : 0.0, hasInMid ? dbInMid[mid] : 0.0,
+                                hasInHigh ? dbInHigh[mid] : 0.0));
+      } else {
+        lift = makeup.lift(gOut[mid], gIn[mid], hasOutLp ? hzOutLp[mid] : 0.0, hasOutHp ? hzOutHp[mid] : 0.0,
+                           hasLow ? dbOut[mid] : 0.0, hasInHp ? hzInHp[mid] : 0.0, hasLow ? dbIn[mid] : 0.0);
+      }
       const double step = (lift - makeupPrev) / n;
       double g = makeupPrev;
       for (int i = 0; i < n; ++i) {
@@ -775,6 +968,14 @@ struct MixRenderer::Impl {
         const size_t k = static_cast<size_t>(i);
         mL[k] = aL[k] + bL[k];
         mR[k] = aR[k] + bR[k];
+      }
+    }
+
+    if (hasEcho) {
+      for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        mL[k] += eL[k];
+        mR[k] += eR[k];
       }
     }
 
@@ -858,15 +1059,34 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
   m.curOutLp.init(&m.cOutLp, 20000.0);
   m.curOutHp.init(&m.cOutHp, 20.0);
   m.curInHp.init(&m.cInHp, 20.0);
+  auto band = [&m](const Envelope& e, CompiledEnv* c, EnvCursor* cur, double idle) {
+    compileEnv(e, m.sr, c);
+    cur->init(c, idle);
+    return !c->empty();
+  };
+  m.hasOutMid = band(plan.outMidDb, &m.cOutMid, &m.curOutMid, 0.0);
+  m.hasInMid = band(plan.inMidDb, &m.cInMid, &m.curInMid, 0.0);
+  m.hasOutHigh = band(plan.outHighDb, &m.cOutHigh, &m.curOutHigh, 0.0);
+  m.hasInHigh = band(plan.inHighDb, &m.cInHigh, &m.curInHigh, 0.0);
+  m.hasWidth = band(plan.outWidth, &m.cOutWidth, &m.curOutWidth, 1.0);
+  m.hasEcho = band(plan.outEcho, &m.cOutEcho, &m.curOutEcho, 0.0) && plan.echoMs > 0;
+  m.holdUnity = m.hasOutMid || m.hasInMid || m.hasOutHigh || m.hasInHigh || m.hasWidth;
+  if (m.hasEcho) m.echo.prepare(m.sr, plan.echoMs, plan.echoFeedback);
+  m.echoFadeFrames = std::max<int64_t>(1, msToFrames(kEchoFadeMs, m.sr));
 
   // Scratch and limiter.
   const size_t blk = static_cast<size_t>(kBlock);
   for (std::vector<float>* v : {&m.aL, &m.aR, &m.bL, &m.bR, &m.mL, &m.mR, &m.gOut, &m.gIn, &m.dbOut, &m.dbIn,
-                                  &m.hzOutLp, &m.hzOutHp, &m.hzInHp}) {
+                                  &m.hzOutLp, &m.hzOutHp, &m.hzInHp, &m.dbOutMid, &m.dbInMid, &m.dbOutHigh,
+                                  &m.dbInHigh, &m.width, &m.send, &m.eL, &m.eR}) {
     v->assign(blk, 0.0f);
   }
-  m.shelfOut.prepare(m.sr);
-  m.shelfIn.prepare(m.sr);
+  m.shelfOut.prepare(m.sr, EqKind::kLowShelf, kShelfHz);
+  m.shelfIn.prepare(m.sr, EqKind::kLowShelf, kShelfHz);
+  m.midOut.prepare(m.sr, EqKind::kPeak, kMidHz);
+  m.midIn.prepare(m.sr, EqKind::kPeak, kMidHz);
+  m.highOut.prepare(m.sr, EqKind::kHighShelf, kHighHz);
+  m.highIn.prepare(m.sr, EqKind::kHighShelf, kHighHz);
   m.makeupPrev = 1.0;
   m.lpOut.prepare(m.sr, PassKind::kLow);
   m.hpOut.prepare(m.sr, PassKind::kHigh);
@@ -877,9 +1097,29 @@ bool MixRenderer::prepare(const MixPlanData& plan, const float* b, int64_t bFram
   // Stretcher: its latencies decide how much source it reads ahead.
   m.lIn = 0;
   m.lOut = 0;
+  const int block = std::max(64, static_cast<int>(options.stretchBlockMs * m.sr / 1000.0));
+  const int interval = std::max(16, static_cast<int>(options.stretchIntervalMs * m.sr / 1000.0));
+  m.rateA.build(plan.outRate, m.sr);
+  m.variable = !m.rateA.unity();
+  m.primed = false;
+  m.consumedA = m.pushed = 0;
+  m.lInA = m.lOutA = 0;
+  m.seamFrames = 0;
+  if (m.variable) {
+    m.stretchA.configure(2, block, interval, options.stretchSplitComputation);
+    m.stretchA.reset();
+    m.lInA = m.stretchA.inputLatency();
+    m.lOutA = m.stretchA.outputLatency();
+    // Room for what one block can read ahead at the fastest rate (2x), plus a full push.
+    size_t ring = 1;
+    while (ring < static_cast<size_t>(m.lInA + 2 * (m.lOutA + 2 * kBlock) + kMaxPushFrames)) ring *= 2;
+    m.ringL.assign(ring, 0.0f);
+    m.ringR.assign(ring, 0.0f);
+    m.seamFrames = msToFrames(kSeamMs, m.sr);
+    m.dryL.assign(static_cast<size_t>(m.seamFrames), 0.0f);
+    m.dryR.assign(static_cast<size_t>(m.seamFrames), 0.0f);
+  }
   if (m.stretchOn) {
-    const int block = std::max(64, static_cast<int>(options.stretchBlockMs * m.sr / 1000.0));
-    const int interval = std::max(16, static_cast<int>(options.stretchIntervalMs * m.sr / 1000.0));
     m.stretch.configure(2, block, interval, options.stretchSplitComputation);
     m.stretch.reset();
     m.lIn = m.stretch.inputLatency();
@@ -925,7 +1165,7 @@ int64_t MixRenderer::framesProcessed() const { return impl_->pos; }
 
 void MixRenderer::process(const float* a, float* out, int frames) {
   Impl& m = *impl_;
-  if (!m.prepared) {
+  if (!m.prepared || m.variable) {
     if (out != nullptr) std::memset(out, 0, sizeof(float) * 2 * static_cast<size_t>(std::max(0, frames)));
     return;
   }
@@ -936,6 +1176,53 @@ void MixRenderer::process(const float* a, float* out, int frames) {
                    out + 2 * static_cast<size_t>(done), n);
     done += n;
   }
+}
+
+bool MixRenderer::variableRate() const { return impl_->prepared && impl_->variable; }
+
+int64_t MixRenderer::neededInput(int64_t outFrames) const {
+  const Impl& m = *impl_;
+  const int64_t end = m.pos + std::max<int64_t>(0, outFrames);
+  return variableRate() ? m.consumedAtA(end) : end;
+}
+
+void MixRenderer::push(const float* a, int frames) {
+  Impl& m = *impl_;
+  if (!variableRate()) return;
+  const int64_t size = static_cast<int64_t>(m.ringL.size());
+  for (int i = 0; i < frames && m.pushed - m.consumedA < size; ++i, ++m.pushed) {
+    float l = a != nullptr ? a[2 * i] : 0.0f, r = a != nullptr ? a[2 * i + 1] : 0.0f;
+    if (!std::isfinite(l)) l = 0.0f;
+    if (!std::isfinite(r)) r = 0.0f;
+    const size_t at = static_cast<size_t>(m.pushed & (size - 1));
+    m.ringL[at] = l;
+    m.ringR[at] = r;
+    if (m.pushed < m.seamFrames) {
+      m.dryL[static_cast<size_t>(m.pushed)] = l;
+      m.dryR[static_cast<size_t>(m.pushed)] = r;
+    }
+  }
+}
+
+int MixRenderer::pull(float* out, int maxFrames) {
+  Impl& m = *impl_;
+  if (!variableRate()) return 0;
+  int done = 0;
+  while (done < maxFrames) {
+    const int n = std::min(kBlock, maxFrames - done);
+    if (m.pushed < m.consumedAtA(m.pos + n)) break;
+    if (!m.primed) {
+      // As for B: handed inputLatency + rate * outputLatency frames, the stretcher's next output
+      // is A's frame 0.
+      m.consumedA = m.consumedAtA(0);
+      const RingIn in{{m.ringL.data(), m.ringR.data()}, 0, static_cast<int64_t>(m.ringL.size()) - 1};
+      m.stretchA.outputSeek(in, static_cast<int>(m.consumedA));
+      m.primed = true;
+    }
+    m.processChunk(nullptr, out + 2 * static_cast<size_t>(done), n);
+    done += n;
+  }
+  return done;
 }
 
 int64_t renderMix(const MixPlanData& plan, const float* a, int64_t aFrames, const float* b,
@@ -953,6 +1240,29 @@ int64_t renderMix(const MixPlanData& plan, const float* a, int64_t aFrames, cons
   std::vector<float> chunkOut(static_cast<size_t>(2 * kBlock), 0.0f);
   int64_t fed = 0;
   int64_t written = 0;
+  if (r.variableRate()) {
+    int64_t got = 0;
+    while (written < mix) {
+      const int k = r.pull(chunkOut.data(), static_cast<int>(std::min<int64_t>(kBlock, mix + lat - got)));
+      if (k <= 0) {
+        for (int i = 0; i < kBlock; ++i) {
+          const int64_t f = fed + i;
+          chunkA[static_cast<size_t>(2 * i)] = (a != nullptr && f < aFrames) ? a[2 * f] : 0.0f;
+          chunkA[static_cast<size_t>(2 * i + 1)] = (a != nullptr && f < aFrames) ? a[2 * f + 1] : 0.0f;
+        }
+        r.push(chunkA.data(), kBlock);
+        fed += kBlock;
+        continue;
+      }
+      for (int i = 0; i < k; ++i, ++got) {
+        if (got >= lat && written < mix) {
+          out[2 * written] = chunkOut[static_cast<size_t>(2 * i)];
+          out[2 * written + 1] = chunkOut[static_cast<size_t>(2 * i + 1)];
+          ++written;
+        }
+      }
+    }
+  }
   while (written < mix) {
     const int n = static_cast<int>(std::min<int64_t>(kBlock, mix + lat - fed));
     if (n <= 0) break;

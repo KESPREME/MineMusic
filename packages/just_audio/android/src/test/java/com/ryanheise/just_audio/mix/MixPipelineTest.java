@@ -232,6 +232,96 @@ public class MixPipelineTest {
         }
     }
 
+    /**
+     * The same mix with A at its own speed (the plan's outRate): output frame f takes A(round(f * rate)),
+     * and nothing comes out until {@link #PRIME} frames more than that are in, like the real stretcher.
+     */
+    private static final class LiveRenderer implements MixRenderer {
+        static final int PRIME = 7200;
+        final int mixFrames;
+        final long cueIdx;
+        final double rate;
+        final float[] in = new float[1 << 19];
+        final double[] delay = new double[L];
+        int pushed;
+        int q;
+        int nullFrames;
+        boolean closed;
+
+        LiveRenderer(int mixFrames, long cueIdx, double rate) {
+            this.mixFrames = mixFrames;
+            this.cueIdx = cueIdx;
+            this.rate = rate;
+        }
+
+        @Override
+        public int latencyFrames() {
+            return L;
+        }
+
+        @Override
+        public int mixFrames() {
+            return mixFrames;
+        }
+
+        @Override
+        public boolean process(ByteBuffer a, ByteBuffer out, int frames) {
+            throw new AssertionError("a variable-rate renderer is pushed and pulled");
+        }
+
+        @Override
+        public boolean variableRate() {
+            return true;
+        }
+
+        @Override
+        public long neededInput(long outFrames) {
+            return Math.round((q + outFrames) * rate) + PRIME;
+        }
+
+        @Override
+        public boolean push(ByteBuffer a, int frames) {
+            for (int i = 0; i < frames; i++) {
+                if (a == null) nullFrames++;
+                in[pushed++] = a == null ? 0f : a.getFloat(8 * i);
+            }
+            return true;
+        }
+
+        @Override
+        public int pull(ByteBuffer out, int maxFrames) {
+            int done = 0;
+            while (done < maxFrames) {
+                final int n = Math.min(256, maxFrames - done);
+                if (pushed < neededInput(n)) break;
+                for (int i = 0; i < n; i++, q++, done++) {
+                    final double u = q >= mixFrames ? 1.0 : (double) q / mixFrames;
+                    final double v = (q >= mixFrames ? 0.0 : (1.0 - u) * in[(int) Math.round(q * rate)]) + u * bFull(cueIdx + q);
+                    final float outV = (float) (q < L ? 0.0 : delay[q % L]);
+                    delay[q % L] = v;
+                    out.putFloat(8 * done, outV);
+                    out.putFloat(8 * done + 4, outV);
+                }
+            }
+            return done;
+        }
+
+        @Override
+        public double deepestGainDb() {
+            return 0;
+        }
+
+        @Override
+        public boolean regionExhausted() {
+            return false;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
     // ---- the harness -------------------------------------------------------------------------------
 
     private Delegate delegate;
@@ -307,6 +397,12 @@ public class MixPipelineTest {
         final FakeRenderer r = new FakeRenderer(mixFrames, cueIdx);
         final MixArm arm = new MixArm("A->B", "X", takeoverMs, 100, RATE, r, 0);
         assertTrue("arm accepted", MixControl.arm(77, arm));
+        return r;
+    }
+
+    private LiveRenderer armLive(int mixFrames, long cueIdx, long takeoverMs, long handoffMs, double rate) {
+        final LiveRenderer r = new LiveRenderer(mixFrames, cueIdx, rate);
+        assertTrue("arm accepted", MixControl.arm(77, new MixArm("A->B", "B", takeoverMs, handoffMs, RATE, r, 0)));
         return r;
     }
 
@@ -511,8 +607,11 @@ public class MixPipelineTest {
 
     /** After the mix the output is B's sine, sample for sample, and the splice has no click. */
     private void checkContinuousB(float[] out) {
+        checkContinuousB(out, 6000);
+    }
+
+    private void checkContinuousB(float[] out, int m) {
         final long t = takeoverIdx(500);
-        final int m = 6000;
         final long mixEnd = t + m;
         final long resumeIdx = 200_000 + m;
         final int from = (int) mixEnd;
@@ -537,6 +636,141 @@ public class MixPipelineTest {
                 worstSecondDiff <= 1.2 * ref);
         // Nothing from A's silent tail or from before the mix was lost or doubled: the frames before the mix are A.
         for (int n = 0; n < t; n++) assertEquals(a(n), out[2 * n], 0f);
+    }
+
+    // ---- A at a variable speed (outRate) -----------------------------------------------------------
+
+    @Test
+    public void liveRate_emitsNothingWhilePriming_thenHandsOffAndSplicesInOutputFrames() throws Exception {
+        for (final double rate : new double[] {1.08, 0.93}) {
+            delegate = new Delegate();
+            events.clear();
+            if (sink != null) sink.release();
+            open(true);
+            final long t = takeoverIdx(500);
+            final int m = 12000;
+            final long cueIdx = 200_000;
+            final LiveRenderer r = armLive(m, cueIdx, 500, 100, rate); // handoff at output frame 4800
+            final long prime = LiveRenderer.PRIME;
+
+            feedA(0, t + prime - 1);
+            assertEquals("priming: only the dry song and the FIFO are out", t, delegate.bytes.size() / 8);
+            assertEquals(MixAudioSink.State.RENDER, sink.stateForTest());
+            feedA(t + prime - 1, t + prime + 3000);
+            assertTrue("the handoff waits for 4800 OUTPUT frames", event("handoff") == null);
+            feedA(t + prime + 3000, t + prime + 8000);
+            assertNotNull(event("handoff"));
+
+            final long extNeeded = 4096 + 960;
+            final long wanted = Math.round((L + m + extNeeded) * rate) + prime;
+            feedA(t + prime + 8000, t + wanted + 4000);
+            assertEquals("the renderer got exactly the A frames it asked for", wanted, r.pushed);
+            assertEquals(MixAudioSink.State.DROP, sink.stateForTest());
+
+            sink.setOutputStreamOffsetUs(OFFSET_B);
+            sink.handleDiscontinuity();
+            feed(k -> bFull(cueIdx + m + k + 240), 0, 12000, OFFSET_B, 0);
+            sink.playToEndOfStream();
+            assertTrue(r.closed);
+            final MixEvent done = event("done");
+            assertNotNull(done);
+            assertEquals(-240, ((Number) done.info.get("lagFrames")).intValue());
+            assertEquals((long) m, ((Number) done.info.get("emittedFrames")).longValue());
+            final float[] out = delegate.floats();
+            for (int f = 0; f < m; f++) {
+                final double u = (double) f / m;
+                final float want = (float) ((1 - u) * a(t + Math.round(f * rate)) + u * bFull(cueIdx + f));
+                assertEquals("mix frame " + f + " at rate " + rate, want, out[2 * (int) (t + f)], 1e-6f);
+            }
+            checkContinuousB(out, m);
+        }
+    }
+
+    @Test
+    public void liveRate_whenAEndsDuringPriming_theRendererIsFedSilenceAndTheSpliceHolds() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final int m = 6000;
+        final long cueIdx = 200_000;
+        final LiveRenderer r = armLive(m, cueIdx, 500, 0, 0.93);
+        feedA(0, t + 2500); // A ends before a single mix frame is out
+        sink.setOutputStreamOffsetUs(OFFSET_B);
+        sink.handleDiscontinuity();
+        feed(k -> bFull(cueIdx + m + k), 0, 12000, OFFSET_B, 0);
+        sink.playToEndOfStream();
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        assertTrue("silence for what A did not have: " + r.nullFrames, r.nullFrames > 9000);
+        assertEquals(Boolean.TRUE, event("done").info.get("spliced"));
+        final float[] out = delegate.floats();
+        assertEquals("mix frame 0 is A", a(t), out[2 * (int) t], 1e-6f);
+        checkContinuousB(out, m);
+    }
+
+    @Test
+    public void liveRate_abortMidMix_rampsOutAndGoesBackToTheDrySong() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        // 0.93, not above 1: the fake resamples by nearest neighbour, which above 1 skips samples (a step of
+        // two) by construction and would hide or fake a click of the sink's.
+        final LiveRenderer r = armLive(200_000, 100_000, 500, 0, 0.93);
+        feedA(0, t + 12000);
+        final int writtenAtAbort = delegate.bytes.size() / 8;
+        assertTrue("mixing", writtenAtAbort > t);
+        MixControl.abort(77, "user");
+        feedA(t + 12000, t + 36000);
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        assertEquals("user", event("aborted").reason);
+        final float[] out = delegate.floats();
+        final int end = writtenAtAbort + 5760; // 120 ms
+        double step = 0, silent = 0, after = 0;
+        for (int n = writtenAtAbort + 1; n < end + 800; n++) step = Math.max(step, Math.abs(out[2 * n] - out[2 * (n - 1)]));
+        for (int n = end; n < end + 80; n++) silent = Math.max(silent, Math.abs(out[2 * n]));
+        for (int n = end + 1000; n < end + 3000; n++) after = Math.max(after, Math.abs(out[2 * n]));
+        assertTrue("no step: " + step, step < 0.04);
+        assertTrue("silent at the end of the ramp: " + silent, silent < 1e-3);
+        assertTrue("the dry song plays again", after > 0.2);
+    }
+
+    @Test
+    public void liveRate_flushWhilePriming_releasesTheRendererAndThePassthroughResumes() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final LiveRenderer r = armLive(20000, 100_000, 500, 0, 0.93);
+        feedA(0, t + 1000);
+        assertEquals(MixAudioSink.State.RENDER, sink.stateForTest());
+        sink.flush();
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue(r.closed);
+        assertEquals("flush", event("aborted").reason);
+        final int written = delegate.bytes.size();
+        feed(n -> a(n + 5000), 0, 4000, OFFSET_A, 0);
+        sink.playToEndOfStream();
+        final float[] out = delegate.floats();
+        assertEquals(4000, out.length / 2 - written / 8);
+        for (int n = 0; n < 4000; n++) assertEquals(a(n + 5000), out[2 * n], 0f);
+    }
+
+    @Test
+    public void liveRate_slowPullsCountAsUnderruns() throws Exception {
+        open(true);
+        final long[] t0 = {0};
+        sink.setClockForTest(new MixAudioSink.NanoClock() {
+            boolean first = true;
+
+            @Override
+            public long nanos() {
+                t0[0] += first ? 0 : 400_000_000L; // every pull takes 400 ms, for at most 2048 frames
+                first = !first;
+                return t0[0];
+            }
+        });
+        final long t = takeoverIdx(500);
+        final LiveRenderer r = armLive(200_000, 100_000, 500, 0, 1.0);
+        feedA(0, t + 40000);
+        assertTrue(r.closed);
+        assertEquals("underrun", event("aborted").reason);
     }
 
     @Test

@@ -50,6 +50,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *        read the next song's first frames, find the lag, crossfade 10 ms, back to PASS
  * </pre>
  *
+ * <p>A renderer with a {@link MixRenderer#variableRate variable rate} plays A faster or slower than it
+ * arrives: A's frames are pushed (input frames) and the mix pulled (output frames), so the two are
+ * counted apart. Such a renderer produces nothing for its first ~150 ms of input while it buffers;
+ * the player decodes far ahead of the AudioTrack, so nothing is heard of it.
+ *
  * <p>Threading: everything runs on ExoPlayer's playback thread; {@link #arm} and
  * {@link #requestAbort} may be called from any thread and only leave a request that the playback
  * thread picks up at its next call.
@@ -145,8 +150,11 @@ public final class MixAudioSink extends ForwardingAudioSink {
     private FloatBuffer rAF;
     private FloatBuffer rOutF;
     private final float[] rBlock = new float[2 * BLOCK];
-    private long rFed;
-    private long rFedLimit;
+    private boolean variableRate;
+    /** A frames pushed into a variable-rate renderer: INPUT frames. */
+    private long rPushed;
+    /** Output frames the renderer is asked for, and has produced: the FIFO's worth, the mix, the splice's. */
+    private long rOutLimit;
     private long rQ;
     private int mixFrames;
     private int extFrames;
@@ -555,8 +563,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
         spliceLag = scaled(SPLICE_LAG_FRAMES_48K);
         spliceFade = (int) Math.round(SPLICE_CROSSFADE_MS * outRate / 1000.0);
         extFrames = spliceWindow + spliceLag;
-        rFedLimit = (long) fifoL + mixFrames + extFrames;
-        rFed = 0;
+        rOutLimit = (long) fifoL + mixFrames + extFrames;
+        variableRate = a.renderer.variableRate();
+        rPushed = 0;
         rQ = 0;
         mixEmitted = 0;
         ext = new float[2 * extFrames];
@@ -606,7 +615,11 @@ public final class MixAudioSink extends ForwardingAudioSink {
 
     /** Feeds A frames to the renderer (as many as it still needs); the rest are dropped. */
     private void renderChunk(float[] x, int off, int n) {
-        final int feed = (int) Math.min(n, rFedLimit - rFed);
+        if (variableRate) {
+            pushChunk(x, off, n);
+            return;
+        }
+        final int feed = (int) Math.min(n, rOutLimit - rQ);
         int done = 0;
         while (done < feed) {
             final int k = Math.min(BLOCK, feed - done);
@@ -620,9 +633,76 @@ public final class MixAudioSink extends ForwardingAudioSink {
             }
             done += k;
         }
-        if (rFed >= rFedLimit && state == State.RENDER) {
+        dropWhenDone();
+    }
+
+    private void dropWhenDone() {
+        if (rQ >= rOutLimit && state == State.RENDER) {
             // The renderer has everything it needs; what is left of A is not played.
             state = State.DROP;
+        }
+    }
+
+    /** {@link #renderChunk} for a variable rate: push what is still wanted, pull all that is ready. */
+    private void pushChunk(float[] x, int off, int n) {
+        int done = 0;
+        while (done < n && state == State.RENDER && rQ < rOutLimit) {
+            final long wanted = armed.renderer.neededInput(rOutLimit - rQ) - rPushed;
+            final int k = (int) Math.min(Math.min(BLOCK, n - done), wanted);
+            if (k <= 0 || !push(x, off + done, k)) {
+                abortNow("error");
+                break;
+            }
+            done += k;
+            if (pullReady() != RB_OK) break;
+        }
+        // The mix failed or finished its abort ramp: what was not pushed plays as it is.
+        if (state == State.PASS && n - done > 0) passBlock(x, off + done, n - done);
+        dropWhenDone();
+    }
+
+    /** {@code x} null = silence. */
+    private boolean push(@Nullable float[] x, int off, int n) {
+        if (x != null) {
+            rAF.clear();
+            rAF.put(x, 2 * off, 2 * n);
+        }
+        rPushed += n;
+        return armed.renderer.push(x != null ? rA : null, n);
+    }
+
+    /** Pulls everything a variable-rate renderer can make from what it has. */
+    private int pullReady() {
+        while (rQ < rOutLimit) {
+            final MixArm arm = armed;
+            if (arm == null) return RB_FAILED;
+            // The first output also primes the stretcher, once, with the AudioTrack still full.
+            final boolean priming = rQ == 0;
+            final long t0 = clock.nanos();
+            final int got = arm.renderer.pull(rOut, (int) Math.min(BLOCK, rOutLimit - rQ));
+            final long elapsed = clock.nanos() - t0;
+            if (got < 0) {
+                abortNow("error");
+                return RB_FAILED;
+            }
+            if (got == 0) break;
+            rOutF.clear();
+            rOutF.get(rBlock, 0, 2 * got);
+            routeRendered(got);
+            if (ramping && rampPos >= rampLen) {
+                finishRamp();
+                return RB_DONE;
+            }
+            if (!priming) watchUnderrun(elapsed, got);
+        }
+        return RB_OK;
+    }
+
+    /** A block of {@code frames} OUTPUT frames that took {@code elapsed} ns. */
+    private void watchUnderrun(long elapsed, int frames) {
+        if (elapsed > UNDERRUN_SHARE * frames * 1e9 / outRate) {
+            underruns++;
+            if (underruns >= UNDERRUN_LIMIT && !ramping) abortMix("underrun");
         }
     }
 
@@ -650,16 +730,12 @@ public final class MixAudioSink extends ForwardingAudioSink {
         }
         rOutF.clear();
         rOutF.get(rBlock, 0, 2 * n);
-        rFed += n;
         routeRendered(n);
         if (ramping && rampPos >= rampLen) {
             finishRamp();
             return RB_DONE;
         }
-        if (elapsed > UNDERRUN_SHARE * n * 1e9 / outRate) {
-            underruns++;
-            if (underruns >= UNDERRUN_LIMIT && !ramping) abortMix("underrun");
-        }
+        watchUnderrun(elapsed, n);
         return RB_OK;
     }
 
@@ -698,9 +774,24 @@ public final class MixAudioSink extends ForwardingAudioSink {
 
     /** A ended before the renderer was done: it runs on alone while the next song's buffer waits. */
     private boolean pumpTail() throws InitializationException, WriteException {
-        while (state == State.TAIL && rFed < rFedLimit) {
-            final int n = (int) Math.min(BLOCK, rFedLimit - rFed);
-            if (renderBlock(null, 0, n) != RB_OK) break;
+        while (state == State.TAIL && rQ < rOutLimit) {
+            final int n = (int) Math.min(BLOCK, rOutLimit - rQ);
+            if (variableRate) {
+                // Silence for what the next block still lacks, then everything that is ready.
+                final long wanted = armed.renderer.neededInput(n) - rPushed;
+                final long before = rQ;
+                if (wanted > 0 && !push(null, 0, (int) Math.min(BLOCK, wanted))) {
+                    abortNow("error");
+                    break;
+                }
+                if (pullReady() != RB_OK) break;
+                if (wanted <= 0 && rQ == before) {
+                    abortNow("error"); // it has all it asked for and renders nothing
+                    break;
+                }
+            } else if (renderBlock(null, 0, n) != RB_OK) {
+                break;
+            }
             if (!tryWrite()) return false;
         }
         if (state == State.TAIL) state = State.DROP;

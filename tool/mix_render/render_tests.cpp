@@ -1,5 +1,6 @@
-// Offline render tests T0-T11 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4; T9 is the
-// F filter blend, T10 the S phrase segue and T11 the Apple-length B and F of AM5-B).
+// Offline render tests T0-T18 for the AutoMix renderer (docs/PLAN-automix-v2.md section 4; T9 is the
+// F filter blend, T10 the S phrase segue, T11 the Apple-length B and F of AM5-B, and T12-T18 the v4
+// fields of docs/PLAN-automix-v4.md: T12 pins the old plans' bits).
 //
 // Synthetic signals only; every measurement uses code that is independent of the renderer
 // (test_dsp.h). Each test prints the numbers it measured next to the limit, so a green run is
@@ -1169,6 +1170,571 @@ bool testT11() {
   return c.ok;
 }
 
+// ---- T12: old plans render the same bits as before AutoMix v4 --------------------------------------
+
+uint64_t fnv1a(const Buf& b) {
+  uint64_t h = 1469598103934665603ull;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(b.data());
+  for (size_t i = 0; i < b.size() * sizeof(float); ++i) h = (h ^ p[i]) * 1099511628211ull;
+  return h;
+}
+
+// Hashes recorded from the renderer as it was before v4 (86f88b2), MSVC x64. Another compiler or
+// libm rounds differently, so elsewhere the hashes are only printed.
+bool testT12() {
+  Check c;
+  std::string err;
+  Buf A = hotSignal(61, 20000), B = hotSignal(62, 22000);
+  scale(A, 0.8);
+  addSine(B, 60.0, 0.15);
+  struct Old {
+    const char* name;
+    MixPlanData plan;
+    uint64_t hash;
+  } olds[] = {{"B (stretch 0.952, bass swap)", makeBeatPlan(120, 120.0 / 126.0).plan, 0x7828dba924ca8902ull},
+              {"F (sweeps, bass swap, makeup)", makeFilterPlan(10000).plan, 0x17f33debe0aac68bull},
+              {"X (8 s, bass swap)", makeFadePlan(8000).plan, 0x83775cc133c9830full}};
+  for (const Old& o : olds) {
+    Buf out;
+    if (!render(o.plan, &A, &B, &out, &err)) {
+      c.expect(false, "%s: render failed: %s", o.name, err.c_str());
+      continue;
+    }
+    const unsigned long long got = fnv1a(out), want = o.hash;
+#if defined(_MSC_VER)
+    c.expect(got == want, "%s: render hash %016llx (before v4: %016llx)", o.name, got, want);
+#else
+    c.note("%s: render hash %016llx (recorded on MSVC: %016llx; not compared here)", o.name, got, want);
+#endif
+  }
+  return c.ok;
+}
+
+// ---- T13-T18: AutoMix v4 (mid and high bands, stereo width, echo, outRate, loudness hold) ----------
+
+void flatEnv(Envelope& e, double v, double durMs) {
+  pushPoint(e, 0, v);
+  pushPoint(e, durMs, v);
+}
+
+// |H| of the analogue prototypes at the pre-warped frequency: what the RBJ biquads must measure.
+double peakMagnitude(double f, double f0, double q, double db, double sr) {
+  const double A = std::pow(10.0, db / 40.0);
+  const std::complex<double> s(0, std::tan(kPi * f / sr) / std::tan(kPi * f0 / sr));
+  return std::abs((s * s + s * (A / q) + 1.0) / (s * s + s / (A * q) + 1.0));
+}
+
+double highShelfMagnitude(double f, double f0, double db, double sr) {
+  const double A = std::pow(10.0, db / 40.0);
+  const std::complex<double> s(0, std::tan(kPi * f / sr) / std::tan(kPi * f0 / sr));
+  const double k = std::sqrt(A) * std::sqrt(2.0);  // shelf slope 1
+  return std::abs(A * (A * s * s + k * s + 1.0) / (s * s + k * s + A));
+}
+
+bool testT13() {
+  Check c;
+  std::string err;
+  enum Band { kLow, kMid, kHigh };
+  struct Case {
+    const char* name;
+    Envelope MixPlanData::*env;
+    Band band;
+    bool incoming;
+    double db;
+  } cases[] = {{"outLowDb", &MixPlanData::outLowDb, kLow, false, -12},  {"inLowDb", &MixPlanData::inLowDb, kLow, true, 6},
+               {"outMidDb", &MixPlanData::outMidDb, kMid, false, -12},  {"inMidDb", &MixPlanData::inMidDb, kMid, true, 6},
+               {"outHighDb", &MixPlanData::outHighDb, kHigh, false, -12}, {"inHighDb", &MixPlanData::inHighDb, kHigh, true, 6}};
+  for (const Case& k : cases) {
+    auto target = [&](double f) {
+      if (k.band == kLow) return linToDb(shelfMagnitude(f, 200.0, k.db, kRate));
+      if (k.band == kMid) return linToDb(peakMagnitude(f, 1000.0, 0.5, k.db, kRate));
+      return linToDb(highShelfMagnitude(f, 3500.0, k.db, kRate));
+    };
+    // A probe tone where the band does next to nothing measures whatever broadband factor the
+    // loudness hold applies, so the band's own gain can be read on top of it.
+    const double probe = k.band == kLow ? 15000.0 : (k.band == kMid ? 20.0 : 40.0);
+    Buf src = silence(static_cast<int64_t>(msToFrames(4000)));
+    const double freqs[] = {probe, 60.0, 1000.0, 10000.0};
+    for (double f : freqs) addSine(src, f, 0.08, f * 0.001);
+    MixPlanData p = basePlan(MixType::kBeat);
+    flatEnv(p.*(k.env), k.db, 4000);
+    if (k.incoming) flatEnv(p.inGain, 1.0, 4000);
+    Buf out;
+    if (!render(p, k.incoming ? nullptr : &src, k.incoming ? &src : nullptr, &out, &err)) {
+      c.expect(false, "%s: render failed: %s", k.name, err.c_str());
+      continue;
+    }
+    auto gainDb = [&](double f) { return linToDb(toneAmplitude(out, f, 2000, 1000) / 0.08); };
+    const double factor = gainDb(probe) - target(probe);
+    double got[3], want[3];
+    bool ok = true;
+    for (int i = 0; i < 3; ++i) {
+      const double f = freqs[i + 1];
+      got[i] = gainDb(f) - factor;
+      want[i] = target(f);
+      const bool centre = (k.band == kLow && i == 0) || (k.band == kMid && i == 1) || (k.band == kHigh && i == 2);
+      ok = ok && std::fabs(got[i] - want[i]) <= (centre ? 0.5 : 1.0);
+    }
+    c.expect(ok, "%s %+.0f dB: 60 Hz %.2f (RBJ %.2f), 1 kHz %.2f (%.2f), 10 kHz %.2f (%.2f) dB; broadband factor %+.2f dB", k.name,
+             k.db, got[0], want[0], got[1], want[1], got[2], want[2], factor);
+  }
+  return c.ok;
+}
+
+bool testT14() {
+  Check c;
+  std::string err;
+  // A centred voice (300 Hz, both channels) over a side signal (2 kHz, opposite phases).
+  Buf A = silence(static_cast<int64_t>(msToFrames(4000)));
+  addSine(A, 300.0, 0.2);
+  for (int64_t i = 0; i < frames(A); ++i) {
+    const float s = static_cast<float>(0.2 * std::sin(2 * kPi * 2000.0 * static_cast<double>(i) / kRate));
+    A[static_cast<size_t>(2 * i)] += s;
+    A[static_cast<size_t>(2 * i + 1)] -= s;
+  }
+  for (const double w : {0.5, 0.0}) {
+    MixPlanData p = basePlan(MixType::kBeat);
+    flatEnv(p.outWidth, w, 3000);
+    Buf out;
+    if (!render(p, &A, nullptr, &out, &err)) {
+      c.expect(false, "render failed: %s", err.c_str());
+      return false;
+    }
+    Buf mid = out, side = out;
+    for (int64_t i = 0; i < frames(out); ++i) {
+      const float l = out[static_cast<size_t>(2 * i)], r = out[static_cast<size_t>(2 * i + 1)];
+      mid[static_cast<size_t>(2 * i)] = 0.5f * (l + r);
+      side[static_cast<size_t>(2 * i)] = 0.5f * (l - r);
+    }
+    const double m = linToDb(toneAmplitude(mid, 300.0, 1500, 1000) / 0.2);
+    const double s = linToDb(toneAmplitude(side, 2000.0, 1500, 1000) / 0.2);
+    const bool sideOk = w > 0 ? std::fabs(s - linToDb(w)) <= 0.05 : s <= -90.0;
+    c.expect(std::fabs(m) <= 0.05 && sideOk, "width %.1f: the centre at %+.3f dB, the side at %.2f dB (want %.2f)", w, m, s,
+             w > 0 ? linToDb(w) : -120.0);
+  }
+  return c.ok;
+}
+
+double peakIn(const Buf& b, double fromMs, double toMs) {
+  double p = 0;
+  for (int64_t i = static_cast<int64_t>(msToFrames(fromMs)); i < std::min<int64_t>(frames(b), static_cast<int64_t>(msToFrames(toMs))); ++i)
+    p = std::max(p, static_cast<double>(std::fabs(b[static_cast<size_t>(2 * i)])));
+  return p;
+}
+
+bool testT15() {
+  Check c;
+  std::string err;
+  const double echoMs = 300, end = 3000;
+  // One click at 500 ms; the song is cut right after it, the echo goes on alone.
+  const Buf A = clickTrack(1.0, 500.0, 4000);
+  MixPlanData p = basePlan(MixType::kBeat);
+  p.echoMs = echoMs;
+  p.echoFeedback = 0.45;
+  pushPoint(p.outGain, 0, 1.0);
+  pushPoint(p.outGain, 600, 1.0);
+  pushPoint(p.outGain, 605, 0.0);
+  pushPoint(p.outEcho, 0, 1.0);
+  pushPoint(p.outEcho, 600, 1.0);
+  pushPoint(p.outEcho, 605, 0.0);
+  pushPoint(p.outEcho, end, 0.0);
+  Buf out;
+  if (!render(p, &A, nullptr, &out, &err)) {
+    c.expect(false, "render failed: %s", err.c_str());
+    return false;
+  }
+  const double d0 = detectClickMs(out, 500, 30);
+  double prev = peakIn(out, 495, 510), worstT = 0;
+  bool falling = true, found = true;
+  for (int k = 1; k <= 5; ++k) {
+    const double e = d0 + k * echoMs;
+    const double d = detectClickMs(out, e, 30);
+    found = found && d >= 0;
+    worstT = std::max(worstT, std::fabs(d - e));
+    const double pk = peakIn(out, e - 10, e + 15);
+    falling = falling && pk < prev && pk > 0;
+    c.note("repeat %d at %.3f ms (expected %.3f), peak %.1f dBFS", k, d, e, linToDb(pk));
+    prev = pk;
+  }
+  c.expect(found && worstT <= 1.0, "repeats sit at k * %.0f ms within %.3f ms (limit 1)", echoMs, worstT);
+  c.expect(falling, "every repeat is lower than the one before, and the echo is not scaled by outGain");
+  const double tail = linToDb(peakIn(out, end - 5, end) / peakIn(out, 495, 510));
+  c.expect(tail <= -60.0, "at the mix end the echo is %.1f dB under the source (limit -60)", tail);
+
+  // A long, hot echo that would still ring at the mix end is faded over the last 50 ms; a constant
+  // (DC) source leaves no DC in the repeats.
+  MixPlanData q = basePlan(MixType::kBeat);
+  q.echoMs = 100;
+  q.echoFeedback = 0.9;
+  flatEnv(q.outGain, 0.0, 2000);
+  flatEnv(q.outEcho, 1.0, 2000);
+  const Buf tone = sine(1000.0, 0.1, 3000);
+  if (!render(q, &tone, nullptr, &out, &err)) {
+    c.expect(false, "render failed: %s", err.c_str());
+    return false;
+  }
+  const double body = peakIn(out, 1800, 1900), last = peakIn(out, 1999, 2000);
+  c.expect(body > 0.05 && last <= body * 0.03, "the wet rings at %.1f dBFS and is faded to %.1f dBFS in the last ms", linToDb(body), linToDb(last));
+  c.expect(maxSecondDifference(out, 96, frames(out)) <= 2.0 * maxSecondDifference(out, static_cast<int64_t>(msToFrames(1500)), static_cast<int64_t>(msToFrames(1900))),
+           "the fade does not click");
+  Buf dc = silence(static_cast<int64_t>(msToFrames(3000)));
+  for (float& v : dc) v = 0.2f;
+  q.echoFeedback = 0.45;
+  if (!render(q, &dc, nullptr, &out, &err)) {
+    c.expect(false, "render failed: %s", err.c_str());
+    return false;
+  }
+  double sum = 0;
+  int n = 0;
+  for (int64_t i = static_cast<int64_t>(msToFrames(1000)); i < static_cast<int64_t>(msToFrames(1500)); ++i, ++n) sum += out[static_cast<size_t>(2 * i)];
+  c.expect(std::fabs(sum / n) <= 1e-4, "a DC source leaves %.6f of DC in the repeats (limit 0.0001)", sum / n);
+  return c.ok;
+}
+
+// Renders a variable-rate plan the way the sink does: A arrives in pieces of `pushSizes`, and
+// everything that is ready is pulled after each.
+bool renderLive(const MixPlanData& plan, const Buf& a, const Buf* b, const std::vector<int>& pushSizes, Buf* out, std::string* err) {
+  MixRenderer r;
+  const Buf empty;
+  const Buf& bb = b != nullptr ? *b : empty;
+  if (!r.prepare(plan, bb.data(), frames(bb), RenderOptions(), err) || !r.variableRate()) return false;
+  const int64_t lat = r.latencyFrames(), total = r.mixFrames() + lat;
+  std::vector<float> chunk(2 * 2048), all;
+  int64_t fed = 0, got = 0;
+  size_t i = 0;
+  while (got < total) {
+    const int n = pushSizes[i++ % pushSizes.size()];
+    const bool have = fed + n <= frames(a);
+    r.push(have ? a.data() + 2 * fed : nullptr, n);
+    fed += n;
+    for (;;) {
+      const int k = r.pull(chunk.data(), static_cast<int>(std::min<int64_t>(2048, total - got)));
+      if (k <= 0) break;
+      all.insert(all.end(), chunk.begin(), chunk.begin() + 2 * k);
+      got += k;
+    }
+    if (fed > total * 3) return false;
+  }
+  out->assign(all.begin() + static_cast<std::ptrdiff_t>(2 * lat), all.end());
+  return true;
+}
+
+MixPlanData liveRatePlan(double rate) {
+  MixPlanData p = basePlan(MixType::kBeat);
+  pushPoint(p.outRate, 0, 1.0);
+  pushPoint(p.outRate, 1000, 1.0);
+  pushPoint(p.outRate, 3000, rate);
+  pushPoint(p.outRate, 4000, rate);
+  return p;
+}
+
+bool testT16() {
+  Check c;
+  std::string err;
+  const MixPlanData p = liveRatePlan(0.93);
+  const Buf A = hotSignal(31, 8000);
+
+  MixRenderer r;
+  if (!r.prepare(p, nullptr, 0, RenderOptions(), &err)) {
+    c.expect(false, "prepare failed: %s", err.c_str());
+    return false;
+  }
+  c.expect(r.variableRate(), "a plan with a non-unity outRate has a variable rate");
+  const int64_t first = r.neededInput(1), block = r.neededInput(256);
+  c.note("priming: the first output frame needs %lld frames of A (%.1f ms), the first block of 256 needs %lld", static_cast<long long>(first),
+         first * 1000.0 / kRate, static_cast<long long>(block));
+  std::vector<float> out(2 * 4096);
+  int early = 0, atNeed = 0;
+  std::vector<float> in(static_cast<size_t>(2 * block), 0.1f);
+  g_allocs = 0;
+  g_countAllocs = true;
+  r.push(in.data(), static_cast<int>(block - 1));
+  early = r.pull(out.data(), 256);
+  r.push(in.data(), 1);
+  atNeed = r.pull(out.data(), 256);
+  for (int i = 0; i < 400; ++i) {
+    r.push(A.data() + 2 * 200 * i, 200);
+    while (r.pull(out.data(), 2048) > 0) {
+    }
+  }
+  g_countAllocs = false;
+  c.expect(first > 4000 && first < block && early == 0 && atNeed == 256, "pull gives nothing until %lld frames are in (%d), then the block (%d)",
+           static_cast<long long>(block), early, atNeed);
+  c.expect(g_allocs == 0, "%ld allocations in push/pull, priming included (limit 0)", g_allocs);
+
+  // Push sizes do not change a bit of the output, and it is renderMix()'s.
+  Buf whole, pieces, ones;
+  const bool ok = render(p, &A, nullptr, &whole, &err) && renderLive(p, A, nullptr, {1000, 1, 2048, 333}, &pieces, &err) &&
+                  renderLive(p, A, nullptr, {7}, &ones, &err);
+  c.expect(ok && whole.size() == pieces.size() && whole.size() == ones.size() && !whole.empty() &&
+               std::memcmp(whole.data(), pieces.data(), whole.size() * sizeof(float)) == 0 &&
+               std::memcmp(whole.data(), ones.data(), whole.size() * sizeof(float)) == 0,
+           "the output does not depend on the push sizes and equals renderMix()");
+
+  // The seam at t = 0: the dry song crossfades into the stretched one, time aligned.
+  struct Seam {
+    const char* name;
+    Buf a;
+  } seams[] = {{"440 Hz", sine(440.0, 0.5, 8000)}, {"noise", programmeNoise(91, 8000, 0.5)}};
+  for (const Seam& s : seams) {
+    Buf o;
+    if (!render(p, &s.a, nullptr, &o, &err)) {
+      c.expect(false, "%s: render failed: %s", s.name, err.c_str());
+      continue;
+    }
+    const std::vector<double> src = bandpass(s.a, 20, 20000);
+    Buf diff = o;
+    for (int64_t i = 0; i < 2 * static_cast<int64_t>(msToFrames(200)); ++i) diff[static_cast<size_t>(i)] -= s.a[static_cast<size_t>(i)];
+    const std::vector<double> d = bandpass(diff, 20, 20000);
+    double worst = -200;
+    for (double t = 0; t < 100; t += 10) {
+      const int64_t a0 = static_cast<int64_t>(msToFrames(t)), a1 = static_cast<int64_t>(msToFrames(t + 10));
+      worst = std::max(worst, linToDb(rmsOf(d, a0, a1) / std::max(1e-9, rmsOf(src, 0, static_cast<int64_t>(msToFrames(100))))));
+    }
+    const double sdIn = maxSecondDifference(s.a, 96, static_cast<int64_t>(msToFrames(200)));
+    const double sdOut = maxSecondDifference(o, 96, static_cast<int64_t>(msToFrames(200)));
+    c.expect(std::fabs(o[0] - s.a[0]) < 1e-6 && worst <= -20.0 && sdOut <= 1.2 * sdIn,
+             "%s: starts on the input's first sample, the first 100 ms differ from it by at most %.1f dB (limit -20), second difference %.3fx (limit 1.2)",
+             s.name, worst, sdOut / sdIn);
+  }
+
+  // A ends early: silence follows, nothing blows up, and renderMix() reports the whole mix.
+  {
+    const Buf shortA = sine(440.0, 0.5, 2000);
+    Buf o;
+    bool fine = render(liveRatePlan(1.12), &shortA, nullptr, &o, &err);
+    for (float v : o) fine = fine && std::isfinite(v);
+    c.expect(fine && frames(o) == static_cast<int64_t>(msToFrames(4000)) && peakIn(o, 3000, 4000) < 1e-4,
+             "A ends at 2 s of a 4 s mix at rate 1.12: the rest is silence (peak %.6f)", peakIn(o, 3000, 4000));
+  }
+  return c.ok;
+}
+
+// The B blend of docs/PLAN-automix-v4.md as the planner (V4-P) builds it: one tempo curve for both
+// songs, EQ on three bands, a swap on the middle downbeat, an echo on A's last beats.
+struct V4Plan {
+  MixPlanData plan;
+  double overlapMs = 0, beatMs = 0;
+};
+
+V4Plan makeV4Plan(double bpmA, double bpmB, int beats = 32) {
+  V4Plan v;
+  const double D = beats * 60000.0 / ((bpmA + bpmB) / 2.0);
+  v.overlapMs = D;
+  v.beatMs = 60000.0 / bpmB;
+  const double swap = 0.5 * D, one = 60000.0 / ((bpmA + bpmB) / 2.0);
+  MixPlanData& p = v.plan;
+  p = basePlan(MixType::kBeat);
+  p.handoffMs = std::round(swap);
+  auto env = [](Envelope& e, std::initializer_list<std::pair<double, double>> pts) {
+    for (const auto& q : pts) pushPoint(e, q.first, q.second);
+  };
+  env(p.outRate, {{0, 1.0}, {0.2 * D, 1.0}, {0.8 * D, bpmB / bpmA}, {D, bpmB / bpmA}});
+  env(p.inRate, {{0, bpmA / bpmB}, {0.2 * D, bpmA / bpmB}, {0.8 * D, 1.0}, {D, 1.0}});
+  auto smooth = [](double x) {
+    x = std::min(1.0, std::max(0.0, x));
+    return 3 * x * x - 2 * x * x * x;
+  };
+  for (int i = 0; i <= 32; ++i) {
+    const double u = i / 32.0;
+    pushPoint(p.outGain, u * D, i == 32 ? 0.0 : std::cos(kPi / 2 * smooth((u - 0.5) / 0.5)));
+    pushPoint(p.inGain, u * D, std::sin(kPi / 2 * smooth(u / 0.55)));
+  }
+  env(p.outLowDb, {{0, 0}, {swap - one, 0}, {swap, -30}});
+  env(p.inLowDb, {{0, -30}, {swap - one, -30}, {swap, 0}});
+  env(p.outMidDb, {{0, 0}, {0.25 * D, 0}, {swap, -5}, {D, -5}});
+  env(p.inMidDb, {{0, -6}, {0.2 * D, -6}, {swap, 0}});
+  env(p.inHighDb, {{0, -4}, {0.25 * D, 0}});
+  env(p.outHighDb, {{0, 0}, {0.5 * D, 0}, {0.85 * D, -10}, {D, -10}});
+  p.echoMs = v.beatMs;
+  env(p.outEcho, {{0, 0}, {D - 2 * one, 0}, {D - 0.5 * one, 0.35}, {D, 0}, {D + 8 * one, 0}});
+  return v;
+}
+
+bool testT17() {
+  Check c;
+  std::string err;
+  for (const double bpmB : {93.0, 112.0}) {
+    const double bpmA = 100.0;
+    const V4Plan v = makeV4Plan(bpmA, bpmB);
+    MixPlanData flat = basePlan(MixType::kBeat);
+    flat.outRate = v.plan.outRate;
+    flat.inRate = v.plan.inRate;
+    flatEnv(flat.inGain, 1.0, v.overlapMs);
+    const double trackMs = v.overlapMs * 1.2 + 3000;
+    const Buf A = clickTrack(bpmA, 0, trackMs), B = clickTrack(bpmB, 0, trackMs);
+    Buf outA, outB;
+    if (!render(flat, &A, nullptr, &outA, &err) || !render(flat, nullptr, &B, &outB, &err)) {
+      c.expect(false, "render failed: %s", err.c_str());
+      return false;
+    }
+    const RateOracle oracle(flat.outRate, v.overlapMs + 100);
+    double worst = 0, worstGrid = 0;
+    int beats = 0;
+    for (int k = 1; k < 32; ++k) {
+      const double e = oracle.outputAt(k * 60000.0 / bpmA);
+      if (e > v.overlapMs - 60) break;
+      const double dA = detectClickMs(outA, e, 40), dB = detectClickMs(outB, e, 40);
+      if (dA < 0 || dB < 0) {
+        c.expect(false, "beat %d not found (A %.2f B %.2f)", k, dA, dB);
+        continue;
+      }
+      ++beats;
+      worst = std::max(worst, std::fabs(dA - dB));
+      worstGrid = std::max(worstGrid, std::fabs(dA - e));
+      if (verbose()) std::printf("      beat %d: A %.3f B %.3f expected %.3f\n", k, dA, dB, e);
+    }
+    c.expect(beats >= 30 && worst <= 5.0, "100 and %.0f BPM on one tempo curve: %d beats, A against B at most %.3f ms apart (limit 5); A against the curve %.3f ms",
+             bpmB, beats, worst, worstGrid);
+  }
+
+  for (const double bpmB : {93.0, 112.0}) {
+    const V4Plan v = makeV4Plan(100.0, bpmB);
+    Buf A = programmeNoise(71, v.overlapMs * 1.3 + 4000, 1.0), B = programmeNoise(73, v.overlapMs * 1.3 + 8000, 1.0);
+    normaliseLufs(A, -14);
+    normaliseLufs(B, -14);
+    Buf mix;
+    if (!render(v.plan, &A, &B, &mix, &err)) {
+      c.expect(false, "render failed: %s", err.c_str());
+      return false;
+    }
+    const Momentary m = momentary(mix);
+    double worst = 0, lo = 99, hi = -99;
+    int blocks = 0;
+    for (size_t i = 0; i < m.lufs.size() && m.startMs[i] + 400.0 <= v.overlapMs; ++i, ++blocks) {
+      worst = std::max(worst, std::fabs(m.lufs[i] + 14.0));
+      lo = std::min(lo, m.lufs[i]);
+      hi = std::max(hi, m.lufs[i]);
+      if (verbose() && i % 5 == 0) std::printf("      v4 momentary at %.1f s: %.2f LUFS\n", m.startMs[i] / 1000.0, m.lufs[i]);
+    }
+    c.expect(blocks > 150 && worst <= 1.0, "100/%.0f v4 blend: %d momentary blocks over %.1f s, %.2f..%.2f LUFS, worst %.2f LU from -14 (limit 1.0)", bpmB, blocks,
+             v.overlapMs / 1000, lo, hi, worst);
+
+    const Buf hotA = hotSignal(7, v.overlapMs * 1.3 + 4000), hotB = hotSignal(11, v.overlapMs * 1.3 + 8000);
+    Buf out;
+    bool ok = render(v.plan, &hotA, &hotB, &out, &err);
+    for (float x : out) ok = ok && std::isfinite(x);
+    const double tp = truePeakLinear(out);
+    c.expect(ok && tp <= dbToLin(-1.0), "100/%.0f v4 blend: hot inputs, true peak %.3f dBTP (limit -1.0), all samples finite", bpmB, linToDb(tp));
+
+    const Buf sa = sine(440.0, 0.5, v.overlapMs * 1.3 + 4000), sb = sine(660.0, 0.5, v.overlapMs * 1.3 + 8000);
+    Buf tone;
+    if (render(v.plan, &sa, &sb, &tone, &err)) {
+      const int64_t n = frames(tone), from = 96;
+      const double a = maxSecondDifference(sa, from, n), b = maxSecondDifference(sb, from, n);
+      const double sdIn = std::sqrt(a * a + b * b), sdOut = maxSecondDifference(tone, from, n);
+      c.expect(sdOut <= 1.2 * sdIn, "100/%.0f v4 blend: second difference %.6f vs inputs %.6f = %.3fx (limit 1.2x)", bpmB, sdOut, sdIn, sdOut / sdIn);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+
+  // Speed of the heaviest plan: two stretchers, three bands a side, sweeps, width and echo.
+  {
+    V4Plan v = makeV4Plan(100.0, 93.0);
+    const double D = v.overlapMs;
+    flatEnv(v.plan.outWidth, 0.7, D);
+    flatEnv(v.plan.outHpHz, 120, D);
+    flatEnv(v.plan.outLpHz, 9000, D);
+    flatEnv(v.plan.inHpHz, 40, D);
+    const Buf A = hotSignal(81, D * 1.3 + 4000), B = hotSignal(82, D * 1.3 + 8000);
+    MixRenderer r;
+    if (!r.prepare(v.plan, B.data(), frames(B), RenderOptions(), &err)) {
+      c.expect(false, "prepare failed: %s", err.c_str());
+      return false;
+    }
+    std::vector<float> out(2 * 2048);
+    const int64_t total = r.mixFrames() + r.latencyFrames();
+    int64_t fed = 0, got = 0;
+    g_allocs = 0;
+    g_countAllocs = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (got < total) {
+      r.push(fed + 1024 <= frames(A) ? A.data() + 2 * fed : nullptr, 1024);
+      fed += 1024;
+      int k;
+      while ((k = r.pull(out.data(), static_cast<int>(std::min<int64_t>(2048, total - got)))) > 0) got += k;
+      if (fed > 3 * total) break;
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    g_countAllocs = false;
+    const double secs = std::chrono::duration<double>(t1 - t0).count();
+    c.note("heaviest v4 plan: %.1f s of mix in %.3f s = %.1fx real time on this host (unmeasured on a phone)", total / static_cast<double>(kRate),
+           secs, total / static_cast<double>(kRate) / secs);
+    c.expect(got == total && g_allocs == 0, "%ld allocations in the render loop (limit 0)", g_allocs);
+  }
+  return c.ok;
+}
+
+bool testT18() {
+  Check c;
+  std::string err;
+  // A alone at gain 1 under a v4 plan with flat bands: the loudness factor is exactly 1.
+  {
+    Buf A = programmeNoise(61, 3000, 0.4);
+    MixPlanData p = basePlan(MixType::kBeat);
+    flatEnv(p.outMidDb, 0.0, 2000);
+    flatEnv(p.inGain, 0.0, 2000);
+    Buf out;
+    const bool ok = render(p, &A, &A, &out, &err);
+    c.expect(ok && !out.empty() && std::memcmp(out.data(), A.data(), out.size() * sizeof(float)) == 0,
+             "A alone at gain 1 is bit-identical to its input");
+  }
+  Buf A = programmeNoise(63, 14000, 1.0), B = programmeNoise(65, 14000, 1.0);
+  normaliseLufs(A, -14);
+  normaliseLufs(B, -14);
+  // Two songs both at full gain: the sum is held at one song's power.
+  {
+    MixPlanData p = basePlan(MixType::kBeat);
+    flatEnv(p.inMidDb, 0.0, 8000);
+    flatEnv(p.inGain, 1.0, 8000);
+    Buf out;
+    if (render(p, &A, &B, &out, &err)) {
+      const double l = integratedLufs(out);
+      c.expect(std::fabs(l + 14.0) <= 0.5, "two songs at -14 LUFS and gain 1 sum to %.2f LUFS (limit -14 +-0.5)", l);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+    // ... and no further than 4 dB up.
+    MixPlanData q = basePlan(MixType::kBeat);
+    flatEnv(q.inMidDb, 0.0, 4000);
+    flatEnv(q.outGain, 0.2, 4000);
+    if (render(q, &A, nullptr, &out, &err)) {
+      const double g = linToDb(peakIn(out, 1000, 3000) / peakIn(A, 1000, 3000) / 0.2);
+      c.expect(std::fabs(g - 4.0) <= 0.01, "a quiet stretch is lifted by %.3f dB (the +4 dB clamp)", g);
+    } else {
+      c.expect(false, "render failed: %s", err.c_str());
+    }
+  }
+  // The end: A gone, the level offset released. The factor is 1 and the release is left alone.
+  for (const double levelDb : {3.0, -3.0}) {
+    MixPlanData p = basePlan(MixType::kBeat);
+    p.levelDb = levelDb;
+    pushPoint(p.outGain, 0, 1.0);
+    pushPoint(p.outGain, 4000, 0.0);
+    pushPoint(p.inGain, 0, 0.0);
+    pushPoint(p.inGain, 4000, 1.0);
+    pushPoint(p.inGain, 6000, dbToLin(-levelDb), Curve::kExp);
+    pushPoint(p.inGain, 9000, dbToLin(-levelDb));
+    pushPoint(p.inMidDb, 0, -6.0);
+    pushPoint(p.inMidDb, 2000, 0.0);
+    Buf out;
+    if (!render(p, &A, &B, &out, &err)) {
+      c.expect(false, "render failed: %s", err.c_str());
+      continue;
+    }
+    double worst = 0;
+    for (double t : {4100.0, 5000.0, 7000.0, 8500.0}) {
+      for (int64_t i = static_cast<int64_t>(msToFrames(t)); i < static_cast<int64_t>(msToFrames(t + 100)); ++i) {
+        const double want = B[static_cast<size_t>(2 * i)] * envelopeValue(p.inGain, i * 1000.0 / kRate, 0) * dbToLin(levelDb);
+        worst = std::max(worst, std::fabs(out[static_cast<size_t>(2 * i)] - want));
+      }
+    }
+    c.expect(worst <= 2e-3, "level %+.0f dB: after A is gone the mix is B on its release curve and nothing else (worst sample error %.5f)", levelDb, worst);
+  }
+  return c.ok;
+}
+
 struct Entry {
   const char* id;
   const char* name;
@@ -1190,6 +1756,13 @@ int runAll(const std::vector<std::string>& only) {
       {"T9", "F filter blend: sweeps, bass, loudness, peak, clicks", testT9},
       {"T10", "S phrase segue: no gap, no click", testT10},
       {"T11", "Apple-length B and F (32 beats / 8 bars): beat error, loudness, true peak, no click", testT11},
+      {"T12", "old plans render bit-identically to before v4", testT12},
+      {"T13", "three-band EQ: each band against its RBJ target", testT13},
+      {"T14", "outgoing stereo width", testT14},
+      {"T15", "echo send: timing, decay, fade at the end, no DC", testT15},
+      {"T16", "outRate: push/pull, priming, seam, allocations, A ending early", testT16},
+      {"T17", "shared tempo curve: beats, loudness, true peak, clicks, speed", testT17},
+      {"T18", "loudness hold: 1 at the start and the end, unit power between", testT18},
   };
   int failed = 0, ran = 0;
   for (const Entry& t : tests) {
