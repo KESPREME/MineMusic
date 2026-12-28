@@ -3,6 +3,7 @@ import '../jelly_icon_button.dart';
 
 import '../../design/tokens/space.dart';
 import '../../theme/app_font.dart';
+import 'glass_card.dart';
 import 'settings_style.dart';
 
 /// One searchable row in Settings.
@@ -109,7 +110,9 @@ class _SettingsSearchFieldState extends State<SettingsSearchField> {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Spacing.screenX),
-      child: TextField(
+      child: GlassCard(
+       radius: 24,
+       child: TextField(
         controller: _controller,
         focusNode: _focus,
         onTapOutside: (_) => _focus.unfocus(),
@@ -150,7 +153,8 @@ class _SettingsSearchFieldState extends State<SettingsSearchField> {
                   },
                 ),
           filled: true,
-          fillColor: const Color(0x14FFFFFF),
+          // The pane behind is the fill.
+          fillColor: Colors.transparent,
           isDense: true,
           constraints: const BoxConstraints(minHeight: 48),
           contentPadding:
@@ -159,6 +163,7 @@ class _SettingsSearchFieldState extends State<SettingsSearchField> {
           enabledBorder: _pill,
           focusedBorder: _pill,
         ),
+       ),
       ),
     );
   }

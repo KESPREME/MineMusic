@@ -14,6 +14,7 @@ import '../../services/equalizer_service.dart';
 import '../../theme/app_font.dart';
 import '../eq/eq_curve_glyph.dart';
 import '../home_sections.dart' show PressableScale;
+import 'glass_card.dart';
 import 'settings_style.dart';
 import 'transition_shapes.dart';
 
@@ -79,44 +80,45 @@ class _Tile extends StatelessWidget {
       label: '$title, $state',
       onTap: open,
       excludeSemantics: true,
-      child: PressableScale(
-        onTap: open,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-          decoration: BoxDecoration(
-            color: SettingsStyle.fill,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                  height: _pictureHeight,
-                  width: double.infinity,
-                  child: picture),
-              const SizedBox(height: 12),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  style: SettingsStyle.title()
-                      .copyWith(fontWeight: FontWeight.w700),
-                ),
+      child: PressHighlight(
+        radius: 24,
+        child: PressableScale(
+          onTap: open,
+          child: GlassCard(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                      height: _pictureHeight,
+                      width: double.infinity,
+                      child: picture),
+                  const SizedBox(height: 16),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      style: SettingsStyle.title()
+                          .copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text(
+                    state,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppFont.style(
+                      color: SettingsStyle.secondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                state,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppFont.style(
-                  color: SettingsStyle.secondary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  height: 1.35,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

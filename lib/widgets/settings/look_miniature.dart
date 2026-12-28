@@ -1,9 +1,10 @@
 // lib/widgets/settings/look_miniature.dart
 //
 // A small live picture of the app as it is set up: the wash of the playing
-// song's artwork (or the accent), a title in the chosen face and weight, and
-// the glass dock with its accent play button, frosted or refracting as the
-// Glass rendering setting resolves. Every change in Appearance is seen here.
+// song's artwork (or the accent), a title in the chosen face and weight, three
+// covers and the glass bar across them, frosted or refracting as the Glass
+// rendering setting resolves. Every change in Appearance is seen here, and
+// crosses over rather than jumping.
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -17,7 +18,7 @@ import '../../theme/app_font.dart';
 import 'look_painter.dart';
 
 class LookMiniature extends StatelessWidget {
-  const LookMiniature({super.key, this.height = 156, this.radius = 22});
+  const LookMiniature({super.key, this.height = 208, this.radius = 24});
 
   final double height;
   final double radius;
@@ -64,15 +65,16 @@ class LookMiniature extends StatelessWidget {
                   accent: accent,
                   washA: song.dominant ?? accent,
                   washB: song.vibrant ?? accent,
+                  black: look.amoled ? 1 : 0,
+                  frost: frosted ? 1 : 0,
                 ),
               ),
               builder: (context, colours, _) => LayoutBuilder(
                 builder: (context, box) => _picture(
+                  context,
                   LookGeometry(Size(box.maxWidth, height)),
                   colours,
                   title,
-                  amoled: look.amoled,
-                  frosted: frosted,
                 ),
               ),
             ),
@@ -83,52 +85,57 @@ class LookMiniature extends StatelessWidget {
   }
 
   Widget _picture(
+    BuildContext context,
     LookGeometry g,
     LookColours colours,
-    String title, {
-    required bool amoled,
-    required bool frosted,
-  }) {
-    final big = height >= 150;
-    final glyph = g.pill.height * 0.48;
-    Widget icon(IconData data, Offset centre, Color colour) => Positioned(
-          left: centre.dx - glyph / 2,
-          top: centre.dy - glyph / 2,
-          child: Icon(data, size: glyph, color: colour),
-        );
+    String title,
+  ) {
+    final glyph = g.bar.height * 0.46;
+    Widget icon(IconData data, int place, Color colour) {
+      final centre = g.glyphCentre(place);
+      return Positioned(
+        left: centre.dx - glyph / 2,
+        top: centre.dy - glyph / 2,
+        child: Icon(data, size: glyph, color: colour),
+      );
+    }
 
     return Stack(
       children: [
         Positioned.fill(
-          child: CustomPaint(
-            painter: LookPainter(
-              colours: colours,
-              amoled: amoled,
-              frosted: frosted,
-            ),
-          ),
+          child: CustomPaint(painter: LookPainter(colours: colours)),
         ),
         Positioned(
-          left: 18,
-          right: 18,
-          top: big ? 18 : 12,
+          left: LookGeometry.pad,
+          right: LookGeometry.pad,
+          top: g.big ? 16 : 12,
           // A picture, not copy: it does not follow the system text size.
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textScaler: TextScaler.noScaling,
-                style: AppFont.style(
-                  color: Colors.white,
-                  fontSize: big ? 27 : 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.7,
-                  height: 1.2,
+              // The weight and the face cross over like the colours do.
+              TweenAnimationBuilder<TextStyle>(
+                duration: Motion.resolve(context, Motion.emphasized),
+                curve: Motion.standard,
+                tween: TextStyleTween(
+                  end: AppFont.style(
+                    color: Colors.white,
+                    fontSize: g.big ? 28 : 24,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.7,
+                    height: 1.25,
+                  ),
+                ),
+                builder: (context, style, _) => Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textScaler: TextScaler.noScaling,
+                  style: style,
                 ),
               ),
+              SizedBox(height: g.big ? 4 : 0),
+              // A lyric mid-line: the words sung, and the words to come.
               Text.rich(
                 const TextSpan(
                   text: 'Sing the part ',
@@ -142,19 +149,19 @@ class LookMiniature extends StatelessWidget {
                 maxLines: 1,
                 textScaler: TextScaler.noScaling,
                 style: AppFont.style(
-                  color: const Color(0xE6FFFFFF),
-                  fontSize: big ? 15 : 13,
+                  color: const Color(0xF2FFFFFF),
+                  fontSize: g.big ? 16 : 14,
                   fontWeight: FontWeight.w600,
-                  height: 1.3,
+                  height: 1.25,
                 ),
               ),
             ],
           ),
         ),
-        icon(Icons.home_rounded, g.glyphCentre(0), colours.accent),
-        icon(Icons.explore_outlined, g.glyphCentre(1), Colors.white),
-        icon(Icons.library_music_outlined, g.glyphCentre(2), Colors.white),
-        icon(Icons.search_rounded, g.search.center, Colors.white),
+        icon(Icons.home_rounded, 0, colours.accent),
+        icon(Icons.explore_outlined, 1, Colors.white),
+        icon(Icons.library_music_outlined, 2, Colors.white),
+        icon(Icons.search_rounded, 3, Colors.white),
       ],
     );
   }

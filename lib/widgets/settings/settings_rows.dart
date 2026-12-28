@@ -1,6 +1,6 @@
 // lib/widgets/settings/settings_rows.dart
 //
-// The rows every Settings page is made of, on one quiet inset surface.
+// The rows every Settings page is made of, on one pane of painted glass.
 //
 // A row is one thing to touch and one thing to hear: a switch row is announced
 // as a single switch with its state, a row that goes somewhere as one button
@@ -9,8 +9,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../home_sections.dart' show PressableScale;
 import '../liquid_switch.dart';
+import 'glass_card.dart';
 import 'settings_style.dart';
 
 /// Where the divider under an icon row starts: under the text, not the icon.
@@ -27,24 +27,26 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Material(
-        color: SettingsStyle.fill,
-        borderRadius: BorderRadius.circular(22),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < children.length; i++) ...[
-              if (i > 0)
-                Divider(
-                  height: 1,
-                  thickness: 1,
-                  indent: indent,
-                  color: SettingsStyle.hairline,
-                ),
-              children[i],
+      child: GlassCard(
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: indent,
+                    color: SettingsStyle.hairline,
+                  ),
+                children[i],
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -152,9 +154,27 @@ class SettingsNavRow extends StatelessWidget {
           .join(', '),
       onTap: go,
       excludeSemantics: true,
-      child: PressableScale(onTap: go, child: row),
+      child: _RowPress(onTap: go, child: row),
     );
   }
+}
+
+/// A whole row is the target; it lights under the finger rather than shrinking
+/// inside its pane.
+class _RowPress extends StatelessWidget {
+  const _RowPress({required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PressHighlight(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: child,
+        ),
+      );
 }
 
 /// A title, what it does, and a switch: one target, one spoken switch.
@@ -186,7 +206,7 @@ class SettingsSwitchRow extends StatelessWidget {
       hint: subtitle,
       onTap: toggle,
       excludeSemantics: true,
-      child: PressableScale(
+      child: _RowPress(
         onTap: toggle,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 56),

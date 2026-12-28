@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import '../../design/tokens/motion.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
+import '../liquid_switch.dart';
 
 class SettingsSegmented<T> extends StatelessWidget {
   const SettingsSegmented({
@@ -65,17 +66,16 @@ class SettingsSegmented<T> extends StatelessWidget {
                   margin: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(height / 2),
-                    gradient: RadialGradient(
-                      radius: 2.4,
+                    // The accent itself, lit softly from above.
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
                       colors: [
-                        accent.withValues(alpha: 0.34),
-                        accent.withValues(alpha: 0.12),
+                        Color.lerp(accent, Colors.white, 0.28)!,
+                        accent,
                       ],
+                      stops: const [0.0, 0.6],
                     ),
-                    border: Border.all(color: accent.withValues(alpha: 0.5)),
-                    boxShadow: [
-                      BoxShadow(color: accent.withValues(alpha: 0.2), blurRadius: 12),
-                    ],
                   ),
                 ),
               ),
@@ -105,7 +105,9 @@ class SettingsSegmented<T> extends StatelessWidget {
                             fontSize: 13.5,
                             fontWeight:
                                 o.$1 == selected ? FontWeight.w800 : FontWeight.w600,
-                            color: o.$1 == selected ? Colors.white : Colors.white54,
+                            color: o.$1 == selected
+                                ? LiquidSwitch.inkOn(accent)
+                                : Colors.white60,
                           ),
                           // Shrinks rather than clips at large text sizes.
                           child: Padding(

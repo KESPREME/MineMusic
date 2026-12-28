@@ -14,6 +14,7 @@ import '../../services/update/update_service.dart';
 import '../../theme/app_font.dart';
 import '../../widgets/home_sections.dart' show PressableScale;
 import '../../widgets/settings/accent_swatches.dart';
+import '../../widgets/settings/glass_card.dart';
 import '../../widgets/settings/items/about_items.dart';
 import '../../widgets/settings/items/storage_items.dart';
 import '../../widgets/settings/look_miniature.dart';
@@ -37,28 +38,30 @@ class LookHero extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
-        decoration: BoxDecoration(
-          color: SettingsStyle.fill,
-          borderRadius: BorderRadius.circular(28),
-        ),
-        child: Column(
-          children: [
-            Semantics(
-              container: true,
-              button: true,
-              label: 'Appearance',
-              onTap: open,
-              excludeSemantics: true,
-              child: PressableScale(
+      child: GlassCard(
+        radius: 32,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            children: [
+              Semantics(
+                container: true,
+                button: true,
+                label: 'Appearance',
                 onTap: open,
-                child: const LookMiniature(height: 150),
+                excludeSemantics: true,
+                child: PressHighlight(
+                  radius: 24,
+                  child: PressableScale(
+                    onTap: open,
+                    child: const LookMiniature(),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            const AccentSwatches(),
-          ],
+              const SizedBox(height: 8),
+              const AccentSwatches(),
+            ],
+          ),
         ),
       ),
     );
@@ -215,10 +218,19 @@ class SettingsFooter extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text.rich(
-                    const TextSpan(
-                      text: 'Made with ❤️ using Flutter by ',
+                    TextSpan(
+                      text: 'Made with ',
                       children: [
-                        TextSpan(
+                        // Drawn, not typed: the app's faces have no heart.
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Icon(Icons.favorite_rounded,
+                              size: 13,
+                              color: Theme.of(context).colorScheme.primary,
+                              semanticLabel: 'love'),
+                        ),
+                        const TextSpan(text: ' using Flutter by '),
+                        const TextSpan(
                           text: kCreditName,
                           style: TextStyle(
                             color: Colors.white,

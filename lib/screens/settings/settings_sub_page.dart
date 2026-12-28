@@ -35,7 +35,7 @@ class SettingsSubPage extends StatelessWidget {
         ),
       );
 
-  static const double _previewHeight = 128;
+  static const double _previewHeight = 168;
 
   @override
   Widget build(BuildContext context) {
@@ -58,8 +58,8 @@ class SettingsSubPage extends StatelessWidget {
       title: page.title,
       pinned: preview
           ? const Padding(
-              padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: LookMiniature(height: _previewHeight, radius: 24),
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
+              child: LookMiniature(height: _previewHeight),
             )
           : null,
       pinnedHeight: preview ? _previewHeight + 16 : 0,

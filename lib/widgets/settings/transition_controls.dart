@@ -11,6 +11,7 @@ import '../../services/transition/transition_settings.dart';
 import '../../theme/app_font.dart';
 import '../home_sections.dart' show PressableScale;
 import '../thin_slider.dart';
+import 'glass_card.dart';
 import 'settings_style.dart';
 import 'transition_shapes.dart';
 
@@ -100,19 +101,16 @@ class _StyleCard extends StatelessWidget {
       excludeSemantics: true,
       child: PressableScale(
         onTap: choose,
-        child: AnimatedContainer(
+        child: GlassCard(
+         child: AnimatedContainer(
           duration: Motion.normal,
           curve: Motion.standard,
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.12)
-                : SettingsStyle.fill,
-            borderRadius: BorderRadius.circular(22),
+            color: accent.withValues(alpha: selected ? 0.1 : 0),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: selected
-                  ? accent.withValues(alpha: 0.6)
-                  : Colors.white.withValues(alpha: 0),
+              color: accent.withValues(alpha: selected ? 0.75 : 0),
               width: 1.5,
             ),
           ),
@@ -149,6 +147,7 @@ class _StyleCard extends StatelessWidget {
               Text(blurb, style: SettingsStyle.detail()),
             ],
           ),
+         ),
         ),
       ),
     );

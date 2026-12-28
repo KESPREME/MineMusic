@@ -77,9 +77,13 @@ void main() {
           ChangeNotifierProvider<AuthService>.value(value: AuthService()),
           ChangeNotifierProvider<AccentController>.value(value: accent),
         ],
-        child: MaterialApp(
-          theme: GlassTheme.build(AccentColors.peach),
-          home: home,
+        // As in the app, the theme carries pure black.
+        child: Builder(
+          builder: (context) => MaterialApp(
+            theme: GlassTheme.build(AccentColors.peach,
+                amoled: context.watch<ThemeProvider>().isAmoled),
+            home: home,
+          ),
         ),
       ),
     );
@@ -150,19 +154,42 @@ void main() {
 
   testWidgets('every setting is on exactly one page, the one it names',
       (tester) async {
-    final found = <String, List<SettingsPageId>>{};
-    for (final id in SettingsPageId.values) {
-      await pump(tester, screen(id));
-      for (final a
-          in tester.widgetList<SettingAnchor>(find.byType(SettingAnchor))) {
-        (found[a.id] ??= []).add(id);
+    // Some settings only apply to one theme, so both are walked.
+    final found = <String, Set<SettingsPageId>>{};
+    for (final materialYou in [false, true]) {
+      for (final id in SettingsPageId.values) {
+        // The theme chosen for the page before is forgotten.
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        await pump(tester, screen(id));
+        if (materialYou) {
+          await tester.runAsync(() => theme.toggleTheme());
+          await settle(tester);
+        }
+        final here = <String>[
+          for (final a
+              in tester.widgetList<SettingAnchor>(find.byType(SettingAnchor)))
+            a.id
+        ];
+        expect(here.length, here.toSet().length, reason: '${id.name} repeats');
+        for (final setting in here) {
+          (found[setting] ??= {}).add(id);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
       }
-      await tester.pumpWidget(const SizedBox.shrink());
     }
     for (final item in settingsRegistry) {
-      expect(found[item.id], [item.page], reason: item.id);
+      expect(found[item.id], {item.page}, reason: item.id);
     }
     expect(found.keys.toSet(), settingsRegistry.map((i) => i.id).toSet());
+  });
+
+  testWidgets('Dynamic colours is offered only where it applies',
+      (tester) async {
+    await pump(tester, screen(SettingsPageId.appearance));
+    expect(find.text('Dynamic colours'), findsNothing);
+    await tester.runAsync(() => theme.toggleTheme());
+    await settle(tester);
+    expect(find.text('Dynamic colours'), findsOneWidget);
   });
 
   group('search', () {
@@ -250,12 +277,32 @@ void main() {
 
     testWidgets('goes black with Pure black', (tester) async {
       await pump(tester, screen(SettingsPageId.appearance));
-      expect(painter(tester).amoled, isFalse);
-      expect(painter(tester).frosted, isFalse);
+      expect(painter(tester).colours.black, 0);
+      expect(painter(tester).colours.frost, 0);
       await tester.runAsync(() => theme.setAmoled(true));
       await settle(tester);
-      expect(painter(tester).amoled, isTrue);
-      expect(painter(tester).frosted, isTrue);
+      expect(painter(tester).colours.black, 1);
+      expect(painter(tester).colours.frost, 1);
+    });
+
+    testWidgets('turning Pure black on keeps the page where it was scrolled',
+        (tester) async {
+      await pump(tester, screen(SettingsPageId.appearance),
+          size: const Size(412, 640));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -240));
+      await settle(tester);
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      final before = scroll.offset;
+      expect(before, greaterThan(0));
+
+      // The app's theme carries pure black, so the page sees it change.
+      await tester.runAsync(() => theme.setAmoled(true));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(scroll.offset, before);
+      expect(painter(tester).colours.black, 1);
     });
 
     testWidgets('is set in the chosen weight', (tester) async {

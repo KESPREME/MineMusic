@@ -7,7 +7,7 @@ import 'package:music_streaming_app/services/transition/level_plan.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/services/transition/transition_planner.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
-import 'package:music_streaming_app/widgets/home_sections.dart' show PressableScale;
+import 'package:music_streaming_app/widgets/settings/glass_card.dart';
 import 'package:music_streaming_app/widgets/liquid_switch.dart';
 import 'package:music_streaming_app/widgets/queue_transition_connector.dart';
 import 'package:music_streaming_app/widgets/track_swap.dart';
@@ -405,7 +405,7 @@ void main() {
       expect(find.text('Match tempo'), findsNothing, reason: 'that one is AutoMix-only');
 
       final row = find.ancestor(
-          of: find.text('Balance loudness'), matching: find.byType(PressableScale));
+          of: find.text('Balance loudness'), matching: find.byType(PressHighlight));
       expect(row, findsWidgets);
       await tester.tap(find.byType(LiquidSwitch).at(1));
       await tester.pump(const Duration(milliseconds: 400));

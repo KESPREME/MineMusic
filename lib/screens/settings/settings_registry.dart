@@ -67,6 +67,9 @@ class SettingItem extends SettingsEntry {
 bool _glassTheme(BuildContext context) =>
     context.select<ThemeProvider, bool>((t) => t.isGlassmorphism);
 
+bool _materialYou(BuildContext context) =>
+    context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
+
 /// In the order the pages show them.
 final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
   // ── The first page ────────────────────────────────────────────────────
@@ -132,6 +135,7 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     group: 2,
     title: 'Dynamic colours',
     keywords: ['Dynamic Colors', 'material you', 'wallpaper'],
+    visible: _materialYou,
     builder: () => const DynamicColourItem(),
   ),
   SettingItem(

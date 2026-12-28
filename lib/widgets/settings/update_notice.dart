@@ -13,6 +13,7 @@ import '../../services/update/update_service.dart';
 import '../../theme/app_font.dart';
 import '../home_sections.dart' show PressableScale;
 import '../update/update_copy.dart';
+import 'glass_card.dart';
 import 'settings_style.dart';
 
 class UpdateNotice extends StatelessWidget {
@@ -46,13 +47,11 @@ class UpdateNotice extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                   child: PressableScale(
                     onTap: open,
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        color: accent.withValues(alpha: 0.16),
-                      ),
-                      child: Column(
+                    child: GlassCard(
+                      tint: accent.withValues(alpha: 0.12),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
@@ -106,6 +105,7 @@ class UpdateNotice extends StatelessWidget {
                             ),
                           ],
                         ],
+                      ),
                       ),
                     ),
                   ),

@@ -1,9 +1,11 @@
 // lib/widgets/settings/transition_shapes.dart
 //
-// Two songs, one leaving and one arriving, as two shapes: how much they share
-// is the transition you have set. Off, they only touch; a crossfade overlaps
-// them for as long as its seconds, on the player's own gain curves; AutoMix
-// overlaps them on a beat.
+// The transition you have set, as two short waveforms: the song leaving on top,
+// the song arriving below. Off, there is a gap between them; a crossfade runs
+// one into the other for as long as its seconds, on the player's own gain
+// curves; AutoMix interlocks them on a beat.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -58,79 +60,79 @@ class TransitionShapesPainter extends CustomPainter {
   /// Half the overlap, as a fraction of the width.
   double get halfOverlap {
     if (!enabled) return 0;
-    if (automix) return 0.27;
+    if (automix) return 0.25;
     const span = TransitionSettings.maxSeconds - TransitionSettings.minSeconds;
-    return 0.07 + 0.25 * (seconds - TransitionSettings.minSeconds) / span;
+    return 0.08 + 0.22 * (seconds - TransitionSettings.minSeconds) / span;
   }
+
+  /// Off, the silence between the two songs, as a fraction of the width.
+  static const double _silence = 0.14;
+
+  static const double _barWidth = 3;
+  static const double _barStep = 6;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    final top = 8.0;
-    final bottom = size.height - 8;
-    final from = w * (0.5 - halfOverlap);
-    final to = w * (0.5 + halfOverlap);
+    final lane = (size.height - 4) / 2;
+    final topMid = lane / 2;
+    final bottomMid = size.height - lane / 2;
+
+    final from = enabled ? w * (0.5 - halfOverlap) : w * (0.5 - _silence / 2);
+    final to = enabled ? w * (0.5 + halfOverlap) : w * (0.5 + _silence / 2);
 
     double smooth(double p) => p * p * (3 - 2 * p);
     double leaving(double p) => automix ? 1 - smooth(p) : fallGain(p);
     double arriving(double p) => automix ? smooth(p) : riseGain(p);
 
-    Path song({required bool first}) {
-      final path = Path();
-      if (!enabled) {
-        final rect = first
-            ? Rect.fromLTRB(0, top, w / 2 - 1.5, bottom)
-            : Rect.fromLTRB(w / 2 + 1.5, top, w, bottom);
-        return path
-          ..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8)));
-      }
-      const steps = 40;
-      if (first) {
-        path
-          ..moveTo(0, bottom)
-          ..lineTo(0, top + 8)
-          ..quadraticBezierTo(0, top, 8, top)
-          ..lineTo(from, top);
-        for (var i = 1; i <= steps; i++) {
-          final p = i / steps;
-          path.lineTo(
-              from + (to - from) * p, bottom - (bottom - top) * leaving(p));
-        }
-        path.lineTo(to, bottom);
-      } else {
-        path.moveTo(from, bottom);
-        for (var i = 0; i <= steps; i++) {
-          final p = i / steps;
-          path.lineTo(
-              from + (to - from) * p, bottom - (bottom - top) * arriving(p));
-        }
-        path
-          ..lineTo(w - 8, top)
-          ..quadraticBezierTo(w, top, w, top + 8)
-          ..lineTo(w, bottom);
-      }
-      return path..close();
-    }
-
-    final a = song(first: true);
-    final b = song(first: false);
-    canvas.drawPath(a, Paint()..color = Colors.white.withValues(alpha: 0.2));
-    canvas.drawPath(b, Paint()..color = accent.withValues(alpha: 0.72));
-    final edge = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..strokeJoin = StrokeJoin.round;
+    // What both songs share.
     if (enabled) {
-      canvas.drawPath(a, edge..color = Colors.white.withValues(alpha: 0.5));
-      canvas.drawPath(b, edge..color = accent);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTRB(from, 0, to, size.height),
+            const Radius.circular(8)),
+        Paint()..color = accent.withValues(alpha: 0.14),
+      );
     }
 
-    // AutoMix joins on the beat.
+    final bar = Paint()
+      ..strokeWidth = _barWidth
+      ..strokeCap = StrokeCap.round;
+    final count = ((w - _barWidth) / _barStep).floor() + 1;
+    // Centred, so both ends sit the same distance from the edge.
+    final start = (w - (count - 1) * _barStep) / 2;
+    void draw(double x, double mid, double share, int i, Color colour) {
+      final wave = 0.5 +
+          0.28 * math.sin(i * 0.9) +
+          0.22 * math.sin(i * 0.37 + 1.7);
+      final h = math.max(1.0, lane * (0.3 + 0.7 * wave) * share - _barWidth);
+      canvas.drawLine(Offset(x, mid - h / 2), Offset(x, mid + h / 2),
+          bar..color = colour);
+    }
+
+    for (var i = 0; i < count; i++) {
+      final x = start + i * _barStep;
+      final p = to > from ? ((x - from) / (to - from)).clamp(0.0, 1.0) : 0.0;
+      final a = x < from
+          ? 1.0
+          : (x >= to || !enabled ? 0.0 : leaving(p));
+      final b = x > to
+          ? 1.0
+          : (x <= from || !enabled ? 0.0 : arriving(p));
+      if (a > 0.04) {
+        draw(x, topMid, a, i, Colors.white.withValues(alpha: 0.62));
+      }
+      if (b > 0.04) draw(x, bottomMid, b, i + 7, accent);
+    }
+
+    // AutoMix joins on the beat: the grid both songs are locked to.
     if (enabled && automix) {
-      final dot = Paint()..color = Colors.white.withValues(alpha: 0.85);
+      final tick = Paint()
+        ..strokeWidth = 1
+        ..color = Colors.white.withValues(alpha: 0.5);
       for (var i = 0; i <= 4; i++) {
-        canvas.drawCircle(
-            Offset(from + (to - from) * i / 4, size.height - 2), 1.6, dot);
+        final x = from + (to - from) * i / 4;
+        canvas.drawLine(Offset(x, size.height / 2 - 5),
+            Offset(x, size.height / 2 + 5), tick);
       }
     }
   }

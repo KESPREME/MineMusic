@@ -5,7 +5,8 @@
 //
 // The collapse is driven by the scroll offset and only paints and transforms:
 // the title is laid out once and flown, the bar is a painted rectangle, and
-// nothing in the list is relaid because the header changed.
+// nothing in the list is relaid because the header changed. Behind it all is
+// the accent's glow, painted once.
 
 import 'dart:math' as math;
 
@@ -13,8 +14,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design/tokens/motion.dart';
+import '../../theme/amoled_theme.dart';
 import '../../theme/app_font.dart';
 import '../jelly_icon_button.dart';
+import 'glass_card.dart';
 import 'settings_style.dart';
 
 const double _barHeight = 56;
@@ -99,6 +102,17 @@ class _SettingsPageScaffoldState extends State<SettingsPageScaffold>
         backgroundColor: canvas,
         body: Stack(
           children: [
+            // Always in the tree, glow or not: taking it out would shift the
+            // children below and rebuild the scroll view.
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _WashPainter(AmoledTheme.isOn(context)
+                      ? null
+                      : Theme.of(context).colorScheme.primary),
+                ),
+              ),
+            ),
             Positioned.fill(
               top: top + _barHeight,
               child: SafeArea(
@@ -117,7 +131,19 @@ class _SettingsPageScaffoldState extends State<SettingsPageScaffold>
                       SliverPersistentHeader(
                         pinned: true,
                         delegate: _Pinned(
-                            widget.pinned!, widget.pinnedHeight, canvas),
+                          child: widget.pinned!,
+                          height: widget.pinnedHeight,
+                          ground: _Ground(
+                            scroll: _scroll,
+                            canvas: canvas,
+                            accent: AmoledTheme.isOn(context)
+                                ? null
+                                : Theme.of(context).colorScheme.primary,
+                            screen: MediaQuery.sizeOf(context),
+                            top: top + _barHeight,
+                            spacer: expanded - _barHeight,
+                          ),
+                        ),
                       ),
                     SliverToBoxAdapter(
                       child: Column(
@@ -181,12 +207,101 @@ class _Rise extends StatelessWidget {
   }
 }
 
+class _WashPainter extends CustomPainter {
+  _WashPainter(this.accent);
+
+  /// Null in pure black.
+  final Color? accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glow = accent;
+    if (glow != null) SettingsWash.paint(canvas, size, glow);
+  }
+
+  @override
+  bool shouldRepaint(_WashPainter old) => old.accent != accent;
+}
+
+/// The ground under a pinned picture: the same canvas and glow as the page
+/// behind it, so rows pass under it unseen, and a short fade below so they
+/// leave softly instead of being cut.
+class _Ground extends CustomPainter {
+  _Ground({
+    required this.scroll,
+    required this.canvas,
+    required this.accent,
+    required this.screen,
+    required this.top,
+    required this.spacer,
+  }) : super(repaint: scroll);
+
+  final ScrollController scroll;
+  final Color canvas;
+
+  /// Null in pure black, where there is no glow.
+  final Color? accent;
+  final Size screen;
+
+  /// Where the scroll view starts, and how far down it the picture rests.
+  final double top;
+  final double spacer;
+
+  static const double fade = 24;
+
+  @override
+  void paint(Canvas c, Size size) {
+    final offset = scroll.hasClients ? scroll.offset : 0.0;
+    // This box's place on the screen.
+    final y = top + math.max(0.0, spacer - offset);
+    final glow = accent;
+    c.save();
+    c.clipRect(Offset.zero & size);
+    c.drawRect(Offset.zero & size, Paint()..color = canvas);
+    if (glow != null) {
+      c.translate(0, -y);
+      SettingsWash.paint(c, screen, glow);
+    }
+    c.restore();
+
+    final under = ((offset - spacer) / fade).clamp(0.0, 1.0);
+    if (under <= 0) return;
+    final edge = glow == null
+        ? canvas
+        : Color.alphaBlend(
+            glow.withValues(
+                alpha: SettingsWash.alphaAt(y + size.height, screen)),
+            canvas);
+    final rect = Rect.fromLTWH(0, size.height, size.width, fade);
+    c.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            edge.withValues(alpha: under),
+            edge.withValues(alpha: 0),
+          ],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Ground old) =>
+      old.canvas != canvas ||
+      old.accent != accent ||
+      old.screen != screen ||
+      old.top != top ||
+      old.spacer != spacer;
+}
+
 class _Pinned extends SliverPersistentHeaderDelegate {
-  _Pinned(this.child, this.height, this.canvas);
+  _Pinned({required this.child, required this.height, required this.ground});
 
   final Widget child;
   final double height;
-  final Color canvas;
+  final _Ground ground;
 
   @override
   double get minExtent => height;
@@ -196,11 +311,13 @@ class _Pinned extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) =>
-      ColoredBox(color: canvas, child: SizedBox.expand(child: child));
+      CustomPaint(painter: ground, child: SizedBox.expand(child: child));
 
   @override
   bool shouldRebuild(_Pinned old) =>
-      old.child != child || old.height != height || old.canvas != canvas;
+      old.child != child ||
+      old.height != height ||
+      old.ground.shouldRepaint(ground);
 }
 
 class _CollapsingHeader extends StatelessWidget {
@@ -337,8 +454,8 @@ class _CollapsingHeader extends StatelessWidget {
   }
 }
 
-/// The bar's ground: it shrinks with the offset, and gets a hairline once
-/// content is passing under it.
+/// Once content is passing under the collapsed bar, it takes a tint and a
+/// hairline. At rest it paints nothing, so the glow reaches the top.
 class _BarPainter extends CustomPainter {
   _BarPainter({
     required this.scroll,
@@ -355,14 +472,13 @@ class _BarPainter extends CustomPainter {
   @override
   void paint(Canvas c, Size size) {
     final offset = scroll.hasClients ? scroll.offset : 0.0;
-    final height = top + math.max(_barHeight, expanded - offset);
-    c.drawRect(Rect.fromLTWH(0, 0, size.width, height),
-        Paint()..color = canvas.withValues(alpha: 0.96));
     final under = ((offset - (expanded - _barHeight)) / 12).clamp(0.0, 1.0);
-    if (under > 0) {
-      c.drawRect(Rect.fromLTWH(0, height - 1, size.width, 1),
-          Paint()..color = Colors.white.withValues(alpha: 0.1 * under));
-    }
+    if (under <= 0) return;
+    final height = top + _barHeight;
+    c.drawRect(Rect.fromLTWH(0, 0, size.width, height),
+        Paint()..color = canvas.withValues(alpha: 0.82 * under));
+    c.drawRect(Rect.fromLTWH(0, height - 1, size.width, 1),
+        Paint()..color = Colors.white.withValues(alpha: 0.1 * under));
   }
 
   @override
