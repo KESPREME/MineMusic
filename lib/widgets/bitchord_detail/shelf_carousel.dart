@@ -8,6 +8,7 @@ import '../home_sections.dart' show PressableScale;
 import '../themed_album_detail_screen.dart';
 import '../themed_artist_detail_screen.dart';
 import '../themed_playlist_detail_screen.dart';
+import '../art_placeholder.dart';
 
 /// Horizontal carousel shelf for artist discography, featured playlists, and related artists
 /// matching BitChord DetailScreen.kt and Screenshots 4, 5, 6.
@@ -174,17 +175,10 @@ class _ShelfCardBody extends StatelessWidget {
                         memCacheWidth: AppImageCache.cardMemCache,
                         memCacheHeight: AppImageCache.cardMemCache,
                         fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => const Icon(
-                          Icons.album_rounded,
-                          color: Colors.white38,
-                          size: 40,
-                        ),
+                        errorWidget: (_, __, ___) =>
+                            const ArtPlaceholder(icon: Icons.album_rounded),
                       )
-                    : const Icon(
-                        Icons.album_rounded,
-                        color: Colors.white38,
-                        size: 40,
-                      ),
+                    : const ArtPlaceholder(icon: Icons.album_rounded),
               ),
             ),
             const SizedBox(height: 8),

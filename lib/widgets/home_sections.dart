@@ -6,6 +6,7 @@ import 'package:flutter/physics.dart' show SpringSimulation;
 import '../presentation/home/home_tokens.dart' as t;
 import 'glass_surface.dart';
 import 'jelly_press.dart';
+import 'art_placeholder.dart';
 
 /// Shared Home section pieces (spec #67). Geometry comes from
 /// [t.HomeTokens]; typography from the token scale; no magic numbers.
@@ -234,17 +235,9 @@ class RailCard extends StatelessWidget {
                         fit: BoxFit.cover,
                         memCacheWidth: 240,
                         fadeInDuration: const Duration(milliseconds: 200),
-                        errorWidget: (_, __, ___) => Container(
-                            color: t.HomeTokens.placeholderColor(context),
-                            child: const Icon(Icons.music_note_rounded,
-                                color: Colors.white24),
-                          ),
+                        errorWidget: (_, __, ___) => const ArtPlaceholder(),
                       )
-                    : Container(
-                        color: t.HomeTokens.placeholderColor(context),
-                        child: const Icon(Icons.music_note_rounded,
-                            color: Colors.white24),
-                      ),
+                    : const ArtPlaceholder(),
               ),
             ),
             const SizedBox(height: 8),
@@ -314,17 +307,9 @@ class ForYouRow extends StatelessWidget {
                         // Painting one and not the other made a broken cover
                         // read as a deliberate blank tile, which is exactly how
                         // a dead thumbnail went unnoticed for so long.
-                        errorWidget: (_, __, ___) => Container(
-                          color: t.HomeTokens.placeholderColor(context),
-                          child: const Icon(Icons.music_note_rounded,
-                              color: Colors.white24),
-                        ),
+                        errorWidget: (_, __, ___) => const ArtPlaceholder(),
                       )
-                    : Container(
-                        color: t.HomeTokens.placeholderColor(context),
-                        child: const Icon(Icons.music_note_rounded,
-                            color: Colors.white24),
-                      ),
+                    : const ArtPlaceholder(),
               ),
             ),
             const SizedBox(width: 14),

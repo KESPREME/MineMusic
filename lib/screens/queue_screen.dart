@@ -22,6 +22,7 @@ import '../utils/color_utils.dart';
 import '../utils/app_image_cache.dart';
 import '../utils/image_quality_utils.dart';
 import '../theme/amoled_theme.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Queue / Playing Next Screen with Apple Music / Muzo liquid glass design (Image 4).
 class QueueScreen extends StatelessWidget {
@@ -1161,12 +1162,7 @@ child: Column(
   }
 
   Widget _buildArtPlaceholder() {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 20),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 
   /// Honest empty state. It is only reachable when the station is off too:

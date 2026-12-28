@@ -9,6 +9,7 @@ import '../models/playlist.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/themed_playlist_detail_screen.dart';
 import '../theme/amoled_theme.dart';
+import '../widgets/art_placeholder.dart';
 
 class GlassLibrarySearchScreen extends StatefulWidget {
   const GlassLibrarySearchScreen({super.key});
@@ -268,8 +269,8 @@ class _GlassLibrarySearchScreenState extends State<GlassLibrarySearchScreen> {
           leading: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: playlist.imageUrl.isNotEmpty 
-                ? Image.network(playlist.imageUrl, width: 50, height: 50, fit: BoxFit.cover, errorBuilder: (_,__,___) => Container(color: Colors.grey[800], child: const Icon(Icons.music_note)))
-                : Container(color: Colors.grey[800], width: 50, height: 50, child: const Icon(Icons.music_note)),
+                ? Image.network(playlist.imageUrl, width: 50, height: 50, fit: BoxFit.cover, errorBuilder: (_,__,___) => const SizedBox.square(dimension: 50, child: ArtPlaceholder()))
+                : const SizedBox.square(dimension: 50, child: ArtPlaceholder()),
           ),
           title: Text(playlist.name, style: AppFont.style(color: isDark ? Colors.white : Colors.black)),
           subtitle: Text("${playlist.tracks.length} tracks", style: AppFont.style(color: isDark ? Colors.white54 : Colors.black54)),

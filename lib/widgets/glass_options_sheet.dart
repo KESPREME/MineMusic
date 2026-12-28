@@ -26,6 +26,7 @@ import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'art_placeholder.dart';
 
 class GlassOptionsSheet extends StatelessWidget {
   final BuildContext? parentContext;
@@ -552,12 +553,8 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                   memCacheWidth: AppImageCache.thumbnailMemCache,
                   height: 52,
                   fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => Container(
-                    width: 52,
-                    height: 52,
-                    color: Colors.grey[900],
-                    child: const Icon(Icons.music_note, color: Colors.white24),
-                  ),
+                  errorWidget: (_, __, ___) =>
+                      const SizedBox.square(dimension: 52, child: ArtPlaceholder()),
                 ),
               ),
               const SizedBox(width: 14),
@@ -1236,21 +1233,10 @@ class SongInfoDialog extends StatelessWidget {
                               memCacheWidth: AppImageCache.thumbnailMemCache,
                               memCacheHeight: AppImageCache.thumbnailMemCache,
                             fit: BoxFit.cover,
-                            errorWidget: (_, __, ___) => Container(
-                              width: 52,
-                              height: 52,
-                              color: Colors.grey[900],
-                              child: const Icon(Icons.music_note,
-                                  color: Colors.white30),
-                            ),
+                            errorWidget: (_, __, ___) => const SizedBox.square(
+                                dimension: 52, child: ArtPlaceholder()),
                           )
-                        : Container(
-                            width: 52,
-                            height: 52,
-                            color: Colors.grey[900],
-                            child: const Icon(Icons.music_note,
-                                color: Colors.white30),
-                          ),
+                        : const SizedBox.square(dimension: 52, child: ArtPlaceholder()),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -1445,15 +1431,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                               height: 56,
                             ),
                           )
-                        : Container(
-                            color: Colors.grey[900],
-                            width: 56,
-                            height: 56,
-                            child: const Icon(
-                              Icons.music_note,
-                              color: Colors.white24,
-                            ),
-                          ),
+                        : const SizedBox.square(dimension: 56, child: ArtPlaceholder()),
                   ),
                   const SizedBox(width: 16),
                   Expanded(

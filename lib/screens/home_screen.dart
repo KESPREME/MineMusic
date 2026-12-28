@@ -51,6 +51,7 @@ import '../widgets/themed_trending_now_screen.dart';
 import '../core/navigation/root_navigator.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/read_signature.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Home: a curated listening environment.
 ///
@@ -729,17 +730,11 @@ class _SquareRailSection extends StatelessWidget {
                                     memCacheWidth: 240,
                                     fadeInDuration:
                                         const Duration(milliseconds: 200),
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.06)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(),
                                   )
                                 // PARTIAL support (spec #8): placeholder,
                                 // item retained — never a dead card.
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.06),
-                                    child: const Icon(Icons.music_note_rounded,
-                                        color: Colors.white24),
-                                  ),
+                                : const ArtPlaceholder(),
                           ),
                         )),
                         const SizedBox(height: 8),
@@ -2137,14 +2132,10 @@ class _PlaylistsSection extends StatelessWidget {
                                     imageUrl: playlist.imageUrl,
                                     fit: BoxFit.cover,
                                     memCacheWidth: 280,
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.05)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(
+                                        icon: Icons.queue_music_rounded),
                                   )
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.05),
-                                    child: const Icon(Icons.queue_music_rounded,
-                                        color: Colors.white24)),
+                                : const ArtPlaceholder(icon: Icons.queue_music_rounded),
                           ),
                         ),
                             Positioned(

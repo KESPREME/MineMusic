@@ -1,5 +1,4 @@
-// Keep, might be used for local artwork in future
-// import 'package:cached_network_image/cached_network_image.dart'; // Commented out
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'jelly_icon_button.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +6,8 @@ import '../models/track.dart';
 import '../providers/music_provider.dart';
 import 'themed_options_sheet.dart';
 import 'glass_snackbar.dart';
+import 'art_placeholder.dart';
+import '../design/tokens/motion.dart';
 
 class TrackTile extends StatelessWidget {
   final Track track;
@@ -30,49 +31,30 @@ class TrackTile extends StatelessWidget {
     super.key,
   });
 
-  Widget _buildArtworkWidget(BuildContext context, ThemeData theme) {
+  Widget _buildArtworkWidget(BuildContext context) {
     final artworkSize = dense ? 40.0 : 50.0;
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
     final cacheSize = (artworkSize * pixelRatio).round();
 
-    if (track.albumArtUrl.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(dense ? 4 : 6),
-        child: Image.network( // Replaced CachedNetworkImage
-          track.albumArtUrl,
-          width: artworkSize,
-          height: artworkSize,
-          cacheWidth: cacheSize,
-          cacheHeight: cacheSize,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) => Container(
-            width: artworkSize,
-            height: artworkSize,
-            color: theme.colorScheme.surfaceContainerHighest,
-            child: Icon(Icons.broken_image, size: artworkSize * 0.6, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-          ),
-          loadingBuilder: (context, child, loadingProgress) {
-            if (loadingProgress == null) return child;
-            return Container(
+    final placeholder = SizedBox.square(
+      dimension: artworkSize,
+      child: const ArtPlaceholder(),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(dense ? 4 : 6),
+      child: track.albumArtUrl.isEmpty
+          ? placeholder
+          : CachedNetworkImage(
+              imageUrl: track.albumArtUrl,
               width: artworkSize,
               height: artworkSize,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: Center(child: CircularProgressIndicator(value: loadingProgress.expectedTotalBytes != null ? loadingProgress.cumulativeBytesLoaded / loadingProgress.expectedTotalBytes! : null, strokeWidth: 2.0,)),
-            );
-          },
-        ),
-      );
-    } else {
-      return Container(
-        width: artworkSize,
-        height: artworkSize,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(dense ? 4 : 6),
-          color: theme.colorScheme.surfaceContainerHighest,
-        ),
-        child: Icon(Icons.music_note, size: artworkSize * 0.6, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-      );
-    }
+              memCacheWidth: cacheSize,
+              fit: BoxFit.cover,
+              fadeInDuration: Motion.fast,
+              placeholder: (_, __) => placeholder,
+              errorWidget: (_, __, ___) => placeholder,
+            ),
+    );
   }
 
   @override
@@ -87,7 +69,7 @@ class TrackTile extends StatelessWidget {
     return ListTile(
       tileColor: backgroundColor, // Apply background color
       contentPadding: EdgeInsets.symmetric(horizontal: dense ? 12.0 : 16.0, vertical: dense ? 4.0 : 8.0),
-      leading: _buildArtworkWidget(context, theme),
+      leading: _buildArtworkWidget(context),
       title: Text(
         track.trackName,
         style: (dense ? theme.textTheme.bodyLarge : theme.textTheme.titleMedium)?.copyWith(

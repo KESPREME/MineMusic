@@ -27,6 +27,7 @@ import '../../utils/image_quality_utils.dart';
 import '../collection/collection_kit.dart';
 import '../glass_surface.dart';
 import '../home_sections.dart' show PressableScale;
+import '../art_placeholder.dart';
 
 /// What the Suggested tab offers: ranked sources merged, de-duplicated, first
 /// [limit]. Pure so it can be tested.
@@ -261,7 +262,7 @@ class _SongAddRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final art = track.albumArtUrl;
-    final placeholder = Container(color: Colors.white.withValues(alpha: 0.06), child: const Icon(Icons.music_note_rounded, color: Colors.white24));
+    const placeholder = ArtPlaceholder();
     return Semantics(
       button: !added,
       enabled: !added,

@@ -19,6 +19,7 @@ import '../../widgets/covered_gate.dart';
 import '../../widgets/blurred_backdrop.dart';
 import '../../widgets/jelly_press.dart';
 import '../../widgets/baked_shadow.dart';
+import '../../widgets/art_placeholder.dart';
 
 /// Full-screen discovery card representing a song in the vertical feed.
 /// Features full-bleed blurred album art background or video canvas loop,
@@ -872,28 +873,10 @@ class _AlbumCover extends StatelessWidget {
                   memCacheWidth: AppImageCache.heroMemCache,
                   memCacheHeight: AppImageCache.heroMemCache,
                   fit: BoxFit.cover,
-                  placeholder: (_, __) => Container(
-                    color: const Color(0xFF1C1C1E),
-                    child: const Center(
-                      child: Icon(Icons.music_note_rounded,
-                          size: 48, color: Colors.white24),
-                    ),
-                  ),
-                  errorWidget: (_, __, ___) => Container(
-                    color: const Color(0xFF1C1C1E),
-                    child: const Center(
-                      child: Icon(Icons.music_note_rounded,
-                          size: 48, color: Colors.white24),
-                    ),
-                  ),
+                  placeholder: (_, __) => const ArtPlaceholder(),
+                  errorWidget: (_, __, ___) => const ArtPlaceholder(),
                 )
-              : Container(
-                  color: const Color(0xFF1C1C1E),
-                  child: const Center(
-                    child: Icon(Icons.music_note_rounded,
-                        size: 48, color: Colors.white24),
-                  ),
-                ),
+              : const ArtPlaceholder(),
         ),
       ),
     );

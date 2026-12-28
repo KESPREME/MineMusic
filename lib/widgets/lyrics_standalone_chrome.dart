@@ -24,6 +24,7 @@ import 'audio_quality_language_sheet.dart';
 import 'glass_options_sheet.dart';
 import 'jelly_press.dart';
 import 'thin_slider.dart';
+import 'art_placeholder.dart';
 
 /// Blurred artwork under a dark scrim.
 class LyricsStandaloneBackground extends StatelessWidget {
@@ -435,11 +436,6 @@ class _ArtPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 24),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 }

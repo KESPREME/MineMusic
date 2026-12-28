@@ -21,6 +21,7 @@ import 'jelly_press.dart';
 import 'player_dock.dart';
 import 'seek_zone.dart';
 import 'track_swap.dart';
+import 'art_placeholder.dart';
 
 /// Floating liquid-glass mini player matching Muzo sizing (Image 2)
 /// with Previous, Play/Pause, Next inline controls and soft dynamic
@@ -691,7 +692,7 @@ class _PressSquishState extends State<_PressSquish> {
 /// The pill's cover: a URL from the network cache, or a file on the device
 /// (a local song's embedded cover, a download's saved art).
 Widget _pillArt(String url, double size) {
-  final placeholder = Container(width: size, height: size, color: Colors.grey[900]);
+  final placeholder = SizedBox.square(dimension: size, child: const ArtPlaceholder());
   if (url.isEmpty) return placeholder;
   if (!url.contains('://')) {
     final f = File(url);

@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../design/tokens/motion.dart';
 import '../../models/track.dart';
+import '../../widgets/art_placeholder.dart';
 
 /// Top floating liquid-glass island pill with 5 core actions and a
 /// flowy fluid contextual dropdown menu (matching Muzo reference video).
@@ -562,7 +563,7 @@ class SongCodeDialog extends StatelessWidget {
                                 memCacheWidth: AppImageCache.thumbnailMemCache,
                                 memCacheHeight: AppImageCache.thumbnailMemCache,
                               )
-                          : Container(color: Colors.white10),
+                          : const ArtPlaceholder(),
                     ),
                   ),
                   const SizedBox(height: 18),

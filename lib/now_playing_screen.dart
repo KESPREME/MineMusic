@@ -46,6 +46,7 @@ import '../screens/queue_screen.dart';
 import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import 'widgets/fallback_network_image.dart';
+import 'widgets/art_placeholder.dart';
 
 /// Full-screen Now Playing experience matching Apple Music / Muzo liquid glass UI/UX
 /// and BitChord full-bleed hero artwork architecture.
@@ -2588,12 +2589,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
   }
 
   Widget _buildArtPlaceholder() {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 48),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 
   String _formatTime(Duration d) {
