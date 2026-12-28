@@ -29,6 +29,11 @@
   How the test binding schedules frames: benchmarkLive (default), fullyLive,
   fadePointers or onlyPumps. See the comment in perf_scenarios_test.dart.
 
+.PARAMETER Apk
+  A profile APK built earlier from integration_test/perf_scenarios_test.dart. The run
+  installs it instead of building, so one build can be measured twice, and two
+  builds can be measured turn about on a phone at the same temperature.
+
 .PARAMETER ReportOnly
   Skip the phone and the run; rebuild the report from what is in build/perf.
 
@@ -47,6 +52,7 @@ param(
     [string]$Only,
     [ValidateSet('benchmarkLive', 'fullyLive', 'fadePointers', 'onlyPumps')]
     [string]$FramePolicy = 'benchmarkLive',
+    [string]$Apk,
     [switch]$ReportOnly
 )
 
@@ -223,6 +229,10 @@ $driveArgs = @(
     "--dart-define=PERF_FRAME_POLICY=$FramePolicy"
 )
 if ($Only) { $driveArgs += "--dart-define=PERF_ONLY=$Only" }
+if ($Apk) {
+    if (-not (Test-Path $Apk)) { Stop-Perf "APK not found: $Apk" }
+    $driveArgs += "--use-application-binary=$((Resolve-Path $Apk).Path)"
+}
 
 Write-Host ''
 Write-Host "flutter $($driveArgs -join ' ')" -ForegroundColor DarkGray
