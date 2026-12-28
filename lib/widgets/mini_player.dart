@@ -82,6 +82,9 @@ class _PillProgress extends StatefulWidget {
 class _PillProgressState extends State<_PillProgress> {
   /// The position's whole seconds: all the bar draws.
   late int _seconds = widget.musicProvider.position.inSeconds;
+
+  /// The song [_seconds] was last checked against.
+  String? _trackId;
   StreamSubscription<Duration>? _positions;
 
   @override
@@ -120,6 +123,16 @@ class _PillProgressState extends State<_PillProgress> {
   Widget build(BuildContext context) {
     final musicProvider = widget.musicProvider;
     final duration = musicProvider.duration;
+    final trackId = musicProvider.currentTrack?.id;
+    final covered = CoveredScope.of(context);
+    if (trackId != _trackId) {
+      _trackId = trackId;
+      // A transition moved on: the reading held is the old song's, and the new
+      // length under it would put the line somewhere neither song is.
+      if (musicProvider.sessionHandover.value?.toId == trackId) {
+        _seconds = musicProvider.position.inSeconds;
+      }
+    }
     double progress = 0.0;
     if (duration.inSeconds > 0) {
       progress = (_seconds / duration.inSeconds).clamp(0.0, 1.0);
@@ -132,6 +145,11 @@ class _PillProgressState extends State<_PillProgress> {
       ui: musicProvider.transitionState,
       totalMs: duration.inMilliseconds,
       mixColor: widget.accent,
+      handover: musicProvider.sessionHandover,
+      trackId: trackId,
+      fraction: progress,
+      enabled: !covered,
+      seeks: musicProvider.seekEvents,
       builder: (context, zone) => SizedBox(
         height: 2,
         width: double.infinity,
@@ -169,6 +187,12 @@ class _HairlinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final track = Offset.zero & size;
     canvas.drawRect(track, Paint()..color = Colors.white.withValues(alpha: 0.07));
+    // The same baton pass as the player's scrubber, on two pixels.
+    final baton = zone.baton;
+    if (baton != null) {
+      SeekZonePaint.baton(canvas, track, baton, fraction: progress, fill: fill);
+      return;
+    }
     SeekZonePaint.under(canvas, track, zone);
     if (progress > 0) {
       canvas.drawRect(
@@ -440,6 +464,16 @@ class _PillBody extends StatelessWidget {
     );
   }
 
+  /// The cover, changing with the title when a transition moves the session on.
+  Widget _cover(Track track, MusicProvider musicProvider, double size) {
+    final handover = musicProvider.sessionHandover.value;
+    return CoverDissolve(
+      identity: handover?.serial,
+      animate: handover?.toId == track.id,
+      child: _pillArt(track.albumArtUrl, size),
+    );
+  }
+
   Widget _buildInlineContent(Track currentTrack, MusicProvider musicProvider) {
     return Padding(
       key: const ValueKey('mini_inline_content'),
@@ -451,7 +485,7 @@ class _PillBody extends StatelessWidget {
             corner: 8.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(8.0),
-            child: _pillArt(currentTrack.albumArtUrl, 32),
+            child: _cover(currentTrack, musicProvider, 32),
           ),
           ),
           const SizedBox(width: 8),
@@ -516,7 +550,7 @@ class _PillBody extends StatelessWidget {
             corner: 10.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(10.0),
-            child: _pillArt(currentTrack.albumArtUrl, 36),
+            child: _cover(currentTrack, musicProvider, 36),
           ),
           ),
           const SizedBox(width: 10),
