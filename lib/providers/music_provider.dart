@@ -3990,8 +3990,9 @@ for (final track in releases)
     _clearError();
 
     try {
-      // Stop current playback if any
-      if (_isPlaying) {
+      // Stop current playback if any. A paused song too: left loaded, the play
+      // button sounds it under the new song's title while that one resolves.
+      if (_isPlaying || _audioService.hasLoadedSource) {
         await _audioService.stop();
       }
 

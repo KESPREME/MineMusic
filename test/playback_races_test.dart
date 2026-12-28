@@ -106,6 +106,23 @@ void main() {
     expect(provider.currentTrack?.id, a.id);
   });
 
+  test('play pressed while a song loads over a paused one', () async {
+    await start();
+    await playingA();
+    await provider.pauseTrack();
+    await settle();
+    await tappedB();
+
+    unawaited(provider.resumeTrack());
+    await settle();
+    expect(audio.audible, isNot(a.id),
+        reason: 'the screen shows B: A must not start sounding under it');
+
+    resolver.finish(b.id);
+    await settle();
+    expect(audio.audible, b.id);
+  });
+
   test('stop while a song loads stays stopped', () async {
     await start();
     await playingA();
