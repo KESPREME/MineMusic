@@ -25,7 +25,6 @@
 // only at a smaller scale, so it is the same picture, not an approximation of
 // its look. test/blurred_backdrop_test.dart compares the two pixel for pixel.
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -231,7 +230,6 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
 
   /// Images that were replaced while their fade-out may still be painting.
   final List<ui.Image> _retired = <ui.Image>[];
-  Timer? _retireTimer;
 
   @override
   void didChangeDependencies() {
@@ -256,7 +254,6 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
   void dispose() {
     _detach();
     _generation++;
-    _retireTimer?.cancel();
     _source?.dispose();
     _baked?.dispose();
     for (final i in _retired) {
@@ -387,14 +384,26 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
   /// True from a change of image until its first bake lands.
   bool _washPending = true;
 
-  void _retire(ui.Image image) {
-    _retired.add(image);
-    _retireTimer?.cancel();
-    _retireTimer = Timer(widget.fade + const Duration(milliseconds: 250), () {
-      for (final i in _retired) {
+  void _retire(ui.Image image) => _retired.add(image);
+
+  /// Frees the replaced washes that no picture of the cross-fade holds any more.
+  ///
+  /// Not on a timer: a fade stands still while its tickers are off (a page under
+  /// the open player), so how long an old picture is still drawn is not known.
+  void _release(List<Widget> layers) {
+    if (_retired.isEmpty) return;
+    final held = <ui.Image?>{for (final w in layers) _fadingIn(w).pic.image};
+    final free = <ui.Image>[
+      for (final i in _retired)
+        if (!held.contains(i)) i,
+    ];
+    if (free.isEmpty) return;
+    _retired.removeWhere(free.contains);
+    // After the frame: the RawImage that drew one of these is updated in it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final i in free) {
         i.dispose();
       }
-      _retired.clear();
     });
   }
 
@@ -432,10 +441,11 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
           switchOutCurve: Curves.easeIn,
           transitionBuilder: (pic, fade) =>
               _Fading(fade: fade, pic: pic as _Pic),
-          layoutBuilder: (current, previous) => _FadeStack(
-            opacity: widget.opacity,
-            layers: <Widget>[...previous, if (current != null) current],
-          ),
+          layoutBuilder: (current, previous) {
+            final layers = <Widget>[...previous, if (current != null) current];
+            _release(layers);
+            return _FadeStack(opacity: widget.opacity, layers: layers);
+          },
           child: child,
         );
       },
@@ -488,6 +498,9 @@ class _Fading extends StatelessWidget {
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
+/// The picture inside what [AnimatedSwitcher] hands its layout.
+_Fading _fadingIn(Widget w) => (w is KeyedSubtree ? w.child : w) as _Fading;
+
 /// Draws the pictures of a cross-fade, bottom to top, each at the alpha that
 /// makes the stack come out as [opacity] applied to the whole of it
 /// ([crossFadeAlphas]), without an offscreen layer.
@@ -506,7 +519,7 @@ class _FadeStack extends StatelessWidget {
   Widget build(BuildContext context) {
     final shown = <(Key?, _Fading)>[];
     for (final w in layers) {
-      final fading = (w is KeyedSubtree ? w.child : w) as _Fading;
+      final fading = _fadingIn(w);
       if (fading.pic.paints) shown.add((w.key, fading));
     }
     return ListenableBuilder(
