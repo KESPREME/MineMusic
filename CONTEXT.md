@@ -830,11 +830,12 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `SeekZoneHost` owns the animations, `ThinSlider(zone:)` and the mini player's hairline paint
   them. The old bracket under the bar is gone. Material You screens (player, queue, wavy
   bar) deliberately have NO transition UI: they are being rebuilt in Material 3 Expressive.
-- Beats are tracked by the Dart spectral-flux tracker in `audio_analyzer.dart`. The neural tracker
-  of AM3 and its native runtime are gone (docs/PLAN-automix-v4.md); old `bt` rows in
-  `TrackAnalysis.src` are still read as full rows and are not measured again, and
-  `beat_model_cleanup.dart` deletes the model older installs downloaded. `beat_grid_stats.dart`
-  (bpm and confidence from a list of beats) is kept, unused, for its replacement. The key is
+- Beats, bar lines and the vocal curve come from TinyBeat (`tiny_beat_net.dart`, `tiny_beat.dart`,
+  weights in `tiny_beat_weights.dart`, GENERATED): a 57k-parameter net in pure Dart, trained in
+  `tool/tiny_beat/` (README there: results, data, how to rebuild). No native runtime, no download;
+  `beat_model_cleanup.dart` deletes the model older installs downloaded. Rows are
+  `TrackAnalysis.src` `tb`, version 4; older rows are measured again. Confidence >= 0.55 means the
+  bar lines are right about 84 % of the time; 3/4 songs are capped below it on purpose. The key is
   `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: keys >= 4 Camelot steps apart
   cap a B overlap at 8 beats, Mix length Long needs keys <= 1 step apart; an unknown or weak key
   changes nothing.

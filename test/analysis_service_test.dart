@@ -132,8 +132,8 @@ void main() {
     expect(r.results, 1);
   });
 
-  test('a saved row from either tracker is final: loaded, never measured again', () async {
-    for (final src in [TrackAnalysis.srcBeatThis, TrackAnalysis.srcDsp]) {
+  test('a saved row of this version is final whatever its src: loaded, never measured again', () async {
+    for (final src in [TrackAnalysis.srcTinyBeat, TrackAnalysis.srcDsp]) {
       final store = MemoryAnalysisStore();
       await store.write(TrackAnalysis(
           trackId: 'a', durationMs: 200000, bpm: 98, beatConfidence: 0.8, src: src));

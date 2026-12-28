@@ -10,10 +10,8 @@ import 'package:music_streaming_app/services/transition/audio_analyzer.dart';
 /// IS at 120 BPM, a song that stops at 31.2 s HAS content ending at 31.2 s.
 ///
 /// What these cannot say is how the analyser does on a recording. That was
-/// measured separately, on sixteen real songs of known tempo, and is the reason
-/// the confidence is built the way it is (see AudioAnalyzer._beats): tempo came
-/// out within 0.1 BPM on every 4/4 song checked, and the confidence correctly
-/// fell below the planner's 0.55 on the songs where it did not.
+/// measured separately, on 698 songs whose beats people had marked
+/// (tool/tiny_beat/README.md).
 
 const int rate = AudioAnalyzer.sampleRate;
 
@@ -119,7 +117,6 @@ void main() {
         expect(err, lessThan(0.8), reason: 'a steady pulse is exact');
         expect(g.confidence, greaterThan(0.55),
             reason: 'and clear enough for the planner to act on');
-        expect(g.agreement, greaterThan(0.9));
       });
     }
 

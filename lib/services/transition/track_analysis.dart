@@ -39,14 +39,16 @@ class TrackAnalysis {
   /// now; a row that has it is a full measurement and is used as it stands.
   static const String srcBeatThis = 'bt';
 
-  /// [src]: the beat grid came from the Dart spectral-flux tracker (and a row written before
+  /// [src]: the beat grid and the vocal curve came from TinyBeat (tiny_beat.dart).
+  static const String srcTinyBeat = 'tb';
+
+  /// [src]: the beat grid came from the spectral-flux tracker TinyBeat replaced (and a row written before
   /// [src] existed, which could only have come from there).
   static const String srcDsp = 'dsp';
 
   /// [src]: a fast first pass over a PART of the song (its head fetched for a mix, or its last 75 s):
   /// every time is on the song's own timeline, the fields the part cannot know are 0, and the loudness
-  /// is approximate ([lufsApprox]). A full analysis replaces it. The beat grid in it came from either
-  /// tracker.
+  /// is approximate ([lufsApprox]). A full analysis replaces it.
   static const String srcRegion = 'region';
 
   /// Bump when the analyser changes in a way that makes old results wrong.
@@ -58,9 +60,9 @@ class TrackAnalysis {
   /// reads (the keys default to 0) but is not usable, so the song is measured
   /// again, lazily, the next time AutoMix wants it.
   ///
-  /// Still 3 after [src] and [key] were added: an old row reads them as 'dsp' and no key, which is
-  /// what it is, and it stays in use.
-  static const int currentVersion = 3;
+  /// 4: beats, bar lines and the vocal curve come from TinyBeat. The tracker before it had the bar
+  /// lines right in one song in six, so every older row is measured again.
+  static const int currentVersion = 4;
 
   final String trackId;
 
@@ -106,7 +108,7 @@ class TrackAnalysis {
   /// Loudness of each consecutive second, LUFS.
   final List<double> levelsLufs;
 
-  /// Where the beat grid came from: [srcBeatThis], [srcDsp] or [srcRegion].
+  /// Where the beat grid came from: [srcTinyBeat] or [srcRegion] (older rows: [srcDsp], [srcBeatThis]).
   final String src;
 
   /// The musical key as a Camelot code ("8A", "12B"), '' when not measured.
@@ -165,8 +167,6 @@ class TrackAnalysis {
     final b = math.min(vocal.length, (toMs - vocalFromMs + 999) ~/ 1000);
     return b > a ? (a, b) : null;
   }
-
-  bool get fromBeatModel => src == srcBeatThis;
 
   bool get isRegion => src == srcRegion;
 
@@ -259,9 +259,7 @@ class TrackAnalysis {
         levelsLufs: ((m['lv'] as List?) ?? const <Object>[])
             .map((e) => (e as num).toDouble() / 10)
             .toList(growable: false),
-        src: m['src'] == srcBeatThis
-            ? srcBeatThis
-            : (m['src'] == srcRegion ? srcRegion : srcDsp),
+        src: const [srcTinyBeat, srcRegion, srcBeatThis].contains(m['src']) ? m['src'] as String : srcDsp,
         regionFromMs: (m['rf'] as num?)?.toInt() ?? 0,
         regionToMs: (m['rt'] as num?)?.toInt() ?? 0,
         key: (m['k'] as String?) ?? '',

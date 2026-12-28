@@ -3,17 +3,16 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
 
-/// THE ANALYSIS RECORD AFTER BEAT THIS! (AM3): `src` and the key are new, version stays 3, and
-/// every row already on a phone still reads.
+/// THE ANALYSIS RECORD: every row already on a phone still reads, and one from before TinyBeat
+/// (version 4) is measured again.
 void main() {
   test('a version-3 row written before src and key existed reads as a dsp row with no key', () {
     const old = '{"v":3,"id":"a","dur":200000,"as":0,"os":0,"ce":190000,"mo":150000,"mi":0,'
         '"bpm":124.0,"bc":0.8,"b":[0,484,968,1452,1936,2420,2904,3388],"db":[0,1936],"lu":-14.0,"lv":[-14]}';
     final a = TrackAnalysis.decode(old)!;
     expect(a.version, 3);
-    expect(a.isUsable, isTrue, reason: 'it still plans a mix');
+    expect(a.isUsable, isFalse, reason: 'its beats came from the old tracker');
     expect(a.src, TrackAnalysis.srcDsp);
-    expect(a.fromBeatModel, isFalse);
     expect(a.key, '');
     expect(a.keyConf, 0);
     expect(a.musicalKey, isNull);
@@ -36,18 +35,17 @@ void main() {
       durationMs: 200000,
       bpm: 128,
       beatConfidence: 0.91,
-      src: TrackAnalysis.srcBeatThis,
+      src: TrackAnalysis.srcTinyBeat,
       key: '8A',
       keyConf: 0.8123456,
     );
     final b = TrackAnalysis.decode(a.encode())!;
-    expect(b.src, TrackAnalysis.srcBeatThis);
-    expect(b.fromBeatModel, isTrue);
+    expect(b.src, TrackAnalysis.srcTinyBeat);
     expect(b.key, '8A');
     expect(b.keyConf, closeTo(0.812, 1e-9), reason: 'stored to a thousandth');
     expect(b.musicalKey!.camelot, '8A');
     expect(b.version, TrackAnalysis.currentVersion);
-    expect(TrackAnalysis.currentVersion, 3);
+    expect(TrackAnalysis.currentVersion, 4);
   });
 
   test('a row without a key adds nothing for one to the JSON', () {
