@@ -3329,7 +3329,8 @@ for (final track in releases)
                   .timeout(const Duration(milliseconds: 1500), onTimeout: () => null) ??
               '';
         }
-        return _audioService.buildSource(
+        // Awaited so that a failure lands in the catch below.
+        return await _audioService.buildSource(
           url: path,
           isLocal: true,
           title: t.trackName,
@@ -3346,7 +3347,7 @@ for (final track in releases)
         durationMs: t.durationMs,
       ));
       if (r == null || r.url.isEmpty) return null;
-      return _audioService.buildSource(
+      return await _audioService.buildSource(
         url: r.url,
         headers: r.userAgent == null ? null : {'User-Agent': r.userAgent!},
         title: t.trackName,

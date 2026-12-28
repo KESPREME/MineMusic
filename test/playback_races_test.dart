@@ -71,6 +71,22 @@ void main() {
     expect(provider.currentTrack?.id, b.id);
   }
 
+  test('a previous song whose source cannot be built is left out quietly',
+      () async {
+    await start();
+    audio.unbuildable.add(a.id);
+    resolver
+      ..finish(a.id)
+      ..finish(c.id);
+
+    // C is tapped, so A is the song put back in front of it.
+    await provider.playTrackList([a, c], initialIndex: 1, playlistId: 'first');
+    await settle();
+
+    expect(audio.audible, c.id);
+    expect(audio.window, [c.id]);
+  });
+
   test('next while the tapped song loads plays the one after it', () async {
     await start();
     await playingA();

@@ -6,6 +6,7 @@
 // stays true on a stopped player and a seek on it still moves the index.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter/services.dart';
@@ -61,6 +62,9 @@ class FakeAudio extends Fake implements AudioService {
     _playing.add(value);
   }
 
+  /// Songs whose source cannot be built (a full disk, a bad path).
+  final Set<String> unbuildable = <String>{};
+
   @override
   Future<IndexedAudioSource?> buildSource({
     String? url,
@@ -71,9 +75,11 @@ class FakeAudio extends Fake implements AudioService {
     String? artUri,
     String? id,
     bool cacheWrites = true,
-  }) async =>
-      AudioSource.uri(Uri.parse('http://fake/$id'),
-          tag: MediaItem(id: id!, title: title ?? ''));
+  }) async {
+    if (unbuildable.contains(id)) throw const FileSystemException('no space');
+    return AudioSource.uri(Uri.parse('http://fake/$id'),
+        tag: MediaItem(id: id!, title: title ?? ''));
+  }
 
   String _idOf(AudioSource s) =>
       ((s as IndexedAudioSource).tag as MediaItem).id;
