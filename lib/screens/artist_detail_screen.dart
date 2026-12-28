@@ -19,6 +19,7 @@ import '../utils/artwork_palette_resolver.dart';
 import '../utils/image_quality_utils.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
 import '../widgets/fallback_network_image.dart';
+import '../widgets/baked_shadow.dart';
 
 /// Aspect ratio for artist hero photography matching BitChord ARTIST_PHOTO_RATIO in DetailScreen.kt
 const double _kArtistPhotoRatio = 0.95;
@@ -432,7 +433,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
+            child: BakedShadowText(
               _resolvedArtistName,
               key: const ValueKey('artist_name'),
               textAlign: TextAlign.center,

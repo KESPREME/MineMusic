@@ -402,6 +402,7 @@ class _SearchScreenState extends State<SearchScreen>
                     child: Row(
                       children: [
                         GlassCircleButton(
+                          placement: GlassPlacement.floating,
                           icon: Icons.home_outlined,
                           semanticLabel: 'Close search',
                           onTap: () {

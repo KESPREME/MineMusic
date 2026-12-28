@@ -5,6 +5,10 @@
 //   adb install -r build/app/outputs/flutter-apk/app-profile.apk, then open the app
 //
 // Read it with `adb logcat -s flutter | grep LAYER`.
+//
+// At each stop it also prints `SHOT <name>` and holds still for a moment, so
+// `adb exec-out screencap -p` can take the same pictures before and after a
+// change: tool/perf/shot_tour.sh does that.
 
 // ignore_for_file: invalid_use_of_protected_member
 
@@ -16,6 +20,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:music_streaming_app/main.dart' as app;
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/widgets/library/library_shelves.dart';
 import 'package:music_streaming_app/widgets/themed_nav_bar.dart';
 import 'package:provider/provider.dart';
 
@@ -120,7 +125,25 @@ void main() {
       await ms(900);
     }
 
-    _probe(t, 'home-idle');
+    // The app's own "Update available" sheet can open at any time after a launch.
+    Future<void> dismissUpdateSheet() async {
+      final later = find.text('Later').hitTestable();
+      if (later.evaluate().isEmpty) return;
+      await t.tap(later.first, warnIfMissed: false);
+      await ms(900);
+    }
+
+    Future<void> stop(String where) async {
+      await dismissUpdateSheet();
+      _probe(t, where);
+      debugPrint('SHOT $where');
+      await ms(2200);
+    }
+
+    // The app opens on the tab it was left on.
+    music.requestTab(0);
+    await ms(1200);
+    await stop('home-idle');
     const path = '/sdcard/Music/perf_fixture.mp3';
     final tracks = [
       for (var i = 0; i < 12; i++)
@@ -136,28 +159,70 @@ void main() {
     await ms(3500);
     await music.pauseTrack();
     await ms(800);
-    _probe(t, 'home-mini');
+    await stop('home-mini');
+    final page = find
+        .byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical)
+        .hitTestable();
+    for (var i = 1; i <= 3; i++) {
+      if (page.evaluate().isEmpty) break;
+      await t.drag(page.first, const Offset(0, -430), warnIfMissed: false);
+      await ms(1400);
+      await stop('home-scrolled-$i');
+    }
     music.requestTab(2);
     await ms(1200);
-    _probe(t, 'library');
+    await stop('library');
+    await dismissUpdateSheet();
     await t.tap(find.text('Liked Songs').hitTestable().first, warnIfMissed: false);
     await ms(150);
     _probe(t, 'push-mid');
     await ms(1300);
-    _probe(t, 'liked');
+    await stop('liked');
+    if (page.evaluate().isNotEmpty) {
+      await t.drag(page.first, const Offset(0, -300), warnIfMissed: false);
+      await ms(900);
+      await stop('liked-scrolled');
+    }
     await back();
     await t.tap(find.byWidgetPredicate((w) => '${w.runtimeType}' == 'MiniPlayer').hitTestable().first,
         warnIfMissed: false);
     await ms(160);
     _probe(t, 'player-mid');
     await ms(1800);
-    _probe(t, 'player');
+    await stop('player');
     for (final tab in ['Lyrics tab', 'Queue tab']) {
       await t.tap(
           find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tab).hitTestable().first,
           warnIfMissed: false);
       await ms(1500);
-      _probe(t, tab);
+      await stop(tab.split(' ').first);
     }
+    await back();
+    await back();
+    music.requestTab(2);
+    await ms(1500);
+    final card = find.byType(LibraryArtCard).hitTestable();
+    if (card.evaluate().isNotEmpty) {
+      await t.longPress(card.first, warnIfMissed: false);
+      await ms(1500);
+      await stop('options-sheet');
+      await back();
+    }
+    final playlists = find.text('Your Playlists').hitTestable();
+    if (playlists.evaluate().isNotEmpty) {
+      await t.tap(playlists.first, warnIfMissed: false);
+      await ms(1500);
+      await stop('playlists');
+      await back();
+    }
+    final search = find.descendant(
+        of: find.byType(ThemedNavBar), matching: find.byIcon(Icons.search_rounded));
+    if (search.hitTestable().evaluate().isNotEmpty) {
+      await t.tap(search.hitTestable().first, warnIfMissed: false);
+      await ms(2000);
+      await stop('search');
+      await back();
+    }
+    debugPrint('SHOT end');
   });
 }

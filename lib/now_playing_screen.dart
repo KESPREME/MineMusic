@@ -29,6 +29,7 @@ import '../widgets/audio_output_sheet.dart';
 import '../widgets/liquid_glass_pill.dart';
 import '../widgets/lyric_caption.dart';
 import '../widgets/lyric_providers_sheet.dart';
+import '../widgets/edge_fade_mask.dart';
 import '../widgets/lower_half_tap.dart';
 import '../widgets/lyric_strip.dart';
 import '../widgets/scroll_collapse_tracker.dart';
@@ -223,10 +224,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// radius rather than holding it, so the small end reads as a card.
   static const double _kHeroStartRadius = 20;
 
-  /// Hoisted so the fade shaders are not re-allocated per frame.
-  static const LinearGradient _kOpaqueFade = LinearGradient(
-    colors: [Colors.white, Colors.white],
-  );
+  /// Hoisted so the fade shader's gradient is not re-allocated per frame.
   static const LinearGradient _kBottomFade = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
@@ -234,7 +232,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     stops: [0.0, 0.58, 1.0],
   );
 
-  static Shader _heroOpaqueMask(Rect bounds) => _kOpaqueFade.createShader(bounds);
   static Shader _heroBottomMask(Rect bounds) => _kBottomFade.createShader(bounds);
 
   /// The shape of the hero's picture, read from its decode (see ArtAspectProbe).
@@ -1358,12 +1355,13 @@ child: Transform.scale(
         // Own repaint boundary. Without one this subtree is re-rasterised on
         // every frame of the flight; with one, the artwork rasterises once and
         // only the layer matrix changes. This is the single biggest win for the
-        // morph. The mask callbacks are static so that a tick hands the render
+        // morph. The mask callback is static so that a tick hands the render
         // object the SAME callback and it does not repaint the boundary.
+        // Past the first 5% the picture has hard edges, so no mask layer at all.
         Widget heroArt(double t) => RepaintBoundary(
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: t >= 0.05 ? _heroOpaqueMask : _heroBottomMask,
+              child: EdgeFadeMask(
+                faded: t < 0.05,
+                shaderCallback: _heroBottomMask,
                 child: heroStack,
               ),
             );
@@ -2314,25 +2312,9 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                 child: ClipRRect(
                   borderRadius:
                       BorderRadius.circular(lerpDouble(0.0, 8.0, q)!),
-                  child: ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (bounds) {
-                      if (q >= 0.05) {
-                        return const LinearGradient(
-                          colors: [Colors.white, Colors.white],
-                        ).createShader(bounds);
-                      }
-                      return const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.white,
-                          Colors.white,
-                          Colors.transparent,
-                        ],
-                        stops: [0.0, 0.58, 1.0],
-                      ).createShader(bounds);
-                    },
+                  child: EdgeFadeMask(
+                    faded: q < 0.05,
+                    shaderCallback: _heroBottomMask,
                     child: SizedBox.expand(
                       child: _buildAlbumArtImage(
                       // This copy only ever lives in flight, and it only ever

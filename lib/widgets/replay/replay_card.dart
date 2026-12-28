@@ -20,6 +20,7 @@ import '../../theme/app_font.dart';
 import '../../services/auth_service.dart';
 import '../../services/replay/replay_summary.dart';
 import '../home_sections.dart' show PressableScale;
+import '../baked_shadow.dart';
 
 /// Design tokens shared by every Replay surface.
 abstract final class ReplayStyle {
@@ -262,7 +263,7 @@ class ReplayCard extends StatelessWidget {
                   ),
                   const Spacer(),
                   if (empty) ...[
-                    Text('Your Replay starts here',
+                    BakedShadowText('Your Replay starts here',
                         maxLines: 2, style: ReplayStyle.display(headlineSize * 0.66)),
                     const SizedBox(height: 6),
                     Text('EVERY MINUTE YOU PLAY COUNTS',
@@ -280,7 +281,7 @@ class ReplayCard extends StatelessWidget {
                       // Long names step down a size before they wrap, and wrap
                       // before they are cut: "Stereo Hearts (feat. Adam Levine)"
                       // must still be readable.
-                      Text(face.headline,
+                      BakedShadowText(face.headline,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: ReplayStyle.display(headlineSize *
@@ -357,7 +358,8 @@ class _CountUp extends StatelessWidget {
       tween: Tween(begin: 0, end: target.toDouble()),
       duration: animate ? const Duration(milliseconds: 1100) : Duration.zero,
       curve: Curves.easeOutExpo,
-      builder: (_, v, __) => Text(groupThousands(v.round()), maxLines: 1, style: style),
+      builder: (_, v, __) =>
+          BakedShadowText(groupThousands(v.round()), maxLines: 1, style: style),
     );
   }
 }
@@ -422,10 +424,17 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
                       : 0.0;
                   final delta = (i - page).clamp(-1.0, 1.0);
                   final t = delta.abs();
-                  return Opacity(
-                    opacity: 1 - t * 0.35,
-                    child: Transform.scale(
-                      scale: 1 - t * 0.06,
+                  // The neighbour is dimmed by a shade over it, not an Opacity
+                  // around it: that was an offscreen pass on every frame, for as
+                  // long as a second card peeked in from the edge.
+                  return Transform.scale(
+                    scale: 1 - t * 0.06,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: t * 0.35),
+                        borderRadius: BorderRadius.circular(ReplayStyle.cardRadius),
+                      ),
                       child: ReplayCard(
                         face: faces[i],
                         holder: holder,

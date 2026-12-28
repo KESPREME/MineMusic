@@ -14,6 +14,19 @@ import '../tokens/space.dart' show Radii;
 ///  none      → none     : fully grounded content, zero glass
 enum GlassTier { none, card, chrome, floating, sheet, rich }
 
+/// Where a glass surface sits, which decides how it is drawn.
+///
+///  content  → painted: it is part of the page (cards, rows, toggles, discs,
+///             header buttons). Only the ambient backdrop is behind it, so
+///             there is nothing to blur or refract (painted_glass.dart).
+///  floating → live: content moves under it (nav bar, mini player, sheets,
+///             snack bars, controls laid over a scrolling page).
+enum GlassPlacement { content, floating }
+
+/// Where a surface of [tier] sits unless its call site says otherwise.
+GlassPlacement glassPlacementFor(GlassTier tier) =>
+    tier == GlassTier.card ? GlassPlacement.content : GlassPlacement.floating;
+
 /// Semantic glass materials. Each surface role gets its own optical identity —
 /// never one generic glass for everything (§12/§190).
 ///

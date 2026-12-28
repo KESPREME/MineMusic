@@ -773,6 +773,7 @@ class _MainScreenState extends State<MainScreen> {
                       child: showSearchOverlay
                           ? GlassCircleButton(
                               key: const ValueKey('home_circle'),
+                              placement: GlassPlacement.floating,
                               icon: Icons.home_outlined,
                               onTap: () {
                                 _exitSearch();
@@ -782,6 +783,7 @@ class _MainScreenState extends State<MainScreen> {
                             )
                           : GlassCircleButton(
                               key: const ValueKey('search_circle'),
+                              placement: GlassPlacement.floating,
                               icon: Icons.search_rounded,
                               onTap: _enterSearch,
                               semanticLabel: 'Search',

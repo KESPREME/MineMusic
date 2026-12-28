@@ -601,6 +601,18 @@ effect is not in the pipeline, which would hang init forever).
     `IllegalArgumentException`), so adding it kills the app. Never add it.
     ExoPlayer, MediaSession and `MainActivity` callbacks share the thread that
     builds frames (23).
+26. **Glass in a page is painted; glass over moving content is live.** A live
+    surface is a backdrop read on every frame drawn, and behind glass that sits
+    in a page there is only the soft ambient wash, so blurring it changes
+    nothing. `GlassPlacement` (`lib/design/glass/glass_materials.dart`) decides:
+    the card tier is content (`PaintedGlass`), every other tier floats; a call
+    site that differs passes `placement:`. `GlassCircleButton` is content by
+    default. `test/painted_glass_test.dart` keeps Home's feed and the Library
+    header free of live glass.
+27. **No blurred text or icon shadow drawn live.** Each one is a blur pass per
+    frame (two cost about 2 ms per scrolling frame on Library). Use
+    `BakedShadowText` / `BakedShadowIcon` (`lib/widgets/baked_shadow.dart`).
+    `BoxShadow` on rectangles, rounded rectangles and circles is fine.
 
 ---
 

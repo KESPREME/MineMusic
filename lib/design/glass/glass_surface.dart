@@ -4,8 +4,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as classic;
 import '../../theme/glass_tokens.dart';
 import '../tokens/space.dart';
 import 'glass_materials.dart';
+import 'painted_glass.dart';
 
-export 'glass_materials.dart' show GlassTier;
+export 'glass_materials.dart' show GlassTier, GlassPlacement, glassPlacementFor;
 
 /// The one glass surface every screen should use.
 ///
@@ -17,7 +18,9 @@ export 'glass_materials.dart' show GlassTier;
 ///
 /// Rules encoded here (do not violate from call sites):
 ///  * GlassTier.none renders plain grounded content — no blur at all.
-///  * cards are wrapped in RepaintBoundary to isolate shader repaints.
+///  * GlassPlacement.content renders painted glass: no backdrop, no shader.
+///    [placement] defaults by tier ([glassPlacementFor]): cards are content.
+///  * Only GlassPlacement.floating glass reads what is behind it.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -27,6 +30,8 @@ class GlassSurface extends StatelessWidget {
     this.padding,
     this.accent,
     this.selected = false,
+    this.placement,
+    this.overArtwork = false,
   });
 
   final Widget child;
@@ -40,10 +45,27 @@ class GlassSurface extends StatelessWidget {
   /// Selected state — denser fill + stronger displacement (§21).
   final bool selected;
 
+  /// Painted in the page or live over moving content; by tier when null.
+  final GlassPlacement? placement;
+
+  /// Painted glass lying on a picture: a denser tint keeps the glyph readable.
+  final bool overArtwork;
+
   @override
   Widget build(BuildContext context) {
     if (tier == GlassTier.none) {
       return Padding(padding: padding ?? EdgeInsets.zero, child: child);
+    }
+
+    if ((placement ?? glassPlacementFor(tier)) == GlassPlacement.content) {
+      return PaintedGlass(
+        borderRadius: borderRadius,
+        look: tier == GlassTier.card ? PaintedGlassLook.card : PaintedGlassLook.lit,
+        overArtwork: overArtwork,
+        selected: selected,
+        padding: padding,
+        child: child,
+      );
     }
 
     final scheme = Theme.of(context).colorScheme;
@@ -52,6 +74,7 @@ class GlassSurface extends StatelessWidget {
     final bool isFloating = tier == GlassTier.floating;
     final bool isSheet = tier == GlassTier.sheet;
     final bool isRich = tier == GlassTier.rich;
+    // A card only gets here when a call site floats it.
     final bool isCard = tier == GlassTier.card;
 
     final settings = classic.LiquidGlassSettings(

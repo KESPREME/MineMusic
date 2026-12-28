@@ -14,6 +14,8 @@
 //    runs and the `_playing` rows say why.
 //  * A scenario whose UI is not there (no playlist card on an empty Home, no
 //    track loaded) is recorded as skipped with the reason, never failed.
+//  * An error the app throws while a scenario runs does not end the run: it gets
+//    a row of its own, `<name>_<phase>_error`, next to the measured one.
 //  * Each scenario is played once untraced first, so the traced run is warm
 //    (shaders, image decodes, route caches). Cold start is not measured here.
 //  * No production code is touched and no keys were added to it. Finders use
@@ -40,6 +42,7 @@ import 'package:music_streaming_app/widgets/mini_player.dart';
 import 'package:music_streaming_app/widgets/themed_nav_bar.dart';
 import 'package:provider/provider.dart';
 
+import '../test_driver/perf_guard.dart';
 import '../test_driver/perf_math.dart' show kPerfMetaKey;
 
 /// Where the audio fixture is looked for, in order. The first is the one
@@ -76,57 +79,89 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = _framePolicy;
 
-  testWidgets('perf scenarios', (tester) async {
-    final h = _Harness(tester, binding);
-    app.main();
-    await h.waitForApp();
+  final log = PerfErrorLog();
+  testWidgets('perf scenarios', (tester) => runKeepingAsyncErrors(
+        () => _run(tester, binding, log),
+        log,
+        onError: (e, st) => debugPrint('PERF app error: $e\n$st'),
+      ));
+}
 
-    final fixture = await _findFixture();
-    h.meta['frame_policy'] = _framePolicyName;
-    h.meta['build_mode'] = kProfileMode ? 'profile' : (kReleaseMode ? 'release' : 'debug');
-    h.meta['os'] = Platform.operatingSystemVersion;
-    h.meta['display_refresh_rate_hz'] = tester.view.display.refreshRate;
-    h.meta['fixture'] = fixture.path ?? 'none: ${fixture.reason}';
-    if (!kProfileMode) {
-      debugPrint('PERF WARNING: not a profile build; timings are not representative.');
+Future<void> _run(
+  WidgetTester tester,
+  IntegrationTestWidgetsFlutterBinding binding,
+  PerfErrorLog log,
+) async {
+  final h = _Harness(tester, binding);
+  final oldOnError = FlutterError.onError;
+  app.main();
+  await h.waitForApp();
+
+  // The app installed its own handler; note what it reports, then pass it on.
+  final appOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    // Silent reports are the expected ones (a cover that would not load).
+    if (!details.silent) log.add(details.exceptionAsString());
+    appOnError?.call(details);
+  };
+
+  final fixture = await _findFixture();
+  h.meta['frame_policy'] = _framePolicyName;
+  h.meta['build_mode'] = kProfileMode ? 'profile' : (kReleaseMode ? 'release' : 'debug');
+  h.meta['os'] = Platform.operatingSystemVersion;
+  h.meta['display_refresh_rate_hz'] = tester.view.display.refreshRate;
+  h.meta['fixture'] = fixture.path ?? 'none: ${fixture.reason}';
+  if (!kProfileMode) {
+    debugPrint('PERF WARNING: not a profile build; timings are not representative.');
+  }
+
+  final wanted = _only.isEmpty
+      ? null
+      : _only.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
+  final scenarios = <_Scenario>[
+    for (final s in _scenarios)
+      if (wanted == null || wanted.contains(s.name)) s,
+  ];
+
+  h.reportErrors('startup', log);
+  for (final phase in const <String>['paused', 'playing']) {
+    h.phase = phase;
+    String? unplayable;
+    try {
+      unplayable = await h.loadFixture(fixture);
+    } catch (e, st) {
+      debugPrint('PERF fixture load failed: $e\n$st');
+      unplayable = 'loading the fixture threw: $e';
     }
-
-    final wanted = _only.isEmpty
-        ? null
-        : _only.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
-    final scenarios = <_Scenario>[
-      for (final s in _scenarios)
-        if (wanted == null || wanted.contains(s.name)) s,
-    ];
-
-    for (final phase in const <String>['paused', 'playing']) {
-      h.phase = phase;
-      String? unplayable;
+    if (unplayable != null) h.meta['${phase}_phase_note'] = unplayable;
+    h.reportErrors('load_$phase', log);
+    for (final s in scenarios) {
+      final key = '${s.name}_$phase';
+      if (phase == 'playing' && unplayable != null) {
+        h.skip(key, unplayable);
+        continue;
+      }
+      debugPrint('PERF scenario $key');
       try {
-        unplayable = await h.loadFixture(fixture);
+        final String? reason = await s.run(h);
+        if (reason != null) h.skip(key, reason);
       } catch (e, st) {
-        debugPrint('PERF fixture load failed: $e\n$st');
-        unplayable = 'loading the fixture threw: $e';
+        debugPrint('PERF scenario $key failed: $e\n$st');
+        h.skip(key, '$e', error: true);
       }
-      if (unplayable != null) h.meta['${phase}_phase_note'] = unplayable;
-      for (final s in scenarios) {
-        final key = '${s.name}_$phase';
-        if (phase == 'playing' && unplayable != null) {
-          h.skip(key, unplayable);
-          continue;
-        }
-        debugPrint('PERF scenario $key');
-        try {
-          final String? reason = await s.run(h);
-          if (reason != null) h.skip(key, reason);
-        } catch (e, st) {
-          debugPrint('PERF scenario $key failed: $e\n$st');
-          h.skip(key, '$e', error: true);
-        }
+      try {
         await h.closeAll();
+      } catch (e, st) {
+        debugPrint('PERF closing after $key failed: $e\n$st');
+        log.add(e);
       }
+      h.reportErrors(key, log);
+      // Read with the app in front: the rate at start-up can be the one from
+      // before the display switched.
+      h.meta['display_refresh_rate_hz_end'] = tester.view.display.refreshRate;
     }
-  });
+  }
+  FlutterError.onError = oldOnError;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,8 +347,15 @@ class _Harness {
         description: 'key starting "$prefix"',
       );
 
+  /// The app's own "Update available" sheet can open at any time after a launch
+  /// and would be measured in place of the screen under it.
+  Future<void> dismissUpdateSheet() async {
+    if (await tap(find.text('Later'))) await ms(700);
+  }
+
   /// Plays [body] once untraced (warm), then once under `traceAction`.
   Future<void> measure(String name, Future<void> Function() body) async {
+    await dismissUpdateSheet();
     await body();
     await ms(600);
     await binding.traceAction(body, reportKey: '${name}_$phase');
@@ -348,6 +390,12 @@ class _Harness {
       return 'the fixture loaded but audio is not playing';
     }
     return null;
+  }
+
+  /// A row for what the app threw since the last call, if it threw anything.
+  void reportErrors(String key, PerfErrorLog log) {
+    final line = log.take();
+    if (line != null) skip('${key}_error', 'app error during $key: $line', error: true);
   }
 
   void skip(String key, String reason, {bool error = false}) {

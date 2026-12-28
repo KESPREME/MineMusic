@@ -356,12 +356,18 @@ class _LyricStripState extends State<LyricStrip> {
         );
 
       case LyricStripState.unavailable:
-        return AnimatedOpacity(
+        // The fade is in the text's colour, not an opacity layer: the line is
+        // held at part strength for seconds, and a layer would be an offscreen
+        // pass on every frame the player draws.
+        return TweenAnimationBuilder<double>(
           key: const ValueKey('lyric-strip-unavailable'),
-          opacity: _unavailableOpacity,
+          tween: Tween<double>(end: _unavailableOpacity),
           duration: _unavailableFade,
           curve: Curves.easeOut,
-          child: _status(text: 'No lyrics found', alpha: 1.0),
+          builder: (context, alpha, _) => ExcludeSemantics(
+            excluding: alpha == 0,
+            child: _status(text: 'No lyrics found', alpha: alpha),
+          ),
         );
 
       case LyricStripState.unsynced:

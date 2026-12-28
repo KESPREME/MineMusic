@@ -14,6 +14,7 @@ import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/glass_options_sheet.dart';
 import 'album_detail_screen.dart';
+import '../widgets/baked_shadow.dart';
 
 const double _kPlaylistArtRatio = 0.92;
 
@@ -304,7 +305,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Text(
+            child: BakedShadowText(
               widget.playlistName,
               textAlign: TextAlign.center,
               maxLines: 2,

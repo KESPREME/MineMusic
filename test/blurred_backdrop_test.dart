@@ -243,6 +243,45 @@ void main() {
           isNot(same(red)));
     });
 
+    testWidgets('a cross-fade frozen under a covered page keeps its pictures',
+        (tester) async {
+      redPng = (await tester.runAsync(() => png(Colors.red)))!;
+      bluePng = (await tester.runAsync(() => png(Colors.blue)))!;
+      Future<void> page(ImageProvider image, {required bool covered, double opacity = 1}) =>
+          tester.pumpWidget(Directionality(
+            textDirection: TextDirection.ltr,
+            child: TickerMode(
+              enabled: !covered,
+              child: Center(
+                child: SizedBox(
+                  width: _box.width,
+                  height: _box.height,
+                  child: BlurredBackdrop(image: image, sigma: 60, scale: 1.6, opacity: opacity),
+                ),
+              ),
+            ),
+          ));
+      // Red is up and faded in; then the page is covered and the track changes.
+      await page(MemoryImage(redPng), covered: false);
+      await _settle(tester);
+      await page(MemoryImage(redPng), covered: true);
+      await page(MemoryImage(bluePng), covered: true);
+      await _settle(tester);
+      // Long past any fade, but the clock of this one never ran.
+      await tester.pump(const Duration(seconds: 5));
+      await page(MemoryImage(bluePng), covered: true, opacity: 0.5);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(RawImage), findsNWidgets(2), reason: 'both still in the fade');
+
+      // Uncovered, the fade runs out and the old picture goes.
+      await page(MemoryImage(bluePng), covered: false, opacity: 0.5);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('an image that cannot load shows a flat colour, quietly',
         (tester) async {
       await mount(tester, MemoryImage(Uint8List.fromList([1, 2, 3])));
