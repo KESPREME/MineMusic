@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import 'design/tokens/motion.dart';
+import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
@@ -47,6 +48,7 @@ import '../screens/queue_screen.dart';
 import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import 'widgets/fallback_network_image.dart';
+import 'widgets/art_placeholder.dart';
 
 /// Full-screen Now Playing experience matching Apple Music / Muzo liquid glass UI/UX
 /// and BitChord full-bleed hero artwork architecture.
@@ -802,6 +804,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         final palette = data.palette;
         final accentColor =
             ColorUtils.getVibrantAccent(palette, _defaultPrimaryColor);
+        // The washes below are painted in the accent, so anything drawn in it on
+        // top needs lifting off them (a red mark on a red cover vanishes).
+        final glyphAccent = ColorUtils.readableOn(
+            accentColor, ColorUtils.playerBackdrop(palette, accentColor));
         final backdropImage = _backdropProviderFor(currentTrack);
         final isPlaying = data.isPlaying;
         final mq = MediaQuery.of(context);
@@ -1107,7 +1113,7 @@ child: Transform.scale(
                                   context,
                                   currentTrack,
                                   musicProvider,
-                                  accentColor,
+                                  glyphAccent,
                                   isPlaying,
                                   heroH,
                                 ),
@@ -1191,7 +1197,7 @@ child: Transform.scale(
                   _buildPlayerDeck(
                     context,
                     musicProvider,
-                    accentColor,
+                    glyphAccent,
                     isPlaying,
                     currentTrack,
                   ),
@@ -1571,8 +1577,11 @@ child: Transform.scale(
                 // the two coexist without a line being drawn through a disc.
                 // Favorite Star
                 Positioned(
-                  right: lerpDouble(76.0, 58.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
+                  // Both buttons: 4dp of touch room around the disc, taken
+                  // back out of their position (scaled with it mid-flight).
+                  right: lerpDouble(76.0, 58.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
                   // Built at 42 and scaled while it shrinks (see MorphButton): a
                   // frame of the flight moves it, it does not lay it out again.
                   child: Transform.scale(
@@ -1589,6 +1598,7 @@ child: Transform.scale(
                       semanticLabel: 'Favorite',
                       size: MorphButton.size(t),
                       iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
                       onTap: () {
                         HapticFeedback.lightImpact();
                         musicProvider.toggleLike(currentTrack);
@@ -1599,8 +1609,9 @@ child: Transform.scale(
 
                 // Options Button
                 Positioned(
-                  right: lerpDouble(24.0, 14.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
+                  right: lerpDouble(24.0, 14.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
                   child: Transform.scale(
                     scale: MorphButton.scale(t),
                     alignment: Alignment.topRight,
@@ -1610,12 +1621,17 @@ child: Transform.scale(
                       semanticLabel: 'Options',
                       size: MorphButton.size(t),
                       iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
                       onTap: () {
                         HapticFeedback.lightImpact();
                         GlassOptionsSheet.show(
                           context,
                           track: currentTrack,
-                          accentColor: accentColor,
+                          // The sheet tints itself from the cover's own
+                          // accent, not the one lifted for this backdrop.
+                          accentColor: ColorUtils.getVibrantAccent(
+                              musicProvider.paletteGenerator,
+                              _defaultPrimaryColor),
                           origin: SongSheetOrigin.nowPlaying,
                         );
                       },
@@ -1656,22 +1672,34 @@ child: Transform.scale(
         // lookup still running).
         return ValueListenableBuilder<LyricTransformStatus>(
           valueListenable: _transformStatus,
-          builder: (context, transform, _) => LyricCaptionText(
-            data: LyricCaption.resolve(
+          builder: (context, transform, _) {
+            final data = LyricCaption.resolve(
               transform: transform,
               hasLyrics: hasLyrics,
               source: hasLyrics ? musicProv.lyricsSourceName : null,
               loading: musicProv.isLoadingLyrics,
-            ),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              // The live switcher, not the settings list: tapping the caption is
-              // asking "show me this song's words from somewhere else", which is
-              // a request about this track rather than a standing preference
-              // about the app.
-              LyricProvidersSheet.showLive(context);
-            },
-          ),
+            );
+            // While the words are being looked up the panel's skeleton says so;
+            // a second notice crammed under it says nothing more. The line
+            // keeps its room, so nothing moves when the source arrives.
+            final searching = data.kind == LyricCaptionKind.loading;
+            return AnimatedOpacity(
+              opacity: searching ? 0 : 1,
+              duration: Motion.resolve(context, Motion.normal),
+              curve: Motion.standard,
+              child: LyricCaptionText(
+                data: data,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  // The live switcher, not the settings list: tapping the
+                  // caption is asking "show me this song's words from somewhere
+                  // else", which is a request about this track rather than a
+                  // standing preference about the app.
+                  LyricProvidersSheet.showLive(context);
+                },
+              ),
+            );
+          },
         );
       },
     );
@@ -2369,7 +2397,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               left: lerpDouble(24.0, 78.0, q)!,
               top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, q)!,
               width: lerpDouble(
-                  totalW - 48.0 - 104.0, totalW - 78.0 - 228.0, q)!,
+                  totalW - 48.0 - 104.0, totalW - 78.0 - 110.0, q)!,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -2570,9 +2598,12 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     required VoidCallback onTap,
     double size = 44,
     double iconSize = 24,
+    double hitSlop = 0,
     (String, bool)? exchange,
   }) {
-    final glyph = Icon(icon, color: iconColor, size: iconSize);
+    // Keyed by the song: another song's star is exchanged, only a tap morphs it.
+    final glyph = SwapIcon(icon,
+        key: ValueKey(exchange?.$1), color: iconColor, size: iconSize);
     return Semantics(
       label: semanticLabel,
       button: true,
@@ -2582,30 +2613,33 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
         profile: JellyProfile.circle,
         haptic: JellyHaptic.none,
         onTap: onTap,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.6,
+        child: Padding(
+          padding: EdgeInsets.all(hitSlop),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.18),
+                width: 0.6,
+              ),
             ),
-          ),
-          child: exchange == null
-              ? glyph
-              : Center(
-                  child: ExchangeSwap(
-                    identity: exchange,
-                    when: (old, now) {
-                      final a = old as (String, bool);
-                      final b = now as (String, bool);
-                      return a.$1 != b.$1 && a.$2 != b.$2;
-                    },
-                    child: glyph,
+            child: exchange == null
+                ? glyph
+                : Center(
+                    child: ExchangeSwap(
+                      identity: exchange,
+                      when: (old, now) {
+                        final a = old as (String, bool);
+                        final b = now as (String, bool);
+                        return a.$1 != b.$1 && a.$2 != b.$2;
+                      },
+                      child: glyph,
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -2638,12 +2672,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
   }
 
   Widget _buildArtPlaceholder() {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 48),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 
   String _formatTime(Duration d) {

@@ -31,6 +31,7 @@ import '../widgets/update/release_notes_view.dart';
 import '../widgets/update/update_actions.dart';
 import '../widgets/update/update_copy.dart';
 import '../widgets/update/update_hero.dart';
+import '../widgets/edge_scrim.dart';
 
 class SoftwareUpdateScreen extends StatefulWidget {
   const SoftwareUpdateScreen({super.key, this.service, this.now});
@@ -103,8 +104,7 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
             ]),
           ),
         ),
-        child: SafeArea(
-          bottom: false,
+        child: ScrollEdgeFade(
           child: ListenableBuilder(
             listenable: service,
             builder: (context, _) => _body(context, accent),
@@ -125,6 +125,9 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
       physics: const BouncingScrollPhysics(),
       slivers: [
         SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+        ),
+        SliverToBoxAdapter(
           child: _Reveal(
             intro: _intro,
             index: 0,
@@ -138,12 +141,18 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
                     icon: const Icon(Icons.arrow_back_ios_new_rounded,
                         color: Colors.white, size: 20),
                   ),
-                  Text('Software Update',
-                      style: AppFont.style(
-                          color: Colors.white,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.8)),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('Software Update',
+                          style: AppFont.style(
+                              color: Colors.white,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.8)),
+                    ),
+                  ),
                 ],
               ),
             ),

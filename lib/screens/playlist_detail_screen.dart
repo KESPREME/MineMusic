@@ -15,6 +15,7 @@ import '../widgets/song_sheet_plan.dart';
 import '../widgets/glass_options_sheet.dart';
 import 'album_detail_screen.dart';
 import '../widgets/baked_shadow.dart';
+import '../widgets/art_placeholder.dart';
 
 const double _kPlaylistArtRatio = 0.92;
 
@@ -435,10 +436,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                 memCacheWidth: AppImageCache.thumbnailMemCache,
                                 memCacheHeight: AppImageCache.thumbnailMemCache,
                                 fit: BoxFit.cover,
-                                errorWidget: (_, __, ___) => const Icon(
-                                  Icons.music_note_rounded,
-                                  color: Colors.white38,
-                                ),
+                                errorWidget: (_, __, ___) => const ArtPlaceholder(),
                               ),
                               if (isPlayingThis)
                                 Container(
@@ -550,7 +548,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 width: 48,
                 height: 48,
                 fit: BoxFit.cover,
-                errorWidget: (_, __, ___) => const Icon(Icons.music_note_rounded),
+                errorWidget: (_, __, ___) =>
+                    const SizedBox.square(dimension: 48, child: ArtPlaceholder()),
               ),
             ),
             const SizedBox(width: 14),

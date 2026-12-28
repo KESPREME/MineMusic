@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/navigation/glass_page_transition.dart';
 import '../design/glass/chrome_glass.dart';
+import '../design/tokens/system_ui.dart';
 import '../widgets/ambient_backdrop.dart';
 import 'amoled_theme.dart';
 
@@ -99,7 +99,7 @@ class GlassTheme {
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
+        systemOverlayStyle: kSystemUiStyle,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {

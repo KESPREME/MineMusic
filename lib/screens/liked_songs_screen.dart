@@ -368,7 +368,6 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
                                     ? 'Clear filter'
                                     : (filtersShown ? 'Hide filters' : 'Show filters'),
                                 onTap: () {
-                                  HapticFeedback.selectionClick();
                                   setState(() {
                                     if (_query.filter != null) {
                                       _query = _query.copyWith(clearFilter: true);

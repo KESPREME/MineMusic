@@ -6,6 +6,7 @@ import '../providers/music_provider.dart';
 import '../theme/glass_tokens.dart';
 import 'glass_surface.dart';
 import 'glass_snackbar.dart';
+import 'art_placeholder.dart';
 
 class GlassDownloadSelectionSheet extends StatefulWidget {
   final List<Track> tracks;
@@ -163,6 +164,7 @@ class _GlassDownloadSelectionSheetState
                         width: 40,
                         height: 40,
                         fit: BoxFit.cover,
+                        frameBuilder: fadeInFrame,
                         errorBuilder: (_, __, ___) => Container(
                           color: Colors.grey[800],
                           width: 40,

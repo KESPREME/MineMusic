@@ -16,4 +16,11 @@ abstract class ExploreTokens {
   /// Floating tab bar.
   static const double tabBarWidth = 220.0;
   static const double tabBarHeight = 56.0;
+
+  /// Space between the feed's song title block and the shell's chrome.
+  static const double titleGap = 16.0;
+
+  /// The same for the standalone page, whose own floating tab bar is not part
+  /// of the screen's insets.
+  static const double ownTabBarClearance = 108.0;
 }

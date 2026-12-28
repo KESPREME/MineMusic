@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../widgets/jelly_icon_button.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
+import '../design/tokens/motion.dart';
+import '../widgets/search_browse_grid.dart';
+import '../widgets/themed_all_artists_screen.dart';
+import '../widgets/themed_trending_now_screen.dart';
 import '../services/search_history_store.dart';
 import '../providers/music_provider.dart';
 import '../models/track.dart';
@@ -28,6 +33,7 @@ import '../core/navigation/root_navigator.dart';
 import 'album_detail_screen.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/read_signature.dart';
+import '../widgets/art_placeholder.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
@@ -181,6 +187,30 @@ class _SearchScreenState extends State<SearchScreen>
     nav.push(MaterialPageRoute(builder: (_) => screen));
   }
 
+  /// What every tab shows before a query: recent searches, then places to go.
+  Widget _buildStartPage(BuildContext context) {
+    return _SearchStartPage(
+      bottomClearance: _listBottom(context),
+      recentSearches: _recentSearches,
+      onEntryTapped: _onHistoryEntryTapped,
+      onClearHistory: () {
+        setState(() => _recentSearches.clear());
+        _historyStore.clear();
+      },
+      onRemoveHistoryItem: (id) {
+        setState(() => _recentSearches.removeWhere((e) => e.id == id));
+        _historyStore.remove(id);
+      },
+      onTrending: () => _pushDetail(const ThemedTrendingNowScreen()),
+      onTopArtists: () => _pushDetail(const ThemedAllArtistsScreen()),
+      onGenre: _commitSearch,
+    );
+  }
+
+  /// Room under a list's last row: the shell's chrome, or the standalone dock.
+  double _listBottom(BuildContext context) =>
+      widget.embedded ? _chromeClearance(context) : 170;
+
   void _openAlbumResult(Track album) {
     final id = album.id;
     if (id.startsWith('MPREb_') || id.startsWith('OLAK')) {
@@ -230,6 +260,10 @@ class _SearchScreenState extends State<SearchScreen>
       // and its text collides with search results.
       backgroundColor: AmoledTheme.canvasOf(context, const Color(0xFF0A0A0C)),
       body: SafeArea(
+        // Inside the shell the results run on under the nav and mini player and
+        // fade there, like every other page. The standalone route has its own
+        // dock and keeps its inset.
+        bottom: !widget.embedded,
         child: NotificationListener<ScrollNotification>(
           onNotification: (n) {
             if (n is ScrollUpdateNotification) {
@@ -280,17 +314,7 @@ class _SearchScreenState extends State<SearchScreen>
                           controller: _tabController,
                           children: [
                             SearchTabContent(
-                              recentSearches: _recentSearches,
-                              onEntryTapped: _onHistoryEntryTapped,
-                              onClearHistory: () {
-                                setState(() => _recentSearches.clear());
-                                _historyStore.clear();
-                              },
-                              onRemoveHistoryItem: (id) {
-                                setState(() => _recentSearches
-                                    .removeWhere((e) => e.id == id));
-                                _historyStore.remove(id);
-                              },
+                              startPage: _buildStartPage,
                               onRetry: () => _commitSearch(_searchQuery,
                                   forceRefresh: true),
                               onSuggestionSelected: (query) =>
@@ -576,17 +600,14 @@ class _SearchScreenState extends State<SearchScreen>
           );
         }
         if (query.trim().isEmpty && videos.isEmpty) {
-          return const _SearchIdleView(
-            icon: Icons.play_circle_outline_rounded,
-            message: 'Search for music videos',
-          );
+          return _buildStartPage(context);
         }
         if (videos.isEmpty && query.trim().isNotEmpty) {
           return _SearchEmptyView(message: 'No videos found for "$query"');
         }
         return ListView.builder(
           key: ValueKey('videos:$query'),
-          padding: EdgeInsets.fromLTRB(0, 8, 0, widget.embedded ? 100 : 170),
+          padding: EdgeInsets.fromLTRB(0, 8, 0, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           itemCount: videos.length,
           itemBuilder: (context, index) {
@@ -630,17 +651,14 @@ class _SearchScreenState extends State<SearchScreen>
           );
         }
         if (query.trim().isEmpty && albums.isEmpty) {
-          return const _SearchIdleView(
-            icon: Icons.album_outlined,
-            message: 'Search for albums',
-          );
+          return _buildStartPage(context);
         }
         if (albums.isEmpty && query.trim().isNotEmpty) {
           return _SearchEmptyView(message: 'No albums found for "$query"');
         }
         return GridView.builder(
           key: ValueKey('albums:$query'),
-          padding: EdgeInsets.fromLTRB(16, 12, 16, widget.embedded ? 100 : 170),
+          padding: EdgeInsets.fromLTRB(16, 12, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
@@ -690,10 +708,7 @@ class _SearchScreenState extends State<SearchScreen>
         }
 
         if (query.trim().isEmpty && provider.artistTracks.isEmpty) {
-          return const _SearchIdleView(
-            icon: Icons.person_search_outlined,
-            message: 'Search for your favorite artists',
-          );
+          return _buildStartPage(context);
         }
 
         if (provider.artistTracks.isEmpty && query.trim().isNotEmpty) {
@@ -707,7 +722,7 @@ class _SearchScreenState extends State<SearchScreen>
 
         return GridView.builder(
           key: ValueKey('artists:$query'),
-          padding: EdgeInsets.fromLTRB(16, 14, 16, widget.embedded ? 100 : 170),
+          padding: EdgeInsets.fromLTRB(16, 14, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
@@ -762,10 +777,7 @@ class _SearchScreenState extends State<SearchScreen>
         }
 
         if (query.trim().isEmpty && provider.playlistSearchResults.isEmpty) {
-          return const _SearchIdleView(
-            icon: Icons.queue_music_rounded,
-            message: 'Search for playlists',
-          );
+          return _buildStartPage(context);
         }
 
         if (provider.playlistSearchResults.isEmpty && query.trim().isNotEmpty) {
@@ -774,7 +786,7 @@ class _SearchScreenState extends State<SearchScreen>
 
         return GridView.builder(
           key: ValueKey('playlists:$query'),
-          padding: EdgeInsets.fromLTRB(16, 12, 16, widget.embedded ? 100 : 170),
+          padding: EdgeInsets.fromLTRB(16, 12, 16, _listBottom(context)),
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
@@ -843,7 +855,7 @@ class _LibraryScopeBody extends StatelessWidget {
         }
         return ListView.builder(
           key: ValueKey('library:$q'),
-          padding: const EdgeInsets.fromLTRB(0, 8, 0, 100),
+          padding: EdgeInsets.fromLTRB(0, 8, 0, _chromeClearance(context)),
           physics: const BouncingScrollPhysics(),
           itemCount: tracks.length + playlists.length,
           itemBuilder: (context, index) {
@@ -917,7 +929,7 @@ class _SuggestionOrSpinner extends StatelessWidget {
         }
         final trimmed = query.trim();
         return ListView.builder(
-          padding: const EdgeInsets.only(top: 8, bottom: 100),
+          padding: EdgeInsets.only(top: 8, bottom: _chromeClearance(context)),
           physics: const BouncingScrollPhysics(),
           itemCount: suggestions.length + 1,
           itemBuilder: (context, index) {
@@ -966,20 +978,14 @@ class _SuggestionOrSpinner extends StatelessWidget {
 }
 
 class SearchTabContent extends StatelessWidget {
-  final List<SearchHistoryEntry> recentSearches;
-  final ValueChanged<SearchHistoryEntry> onEntryTapped;
-  final VoidCallback onClearHistory;
-  final ValueChanged<String> onRemoveHistoryItem;
+  final WidgetBuilder startPage;
   final VoidCallback onRetry;
   final ValueChanged<String> onSuggestionSelected;
   final void Function(Track track)? onResultTapped;
 
   const SearchTabContent({
     super.key,
-    this.recentSearches = const [],
-    required this.onEntryTapped,
-    required this.onClearHistory,
-    required this.onRemoveHistoryItem,
+    required this.startPage,
     required this.onRetry,
     required this.onSuggestionSelected,
     this.onResultTapped,
@@ -1000,7 +1006,16 @@ class SearchTabContent extends StatelessWidget {
         p.currentTrack?.id,
         p.isPlaying,
       ]),
-      builder: (context, _, child) {
+      builder: (context, _, child) => AnimatedSwitcher(
+        duration: Motion.resolve(context, Motion.fast),
+        switchInCurve: Motion.enter,
+        switchOutCurve: Motion.exit,
+        child: _state(context),
+      ),
+    );
+  }
+
+  Widget _state(BuildContext context) {
         final musicProvider = context.read<MusicProvider>();
         final searchResults = musicProvider.searchedTracks;
         final phase = musicProvider.searchPhase;
@@ -1010,12 +1025,7 @@ class SearchTabContent extends StatelessWidget {
         // A session for another kind (e.g. user flipped chips mid-flight):
         // show this kind's cached results, never another kind's spinner.
         if (phase == SearchPhase.loading && !kindMatches) {
-          if (searchResults.isEmpty) {
-            return const _SearchIdleView(
-              icon: Icons.search_rounded,
-              message: 'Search for tracks, artists, or albums.',
-            );
-          }
+          if (searchResults.isEmpty) return const _SearchLoadingView();
         } else {
           switch (phase) {
             case SearchPhase.loading:
@@ -1053,7 +1063,11 @@ class SearchTabContent extends StatelessWidget {
           return ListView.builder(
             key: ValueKey('songs:$activeQuery'),
             padding: EdgeInsets.fromLTRB(
-                0, 8, 0, 100 + MediaQuery.viewInsetsOf(context).bottom),
+                0,
+                8,
+                0,
+                _chromeClearance(context) +
+                    MediaQuery.viewInsetsOf(context).bottom),
             physics: const BouncingScrollPhysics(),
             itemCount: searchResults.length,
             itemBuilder: (context, index) {
@@ -1076,51 +1090,87 @@ class SearchTabContent extends StatelessWidget {
           );
         }
 
-        // Idle: history if available; otherwise the quiet discovery hint.
-        if (recentSearches.isNotEmpty) {
-          return ListView(
-            // Vertical only, deliberately. This used to be EdgeInsets.all(16)
-            // on top of each row's own 16dp horizontal padding, so every
-            // history row was indented a full gutter further than the result
-            // rows directly above it and the header sat at a third position
-            // again. The row owns its gutter, exactly as SearchResultRow does,
-            // so history and results now share one left edge.
-            padding: const EdgeInsets.symmetric(vertical: 8.0),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16.0, 0, 8.0, 4.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
+        return startPage(context);
+  }
+}
+
+double _chromeClearance(BuildContext context) =>
+    math.max(100, MediaQuery.paddingOf(context).bottom + 24);
+
+/// Recent searches, then the browse tiles. One scroll, so a long history never
+/// hides the way to the rest of the app.
+class _SearchStartPage extends StatelessWidget {
+  const _SearchStartPage({
+    required this.bottomClearance,
+    required this.recentSearches,
+    required this.onEntryTapped,
+    required this.onClearHistory,
+    required this.onRemoveHistoryItem,
+    required this.onTrending,
+    required this.onTopArtists,
+    required this.onGenre,
+  });
+
+  final double bottomClearance;
+  final List<SearchHistoryEntry> recentSearches;
+  final ValueChanged<SearchHistoryEntry> onEntryTapped;
+  final VoidCallback onClearHistory;
+  final ValueChanged<String> onRemoveHistoryItem;
+  final VoidCallback onTrending;
+  final VoidCallback onTopArtists;
+  final ValueChanged<String> onGenre;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      key: const PageStorageKey('search-start'),
+      // Vertical only: each row owns its own 16dp gutter, exactly as
+      // SearchResultRow does, so history, results and tiles share one edge.
+      padding: EdgeInsets.only(
+          top: 8,
+          bottom: bottomClearance + MediaQuery.viewInsetsOf(context).bottom),
+      physics: const BouncingScrollPhysics(),
+      children: [
+        if (recentSearches.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16.0, 0, 8.0, 4.0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
                       "Recent Searches",
                       style: AppFont.style(
                           color: Colors.white,
                           fontWeight: FontWeight.bold,
                           fontSize: 18),
                     ),
-                    TextButton(
-                      onPressed: onClearHistory,
-                      child: Text("Clear All",
-                          style: AppFont.style(
-                              color: Theme.of(context).colorScheme.primary)),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              ...recentSearches.map((entry) => _RecentSearchRow(
-                    entry: entry,
-                    onTap: () => onEntryTapped(entry),
-                    onRemove: () => onRemoveHistoryItem(entry.id),
-                  )),
-            ],
-          );
-        }
-        return const _SearchIdleView(
-          icon: Icons.search_rounded,
-          message: 'Search for tracks, artists, or albums.',
-        );
-      },
+                TextButton(
+                  onPressed: onClearHistory,
+                  child: Text("Clear All",
+                      style: AppFont.style(
+                          color: Theme.of(context).colorScheme.primary)),
+                ),
+              ],
+            ),
+          ),
+          for (final entry in recentSearches)
+            _RecentSearchRow(
+              key: ValueKey('recent:${entry.id}'),
+              entry: entry,
+              onTap: () => onEntryTapped(entry),
+              onRemove: () => onRemoveHistoryItem(entry.id),
+            ),
+        ],
+        SearchBrowseGrid(
+          onTrending: onTrending,
+          onTopArtists: onTopArtists,
+          onGenre: onGenre,
+        ),
+      ],
     );
   }
 }
@@ -1199,6 +1249,7 @@ class _RecentSearchRow extends StatelessWidget {
   final VoidCallback onRemove;
 
   const _RecentSearchRow({
+    super.key,
     required this.entry,
     required this.onTap,
     required this.onRemove,
@@ -1228,6 +1279,7 @@ class _RecentSearchRow extends StatelessWidget {
                           width: 64,
                           height: 64,
                           fit: BoxFit.cover,
+                          frameBuilder: fadeInFrame,
                           cacheWidth:
                               (64 * MediaQuery.of(context).devicePixelRatio)
                                   .round(),
@@ -1336,7 +1388,8 @@ class _SearchEmptyView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
+        padding: EdgeInsets.fromLTRB(
+            32, 0, 32, MediaQuery.paddingOf(context).bottom),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1374,7 +1427,8 @@ class _SearchErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
+        padding: EdgeInsets.fromLTRB(
+            32, 0, 32, MediaQuery.paddingOf(context).bottom),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

@@ -34,6 +34,7 @@ import '../widgets/jelly_icon_button.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/liquid_switch.dart';
 import '../widgets/settings/glass_settings_group.dart';
+import '../widgets/edge_scrim.dart';
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({super.key, this.service});
@@ -173,8 +174,7 @@ class _EqualizerScreenState extends State<EqualizerScreen>
                 ),
               ),
             ),
-            SafeArea(
-              bottom: false,
+            ScrollEdgeFade(
               child: ListenableBuilder(
                 listenable: _eq,
                 builder: (context, _) => _content(context, accent),
@@ -198,6 +198,9 @@ class _EqualizerScreenState extends State<EqualizerScreen>
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+        ),
         SliverToBoxAdapter(
           child: _Reveal(
             intro: _intro,
@@ -664,36 +667,28 @@ class _CompareButton extends StatelessWidget {
           ),
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          // Shares the row with Reset + Save. FittedBox + ConstrainedBox keeps
-          // the longer "Hearing…" from spilling into its neighbour on 320dp.
-          child: LayoutBuilder(
-            builder: (context, c) => ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: c.maxWidth),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.hearing_rounded,
-                      size: 18,
-                      color: enabled ? Colors.white : Colors.white30),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        held ? 'Hearing the original' : 'Hold to compare',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppFont.style(
-                          color: enabled ? Colors.white : Colors.white30,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+          // Shares the row with Reset + Save: the whole label (icon included)
+          // scales down when the button is too narrow for it.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.hearing_rounded,
+                    size: 18,
+                    color: enabled ? Colors.white : Colors.white30),
+                const SizedBox(width: 6),
+                Text(
+                  held ? 'Hearing the original' : 'Hold to compare',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppFont.style(
+                    color: enabled ? Colors.white : Colors.white30,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

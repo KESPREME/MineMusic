@@ -4,6 +4,7 @@ import '../theme/app_font.dart';
 
 import '../models/track.dart';
 import 'bitchord_detail/bitchord_explicit_badge.dart';
+import 'art_placeholder.dart';
 
 /// Muzo-parity search result row: 64px rounded artwork, 1-line title with
 /// optional explicit badge, grey `artist • duration` subtitle, trailing ⋮.
@@ -229,23 +230,26 @@ class _Artwork extends StatelessWidget {
   }
 
   Widget _fallback({required double width, required double height, bool loading = false}) {
+    if (!loading) {
+      return SizedBox(
+        width: width,
+        height: height,
+        child: ArtPlaceholder(
+          icon: isVideo ? Icons.play_arrow_rounded : Icons.music_note_rounded,
+        ),
+      );
+    }
     return Container(
       width: width,
       height: height,
       color: const Color(0xFF1C1C1E),
-      child: loading
-          ? const Center(
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          : Icon(
-              isVideo ? Icons.play_arrow_rounded : Icons.music_note_rounded,
-              color: Colors.white24,
-              size: isVideo ? 26 : 28,
-            ),
+      child: const Center(
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
     );
   }
 }

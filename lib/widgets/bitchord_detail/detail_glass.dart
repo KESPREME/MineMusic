@@ -435,7 +435,11 @@ class DetailTopBar extends StatefulWidget {
 }
 
 class _DetailTopBarState extends State<DetailTopBar> {
-  /// 0..1 across the first [DetailTopBar.titleAppearsAt] px of scroll.
+  /// Scroll distance over which the backing reaches full strength: rows are
+  /// under the bar long before the title is due.
+  static const double _scrimRamp = 72;
+
+  /// 0..1 across the first [_scrimRamp] px of scroll.
   final _scrim = ValueNotifier<double>(0);
 
   /// 0..1 across the 60 px after that.
@@ -470,14 +474,19 @@ class _DetailTopBarState extends State<DetailTopBar> {
   void _sync() {
     final c = widget.controller;
     final off = c.hasClients && c.position.hasPixels ? c.offset : 0.0;
-    _scrim.value = (off / widget.titleAppearsAt).clamp(0.0, 1.0);
+    _scrim.value = (off / _scrimRamp).clamp(0.0, 1.0);
     _titleFade.value = ((off - widget.titleAppearsAt) / 60).clamp(0.0, 1.0);
   }
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
-    final side = DetailGlassCapsule.widthFor(widget.slots.length) + 20;
+    // The title sits between the back circle and the capsule, against the back
+    // circle: centring it left it a sliver beside a three-action capsule.
+    final side = EdgeInsets.only(
+      left: DetailGlass.barSize + 12,
+      right: DetailGlassCapsule.widthFor(widget.slots.length) + 12,
+    );
     final background = widget.background;
     final titleStyle = AppFont.style(
       color: Colors.white,
@@ -497,17 +506,18 @@ class _DetailTopBarState extends State<DetailTopBar> {
             child: ValueListenableBuilder<double>(
               valueListenable: _scrim,
               builder: (context, scrim, _) => Container(
-                height: top + 76,
+                height: top + 92,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      background.withValues(alpha: 0.92 * scrim),
+                      background.withValues(alpha: 0.95 * scrim),
+                      background.withValues(alpha: 0.90 * scrim),
                       background.withValues(alpha: 0.55 * scrim),
                       background.withValues(alpha: 0.0),
                     ],
-                    stops: const [0.0, 0.6, 1.0],
+                    stops: const [0.0, 0.52, 0.74, 1.0],
                   ),
                 ),
               ),
@@ -524,8 +534,9 @@ class _DetailTopBarState extends State<DetailTopBar> {
                     Positioned.fill(
                       child: IgnorePointer(
                         child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: side),
-                          child: Center(
+                          padding: side,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
                             child: ValueListenableBuilder<double>(
                               valueListenable: _titleFade,
                               // Not in the tree while invisible, as `Opacity(0)`

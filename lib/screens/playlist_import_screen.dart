@@ -316,7 +316,7 @@ class _PlaylistImportScreenState extends State<PlaylistImportScreen> {
                         decoration: InputDecoration(
                           isCollapsed: true,
                           border: InputBorder.none,
-                          hintText: 'open.spotify.com/playlist/…',
+                          hintText: 'Playlist link',
                           hintStyle: CollectionStyle.meta(size: 15, alpha: 0.4),
                         ),
                       ),

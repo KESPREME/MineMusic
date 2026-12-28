@@ -591,6 +591,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
                     size: 44,
                     iconSize: 24,
                     semanticLabel: 'New playlist',
+                    haptic: false, // _create ticks
                     onTap: _create,
                   ),
                   if (count > 0)

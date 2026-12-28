@@ -25,15 +25,15 @@ import '../services/replay/replay_summary.dart';
 import '../theme/glass_tokens.dart';
 import '../utils/app_image_cache.dart';
 import '../utils/image_quality_utils.dart';
-import '../widgets/glass_circle_button.dart';
 import '../widgets/home_sections.dart' show PressableScale;
-import '../widgets/collection/collection_kit.dart' show showCollectionToast;
+import '../widgets/collection/collection_kit.dart' show CollectionNavBar, showCollectionToast;
 import '../widgets/liquid_glass_pill.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/replay/replay_card.dart';
 import '../widgets/themed_album_detail_screen.dart';
 import '../widgets/themed_artist_detail_screen.dart';
 import 'replay_story_screen.dart';
+import '../widgets/art_placeholder.dart';
 
 /// The text a listener shares. Facts only.
 String replayShareText(ReplaySummary s) {
@@ -85,6 +85,13 @@ class ReplayScreen extends StatefulWidget {
 
 class _ReplayScreenState extends State<ReplayScreen> {
   late ReplayPeriod _period = widget.initialPeriod;
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   void _setPeriod(ReplayPeriod p) {
     if (p == _period) return;
@@ -152,6 +159,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
               builder: (context, _) {
                 final s = ReplaySummary.of(stats, _period, now: widget.now);
                 return CustomScrollView(
+                  controller: _scroll,
                   physics: const BouncingScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(child: SizedBox(height: top + 76)),
@@ -257,29 +265,27 @@ class _ReplayScreenState extends State<ReplayScreen> {
                 );
               },
             ),
-            // Floating glass controls over the content.
+            // Back and the account over the content, on the app's collection
+            // bar: its backing and small title arrive as the page scrolls.
             Positioned(
-              top: top + 10,
-              left: 16,
-              right: 16,
-              child: Row(
-                children: [
-                  GlassCircleButton(
-                    placement: GlassPlacement.floating,
-                    icon: Icons.arrow_back_rounded,
-                    size: 48,
-                    iconSize: 22,
-                    semanticLabel: 'Back',
-                    onTap: () => Navigator.maybePop(context),
-                  ),
-                  const Spacer(),
+              top: 0,
+              left: 0,
+              right: 0,
+              child: CollectionNavBar(
+                scroll: _scroll,
+                topInset: top,
+                title: 'Replay',
+                backLabel: '',
+                titleAppearsAt: 40,
+                onBack: () => Navigator.maybePop(context),
+                actions: [
                   if (avatar != null && avatar.isNotEmpty)
                     Semantics(
                       image: true,
                       label: 'Your account',
                       child: Container(
-                        width: 48,
-                        height: 48,
+                        width: 44,
+                        height: 44,
                         padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
@@ -622,11 +628,8 @@ class _RankRow extends StatelessWidget {
             style: ReplayStyle.title(24)),
       );
     } else {
-      final placeholder = Container(
-        color: Colors.white.withValues(alpha: 0.06),
-        child: Icon(circle ? Icons.person_rounded : Icons.music_note_rounded,
-            color: Colors.white24),
-      );
+      final placeholder = ArtPlaceholder(
+          icon: circle ? Icons.person_rounded : Icons.music_note_rounded);
       final img = entry.artUrl.isEmpty
           ? placeholder
           : CachedNetworkImage(

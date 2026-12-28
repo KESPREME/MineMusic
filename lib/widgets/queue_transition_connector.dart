@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'jelly_icon_button.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_font.dart';
+import '../utils/color_utils.dart';
 
 import '../screens/song_transitions_screen.dart';
 import '../services/transition/transition_engine.dart';
@@ -30,6 +31,12 @@ import 'transition_glyph.dart';
 ({String label, String? detail})? describeUpcoming(
     UpcomingMix u, TransitionSettings s) {
   final secs = (u.fadeMs / 1000).round();
+  // AutoMix takes its length from the pair, so until both songs have been
+  // analysed there is no length to state: the plan in hand is a placeholder.
+  final automix = u.kind == PlanKind.smart || u.reason == 'automix-fallback';
+  if (automix && !u.analysed) {
+    return (label: 'AutoMix', detail: 'Listening to both songs first');
+  }
   switch (u.kind) {
     case PlanKind.none:
       return u.reason == 'album-gapless'
@@ -39,9 +46,7 @@ import 'transition_glyph.dart';
       if (u.reason == 'automix-fallback') {
         return (
           label: 'AutoMix · $secs s',
-          detail: u.analysed
-              ? 'No clear ending to mix over, so a plain fade'
-              : 'Listening to both songs first',
+          detail: 'No clear ending to mix over, so a plain fade',
         );
       }
       return (label: 'Crossfade · $secs s', detail: null);
@@ -65,7 +70,11 @@ class QueueTransitionConnector extends StatelessWidget {
     super.key,
     required this.upcoming,
     required this.settings,
+    this.backdrop,
   });
+
+  /// What the line sits on; the accent is lifted to stay readable on it.
+  final Color? backdrop;
 
   final ValueListenable<UpcomingMix?> upcoming;
   final TransitionSettings settings;
@@ -85,10 +94,15 @@ class QueueTransitionConnector extends StatelessWidget {
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: tip
-              ? _Tip(settings: settings)
+              ? _Tip(settings: settings, backdrop: backdrop)
               : text == null
                   ? const SizedBox(width: double.infinity)
-                  : _Line(label: text.label, detail: text.detail, mix: u!.isMix),
+                  : _Line(
+                      label: text.label,
+                      detail: text.detail,
+                      mix: u!.isMix,
+                      backdrop: backdrop,
+                    ),
         );
       },
     );
@@ -96,15 +110,24 @@ class QueueTransitionConnector extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.label, required this.detail, required this.mix});
+  const _Line(
+      {required this.label,
+      required this.detail,
+      required this.mix,
+      this.backdrop});
 
+  final Color? backdrop;
   final String label;
   final String? detail;
   final bool mix;
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
+    final primary = Theme.of(context).colorScheme.primary;
+    // Small text, so the text ratio.
+    final accent = backdrop == null
+        ? primary
+        : ColorUtils.readableOn(primary, backdrop!, ratio: 4.5);
     final color = mix ? accent : Colors.white.withValues(alpha: 0.62);
     final rule = Expanded(
       child: Container(
@@ -186,13 +209,17 @@ class _Line extends StatelessWidget {
 /// The one-time offer. Tapping it opens Song Transitions; the cross dismisses
 /// it. Either way it never comes back.
 class _Tip extends StatelessWidget {
-  const _Tip({required this.settings});
+  const _Tip({required this.settings, this.backdrop});
 
   final TransitionSettings settings;
+  final Color? backdrop;
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
+    final primary = Theme.of(context).colorScheme.primary;
+    final accent = backdrop == null
+        ? primary
+        : ColorUtils.readableOn(primary, backdrop!);
     return Padding(
       key: const ValueKey<String>('transition-tip'),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),

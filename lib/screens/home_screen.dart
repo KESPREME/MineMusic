@@ -41,6 +41,8 @@ import '../widgets/home_skeleton.dart';
 import '../widgets/track_list_column.dart';
 import '../widgets/themed_all_genres_screen.dart';
 import '../widgets/themed_artist_detail_screen.dart';
+import '../services/recommendation/candidate.dart';
+import '../widgets/edge_scrim.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/themed_playlist_detail_screen.dart';
@@ -49,6 +51,7 @@ import '../widgets/themed_trending_now_screen.dart';
 import '../core/navigation/root_navigator.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/read_signature.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Home: a curated listening environment.
 ///
@@ -70,12 +73,8 @@ class _HomeScreenState extends State<HomeScreen>
     duration: const Duration(milliseconds: 560),
     value: 0,
   );
-  late final PageController _topPicksController = PageController(
-    viewportFraction: 0.88,
-  );
-  late final PageController _whatsHotController = PageController(
-    viewportFraction: 0.78,
-  );
+  /// Sized to the screen ([t.HomeTokens.heroViewportFraction]).
+  PageController? _topPicksController;
 
   @override
   void initState() {
@@ -86,10 +85,24 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final fraction =
+        t.HomeTokens.heroViewportFraction(MediaQuery.sizeOf(context).width);
+    final old = _topPicksController;
+    if (old != null && old.viewportFraction == fraction) return;
+    _topPicksController = PageController(
+        viewportFraction: fraction, initialPage: old?.initialPage ?? 0);
+    // Still attached until the carousel rebuilds with the new one.
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  @override
   void dispose() {
     _entry.dispose();
-    _topPicksController.dispose();
-    _whatsHotController.dispose();
+    _topPicksController?.dispose();
     super.dispose();
   }
 
@@ -98,9 +111,12 @@ class _HomeScreenState extends State<HomeScreen>
     return Scaffold(
       extendBody: true,
       backgroundColor: Colors.transparent, // Ambient canvas behind
-      body: SafeArea(
-        bottom: false,
+      // The list runs under the status bar and fades there once it has moved.
+      body: ScrollEdgeFade(
         child: RefreshIndicator(
+          // viewPadding, not padding: the shell changes padding.bottom as its
+          // bar minimises, and Home must not rebuild for that.
+          edgeOffset: MediaQuery.viewPaddingOf(context).top,
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: AmoledTheme.surfaceOf(context, const Color(0xFF141414)),
           onRefresh: () async {
@@ -120,6 +136,8 @@ class _HomeScreenState extends State<HomeScreen>
             child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
+              SliverToBoxAdapter(
+                  child: SizedBox(height: MediaQuery.viewPaddingOf(context).top)),
               SliverToBoxAdapter(child: _buildHeader(context)),
               // First thing under the title, above the feed: the request is
               // about what the feed IS, so it belongs before the feed rather
@@ -128,7 +146,8 @@ class _HomeScreenState extends State<HomeScreen>
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(
-                        t.HomeTokens.contentPadding, Spacing.md, 16, 0),
+                        t.HomeTokens.contentPadding, Spacing.md,
+                        t.HomeTokens.contentPadding, 0),
                     child: SignInPrompt(
                       // aboveShell: sign-in is full-bleed. Pushed into the
                       // nested navigator it renders under the tab bar, which
@@ -187,8 +206,8 @@ class _HomeScreenState extends State<HomeScreen>
   Widget _buildHeader(BuildContext context) {
     final auth = context.watch<AuthService>();
     return Padding(
-      padding:
-          const EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 12,
+          t.HomeTokens.contentPadding, 0),
       child: Row(
         children: [
           Expanded(child: Text('Home', style: t.HomeTokens.homeTitle(context))),
@@ -320,11 +339,8 @@ static bool _hasHero(MusicProvider provider) =>
   Widget _buildHeroCarousel(
       BuildContext context, List<Track> picks, String title, String sectionId) {
     // Hero height derives from card width × 4:5 aspect ratio (spec #9),
-    // not from viewport height — the card must be ~88% content width.
-    final contentW =
-        t.HomeTokens.contentWidth(MediaQuery.sizeOf(context).width);
-    final heroH = (contentW * t.HomeTokens.heroCardFraction * (5 / 4))
-        .clamp(280.0, 380.0);
+    // not from viewport height.
+    final heroH = t.HomeTokens.heroHeight(MediaQuery.sizeOf(context).width);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -342,16 +358,17 @@ static bool _hasHero(MusicProvider provider) =>
           height: heroH,
           child: ParallaxMediaCarousel(
             key: ValueKey('hero_$sectionId'),
-            controller: _topPicksController,
+            leading: t.HomeTokens.contentPadding,
+            controller: _topPicksController!,
             count: picks.length,
             itemBuilder: (context, index, pageOffset) {
               final track = picks[index];
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.only(right: t.HomeTokens.heroGap),
                 child: _TopPickCard(
                   track: track,
                   pageOffset: pageOffset,
-                  sectionTitle: title,
+                  eyebrow: _reasonFor(context.read<MusicProvider>(), track),
                   parallaxFactor: 0.16,
                   onPlay: () => _play(context, track, picks),
                   onOverflow: () =>
@@ -363,6 +380,29 @@ static bool _hasHero(MusicProvider provider) =>
         ),
       ],
     );
+  }
+
+  /// Why the recommendation engine picked [track], when it did. The heading
+  /// above the carousel already names the section; a card only adds what is
+  /// its own.
+  static String? _reasonFor(MusicProvider provider, Track track) {
+    for (final c in provider.quickPickCandidates) {
+      if (c.trackId != track.id) continue;
+      return switch (c.reason) {
+        CandidateReason.favoriteArtist => 'A favourite artist',
+        CandidateReason.recentlyPlayed => 'Played recently',
+        CandidateReason.frequentArtist => 'You play this artist often',
+        CandidateReason.searchFollowup => 'From your searches',
+        CandidateReason.relatedToListening => 'Like what you play',
+        CandidateReason.regionalTrending => 'Trending near you',
+        CandidateReason.globalTrending => 'Trending now',
+        CandidateReason.newReleaseArtist => 'New release',
+        CandidateReason.nativeRecommendation => 'Picked for you',
+        CandidateReason.genreAffinity => 'Your kind of music',
+        CandidateReason.exploration => 'Something new',
+      };
+    }
+    return null;
   }
 
   void _play(BuildContext context, Track track, List<Track> contextList) {
@@ -690,17 +730,11 @@ class _SquareRailSection extends StatelessWidget {
                                     memCacheWidth: 240,
                                     fadeInDuration:
                                         const Duration(milliseconds: 200),
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.06)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(),
                                   )
                                 // PARTIAL support (spec #8): placeholder,
                                 // item retained — never a dead card.
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.06),
-                                    child: const Icon(Icons.music_note_rounded,
-                                        color: Colors.white24),
-                                  ),
+                                : const ArtPlaceholder(),
                           ),
                         )),
                         const SizedBox(height: 8),
@@ -1843,12 +1877,13 @@ class _WhatsHotSectionState extends State<_WhatsHotSection> {
         SizedBox(
           height: 130 + homeRailTextBlockHeight(context) + 16,
           child: ParallaxMediaCarousel(
+            leading: t.HomeTokens.contentPadding,
             controller: _controller,
             count: widget.tracks.length,
             itemBuilder: (context, index, pageOffset) {
               final track = widget.tracks[index];
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.only(right: t.HomeTokens.cardGap),
                 child: PressableScale(
                   onTap: () => widget.onPlay(track),
                   onLongPress: () => widget.onOptions(track),
@@ -2097,14 +2132,10 @@ class _PlaylistsSection extends StatelessWidget {
                                     imageUrl: playlist.imageUrl,
                                     fit: BoxFit.cover,
                                     memCacheWidth: 280,
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.05)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(
+                                        icon: Icons.queue_music_rounded),
                                   )
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.05),
-                                    child: const Icon(Icons.queue_music_rounded,
-                                        color: Colors.white24)),
+                                : const ArtPlaceholder(icon: Icons.queue_music_rounded),
                           ),
                         ),
                             Positioned(
@@ -2339,7 +2370,7 @@ class _TopPickCard extends StatefulWidget {
     required this.pageOffset,
     required this.onPlay,
     required this.onOverflow,
-    required this.sectionTitle,
+    this.eyebrow,
     this.parallaxFactor = 0.16,
   });
 
@@ -2348,8 +2379,9 @@ class _TopPickCard extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onOverflow;
 
-  /// The source shelf's real title — never a fabricated label (spec #5).
-  final String sectionTitle;
+  /// Why this card is here, when the engine says — never a fabricated label
+  /// (spec #5), and never the section heading again.
+  final String? eyebrow;
   final double parallaxFactor;
 
   @override
@@ -2413,13 +2445,15 @@ class _TopPickCardState extends State<_TopPickCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            widget.sectionTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.HomeTokens.heroLabel(context),
-                          ),
-                          const SizedBox(height: 5),
+                          if (widget.eyebrow != null) ...[
+                            Text(
+                              widget.eyebrow!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.HomeTokens.heroLabel(context),
+                            ),
+                            const SizedBox(height: 5),
+                          ],
                           Text(
                             widget.track.trackName,
                             maxLines: 2,

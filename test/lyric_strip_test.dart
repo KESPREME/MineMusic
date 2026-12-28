@@ -329,6 +329,33 @@ void main() {
     });
   });
 
+  testWidgets('the two lines are never on screen at once', (tester) async {
+    clock.reset(1000);
+    await tester.pumpWidget(_host(lyrics: _lineSyncedLyric(), clock: clock));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    double shown(Element line) => line
+        .findAncestorWidgetOfExactType<FadeTransition>()!
+        .opacity
+        .value;
+
+    clock.reset(5000);
+    await tester.pump();
+    var both = 0;
+    for (var ms = 0; ms <= 360; ms += 8) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final lines = find.byType(LyricLine).evaluate().toList();
+      if (lines.length < 2) continue;
+      both++;
+      expect(lines.map(shown).reduce((a, b) => a < b ? a : b), 0.0,
+          reason: '${ms}ms: one of the two is not drawn');
+    }
+    expect(both, greaterThan(10), reason: 'the handover was watched');
+    expect(find.byType(LyricLine), findsOneWidget);
+    expect(shown(find.byType(LyricLine).evaluate().single), 1.0);
+  });
+
   group('the strip cannot resize the deck', () {
     testWidgets('a very long line is clamped to one row', (tester) async {
       final long = [

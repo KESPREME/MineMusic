@@ -114,7 +114,10 @@ class FakeMusicProvider extends MusicProvider {
   }
 
   @override
-  void removeFromQueue(dynamic item) => queueTracks.remove(item);
+  void removeFromQueue(dynamic item) {
+    queueTracks.remove(item);
+    notifyListeners();
+  }
 
   @override
   void reorderQueueItem(int oldIndex, int newIndex) {
@@ -427,10 +430,10 @@ void main() {
 
     await pumpQueue(tester, provider, embedded: true);
 
-    // These three are the whole point of the flight handing off: the overlay
-    // cannot carry them, so the page header has to. Matched on the widget, not
-    // bySemanticsLabel: the pronunciation button's node merges with its inner
-    // 'a?' label, so the node text is never exactly 'Pronunciation'.
+    // These are the whole point of the flight handing off: the overlay cannot
+    // carry them, so the page header has to. The same two the lyrics header has:
+    // the old third disc opened a sheet whose settings nothing read, and it
+    // cost the title its room.
     Finder labelled(String label) => find.byWidgetPredicate(
           (w) => w is Semantics && w.properties.label == label,
           description: 'Semantics("$label")',
@@ -438,7 +441,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('queueHeaderArt')), findsOneWidget);
     expect(labelled('Favorite'), findsOneWidget);
-    expect(labelled('Pronunciation'), findsOneWidget);
+    expect(labelled('Pronunciation'), findsNothing);
     expect(labelled('Options'), findsOneWidget);
   });
 
@@ -516,10 +519,16 @@ void main() {
     );
     await tester.pump();
 
+    // The row folds shut first, so the one below slides up instead of jumping.
+    final below = tester.getTopLeft(find.text('Beta')).dy;
     await tester.tap(find.bySemanticsLabel('Remove from queue').first);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getTopLeft(find.text('Beta')).dy, lessThan(below));
+    await tester.pumpAndSettle();
 
     expect(provider.queue.map((t) => t.id).toList(), ['removex_bb2']);
+    expect(find.text('Alpha'), findsNothing);
   });
 
   testWidgets('queue row shows failure snackbar and keeps track',

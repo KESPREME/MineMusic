@@ -10,6 +10,7 @@ import '../animated_equalizer_icon.dart';
 import '../themed_options_sheet.dart';
 import '../song_sheet_plan.dart';
 import 'bitchord_explicit_badge.dart';
+import '../art_placeholder.dart';
 
 /// Multi-column horizontal pager grid for artist Top Songs matching BitChord and Screenshot 7.
 ///
@@ -113,13 +114,7 @@ class TopSongsPagerGrid extends StatelessWidget {
                                         memCacheWidth: AppImageCache.thumbnailMemCache,
                                         memCacheHeight: AppImageCache.thumbnailMemCache,
                                         fit: BoxFit.cover,
-                                        errorWidget: (_, __, ___) => Container(
-                                          color: Colors.white.withValues(alpha: 0.08),
-                                          child: const Icon(
-                                            Icons.music_note_rounded,
-                                            color: Colors.white38,
-                                          ),
-                                        ),
+                                        errorWidget: (_, __, ___) => const ArtPlaceholder(),
                                       ),
                                       if (isCurrent)
                                         Container(

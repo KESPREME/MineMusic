@@ -676,8 +676,15 @@ class _AddSongsCard extends StatelessWidget {
             children: [
               const Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 24),
               const SizedBox(width: 12),
-              Expanded(child: Text('Add songs', style: CollectionStyle.title(16, w: FontWeight.w700))),
-              Text('Search · Liked · Suggested', style: CollectionStyle.meta(size: 12.5, alpha: 0.7)),
+              Text('Add songs', style: CollectionStyle.title(16, w: FontWeight.w700)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text('Search · Liked · Suggested',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: CollectionStyle.meta(size: 12.5, alpha: 0.7)),
+              ),
             ],
           ),
         ),

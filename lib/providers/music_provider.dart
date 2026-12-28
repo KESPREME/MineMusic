@@ -1727,7 +1727,7 @@ for (final track in releases)
   /// A "next" this soon after a mix changed the title was meant for the song that
   /// was leaving: the title changed under the finger. It goes to the new song, not
   /// past it.
-  static const Duration _handoffGrace = Duration(milliseconds: 1200);
+  static const Duration _handoffGrace = Duration(seconds: 1);
   final Stopwatch _sinceHandoff = Stopwatch();
 
   /// Every seek the APP makes (a scrub, a line tap, skip-to-start), as the

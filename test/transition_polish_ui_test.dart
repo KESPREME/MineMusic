@@ -99,7 +99,13 @@ void main() {
 
     test('an AutoMix mix says it is over the ending', () {
       final d = describeUpcoming(
-          _up(kind: PlanKind.smart, reason: 'smart', start: 92000, end: 99000), s)!;
+          _up(
+              kind: PlanKind.smart,
+              reason: 'smart',
+              start: 92000,
+              end: 99000,
+              analysed: true),
+          s)!;
       expect(d.label, 'AutoMix · 7 s');
       expect(d.detail, contains('ending'));
     });
@@ -119,10 +125,27 @@ void main() {
     });
 
     test('AutoMix that has not heard the songs yet says it is listening', () {
+      // Whatever the placeholder plan's length is, it is not the mix's: the
+      // pair decides that, so none is stated.
+      for (final plan in [
+        _up(reason: 'automix-fallback', analysed: false),
+        _up(kind: PlanKind.smart, reason: 'smart', analysed: false),
+      ]) {
+        final d = describeUpcoming(plan, s)!;
+        expect(d.label, 'AutoMix');
+        expect(d.detail, contains('Listening'));
+      }
+    });
+
+    test('once the pair is planned AutoMix states the real length', () {
       final d = describeUpcoming(
-          _up(reason: 'automix-fallback', analysed: false), s)!;
-      expect(d.label, 'AutoMix · 6 s');
-      expect(d.detail, contains('Listening'));
+          _up(
+              reason: 'automix-fallback',
+              start: 88000,
+              end: 99000,
+              analysed: true),
+          s)!;
+      expect(d.label, 'AutoMix · 11 s');
     });
 
     test('AutoMix that heard them and found nothing to go on says that', () {

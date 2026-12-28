@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
@@ -62,6 +64,32 @@ class ColorUtils {
     final dominant = palette.dominantColor?.color;
     
     return vibrant ?? boostColor(dominant, saturation: 0.3) ?? defaultColor;
+  }
+
+  /// WCAG contrast between two opaque colours, 1 (none) to 21.
+  static double contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+  }
+
+  /// [accent] as it can be read on [backdrop]: the same hue, lifted toward white
+  /// only as far as it takes to reach [ratio] (3:1 for glyphs, 4.5:1 for small
+  /// text). White when even that is not enough.
+  static Color readableOn(Color accent, Color backdrop, {double ratio = 3}) {
+    for (var step = 0; step < 20; step++) {
+      final lifted = Color.lerp(accent, Colors.white, step / 20)!;
+      if (contrastRatio(lifted, backdrop) >= ratio) return lifted;
+    }
+    return Colors.white;
+  }
+
+  /// The colour behind the player's and the queue's glyphs: the blurred cover
+  /// (its dominant colour) under the accent wash and the scrim drawn over it.
+  static Color playerBackdrop(PaletteGenerator? palette, Color accent,
+      {double scrim = 0.16}) {
+    final art = palette?.dominantColor?.color ?? const Color(0xFF101010);
+    final washed = Color.alphaBlend(accent.withValues(alpha: 0.3), art);
+    return Color.alphaBlend(Colors.black.withValues(alpha: scrim), washed);
   }
 
   /// Returns deep background wash color for BitChord artwork backdrops

@@ -20,10 +20,11 @@ import '../models/track.dart';
 import '../providers/music_provider.dart';
 import '../utils/app_image_cache.dart';
 import '../utils/image_quality_utils.dart';
-import 'audio_quality_language_sheet.dart';
 import 'glass_options_sheet.dart';
 import 'jelly_press.dart';
+import 'player/header_disc.dart';
 import 'thin_slider.dart';
+import 'art_placeholder.dart';
 
 /// Blurred artwork under a dark scrim.
 class LyricsStandaloneBackground extends StatelessWidget {
@@ -137,7 +138,7 @@ class LyricsMiniHeader extends StatelessWidget {
         isEmbedded ? (MediaQuery.of(context).padding.top + 32.0) : 6.0;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, topPadding, 20, 8),
+      padding: EdgeInsets.fromLTRB(20, topPadding, 10, 8),
       child: Row(
         children: [
           GestureDetector(
@@ -187,46 +188,22 @@ class LyricsMiniHeader extends StatelessWidget {
               ),
             ),
           ),
-          _CircleButton(
+          HeaderDisc(
+            icon: isLiked ? Icons.star_rounded : Icons.star_outline_rounded,
+            iconColor: isLiked ? accentColor : Colors.white,
             semanticLabel: 'Favorite',
             onTap: () {
               HapticFeedback.lightImpact();
               provider.toggleLike(track);
             },
-            child: Icon(
-              isLiked ? Icons.star_rounded : Icons.star_outline_rounded,
-              color: isLiked ? accentColor : Colors.white,
-              size: 20,
-            ),
           ),
-          const SizedBox(width: 8),
-          _CircleButton(
-            semanticLabel: 'Pronunciation',
-            onTap: () {
-              HapticFeedback.lightImpact();
-              AudioQualityLanguageSheet.show(context);
-            },
-            child: Text(
-              'a\u3042',
-              style: AppFont.style(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          _CircleButton(
+          HeaderDisc(
+            icon: Icons.more_horiz_rounded,
             semanticLabel: 'Options',
             onTap: () {
               HapticFeedback.lightImpact();
               GlassOptionsSheet.show(context, track: track, origin: SongSheetOrigin.lyrics);
             },
-            child: const Icon(
-              Icons.more_vert_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
           ),
         ],
       ),
@@ -366,46 +343,6 @@ class LyricsMiniScrubber extends StatelessWidget {
   }
 }
 
-class _CircleButton extends StatelessWidget {
-  const _CircleButton({
-    required this.child,
-    required this.semanticLabel,
-    required this.onTap,
-  });
-
-  final Widget child;
-  final String semanticLabel;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: semanticLabel,
-      button: true,
-      excludeSemantics: true,
-      // The callers play their own haptic (as before); the jelly adds none.
-      child: JellyPress(
-        profile: JellyProfile.circle,
-        haptic: JellyHaptic.none,
-        onTap: onTap,
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.5,
-            ),
-          ),
-          child: Center(child: child),
-        ),
-      ),
-    );
-  }
-}
-
 class _LyricsArt extends StatelessWidget {
   const _LyricsArt({required this.track});
 
@@ -435,11 +372,6 @@ class _ArtPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 24),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 }

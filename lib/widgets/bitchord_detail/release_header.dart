@@ -19,6 +19,7 @@ import '../../providers/music_provider.dart';
 
 export '../../models/bitchord_page_models.dart' show releaseKindFrom;
 import '../../utils/artwork_palette_resolver.dart';
+import '../art_placeholder.dart';
 
 /// "Album · 2008 · 14 tracks · 59 min". Unknown parts are left out rather
 /// than guessed; [totalSeconds] of 0 means the durations are unknown.
@@ -136,13 +137,12 @@ class LatestReleaseCard extends StatelessWidget {
                   width: 100,
                   height: 100,
                   child: imageUrl.isEmpty
-                      ? ColoredBox(color: Colors.white.withValues(alpha: 0.06))
+                      ? const ArtPlaceholder()
                       : CachedNetworkImage(
                           imageUrl: imageUrl,
                           fit: BoxFit.cover,
                           memCacheWidth: 300,
-                          errorWidget: (_, __, ___) =>
-                              ColoredBox(color: Colors.white.withValues(alpha: 0.06)),
+                          errorWidget: (_, __, ___) => const ArtPlaceholder(),
                         ),
                 ),
               ),

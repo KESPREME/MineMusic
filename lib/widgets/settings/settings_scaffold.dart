@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design/tokens/motion.dart';
+import '../../design/tokens/system_ui.dart';
 import '../../theme/amoled_theme.dart';
 import '../../theme/app_font.dart';
 import '../jelly_icon_button.dart';
@@ -97,7 +98,7 @@ class _SettingsPageScaffoldState extends State<SettingsPageScaffold>
     final expanded = widget.root ? 96.0 : 112.0;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: kSystemUiStyle,
       child: Scaffold(
         backgroundColor: canvas,
         body: Stack(

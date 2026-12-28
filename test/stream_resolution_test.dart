@@ -170,7 +170,7 @@ void main() {
         legs: [
           (request) async => request.videoId == 'gone'
               ? null
-              : LegResult(url: 'https://a.example/ok', source: 'a'),
+              : const LegResult(url: 'https://a.example/ok', source: 'a'),
         ],
         validate: (url, ua) async => true,
       );
@@ -187,7 +187,7 @@ void main() {
       final service = StreamResolutionService(
         legs: [
           (request) async =>
-              up ? LegResult(url: 'https://a.example/ok', source: 'a') : null,
+              up ? const LegResult(url: 'https://a.example/ok', source: 'a') : null,
         ],
         validate: (url, ua) async => true,
         failureThreshold: 2,

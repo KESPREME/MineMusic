@@ -4,6 +4,7 @@ import '../widgets/home_sections.dart' show PressableScale;
 import '../widgets/jelly_icon_button.dart';
 import '../theme/app_font.dart';
 import '../theme/amoled_theme.dart';
+import '../widgets/art_placeholder.dart';
 
 class SpotifyPlaylistSelectionScreen extends StatelessWidget {
   final List<Map<String, dynamic>> playlists;
@@ -68,6 +69,7 @@ class SpotifyPlaylistSelectionScreen extends StatelessWidget {
                                   width: 60,
                                   height: 60,
                                   fit: BoxFit.cover,
+                                  frameBuilder: fadeInFrame,
                                   errorBuilder: (_,__,___) => Container(
                                     width: 60, height: 60, color: Colors.grey[800],
                                     child: const Icon(Icons.music_note, color: Colors.white24),

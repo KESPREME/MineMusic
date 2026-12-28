@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../design/tokens/motion.dart';
 import '../models/lyrics_entry.dart';
 import '../services/lyrics/lyric_clock.dart';
 import '../services/lyrics/lyric_sweep.dart';
@@ -332,7 +333,26 @@ class _LyricStripState extends State<LyricStrip> {
         onTap: widget.onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0),
-          child: _body(resolved),
+          // Every change of what the strip says goes through the same
+          // handover, so nothing pops in (an intro phrase giving way to the
+          // first line, say).
+          child: _handover(
+            context,
+            key: ValueKey<String>(switch (resolved.state) {
+              // The same words, dim: no handover between the two.
+              LyricStripState.loading => 'status:${widget.introPhrase}',
+              LyricStripState.intro => 'status:${resolved.text}',
+              LyricStripState.unavailable => 'unavailable',
+              LyricStripState.unsynced => 'unsynced',
+              // Keyed on WHAT the line is, not when it starts: a provider
+              // switch that hands over the same words at a slightly different
+              // stamp must not slide the line out and the same line back in.
+              LyricStripState.plain ||
+              LyricStripState.swept =>
+                'line:$_index|${resolved.entry!.text}',
+            }),
+            child: _body(resolved),
+          ),
         ),
       ),
     );
@@ -392,41 +412,41 @@ class _LyricStripState extends State<LyricStrip> {
       case LyricStripState.plain:
       case LyricStripState.swept:
         final entry = resolved.entry!;
-        return _animatedLine(
-          // Keyed on WHAT the line is, not when it starts: a provider switch that
-          // hands over the same words at a slightly different stamp must not
-          // slide the line out and the same line back in.
-          key: ValueKey<String>('lyric-strip:$_index|${entry.text}'),
-          child: LyricLine(
-            entry: entry,
-            timingSource: resolved.timing,
-            clock: widget.clock,
-            style: LyricTypography.strip(),
-            // A single pinned line has nothing behind it for the eye to compare
-            // against, so its unsung part keeps more of its own colour.
-            tailAlpha: stripUnsungAlpha,
-            // Off on purpose; see the class doc.
-            rise: false,
-            glow: false,
-            feather: false,
-            // Clamped: a wrapped lyric line here would grow the deck.
-            maxLines: 1,
-            ellipsis: true,
-          ),
+        return LyricLine(
+          entry: entry,
+          timingSource: resolved.timing,
+          clock: widget.clock,
+          style: LyricTypography.strip(),
+          // A single pinned line has nothing behind it for the eye to compare
+          // against, so its unsung part keeps more of its own colour.
+          tailAlpha: stripUnsungAlpha,
+          // Off on purpose; see the class doc.
+          rise: false,
+          glow: false,
+          feather: false,
+          // Clamped: a wrapped lyric line here would grow the deck.
+          maxLines: 1,
+          ellipsis: true,
         );
     }
   }
 
   /// The line-to-line handover.
   ///
-  /// 340ms both ways, sliding 35% of the strip's own height in AND out, with the
-  /// outgoing line travelling the other way (`PlayerLyrics.kt:2584-2627`). The
-  /// clip is what keeps a travelling line from painting outside its row.
-  Widget _animatedLine({required Key key, required Widget child}) => ClipRect(
+  /// The outgoing line leaves upward and is gone before the incoming one rises
+  /// in from below: the reference crosses them in the same place
+  /// (`PlayerLyrics.kt:2584-2627`), and on one line that is two sentences
+  /// printed over each other. The clip keeps a travelling line inside its row.
+  Widget _handover(BuildContext context,
+          {required Key key, required Widget child}) =>
+      ClipRect(
         child: AnimatedSwitcher(
-          duration: stripHandoverDuration,
-          switchInCurve: Curves.fastOutSlowIn,
-          switchOutCurve: Curves.fastOutSlowIn,
+          duration: Motion.resolve(context, stripHandoverDuration),
+          // Both read on the switcher's own value, which runs 0 -> 1 coming in
+          // and 1 -> 0 going out: the old line has left by 40% of the way, the
+          // new one starts at 45%.
+          switchInCurve: const Interval(0.45, 1.0, curve: Motion.enter),
+          switchOutCurve: const Interval(0.6, 1.0, curve: Motion.enter),
           transitionBuilder: (child, animation) {
             // One builder serves both roles, and an AnimatedSwitcher reports the
             // same animation status for both, so the role cannot be read from the
@@ -500,7 +520,7 @@ class _LyricStripState extends State<LyricStrip> {
 const double stripUnsungAlpha = 0.55;
 
 /// How long one line takes to hand over to the next.
-const Duration stripHandoverDuration = Duration(milliseconds: 340);
+const Duration stripHandoverDuration = Motion.entrance;
 
 /// How far of the strip's own height the handover slides.
 ///

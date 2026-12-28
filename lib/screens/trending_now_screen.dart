@@ -1,6 +1,4 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
-import '../widgets/jelly_icon_button.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
@@ -8,6 +6,7 @@ import '../widgets/track_tile.dart';
 import '../widgets/skeleton.dart';
 import '../models/track.dart';
 import '../theme/amoled_theme.dart';
+import '../widgets/large_title_app_bar.dart';
 
 class TrendingNowScreen extends StatelessWidget {
   const TrendingNowScreen({super.key});
@@ -38,7 +37,7 @@ class TrendingNowScreen extends StatelessWidget {
           child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
-              _buildLiquidAppBar(context, isDark),
+              const LargeTitleAppBar(title: 'Trending Now'),
               
               if (trendingTracks.isEmpty)
                  musicProvider.errorMessage != null && musicProvider.errorMessage!.toLowerCase().contains("trending")
@@ -81,80 +80,21 @@ class TrendingNowScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildLiquidAppBar(BuildContext context, bool isDark) {
-    return SliverAppBar(
-      surfaceTintColor: Colors.transparent,
-      backgroundColor: Colors.transparent,
-      pinned: true,
-      expandedHeight: 120,
-      leading: Container(
-        margin: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.3),
-          shape: BoxShape.circle,
-        ),
-        child: JellyIconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      flexibleSpace: LayoutBuilder(
-        builder: (context, constraints) {
-          final double percentage = ((constraints.maxHeight - kToolbarHeight) / (120 - kToolbarHeight)).clamp(0.0, 1.0);
-          final double blur = (1 - percentage) * 15;
-          final double overlayOpacity = (1 - percentage) * 0.5;
-
-          return ClipRRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: FlexibleSpaceBar(
-                titlePadding: const EdgeInsets.only(left: 56, bottom: 16, right: 16),
-                title: Text(
-                  'Trending Now',
-                  style: AppFont.style(
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    fontSize: 20 + (8 * percentage),
-                  ),
-                ),
-                background: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(color: Colors.transparent),
-                    Container(color: Colors.black.withValues(alpha: overlayOpacity)),
-                    if (percentage < 0.05)
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.1)),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
-      ),
-    );
-  }
-
   Widget _buildLiquidTrackTile(BuildContext context, Track track, bool isPlaying, VoidCallback onTap) {
     // No BackdropFilter: it blurred a smooth gradient (no visible difference)
-    // and cost a backdrop blur per row on every scroll frame.
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-          ),
-          child: TrackTile(
-            track: track,
-            isPlaying: isPlaying,
-            onTap: onTap,
-            backgroundColor: Colors.transparent, // Ensure tile has transparent bg
-          ),
+    // and cost a backdrop blur per row on every scroll frame. A Material, so the
+    // row's press ink shows.
+    return Material(
+      color: Colors.white.withValues(alpha: 0.05),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+      ),
+      child: TrackTile(
+        track: track,
+        isPlaying: isPlaying,
+        onTap: onTap,
       ),
     );
   }

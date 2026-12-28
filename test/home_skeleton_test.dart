@@ -83,11 +83,8 @@ void main() {
 
     testWidgets('the hero placeholder matches the real carousel formula',
         (tester) async {
-      // The real height, copied from home_screen's expression rather than
-      // approximated: contentWidth * heroCardFraction * 5/4, clamped.
-      final contentW = t.HomeTokens.contentWidth(390);
-      final expected = (contentW * t.HomeTokens.heroCardFraction * (5 / 4))
-          .clamp(280.0, 380.0);
+      // The real geometry, the one home_screen lays the carousel out with.
+      final expected = t.HomeTokens.heroHeight(390);
 
       await tester.pumpWidget(host(const HomeSkeleton()));
       await tester.pump();
@@ -98,6 +95,7 @@ void main() {
             w.radius == t.HomeTokens.heroRadius),
       );
       expect(hero.height, expected);
+      expect(hero.width, t.HomeTokens.heroCardWidth(390));
     });
   });
 
