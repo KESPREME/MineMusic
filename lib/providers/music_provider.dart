@@ -4048,7 +4048,10 @@ for (final track in releases)
       // Time and length belong to the song before: the lyric lookup below must
       // not take its length, nor the scrubber its position.
       _position = _resumeStartFor(sanitizedTrack.id);
-      _duration = Duration(milliseconds: sanitizedTrack.durationMs ?? 0);
+      _duration = Duration(
+        microseconds: (sanitizedTrack.durationMs ?? 0) *
+            Duration.microsecondsPerMillisecond,
+      );
       listeningStats.onTrackChanged(sanitizedTrack);
       _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = false;

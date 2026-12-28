@@ -310,8 +310,8 @@ class StreamResolutionService {
       // Bounded too: a host that takes the request and says nothing would hold
       // this video's resolve (and everyone sharing it) for ever.
       final response =
-          await request.close().timeout(const Duration(milliseconds: 4000));
-      await response.drain<void>().timeout(const Duration(milliseconds: 4000));
+          await request.close().timeout(const Duration(seconds: 4));
+      await response.drain<void>().timeout(const Duration(seconds: 4));
       return response.statusCode == 200 || response.statusCode == 206;
     } catch (_) {
       return false;
