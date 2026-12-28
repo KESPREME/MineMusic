@@ -57,6 +57,27 @@ int countEitherOver(List<double> build, List<double> raster, double threshold) {
 
 List<double> _toMillis(List<num> micros) => <double>[for (final m in micros) m / 1000.0];
 
+/// The display rate the engine was driven at, from a timeline's
+/// `VsyncProcessCallback` events (each carries the vsync and its deadline, in
+/// nanoseconds). The median; null when there are none.
+///
+/// `FlutterView.display.refreshRate` cannot be trusted for this: on a phone that
+/// switches rate when the app is in front it keeps the earlier one.
+double? vsyncHz(List<dynamic> traceEvents) {
+  final periods = <double>[];
+  for (final e in traceEvents) {
+    if (e is! Map || e['name'] != 'VsyncProcessCallback') continue;
+    final args = e['args'];
+    if (args is! Map) continue;
+    final start = int.tryParse('${args['StartTime']}');
+    final target = int.tryParse('${args['TargetTime']}');
+    if (start == null || target == null || target <= start) continue;
+    periods.add((target - start) / 1e9);
+  }
+  if (periods.isEmpty) return null;
+  return 1 / percentile(periods, 0.5);
+}
+
 /// Percentiles and over-budget counts for one traced scenario.
 class FrameStats {
   const FrameStats({

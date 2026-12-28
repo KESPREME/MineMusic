@@ -180,7 +180,15 @@ function Get-Thermal {
     try {
         $therm = @(Invoke-Adb shell dumpsys thermalservice)
         $info.Raw += $therm
-        $m = $therm | Select-String -Pattern 'Temperature\{mValue=([-\d.]+), mType=3' | Select-Object -First 1
+        # The list under "Cached temperatures" can be hours old; read the live one.
+        $live = @()
+        $seen = $false
+        foreach ($line in $therm) {
+            if ($line -match 'Current temperatures from HAL') { $seen = $true }
+            if ($seen) { $live += $line }
+        }
+        if (-not $seen) { $live = $therm }
+        $m = $live | Select-String -Pattern 'Temperature\{mValue=([-\d.]+), mType=3' | Select-Object -First 1
         if ($m) { $info.Skin = [double]$m.Matches[0].Groups[1].Value }
     } catch { }
     try {

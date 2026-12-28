@@ -56,6 +56,7 @@ Future<void> writePerfResults(
   await Directory(outputDir).create(recursive: true);
   var measured = 0;
   var skipped = 0;
+  final rates = <double>[];
   for (final entry in data.entries) {
     final name = entry.key;
     final value = entry.value;
@@ -67,9 +68,18 @@ Future<void> writePerfResults(
       skipped++;
     } else if (await _writeScenario(outputDir, name, value)) {
       measured++;
+      final hz = vsyncHz((value['traceEvents'] as List<dynamic>?) ?? const <dynamic>[]);
+      if (hz != null) rates.add(hz);
     } else {
       skipped++;
     }
+  }
+  final meta = data[kPerfMetaKey];
+  if (meta is Map<String, dynamic> && rates.isNotEmpty) {
+    await _writeJson(outputDir, 'meta', <String, dynamic>{
+      ...meta,
+      'vsync_hz_in_traces': percentile(rates, 0.5).toStringAsFixed(1),
+    });
   }
   print('perf_driver: $measured scenarios measured, $skipped skipped, in $outputDir/');
 }

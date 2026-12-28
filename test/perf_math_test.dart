@@ -80,4 +80,22 @@ void main() {
       expect(back.buildP90, stats.buildP90);
     });
   });
+
+  test('the display rate is read from the vsync deadlines in the trace', () {
+    Map<String, dynamic> vsync(int start, int period) => <String, dynamic>{
+          'name': 'VsyncProcessCallback',
+          'args': <String, dynamic>{'StartTime': '$start', 'TargetTime': '${start + period}'},
+        };
+    expect(vsyncHz(const <dynamic>[]), isNull);
+    expect(
+      vsyncHz(<dynamic>[
+        vsync(0, 8333333),
+        vsync(16666666, 8333333),
+        vsync(40000000, 11111111),
+        <String, dynamic>{'name': 'Frame'},
+      ]),
+      closeTo(120, 0.1),
+    );
+  });
+
 }
