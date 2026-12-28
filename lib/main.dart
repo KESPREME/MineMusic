@@ -50,6 +50,25 @@ class AppColors {
   static const Color spotifyGreen = Color(0xFF1DB954);
 }
 
+/// One thing the first frame needs. It never throws: a step that fails is
+/// reported, and the app starts without it.
+Future<void> _startupStep(
+  String library,
+  String context,
+  Future<void> Function() body,
+) async {
+  try {
+    await body();
+  } catch (e, s) {
+    FlutterError.reportError(FlutterErrorDetails(
+      exception: e,
+      stack: s,
+      library: library,
+      context: ErrorDescription(context),
+    ));
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Opt-in only (--dart-define=PERF_TRACE=true). No-op in every normal build.
@@ -59,24 +78,20 @@ void main() async {
   //
   // This was never called, so the nav bar and mini player compiled their
   // shaders lazily on first paint - the first glass surface in the app was the
-  // one that stuttered. Placed early on purpose: it is documented as pure
-  // disk-to-RAM I/O with no GPU work, so the audio and equalizer awaits below
-  // overlap with it instead of waiting on it.
+  // one that stuttered. It is documented as pure disk-to-RAM I/O with no GPU
+  // work, so it overlaps with the media session and the saved sign-in below:
+  // none of the three needs another, and runApp waits for the slowest instead
+  // of for their sum.
   //
   // initialize() is also what installs the package's accessibility bridge
   // (Reduce Motion / High Contrast). Without it, glass animates even when the
   // user has asked the OS for less motion.
-  try {
-    await lgw.LiquidGlassWidgets.initialize();
-  } catch (e, s) {
+  final shaders = _startupStep(
+    'mine_music/glass',
     // Non-fatal. Worst case the first glass surface compiles on first paint.
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/glass',
-      context: ErrorDescription('while pre-warming glass shaders'),
-    ));
-  }
+    'while pre-warming glass shaders',
+    () => lgw.LiquidGlassWidgets.initialize(),
+  );
 
   // Framework errors reach logcat through this hook. Without it a widget
   // assertion only ever appears in the on-screen banner, with no stack, which
@@ -92,7 +107,7 @@ void main() async {
   }
   
   // 120 Hz: requested natively in MainActivity.requestHighRefreshRate().
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]));
   
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,
@@ -100,33 +115,29 @@ void main() async {
   // cannot start - was only ever debugPrint'd, which release builds strip.
   // The result was a cold start with a silently broken session and nothing on
   // screen to explain why nothing played.
-  try {
-    // The media session. One handler over however many decks the engine runs
-    // (a crossfade needs two; just_audio_background supports one).
-    MineAudioHandler.shared = await svc.AudioService.init(
-      builder: () => MineAudioHandler(),
-      config: const svc.AudioServiceConfig(
-        androidNotificationChannelId:
-            'com.example.music_streaming_app.channel.audio',
-        androidNotificationChannelName: 'Music Playback',
-        androidNotificationOngoing: true,
-      ),
-    );
-  } catch (e, s) {
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/audio',
-      context: ErrorDescription('while setting up the media session'),
-    ));
-  }
+  final mediaSession = _startupStep(
+    'mine_music/audio',
+    'while setting up the media session',
+    () async {
+      // The media session. One handler over however many decks the engine runs
+      // (a crossfade needs two; just_audio_background supports one).
+      MineAudioHandler.shared = await svc.AudioService.init(
+        builder: () => MineAudioHandler(),
+        config: const svc.AudioServiceConfig(
+          androidNotificationChannelId:
+              'com.example.music_streaming_app.channel.audio',
+          androidNotificationChannelName: 'Music Playback',
+          androidNotificationOngoing: true,
+        ),
+      );
+    },
+  );
 
-  try {
-    // Initialize Equalizer Service
-    await EqualizerService().initialize();
-  } catch (e, s) {
+  // Not waited for: the first frame does not show the equalizer, and it applies
+  // itself to whatever is playing when its probe of the phone's effects is back.
+  unawaited(EqualizerService().initialize().catchError((Object e) {
     debugPrint('EqualizerService init failed (non-fatal): $e');
-  }
+  }));
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
@@ -146,32 +157,31 @@ void main() async {
   //
   // This is why the session appeared to be forgotten after a restart - `init()`
   // existed but had no call site anywhere in the app.
-  try {
-    await AuthService().init();
-  } catch (e, s) {
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/auth',
-      context: ErrorDescription('while restoring the saved session'),
-    ));
-  }
+  final signIn = _startupStep(
+    'mine_music/auth',
+    'while restoring the saved session',
+    () => AuthService().init(),
+  );
 
   // Load the theme BEFORE the first frame. It used to load in a post-frame
   // callback, so a listener who had chosen pure black saw one frame (and, with
   // the fade, a short animation) of the album-art backdrop on every cold start
-  // before it went black. The preferences are already warm from the session
-  // restore above, so this costs a few milliseconds, not a splash screen. It
-  // swallows its own errors and falls back to the defaults.
+  // before it went black. It swallows its own errors and falls back to the
+  // defaults.
   final themeProvider = ThemeProvider();
-  await themeProvider.initialize();
 
   // Persist and restore the session (what was playing, which tab). Switched on
   // here and nowhere else, so tests and previews never write preferences.
   // preload is a couple of small reads; the heavy part (the queue) is read
   // later, by the provider, off the critical path.
   SessionStore.instance.enable();
-  await SessionStore.instance.preload();
+  await Future.wait<void>([
+    shaders,
+    mediaSession,
+    signIn,
+    themeProvider.initialize(),
+    SessionStore.instance.preload(),
+  ]);
 
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context
