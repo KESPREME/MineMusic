@@ -60,6 +60,52 @@ void main() {
     expect(provider.currentTrack?.id, b.id);
   }
 
+  test('next while the tapped song loads plays the one after it', () async {
+    await start();
+    await playingA();
+    await tappedB();
+
+    resolver.finish(e.id);
+    unawaited(provider.skipToNext());
+    await settle();
+
+    expect(audio.audible, e.id, reason: 'not the old list, and not silence');
+    expect(provider.currentTrack?.id, e.id);
+  });
+
+  test('a song that fails to load skips to the next one, not into silence',
+      () async {
+    await start();
+    await playingA();
+    resolver.finish(e.id);
+    // Every leg answers "nothing" for B.
+    provider.addListener(() {});
+    unawaited(provider.playTrackList([b, e], playlistId: 'second'));
+    await settle();
+    resolver.fail(b.id);
+    await settle(1500); // two retry backoffs
+
+    expect(audio.audible, e.id);
+    expect(provider.currentTrack?.id, e.id);
+  });
+
+  test('previous while the tapped song loads goes back, not into silence',
+      () async {
+    await start();
+    await playingA();
+    audio.reportPosition(const Duration(seconds: 30));
+    await settle();
+    await tappedB();
+
+    unawaited(provider.skipToPrevious());
+    await settle();
+    resolver.finish(b.id);
+    await settle();
+
+    expect(audio.audible, a.id);
+    expect(provider.currentTrack?.id, a.id);
+  });
+
   test('stop while a song loads stays stopped', () async {
     await start();
     await playingA();

@@ -3514,6 +3514,7 @@ for (final track in releases)
     }
 
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
+    _windowIsStale = false; // the player moved there itself
     listeningStats.onTrackChanged(_currentTrack);
     // A new current track clears the dry-window latch, so whichever track
     // finishes next gets its own repair rather than being skipped as "already
@@ -3776,6 +3777,11 @@ for (final track in releases)
     return null;
   }
 
+  /// True from the moment the screen moves to a new song until the player
+  /// holds it. Until then the player's queue, neighbours and position are the
+  /// previous song's (stop() keeps them), so skip and previous must not use them.
+  bool _windowIsStale = false;
+
   Future<void> skipToNext() async {
     debugPrint('MusicProvider: SkipNext requested.');
     _playbackGeneration++; // invalidate stale async continuations
@@ -3792,7 +3798,7 @@ for (final track in releases)
     // playlist's next, which is almost never what a station-fed window holds,
     // so nearly every skip took the slow, wrong path - and the station had no
     // branch at all, so it was skipped over entirely.
-    if (_audioService.hasNextInWindow) {
+    if (!_windowIsStale && _audioService.hasNextInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: skip inside window');
       await _audioService.seekToNextInWindow();
       return;
@@ -3846,7 +3852,7 @@ for (final track in releases)
     _playbackGeneration++;
     if (_currentTrack == null) return;
     await _landNativeHandoff();
-    if (_position > const Duration(seconds: 3)) {
+    if (!_windowIsStale && _position > const Duration(seconds: 3)) {
       await seekTo(Duration.zero);
       if (!_isPlaying) await resumeTrack();
       return;
@@ -3859,7 +3865,7 @@ for (final track in releases)
 
     // 0. If the player already holds the preceding track, going back is a
     // seek inside its own window — instant, and no re-resolve.
-    if (_audioService.hasPreviousInWindow) {
+    if (!_windowIsStale && _audioService.hasPreviousInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: previous inside window');
       await _audioService.seekToPreviousInWindow();
       return;
@@ -4028,6 +4034,7 @@ for (final track in releases)
       }
 
       _currentTrack = sanitizedTrack;
+      _windowIsStale = true;
       listeningStats.onTrackChanged(sanitizedTrack);
       _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = false;
@@ -4180,6 +4187,7 @@ for (final track in releases)
             artUri: effectiveTrack.albumArtUrl,
             id: effectiveTrack.id,
           );
+          if (gen == _playbackGeneration) _windowIsStale = false;
           // Used: the player started there.
           if (_resumeStart?.trackId == effectiveTrack.id) _resumeStart = null;
           break;
@@ -4349,6 +4357,7 @@ for (final track in releases)
 
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
+    _windowIsStale = true;
     _paletteService.clear();
     _isOfflineTrack = true;
     _updateCurrentIndex();
@@ -4459,6 +4468,7 @@ for (final track in releases)
         hasNext: _hasNext(),
         hasPrevious: _hasPrevious(),
       );
+      _windowIsStale = false;
 
       _updateRecentlyPlayed(track);
       notifyListeners();
