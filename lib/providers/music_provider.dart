@@ -1535,6 +1535,10 @@ for (final track in releases)
       _currentMusicSource; // Music source getter
   NetworkQuality get networkQuality => _networkService.networkQuality;
   Map<String, double> get downloadProgress => _downloads.downloadProgress;
+
+  /// Listen to this to follow [downloadProgress]: the provider does not notify
+  /// for it (see [DownloadManager.progressChanges]).
+  Listenable get downloadProgressChanges => _downloads.progressChanges;
   Map<String, bool> get isDownloading => _downloads.isDownloading;
   List<Track> get currentlyDownloadingTracks =>
       _downloads.currentlyDownloadingTracks;

@@ -213,7 +213,7 @@ void main() {
     test('downloads, registers, and reports progress to the end', () async {
       final m = manager(resolve: (_) async => ResolvedDownload(url: '$url?clen=${body.length}', userAgent: 'UA'));
       final seen = <double>[];
-      m.addListener(() => seen.addAll(m.downloadProgress.values));
+      m.progressChanges.addListener(() => seen.addAll(m.downloadProgress.values));
       await m.downloadTrack(t('song1'));
       expect(await m.isTrackDownloaded('song1'), isTrue);
       expect(await File('${dir.path}/offline_music/song1.mp3').readAsBytes(), body);

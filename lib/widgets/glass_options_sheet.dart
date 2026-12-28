@@ -141,7 +141,6 @@ class GlassOptionsSheet extends StatelessWidget {
         current: p.currentTrack?.id == track.id,
         inUpNext: p.upNext.any((t) => t.id == track.id),
         download: _downloadStateOf(p, track.id),
-        progress: p.downloadProgress[track.id] ?? 0.0,
         playlists: p.playlistsContaining(track.id).length,
       ),
       builder: (context, _, child) {
@@ -298,7 +297,6 @@ typedef _SheetWatch = ({
   bool current,
   bool inUpNext,
   _Dl download,
-  double progress,
   int playlists,
 });
 
@@ -680,7 +678,12 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     }
   }
 
-  Widget _downloadTile() {
+  Widget _downloadTile() => ListenableBuilder(
+        listenable: provider.downloadProgressChanges,
+        builder: (context, _) => _downloadTileNow(),
+      );
+
+  Widget _downloadTileNow() {
     final state = _dlState;
     final progress = (provider.downloadProgress[track.id] ?? 0.0).clamp(0.0, 1.0);
     final done = _done[SongAction.download];

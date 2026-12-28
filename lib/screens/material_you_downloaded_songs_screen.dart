@@ -158,8 +158,14 @@ class _MaterialYouDownloadedSongsScreenState extends State<MaterialYouDownloaded
                             delegate: SliverChildBuilderDelegate(
                               (context, index) {
                                 final track = downloadingTracks[index];
-                                final progress = musicProvider.downloadProgress[track.id] ?? 0.0;
-                                return _buildDownloadingItem(track, progress, musicProvider, colorScheme);
+                                return ListenableBuilder(
+                                  listenable: musicProvider.downloadProgressChanges,
+                                  builder: (context, _) => _buildDownloadingItem(
+                                      track,
+                                      musicProvider.downloadProgress[track.id] ?? 0.0,
+                                      musicProvider,
+                                      colorScheme),
+                                );
                               },
                               childCount: downloadingTracks.length,
                             ),
