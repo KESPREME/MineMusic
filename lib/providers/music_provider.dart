@@ -2116,22 +2116,24 @@ for (final track in releases)
   Future<void> _initialize() async {
     if (kDebugMode) debugPrint('MusicProvider: Initializing...');
 
-    await _loadSettings();
+    // Settings come first: the session is restored in their shuffle order, and
+    // offline mode decides what the network steps below do.
+    final settings = _loadSettings();
+    // The mini player needs nothing else, so it waits for nothing else.
+    final restored = settings.then((_) => _restoreSession());
     unawaited(listeningStats.load());
-    await _loadLikedSongs();
-    await _loadRecentlyPlayed();
-    // Before the network, before the playlists: the mini player should be on
-    // screen with the last song in the time it takes to read one preference.
-    await _restoreSession();
-    await loadUserPlaylists();
-    await _downloads.loadMetadata();
-    await _loadRecentlyShownIds(); // For You diversity persistence
-
-    // Initialize lyrics service (disk cache)
-    await _lyricsService.initialize();
-
-    // Initialize recommendation engine
-    await _recommendationService.initialize();
+    // None of these reads what another loads. All are in before the player is
+    // listened to and the feeds are asked for.
+    await Future.wait([
+      restored,
+      _loadLikedSongs(),
+      _loadRecentlyPlayed(),
+      loadUserPlaylists(),
+      _downloads.loadMetadata(),
+      _loadRecentlyShownIds(), // For You diversity persistence
+      _lyricsService.initialize(), // disk cache
+      _recommendationService.initialize(),
+    ]);
 
     _setupAudioListeners();
     _startRetryTimer();
