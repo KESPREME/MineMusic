@@ -7176,11 +7176,13 @@ for (final track in releases)
   }
 
   void clearSearchResults() {
-    _searchedTracks.clear();
-    _artistTracks.clear();
-    _playlistSearchResults.clear();
-    _videoSearchResults.clear();
-    _albumSearchResults.clear();
+    // New lists, not clear(): the caches hold these very objects, and some of
+    // the service's empty answers are const.
+    _searchedTracks = [];
+    _artistTracks = [];
+    _playlistSearchResults = [];
+    _videoSearchResults = [];
+    _albumSearchResults = [];
     _searchSuggestions = const [];
     _resetSearchSession();
     notifyListeners();

@@ -69,4 +69,15 @@ void main() {
     expect(provider.activeSearchQuery, 'new');
     expect(provider.searchedTracks.single.id, videoId('new'));
   });
+
+  test('clearing the search does not empty the cached answer', () async {
+    await start();
+    await provider.searchTracks('abc');
+    provider.clearSearchResults();
+
+    await provider.searchTracks('abc');
+
+    expect(provider.searchedTracks, isNotEmpty);
+    expect(provider.searchPhase, SearchPhase.results);
+  });
 }
