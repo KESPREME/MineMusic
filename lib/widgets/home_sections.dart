@@ -42,15 +42,23 @@ class HomeSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A trailing control is a 48 dp target, taller than the title: the gap under
+    // the heading gives back what the target adds below the title.
+    final bottom = trailing == null
+        ? t.HomeTokens.headerToContent
+        : t.HomeTokens.headerToContent / 2;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 0,
-          t.HomeTokens.contentPadding, t.HomeTokens.headerToContent),
+      padding: EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 0,
+          t.HomeTokens.contentPadding, bottom),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.end,
+            // A control is centred on the title; "See all" sits on its baseline.
+            crossAxisAlignment: trailing == null
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Text(title, style: style ?? t.HomeTokens.sectionTitle(context)),
@@ -430,7 +438,11 @@ class ParallaxMediaCarousel extends StatelessWidget {
     required this.controller,
     required this.count,
     required this.itemBuilder,
+    this.leading = 0,
   });
+
+  /// Space before the first page: the page margin. Pages scroll into it.
+  final double leading;
 
   final PageController controller;
   final int count;
@@ -447,13 +459,17 @@ class ParallaxMediaCarousel extends StatelessWidget {
         final page = hasPage
             ? (controller.page ?? controller.initialPage.toDouble())
             : controller.initialPage.toDouble();
-        return PageView.builder(
-          controller: controller,
-          padEnds: false,
-          physics: const BouncingScrollPhysics(),
-          itemCount: count,
-          itemBuilder: (context, index) =>
-              itemBuilder(context, index, (page - index).clamp(-1.0, 1.0)),
+        return Padding(
+          padding: EdgeInsets.only(left: leading),
+          child: PageView.builder(
+            controller: controller,
+            padEnds: false,
+            clipBehavior: Clip.none,
+            physics: const BouncingScrollPhysics(),
+            itemCount: count,
+            itemBuilder: (context, index) =>
+                itemBuilder(context, index, (page - index).clamp(-1.0, 1.0)),
+          ),
         );
       },
     );

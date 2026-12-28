@@ -12,11 +12,11 @@ abstract final class HomeTokens {
   // ── Content grid (spec #3) ──────────────────────────────────────────────
   /// Horizontal outer margin for headers, rails, grids, lists.
   ///
-  /// 10dp, not 16. One constant, shared with the floating nav bar and the
-  /// mini player, so the leading edge of a card, a row and a heading lines up
+  /// 16dp, the inset of the floating nav bar and mini player, and of Library
+  /// and Search, so the leading edge of a card, a row and a heading lines up
   /// with the edge of the chrome stacked below it. A page-level gutter that
   /// differs from the bar's is what makes a screen look like two screens.
-  static const double contentPadding = 10.0;
+  static const double contentPadding = 16.0;
 
   /// Available content width after insets.
   static double contentWidth(double screenWidth) =>
@@ -55,8 +55,24 @@ static const double headerToContent = 10.0;
   static const double heroRadius = 20.0;
 
   // ── Rail width fractions (of contentWidth, spec #41) ────────────────────
-  /// Hero carousel card: ~88% content width, next card peeks.
-  static const double heroCardFraction = 0.88;
+  /// How much of the next hero card shows, so the carousel reads as one.
+  static const double heroPeek = 24.0;
+
+  /// Gap between hero cards: the margin, so the last card ends on it.
+  static const double heroGap = contentPadding;
+
+  /// Hero card width on a screen [screenWidth] wide: it starts on the page
+  /// margin and leaves [heroPeek] of the next card showing.
+  static double heroCardWidth(double screenWidth) =>
+      screenWidth - contentPadding - heroGap - heroPeek;
+
+  /// Hero card height, 4:5 of its width within limits.
+  static double heroHeight(double screenWidth) =>
+      (heroCardWidth(screenWidth) * 5 / 4).clamp(280.0, 380.0);
+
+  /// PageView fraction for the hero, whose viewport starts at the margin.
+  static double heroViewportFraction(double screenWidth) =>
+      (heroCardWidth(screenWidth) + heroGap) / (screenWidth - contentPadding);
 
   /// Square rail card (recent / songs / new releases).
   static const double squareCardFraction = 0.46;
