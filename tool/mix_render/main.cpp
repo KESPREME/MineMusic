@@ -7,7 +7,7 @@
 //       a.wav      the outgoing song from the takeover (frame 0 = takeoverMs)
 //       b.wav      the incoming song from the cue (frame 0 = cueMs)
 //       out.wav    exactly mixMs of mix (float32, or PCM16 with TPDF dither under --pcm16)
-//   mix_render --test [T1 T2 ...]              the offline render tests T0-T11 (all by default)
+//   mix_render --test [T1 T2 ...]              the offline render tests T0-T18 (all by default)
 //   mix_render --resampler-test                the sample-rate converter tests R1-R5
 //
 // Same sources and flags as libminemix (minemix_core.cmake), so a render that sounds right
@@ -31,7 +31,7 @@ namespace {
 
 int usage(const char* argv0) {
   std::fprintf(stderr,
-               "usage: %s --version | --self-test | --test [T1..T10] | --resampler-test\n"
+               "usage: %s --version | --self-test | --test [T1..T18] | --resampler-test\n"
                "       %s render plan.json a.wav b.wav out.wav [--pcm16] [--block-ms N] [--interval-ms N]\n",
                argv0, argv0);
   return 2;

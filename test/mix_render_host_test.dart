@@ -160,13 +160,14 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('mix_render_host_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  test('the C++ render tests T0-T11 pass', () async {
+  test('the C++ render tests T0-T18 pass', () async {
     final r = await Process.run(_cli!, <String>['--test']);
     // ignore: avoid_print
     if (r.exitCode != 0) print('${r.stdout}\n${r.stderr}');
     expect(r.exitCode, 0);
-    expect(r.stdout, contains('11 of 11 render tests passed'));
-  }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 100)));
+    // 11 until AutoMix v4 added T12-T18, which also take the run from about half a minute to a minute.
+    expect(r.stdout, contains('18 of 18 render tests passed'));
+  }, skip: _skip.isEmpty ? false : _skip, timeout: const Timeout(Duration(seconds: 300)));
 
   test('the resampler tests R1-R5 pass', () async {
     final r = await Process.run(_cli!, <String>['--resampler-test']);
