@@ -102,6 +102,35 @@ void main() {
     expect(saved.length, 1);
   });
 
+  test('a cover no downloaded song owns is cleared, everything else stays',
+      () async {
+    await _seed(dir, 1);
+    final manager = _manager(dir);
+    final downloads = await manager.getDownloadsDirectory();
+    File cover(String name, {bool old = true}) {
+      final f = File('${downloads.path}/$name.jpg')..writeAsBytesSync([0]);
+      if (old) {
+        f.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+      }
+      return f;
+    }
+
+    final stray = cover('streamed');
+    final owned = cover('song0');
+    final fresh = cover('arriving', old: false);
+    final song = File('${downloads.path}/streamed.mp3')..writeAsBytesSync([0]);
+
+    await manager.loadMetadata();
+    for (var i = 0; i < 100 && stray.existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+
+    expect(stray.existsSync(), isFalse);
+    expect(owned.existsSync(), isTrue);
+    expect(fresh.existsSync(), isTrue);
+    expect(song.existsSync(), isTrue);
+  });
+
   test('a cover that never arrives does not hold a finished song at 100%',
       () async {
     SharedPreferences.setMockInitialValues({});

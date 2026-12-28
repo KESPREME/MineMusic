@@ -128,6 +128,30 @@ void main() {
     });
   });
 
+  test('working copies a killed run left behind are cleared, nothing else is',
+      () async {
+    final dir = Directory.systemTemp.createTempSync('automix_sweep');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File put(String name, {bool old = true}) {
+      final f = File('${dir.path}/$name')..writeAsBytesSync([0]);
+      if (old) {
+        f.setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+      }
+      return f;
+    }
+
+    final audio = put('automix_1.audio');
+    final pcm = put('automix_2.pcm');
+    final running = put('automix_3.audio', old: false);
+    final others = [put('song.audio'), put('automix_notes.json')];
+
+    await AnalysisPlatform.sweepLeftovers(dir);
+
+    expect(audio.existsSync() || pcm.existsSync(), isFalse);
+    expect(running.existsSync(), isTrue);
+    expect(others.every((f) => f.existsSync()), isTrue);
+  });
+
   group('the platform path', () {
     const channel = MethodChannel('mine_music/audio_decode');
     const pathProvider = MethodChannel('plugins.flutter.io/path_provider');

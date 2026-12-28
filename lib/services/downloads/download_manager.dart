@@ -168,6 +168,7 @@ class DownloadManager extends ChangeNotifier {
         _invalidateCache();
         notifyListeners();
         if (finishedMeanwhile) await _saveMetadataInternal();
+        unawaited(_sweepStrayCovers());
       }
     } catch (e) {
       if (kDebugMode) debugPrint("DownloadManager: Error loading download metadata: $e");
@@ -214,6 +215,28 @@ class DownloadManager extends ChangeNotifier {
         if (e is! File) continue;
         final name = e.uri.pathSegments.last;
         if (!name.contains('.part') && !name.endsWith('.tmp')) continue;
+        if ((await e.stat()).modified.isBefore(cutoff)) await e.delete();
+      }
+    } catch (_) {}
+  }
+
+  /// Covers no downloaded song owns. Earlier versions saved one for every song
+  /// that was streamed, and they were counted as downloads. Only the names those
+  /// covers had (a song id), and never one a running download may have written.
+  Future<void> _sweepStrayCovers() async {
+    try {
+      final owned = {
+        for (final m in _metadata.values)
+          if (m['artPath'] is String) (m['artPath'] as String).split('/').last,
+      };
+      final dir = await getDownloadsDirectory();
+      final cutoff = DateTime.now().subtract(const Duration(hours: 1));
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final name = e.uri.pathSegments.last;
+        if (!name.endsWith('.jpg') || owned.contains(name)) continue;
+        final id = name.substring(0, name.length - 4);
+        if (_metadata.containsKey(id) || _isDownloading[id] == true) continue;
         if ((await e.stat()).modified.isBefore(cutoff)) await e.delete();
       }
     } catch (_) {}

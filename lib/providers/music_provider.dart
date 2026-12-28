@@ -1005,6 +1005,8 @@ for (final track in releases)
   }
 
   Future<void> _backfillDownloadedArtwork(Track track) async {
+    // Asked for every song that plays; only a downloaded one keeps its cover.
+    if (!_downloads.metadata.containsKey(track.id)) return;
     final dDir = await _downloads.getDownloadsDirectory();
     final aP = '${dDir.path}/${track.id}.jpg';
     if (track.albumArtUrl.isEmpty) return;

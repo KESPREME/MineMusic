@@ -262,6 +262,34 @@ class AnalysisPlatform {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  static bool _swept = false;
+
+  /// Where the working copies go. The first use in a run clears what a killed
+  /// one left behind: each is a whole song (or its samples), and nothing else
+  /// ever removes them.
+  static Future<Directory> _workDir() async {
+    final dir = await getTemporaryDirectory();
+    if (!_swept) {
+      _swept = true;
+      await sweepLeftovers(dir);
+    }
+    return dir;
+  }
+
+  @visibleForTesting
+  static Future<void> sweepLeftovers(Directory dir) async {
+    try {
+      final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final name = p.basename(e.path);
+        if (!name.startsWith('automix_')) continue;
+        if (!name.endsWith('.pcm') && !name.endsWith('.audio')) continue;
+        if ((await e.stat()).modified.isBefore(cutoff)) await _delete(e.path);
+      }
+    } catch (_) {}
+  }
+
   /// Has the platform decode [path] to a PCM file in the temp directory, then
   /// measures that file on a background isolate, and returns only the analysis.
   /// The ~10 MB of samples never reach the UI isolate (and the channel carries
@@ -269,7 +297,7 @@ class AnalysisPlatform {
   static Future<TrackAnalysis?> analyzeFile(
       String path, int rate, String trackId, int durationMs) async {
     if (!supported) return null;
-    final dir = await getTemporaryDirectory();
+    final dir = await _workDir();
     final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
     try {
       final written = await _channel.invokeMethod<int>('decodeToFile', {
@@ -296,7 +324,7 @@ class AnalysisPlatform {
       String path, int rate, String trackId, int durationMs,
       {required int startMs, required int maxSeconds}) async {
     if (!supported) return null;
-    final dir = await getTemporaryDirectory();
+    final dir = await _workDir();
     final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
     try {
       final written = await _channel.invokeMethod<int>('decodeToFile', {
@@ -328,7 +356,7 @@ class AnalysisPlatform {
     final shareable = shared != null &&
         !File(shared).existsSync() &&
         !File('$shared.part').existsSync();
-    final dir = await getTemporaryDirectory();
+    final dir = await _workDir();
     final target = shareable
         ? '$shared.analysis'
         : p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.audio');

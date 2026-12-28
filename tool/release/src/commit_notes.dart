@@ -181,7 +181,9 @@ String _iconFor(String title) {
 ({String? title, String? summary, List<NoteSection> sections}) sectionsFromMarkdown(
     String markdown) {
   String? title;
-  String? summary;
+  // The first free paragraph, however many lines it was written on.
+  final lead = <String>[];
+  var leadOpen = true;
   final out = <NoteSection>[];
   String? current;
   var items = <String>[];
@@ -194,7 +196,10 @@ String _iconFor(String title) {
 
   for (final line in markdown.replaceAll('\r\n', '\n').split('\n')) {
     final t = line.trim();
-    if (t.isEmpty) continue;
+    if (t.isEmpty) {
+      if (lead.isNotEmpty) leadOpen = false;
+      continue;
+    }
     if (t.startsWith('# ') && title == null && out.isEmpty && current == null) {
       title = t.substring(2).trim();
       continue;
@@ -210,11 +215,17 @@ String _iconFor(String title) {
       items.add(b.group(1)!.trim());
       continue;
     }
-    if (current == null && summary == null && !t.startsWith('!') && !t.startsWith('<')) {
-      summary = t.length > 160 ? '${t.substring(0, 159)}\u2026' : t;
+    if (current == null && leadOpen && !t.startsWith('!') && !t.startsWith('<')) {
+      lead.add(t);
     }
   }
   flush();
+  final whole = lead.join(' ');
+  final summary = whole.isEmpty
+      ? null
+      : whole.length > 160
+          ? '${whole.substring(0, 159).trimRight()}\u2026'
+          : whole;
   return (title: title, summary: summary, sections: out);
 }
 

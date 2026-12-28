@@ -196,6 +196,13 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(r.sections.first.items, ['Equalizer with presets', 'Software update screen']);
     });
 
+    test('the summary is the whole first paragraph, not its first line', () {
+      final r = sectionsFromMarkdown(
+          '# T\n\nLyrics that move with the voice, a\nwhole library you can edit.\n\nMore.\n\n## New\n- x');
+      expect(r.summary,
+          'Lyrics that move with the voice, a whole library you can edit.');
+    });
+
     test('empty and odd input does not throw', () {
       expect(sectionsFromMarkdown('').sections, isEmpty);
       expect(sectionsFromMarkdown('\r\n\r\n- bullet with no heading').sections, isEmpty);
