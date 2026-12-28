@@ -7,8 +7,6 @@ import 'package:provider/provider.dart';
 
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
-import '../services/transition/beat_model_store.dart';
-import '../services/transition/beat_models.dart';
 import '../services/transition/transition_engine.dart';
 import '../services/transition/transition_settings.dart';
 import '../widgets/home_sections.dart' show PressableScale;
@@ -27,13 +25,10 @@ import '../widgets/transition_trace_card.dart';
 /// options BitChord adds. The picture at the top is live: it redraws as the
 /// slider moves, over the same gain curves the player uses.
 class SongTransitionsScreen extends StatelessWidget {
-  const SongTransitionsScreen({super.key, this.settings, this.trace, this.beatModels});
+  const SongTransitionsScreen({super.key, this.settings, this.trace});
 
   /// Overrides the app's settings (tests).
   final TransitionSettings? settings;
-
-  /// Overrides the app's beat model (tests). Without it and without a provider there is no model row.
-  final BeatModels? beatModels;
 
   /// Overrides the account of the last transition (tests).
   final ValueListenable<MixTrace?>? trace;
@@ -67,8 +62,7 @@ class SongTransitionsScreen extends StatelessWidget {
           bottom: false,
           child: ListenableBuilder(
             listenable: s,
-            builder: (context, _) =>
-                _Body(settings: s, trace: lastMix, beatModels: beatModels ?? _modelsOf(context)),
+            builder: (context, _) => _Body(settings: s, trace: lastMix),
           ),
         ),
       ),
@@ -86,21 +80,11 @@ ValueListenable<MixTrace?>? _traceOf(BuildContext context) {
   }
 }
 
-/// The app's beat model, when there is a provider (a screen opened bare, as the tests do, has none).
-BeatModels? _modelsOf(BuildContext context) {
-  try {
-    return context.read<MusicProvider>().beatModels;
-  } catch (_) {
-    return null;
-  }
-}
-
 class _Body extends StatelessWidget {
-  const _Body({required this.settings, required this.trace, this.beatModels});
+  const _Body({required this.settings, required this.trace});
 
   final TransitionSettings settings;
   final ValueListenable<MixTrace?>? trace;
-  final BeatModels? beatModels;
 
   @override
   Widget build(BuildContext context) {
@@ -247,8 +231,6 @@ class _Body extends StatelessWidget {
                                       value: s.matchTempo,
                                       onChanged: s.setMatchTempo,
                                     ),
-                                    if (beatModels != null && beatModels!.supported)
-                                      _BeatModelRow(models: beatModels!),
                                   ],
                                 ),
                               ],
@@ -330,50 +312,6 @@ class _Body extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// What the beat model is, under what licence, and where it is: the network that finds the beats is a
-/// ~15 MB download made once the first time AutoMix is on, and its weights come with a caveat.
-class _BeatModelRow extends StatelessWidget {
-  const _BeatModelRow({required this.models});
-
-  final BeatModels models;
-
-  static String status(BeatModelState s) => switch (s.phase) {
-        BeatModelPhase.ready => 'Ready',
-        BeatModelPhase.downloading => 'Downloading ${(s.progress * 100).floor()}%',
-        BeatModelPhase.failed => 'Will retry',
-        BeatModelPhase.missing => switch (s.why) {
-            'network' => 'Waiting for Wi-Fi',
-            'thermal' => 'Waiting, phone is hot',
-            _ => 'Not downloaded',
-          },
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return ValueListenableBuilder<BeatModelState>(
-      valueListenable: models.store.state,
-      builder: (context, state, _) => GlassSettingsRow(
-        icon: Icons.graphic_eq_rounded,
-        title: 'Beat analysis model',
-        subtitle: 'Finds the beat and the bars so songs join on the beat. Beat This!, MIT licence, '
-            'about 15 MB, downloaded once. Its training data includes copyrighted and '
-            'limited-licence music; the authors share the weights for research.',
-        trailing: Text(
-          status(state),
-          style: AppFont.style(
-            color: state.phase == BeatModelPhase.ready ? accent : Colors.white54,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        // A tap looks at the rules again (Wi-Fi came back, the phone cooled down).
-        onTap: state.phase == BeatModelPhase.ready ? null : () => models.check(force: true),
-      ),
     );
   }
 }

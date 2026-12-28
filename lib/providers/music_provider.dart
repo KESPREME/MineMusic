@@ -43,7 +43,7 @@ import '../services/session/session_snapshot.dart';
 import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
-import '../services/transition/beat_models.dart';
+import '../services/transition/beat_model_cleanup.dart';
 import '../services/transition/native_handoff.dart';
 import '../services/transition/native_mix_host.dart';
 import '../services/transition/native_mix_port.dart' show kAutomixNative, NativeFetch, NativePrefetch;
@@ -1735,10 +1735,8 @@ for (final track in releases)
       settled: (completed) {},
       sleepDone: _onSleepFadeDone,
       analysis: (id, durationMs) => analysisService.lookup(id, durationMs),
-      requestOf: (id) {
-        beatModels.check(); // the model is fetched while AutoMix plays, when the rules allow
-        analysisService.request(id, durationMs: _windowedTracks[id]?.durationMs ?? 0);
-      },
+      requestOf: (id) =>
+          analysisService.request(id, durationMs: _windowedTracks[id]?.durationMs ?? 0),
     ),
     settings: transitionSettings,
     // AutoMix v2's native mixer, only in a build made with --dart-define=AUTOMIX_NATIVE=true.
@@ -1907,19 +1905,8 @@ for (final track in releases)
     return (url: r.url, headers: r.userAgent == null ? null : <String, String>{'User-Agent': r.userAgent!});
   }
 
-  /// The Beat This! beat tracker: the model (fetched on first use of AutoMix, under the analysis's own
-  /// network and thermal rules) and the native network that reads it. Android only.
-  late final BeatModels beatModels = BeatModels.create(
-    wanted: () => !_disposed && transitionSettings.isAutomix,
-    networkOk: () async =>
-        !_isOfflineMode &&
-        !_isLowDataMode &&
-        await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular),
-  );
-
   /// What AutoMix knows about songs: measured once, on this device, kept.
   late final AnalysisService analysisService = AnalysisService(
-    beats: beatModels.source,
     locate: _analysisSourceFor,
     isEnabled: () => !_disposed && transitionSettings.wantsAnalysis,
     allowCellular: () => transitionSettings.analyzeOnCellular,
@@ -1977,6 +1964,7 @@ for (final track in releases)
     _audioService.engineEvent = transitions.poke;
     transitions.nativeHandoff.addListener(_onNativeHandoff);
     transitionSettings.addListener(_applyTransitionPrefs);
+    unawaited(removeDownloadedBeatModel()); // ~15 MB an older version downloaded
     unawaited(() async {
       try {
         await transitionSettings.load();
@@ -1990,7 +1978,6 @@ for (final track in releases)
   void _applyTransitionPrefs() {
     if (_disposed) return;
     unawaited(_audioService.setSkipSilence(transitionSettings.skipSilence));
-    beatModels.check(force: true);
   }
 
   /// The pair about to join, as the transition engine sees it: what plays now
@@ -7257,7 +7244,6 @@ for (final track in releases)
     transitions.nativeHandoff.removeListener(_onNativeHandoff);
     transitions.dispose();
     analysisService.dispose();
-    beatModels.dispose();
     _authSessionReset.dispose();
     _paletteService.removeListener(_paletteNotified);
 

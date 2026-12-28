@@ -2,7 +2,7 @@
 //
 // What a list of beats and bar lines says about itself: a tempo and how far it can be trusted.
 //
-// The beat tracker (Beat This!) gives times, not a tempo and not a doubt. The planner needs
+// A beat tracker gives times, not a tempo and not a doubt. The planner needs
 // both: it counts a mix in beats of one tempo, and it beat-matches only a grid it trusts
 // (TransitionPlanner.minBeatConfidence, 0.55). The meaning chosen for 0.55 is "a DJ could lock
 // this": the beats come at an even pace, and the bars come at an even count of beats.
