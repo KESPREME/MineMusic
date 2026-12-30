@@ -5,7 +5,6 @@ import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/screens/search_screen.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
-import 'package:music_streaming_app/widgets/search_browse_grid.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -84,7 +83,8 @@ void main() {
     }
 
     await show(true);
-    expect(find.byType(SearchBrowseGrid), findsOneWidget);
+    const startLine = 'Search songs, artists and albums';
+    expect(find.text(startLine), findsOneWidget);
     words.text = 'coldplay';
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.text('Videos'));
@@ -107,7 +107,7 @@ void main() {
     await show(false);
     await show(true);
 
-    expect(find.byType(SearchBrowseGrid), findsNothing);
+    expect(find.text(startLine), findsNothing);
     expect(
         tester
             .widgetList<Text>(find.textContaining('Video '))
@@ -121,6 +121,6 @@ void main() {
     await show(false);
     words.clear();
     await show(true, bucket: PageStorageBucket());
-    expect(find.byType(SearchBrowseGrid), findsOneWidget);
+    expect(find.text(startLine), findsOneWidget);
   });
 }

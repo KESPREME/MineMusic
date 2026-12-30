@@ -6,9 +6,6 @@ import '../widgets/jelly_icon_button.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
 import '../design/tokens/motion.dart';
-import '../widgets/search_browse_grid.dart';
-import '../widgets/themed_all_artists_screen.dart';
-import '../widgets/themed_trending_now_screen.dart';
 import '../services/search_history_store.dart';
 import '../providers/music_provider.dart';
 import '../models/track.dart';
@@ -217,10 +214,18 @@ class _SearchScreenState extends State<SearchScreen>
     nav.push(MaterialPageRoute(builder: (_) => screen));
   }
 
-  /// What every tab shows before a query: recent searches, then places to go.
+  /// What every tab shows before a query: recent searches, or one quiet line.
   Widget _buildStartPage(BuildContext context) {
+    final bottom = _listBottom(context);
+    if (_recentSearches.isEmpty) {
+      return _SearchIdleView(
+        icon: Icons.search_rounded,
+        message: 'Search songs, artists and albums',
+        bottomClearance: bottom,
+      );
+    }
     return _SearchStartPage(
-      bottomClearance: _listBottom(context),
+      bottomClearance: bottom,
       recentSearches: _recentSearches,
       onEntryTapped: _onHistoryEntryTapped,
       onClearHistory: () {
@@ -231,9 +236,6 @@ class _SearchScreenState extends State<SearchScreen>
         setState(() => _recentSearches.removeWhere((e) => e.id == id));
         _historyStore.remove(id);
       },
-      onTrending: () => _pushDetail(const ThemedTrendingNowScreen()),
-      onTopArtists: () => _pushDetail(const ThemedAllArtistsScreen()),
-      onGenre: _commitSearch,
     );
   }
 
@@ -866,9 +868,10 @@ class _LibraryScopeBody extends StatelessWidget {
       builder: (context, provider, child) {
         final q = query.trim().toLowerCase();
         if (q.isEmpty) {
-          return const _SearchIdleView(
+          return _SearchIdleView(
             icon: Icons.library_music_outlined,
             message: 'Search your downloads and playlists',
+            bottomClearance: _chromeClearance(context),
           );
         }
         final tracks = provider.localTracks
@@ -1128,8 +1131,7 @@ class SearchTabContent extends StatelessWidget {
 double _chromeClearance(BuildContext context) =>
     math.max(100, MediaQuery.paddingOf(context).bottom + 24);
 
-/// Recent searches, then the browse tiles. One scroll, so a long history never
-/// hides the way to the rest of the app.
+/// Recent searches, and nothing else.
 class _SearchStartPage extends StatelessWidget {
   const _SearchStartPage({
     required this.bottomClearance,
@@ -1137,9 +1139,6 @@ class _SearchStartPage extends StatelessWidget {
     required this.onEntryTapped,
     required this.onClearHistory,
     required this.onRemoveHistoryItem,
-    required this.onTrending,
-    required this.onTopArtists,
-    required this.onGenre,
   });
 
   final double bottomClearance;
@@ -1147,60 +1146,50 @@ class _SearchStartPage extends StatelessWidget {
   final ValueChanged<SearchHistoryEntry> onEntryTapped;
   final VoidCallback onClearHistory;
   final ValueChanged<String> onRemoveHistoryItem;
-  final VoidCallback onTrending;
-  final VoidCallback onTopArtists;
-  final ValueChanged<String> onGenre;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       key: const PageStorageKey('search-start'),
       // Vertical only: each row owns its own 16dp gutter, exactly as
-      // SearchResultRow does, so history, results and tiles share one edge.
+      // SearchResultRow does, so history and results share one edge.
       padding: EdgeInsets.only(
           top: 8,
           bottom: bottomClearance + MediaQuery.viewInsetsOf(context).bottom),
       physics: const BouncingScrollPhysics(),
       children: [
-        if (recentSearches.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 0, 8.0, 4.0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      "Recent Searches",
-                      style: AppFont.style(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18),
-                    ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16.0, 0, 8.0, 4.0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    "Recent Searches",
+                    style: AppFont.style(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18),
                   ),
                 ),
-                TextButton(
-                  onPressed: onClearHistory,
-                  child: Text("Clear All",
-                      style: AppFont.style(
-                          color: Theme.of(context).colorScheme.primary)),
-                ),
-              ],
-            ),
+              ),
+              TextButton(
+                onPressed: onClearHistory,
+                child: Text("Clear All",
+                    style: AppFont.style(
+                        color: Theme.of(context).colorScheme.primary)),
+              ),
+            ],
           ),
-          for (final entry in recentSearches)
-            _RecentSearchRow(
-              key: ValueKey('recent:${entry.id}'),
-              entry: entry,
-              onTap: () => onEntryTapped(entry),
-              onRemove: () => onRemoveHistoryItem(entry.id),
-            ),
-        ],
-        SearchBrowseGrid(
-          onTrending: onTrending,
-          onTopArtists: onTopArtists,
-          onGenre: onGenre,
         ),
+        for (final entry in recentSearches)
+          _RecentSearchRow(
+            key: ValueKey('recent:${entry.id}'),
+            entry: entry,
+            onTap: () => onEntryTapped(entry),
+            onRemove: () => onRemoveHistoryItem(entry.id),
+          ),
       ],
     );
   }
@@ -1384,27 +1373,42 @@ class _QueryGlyphBox extends StatelessWidget {
   }
 }
 
+/// A quiet glyph and one line, centred in the part of the screen that neither the
+/// keyboard nor the shell's chrome covers.
 class _SearchIdleView extends StatelessWidget {
-  const _SearchIdleView({required this.icon, required this.message});
+  const _SearchIdleView({
+    required this.icon,
+    required this.message,
+    required this.bottomClearance,
+  });
 
   final IconData icon;
   final String message;
+  final double bottomClearance;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 44, color: Colors.white.withValues(alpha: 0.12)),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: AppFont.style(
-                color: Colors.white.withValues(alpha: 0.4), fontSize: 15),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(32, 0, 32,
+          bottomClearance + MediaQuery.viewInsetsOf(context).bottom),
+      // Scrolls only when there is no room for it: a short screen with the
+      // keyboard up and large text.
+      child: Center(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 44, color: Colors.white.withValues(alpha: 0.12)),
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: AppFont.style(
+                    color: Colors.white.withValues(alpha: 0.4), fontSize: 15),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
