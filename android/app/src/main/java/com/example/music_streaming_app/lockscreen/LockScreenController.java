@@ -276,7 +276,7 @@ final class LockScreenController {
     }
 
     /** The screen came back with the player already up: is it still wanted? */
-    private void recheck() {
+    void recheck() {
         if (!keyguardLocked() || inCall()) {
             close();
         } else {

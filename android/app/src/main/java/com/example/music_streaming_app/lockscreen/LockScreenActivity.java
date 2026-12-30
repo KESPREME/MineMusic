@@ -140,6 +140,9 @@ public final class LockScreenActivity extends Activity implements LockPlayerView
         view.reset();
         watchTime();
         refresh();
+        // The screen can be back before its broadcast is: a player no longer wanted (paused
+        // long ago) leaves now rather than after it has been looked at.
+        if (interactive()) controller.recheck();
     }
 
     @Override
