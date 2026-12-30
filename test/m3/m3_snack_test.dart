@@ -28,11 +28,11 @@ Widget _page({String message = 'Removed from queue', bool undo = true}) =>
 Widget _stack() => M3BottomStack(
       body: _page(
           message: 'A long title of a song that was just taken off the queue'),
-      mini: M3MiniPlayer(
+      mini: const M3MiniPlayer(
         title: 'Song',
         artist: 'Artist',
         playing: false,
-        cover: const SizedBox(),
+        cover: SizedBox(),
       ),
       nav: M3NavBar(
         destinations: const [

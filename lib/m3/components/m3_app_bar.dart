@@ -8,7 +8,7 @@ import '../tokens/m3_type.dart';
 /// on one or two lines, and scrolls up into a small one.
 ///
 /// Only the big title's transform and the two opacities follow the scroll.
-class M3AppBar extends StatelessWidget {
+class M3AppBar extends StatefulWidget {
   const M3AppBar({
     super.key,
     required this.title,
@@ -29,7 +29,18 @@ class M3AppBar extends StatelessWidget {
   final List<Widget> actions;
 
   @override
+  State<M3AppBar> createState() => _M3AppBarState();
+}
+
+class _M3AppBarState extends State<M3AppBar> {
+  /// The big title's height and what it was measured for: the builder below
+  /// runs on every scroll frame, the text need not.
+  (Object, double)? _measured;
+
+  @override
   Widget build(BuildContext context) {
+    final title = widget.title;
+    final subtitle = widget.subtitle;
     final colors = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final large =
@@ -39,7 +50,7 @@ class M3AppBar extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     final top = MediaQuery.paddingOf(context).top;
-    final back = leading ??
+    final back = widget.leading ??
         (Navigator.maybeOf(context)?.canPop() ?? false
             ? const BackButton()
             : null);
@@ -58,16 +69,31 @@ class M3AppBar extends StatelessWidget {
         return result;
       }
 
-      final block = height(title, large, 2) +
-          (subtitle == null ? 0 : height(subtitle!, under, 1)) +
-          _Bar.below;
+      final asked = (
+        constraints.crossAxisExtent,
+        title,
+        subtitle,
+        scaler,
+        large,
+        under,
+        direction,
+      );
+      if (_measured?.$1 != asked) {
+        _measured = (
+          asked,
+          (height(title, large, 2) +
+                  (subtitle == null ? 0 : height(subtitle, under, 1)) +
+                  _Bar.below)
+              .ceilToDouble(),
+        );
+      }
       return SliverPersistentHeader(
         pinned: true,
         delegate: _Bar(
           title: title,
           subtitle: subtitle,
           leading: back,
-          actions: actions,
+          actions: widget.actions,
           large: large,
           small:
               type.emphasized.titleLarge!.copyWith(color: colors.onSurface),
@@ -75,7 +101,7 @@ class M3AppBar extends StatelessWidget {
           rest: colors.surface,
           scrolled: colors.surfaceContainer,
           top: top,
-          block: block.ceilToDouble(),
+          block: _measured!.$2,
         ),
       );
     });
