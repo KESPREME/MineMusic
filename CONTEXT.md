@@ -35,6 +35,9 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 - **Header glass is painted** (`detail_glass.dart`); only the top bar is live. Its menu closes on system
   Back (`_BackClosingMenu`): `lgw.GlassMenu` tells the navigator nothing.
 - **Swipe a row:** right is Play next, left is Add to queue.
+- **An album by name** (`utils/album_match.dart`): a song in a search result has no album id, so the
+  catalogue is asked for the album, matched on title AND artist. Never fill an album with a song search
+  unfiltered. The animated cover uses the same rule (`isSameRelease`; editions match, B-sides do not).
 - **Search is a page of the shell** (`search_stage.dart`). The overlay only fades it in and out; once
   landed it moves, by GlobalKey, into the shell's navigator, so a page pushed by ANYONE covers it. Never
   put a full-screen layer above that navigator that a pushed page must hide. Material You keeps its overlay.

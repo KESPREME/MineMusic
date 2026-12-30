@@ -37,6 +37,7 @@ other; only a phone says whether the app holds 120 Hz.
 - **Metric:** longest hold of the UI thread, and the worst single frame build, while five pages open
 - **Baseline:** hold 781 to 2328 ms; build 24 to 135 ms (emulator, three runs, 2026-12-30)
 - **Target:** hold under 170 ms (the emulator's own noise); build under 24 ms, in this round
+- **Now:** hold 74 to 164 ms, met; build 15 to 34 ms, not met when an album opens (two quiet runs, 2026-12-30)
 - **Guardrail:** scrolling: build p90 no worse than 3.8 ms with the song paused
 - **Method:** `PERF_ONLY=open_artist,open_album,scroll_artist,scroll_album` build of `integration_test/perf_scenarios_test.dart`, `PERF_FRAMES` lines in the log
 

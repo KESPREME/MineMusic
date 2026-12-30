@@ -46,6 +46,21 @@ emulator; the longest hold and the build time of a frame may be compared between
 
 Scroll numbers of the after run are not usable: other work was running on the PC.
 
+## Repeat at the end of the round
+
+Quiet PC, the same afternoon: the old app once, then the finished one twice (every change of the round).
+
+| scenario | hold before | hold after | worst build before | worst build after |
+|---|---:|---:|---:|---:|
+| open artist, paused | 1010 | 111 / 127 | 37.8 | 24.3 / 23.1 |
+| open album, paused | 792 | 83 / 74 | 29.0 | 34.2 / 25.8 |
+| open artist, playing | 1988 | 164 / 155 | 25.0 | 19.5 / 19.7 |
+| open album, playing | 666 | 140 / 93 | 14.5 | 15.5 / 24.3 |
+
+Scrolling, one run each: build p90 3.4 to 3.9 ms before, 3.4 to 3.8 ms after: unchanged.
+The worst single frame while an album opens did not get better; the work left the UI thread's long
+holds, not the frame that lays the rows out.
+
 ## Verdict and next step
 
-Adopt. Repeat before and after back to back on a quiet PC at the end of the round, and measure G2 on the phone.
+Adopted. Next: G2 on the phone, which no emulator number can stand in for.
