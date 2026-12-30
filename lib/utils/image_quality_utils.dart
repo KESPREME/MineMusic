@@ -56,6 +56,14 @@ class ImageQualityUtils {
   /// Alias for getHighResArtwork
   static String getHighQualityUrl(String? url) => getHighResArtwork(url);
 
+  /// How much a cover-fitted picture from [url] has to grow for the black bars
+  /// baked into it to fall outside its box: YouTube's plain 4:3 thumbnails hold
+  /// a 16:9 frame. A signed link is served cropped already.
+  static double barZoom(String url) => _barred.hasMatch(url) ? 4 / 3 : 1;
+
+  static final RegExp _barred =
+      RegExp(r'(ytimg|youtube)\.com/.*/(hqdefault|sddefault|default|0)\.jpg$');
+
   /// The URLs to try for one picture, best first: the upgraded link, then the one
   /// the source gave. An upgrade is a guess (a resolution that may not exist); the
   /// original is known to be what the source served. Empty and duplicate entries

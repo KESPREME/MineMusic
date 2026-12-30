@@ -175,7 +175,13 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
         }
       });
     }
-    return CachedNetworkImage(
+    final zoom = widget.fit == BoxFit.cover
+        ? ImageQualityUtils.barZoom(urls[_index])
+        : 1.0;
+    final placeholder = zoom == 1
+        ? widget.placeholder
+        : Transform.scale(scale: 1 / zoom, child: widget.placeholder);
+    final picture = CachedNetworkImage(
       key: ValueKey('${_round}_${_index}_${urls[_index]}'),
       imageUrl: urls[_index],
       fit: widget.fit,
@@ -184,16 +190,19 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
       // picture that is not square (a 16:9 thumbnail) before it is cropped.
       memCacheWidth: widget.memCacheWidth,
       fadeInDuration: widget.fadeInDuration,
-      placeholder: (_, __) => widget.placeholder,
+      placeholder: (_, __) => placeholder,
       errorWidget: (_, url, error) {
-        if (_renew(url, error)) return widget.placeholder;
+        if (_renew(url, error)) return placeholder;
         if (_index + 1 < urls.length) {
           _next();
         } else {
           _gaveUp = true;
         }
-        return widget.placeholder;
+        return placeholder;
       },
     );
+    return zoom == 1
+        ? picture
+        : ClipRect(child: Transform.scale(scale: zoom, child: picture));
   }
 }

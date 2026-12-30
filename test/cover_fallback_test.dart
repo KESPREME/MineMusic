@@ -22,6 +22,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('ImageQualityUtils', () {
+    test('only the plain 4:3 thumbnails are zoomed past their black bars', () {
+      const base = 'https://i.ytimg.com/vi/abc/';
+      expect(ImageQualityUtils.barZoom('${base}hqdefault.jpg'), 4 / 3);
+      expect(ImageQualityUtils.barZoom('${base}sddefault.jpg'), 4 / 3);
+      for (final url in [
+        '${base}maxresdefault.jpg',
+        '${base}mqdefault.jpg',
+        '${base}hqdefault.jpg?sqp=x&rs=y',
+        'https://lh3.googleusercontent.com/x=w544-h544',
+      ]) {
+        expect(ImageQualityUtils.barZoom(url), 1, reason: url);
+      }
+    });
+
     test('a signed video thumbnail is left exactly as the source signed it', () {
       const signed = 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?sqp=-oaym&rs=AMzJL3';
       expect(ImageQualityUtils.getHighResArtwork(signed), signed,

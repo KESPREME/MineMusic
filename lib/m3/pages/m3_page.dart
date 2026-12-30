@@ -110,7 +110,7 @@ class M3SectionHeading extends StatelessWidget {
                     if (subtitle case final line?)
                       Text(
                         line,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: type.baseline.bodyMedium!
                             .copyWith(color: scheme.onSurfaceVariant),
