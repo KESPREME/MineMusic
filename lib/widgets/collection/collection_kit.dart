@@ -65,7 +65,12 @@ double collectionBottomClearance(BuildContext context) =>
     MediaQuery.paddingOf(context).bottom;
 
 /// A floating confirmation that sits above the mini player. With an [action]
-/// (Undo) it stays long enough to use.
+/// (Undo) it stays long enough to use. It always leaves on its own: left to
+/// itself a SnackBar with an action stays until it is tapped, and lay over the
+/// rows under it.
+///
+/// Its action can be tapped after the page that showed it is gone, so it must
+/// not go through that page's context or state.
 void showCollectionToast(
   BuildContext context,
   String message, {
@@ -91,6 +96,7 @@ void showCollectionToast(
       ],
     ),
     action: action,
+    persist: false,
   ));
 }
 

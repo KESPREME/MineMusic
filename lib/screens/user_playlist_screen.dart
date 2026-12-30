@@ -173,9 +173,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restorePlaylist(removed);
-        },
+        onPressed: () => provider.restorePlaylist(removed),
       ),
     );
   }
@@ -269,6 +267,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
 
   Future<void> _copyYouTube(YouTubeLibraryPlaylist y) async {
     showCollectionToast(context, 'Copying "${y.title}"…', icon: Icons.downloading_rounded);
+    final navigator = Navigator.of(context);
     final made = await context.read<MusicProvider>().saveYouTubePlaylistCopy(y);
     if (!mounted) return;
     if (made == null) {
@@ -281,7 +280,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
         action: SnackBarAction(
           label: 'Open',
           textColor: CollectionStyle.accent,
-          onPressed: () => openUserPlaylist(context, made),
+          onPressed: () => openUserPlaylist(navigator.context, made),
         ),
       );
     }

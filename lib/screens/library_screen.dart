@@ -1019,6 +1019,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// "New playlist": the same create sheet as everywhere else (name, description,
   /// cover), then a way to open what was made.
   Future<void> _showCreatePlaylistDialog(BuildContext context) async {
+    final navigator = Navigator.of(context);
     final made = await showPlaylistEditSheet(context);
     if (made == null || !context.mounted) return;
     showCollectionToast(
@@ -1028,7 +1029,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       action: SnackBarAction(
         label: 'Open',
         textColor: CollectionStyle.accent,
-        onPressed: () => openUserPlaylist(context, made),
+        onPressed: () => openUserPlaylist(navigator.context, made),
       ),
     );
   }

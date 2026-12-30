@@ -142,7 +142,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
   }
 
   void _removeSongs(Playlist p, Iterable<String> ids) {
-    final removed = context.read<MusicProvider>().removeTracksFromPlaylist(p.id, ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.removeTracksFromPlaylist(p.id, ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -154,9 +155,7 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restorePlaylistTracks(p.id, removed);
-        },
+        onPressed: () => provider.restorePlaylistTracks(p.id, removed),
       ),
     );
   }
@@ -168,22 +167,18 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     final removed = provider.deletePlaylistWithUndo(p.id);
     if (removed == null) return;
     HapticFeedback.mediumImpact();
-    // The undo lives on the screen we return to.
-    final messenger = ScaffoldMessenger.of(context);
-    final inset = collectionBottomClearance(context);
-    Navigator.of(context).maybePop();
-    messenger.clearSnackBars();
-    messenger.showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(16, 0, 16, inset - 8),
-      duration: const Duration(seconds: 5),
-      content: Text('Deleted "${p.name}"', maxLines: 1, overflow: TextOverflow.ellipsis),
+    // Shown before leaving; it stays up over the page this returns to.
+    showCollectionToast(
+      context,
+      'Deleted "${p.name}"',
+      icon: Icons.delete_outline_rounded,
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
         onPressed: () => provider.restorePlaylist(removed),
       ),
-    ));
+    );
+    Navigator.of(context).maybePop();
   }
 
   void _edit(Playlist p) => showPlaylistEditSheet(context, existing: p);
