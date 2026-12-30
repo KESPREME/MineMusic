@@ -737,10 +737,14 @@ The flat `youtube_cookies` jar is gone. `AuthService` now holds a registry of
 `GoogleAccountSession`, each with domain- and expiry-aware `AuthCookie`s plus
 its `YouTubeProfile` channels.
 
-- **Storage** is `flutter_secure_storage`, with a SharedPreferences mirror that
-  is *read* as well as written. A device with an unusable keystore degrades to
-  less-protected, not to signed-out. Legacy `youtube_cookies` migrates lazily
-  and is dropped only after a successful save in the new format.
+- **Storage** is `flutter_secure_storage` ONLY; cookies are never written to preferences. The
+  preferences mirror and `youtube_cookies` of earlier builds are read, moved (write, read back,
+  compare) and only then removed, so on an unusable keystore they stay and nobody is signed out.
+  A write that fails is retried once on a recreated store, then the session lives for the run and
+  `AuthService.notices` says so once (the provider shows it). The sign-in WebView's Google cookies
+  are cleared once stored, and on sign-out.
+- **Android backup** takes `FlutterSharedPreferences.xml` and nothing else
+  (`res/xml/backup_rules.xml`, `backup_extraction_rules.xml`).
 - **Account id derives from SSID/SID/HSID**, never the whole jar. Google rotates
   SAPISID and rewrites expiry metadata every sign-in, so hashing the jar minted
   a new id per login and forked duplicate accounts. Falls back to the signing

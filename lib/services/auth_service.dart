@@ -1,29 +1,35 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_models.dart';
+import 'google_cookie_cleaner.dart';
 
 /// Persistent YouTube session: the accounts, their cookies, and which channel
 /// each one is acting as.
 ///
 /// ## What lives where, and why
 ///
-/// Cookies are account-session-grade secrets. They sit in the platform keystore
-/// via `flutter_secure_storage`, never in plain `SharedPreferences`. The
-/// non-secret parts of the account registry - which accounts exist, which is
-/// selected, their display names - stay in preferences so a keystore failure
-/// degrades to "signed out" rather than to a crash on launch.
+/// Cookies are account-session-grade secrets. They are kept in the platform
+/// keystore via `flutter_secure_storage` and nowhere else: never written to
+/// plain `SharedPreferences`, and cleared from the sign-in WebView once the
+/// keystore holds them. Only which account and channel are selected are in
+/// preferences.
+///
+/// When the keystore cannot be written the session lasts for this run and the
+/// listener is told once that they will need to sign in again.
 ///
 /// ## Migration
 ///
-/// The previous implementation kept one flat `name -> value` map under
-/// `youtube_cookies` in plain preferences. That entry is read lazily and folded
-/// into a single account, so an app update never signs anyone out. It is
-/// rewritten into secure storage the first time it is seen.
+/// Earlier builds kept copies in plain preferences: a mirror of the account
+/// registry, and before that one flat `name -> value` map under
+/// `youtube_cookies`. A copy is removed only once the keystore gives the same
+/// thing back, so an app update never signs anyone out; until then it is read.
 class AuthService extends ChangeNotifier {
   AuthService._internal();
 
@@ -42,9 +48,32 @@ class AuthService extends ChangeNotifier {
 
   /// The default Android options already write through a keystore-held key and
   /// migrate existing data automatically, so no deprecated flag is passed.
-  /// Falls back to plain storage on a device whose keystore is unusable, which
-  /// degrades to "less protected" rather than to a crash on launch.
-  static const FlutterSecureStorage _secure = FlutterSecureStorage();
+  static const FlutterSecureStorage _platformStore = FlutterSecureStorage();
+  FlutterSecureStorage _secure = _platformStore;
+
+  /// Drops the sign-in WebView's copy of the session. Best effort.
+  Future<void> Function() _clearWebCookies = _clearWebView;
+
+  static Future<void> _clearWebView() async {
+    try {
+      await GoogleCookieCleaner(CookieManager.instance()).clear();
+    } catch (e) {
+      debugPrint('AuthService: WebView cookies not cleared: $e');
+    }
+  }
+
+  final StreamController<String> _notices = StreamController<String>.broadcast();
+
+  /// One line for the listener, said when their sign-in could not be kept.
+  Stream<String> get notices => _notices.stream;
+  bool _toldNotKept = false;
+
+  void _tellNotKept() {
+    if (_toldNotKept) return;
+    _toldNotKept = true;
+    _notices.add("This phone couldn't save your sign-in securely. "
+        "You'll need to sign in again next time.");
+  }
 
   List<GoogleAccountSession> _accounts = const [];
   String? _activeAccountId;
@@ -209,41 +238,43 @@ class AuthService extends ChangeNotifier {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
 
-    var accounts = <GoogleAccountSession>[];
+    String? secured;
     try {
-      final raw = await _secure.read(key: _accountKey);
-      if (raw != null && raw.isNotEmpty) {
-        accounts = _decodeAccounts(raw);
-      }
+      secured = await _secure.read(key: _accountKey);
     } catch (e) {
-      debugPrint('AuthService: secure store unreadable, trying mirror: $e');
+      debugPrint('AuthService: secure store unreadable: $e');
     }
-    // Fall back to the preferences mirror. It is written on every save
-    // precisely so a device whose keystore is unusable degrades to "less
-    // protected" rather than to "signed out" - which means it has to be READ,
-    // not merely written.
-    if (accounts.isEmpty) {
-      final mirrored = prefs.getString(_prefKeyAccounts);
-      if (mirrored != null && mirrored.isNotEmpty) {
-        accounts = _decodeAccounts(mirrored);
-      }
-    }
+    final stored = _tryDecode(secured);
 
-    // Lazy migration: the old single flat jar becomes one account. Never
-    // destructive - if it cannot be read we simply stay anonymous, and the next
-    // sign-in writes the new format.
-    if (accounts.isEmpty) {
+    // A mirror left by an earlier build is the newer of the two when they
+    // differ: it was also written when the keystore write failed.
+    final mirrored = prefs.getString(_prefKeyAccounts);
+    final mirror = _tryDecode(mirrored);
+
+    var accounts = stored;
+    // What is still only in the clear, to be moved into the keystore.
+    String? toMove;
+    if (mirror.isNotEmpty &&
+        (mirror.any((a) => a.isUsable) || !stored.any((a) => a.isUsable))) {
+      accounts = mirror;
+      toMove = mirrored;
+    } else if (stored.isEmpty) {
+      // The old single flat jar becomes one account.
       final legacy = prefs.getString(_prefKeyLegacyCookies);
       if (legacy != null && legacy.isNotEmpty) {
         accounts = _migrateLegacyJar(legacy);
-        if (accounts.isNotEmpty) {
-          await _persist(
-              accounts: accounts,
-              activeAccountId: accounts.first.accountId,
-              activeProfileId: accounts.first.activeProfile?.profileId,
-              prefs: prefs);
-        }
+        if (accounts.isNotEmpty) toMove = _encode(accounts);
       }
+    }
+
+    if (toMove != null) {
+      if (toMove == secured || await _writeSecure(toMove)) {
+        await _removePlain(prefs);
+        unawaited(_clearWebCookies());
+      }
+    } else if (stored.isNotEmpty) {
+      // The keystore reads back, so any copy still in the clear can go.
+      await _removePlain(prefs);
     }
 
     if (accounts.isEmpty) return;
@@ -272,6 +303,17 @@ class AuthService extends ChangeNotifier {
     _activeProfileId = profileId ?? account.activeProfile?.profileId;
   }
 
+  /// Empty for nothing stored, or nothing that can be read.
+  List<GoogleAccountSession> _tryDecode(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      return _decodeAccounts(raw);
+    } catch (e) {
+      debugPrint('AuthService: stored session unreadable: $e');
+      return const [];
+    }
+  }
+
   List<GoogleAccountSession> _decodeAccounts(String raw) {
     final decoded = jsonDecode(raw);
     if (decoded is! List) return const [];
@@ -285,6 +327,9 @@ class AuthService extends ChangeNotifier {
     }
     return out;
   }
+
+  String _encode(List<GoogleAccountSession> accounts) =>
+      jsonEncode(accounts.map((a) => a.toJson()).toList());
 
   List<GoogleAccountSession> _migrateLegacyJar(String legacy) {
     try {
@@ -320,25 +365,60 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  /// Writes [payload] and reads it back; tried once more on a recreated store.
+  Future<bool> _writeSecure(String payload) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) await _secure.deleteAll();
+        await _secure.write(key: _accountKey, value: payload);
+        if (await _secure.read(key: _accountKey) == payload) return true;
+      } catch (e) {
+        debugPrint('AuthService: secure write failed: $e');
+      }
+    }
+    return false;
+  }
+
+  Future<void> _removePlain(SharedPreferences prefs) async {
+    // The older copy first: left alone, it must never be the only one.
+    await prefs.remove(_prefKeyLegacyCookies);
+    await prefs.remove(_prefKeyAccounts);
+  }
+
+  /// Removes every stored copy of the session.
+  Future<void> _forget(SharedPreferences prefs) async {
+    try {
+      await _secure.delete(key: _accountKey);
+    } catch (e) {
+      debugPrint('AuthService: secure delete failed: $e');
+      try {
+        await _secure.deleteAll();
+      } catch (_) {}
+    }
+    await _removePlain(prefs);
+  }
+
+  /// Whether the next launch would find every one of [accounts] stored.
+  Future<bool> _isStored(
+      List<GoogleAccountSession> accounts, SharedPreferences prefs) async {
+    final kept = _tryDecode(prefs.getString(_prefKeyAccounts)).toList();
+    try {
+      kept.addAll(_tryDecode(await _secure.read(key: _accountKey)));
+    } catch (_) {}
+    final ids = {for (final a in kept) a.accountId};
+    return accounts.every((a) => ids.contains(a.accountId));
+  }
+
+  /// [newSignIn]: the cookies were just captured. [removal]: an account was
+  /// taken out, and no stored copy may bring it back.
   Future<void> _persist({
     required List<GoogleAccountSession> accounts,
     required String? activeAccountId,
     required String? activeProfileId,
-    SharedPreferences? prefs,
+    bool newSignIn = false,
+    bool removal = false,
   }) async {
-    final store = prefs ?? await SharedPreferences.getInstance();
-    final payload = jsonEncode(accounts.map((a) => a.toJson()).toList());
-    try {
-      await _secure.write(key: _accountKey, value: payload);
-      // Mirror to preferences as well. Not for secrecy - the cookie header inside
-      // it is encrypted when the secure store is readable - but because losing
-      // the keystore should mean "signed out", not "corrupt", and this keeps a
-      // plain copy available to migrate from.
-      await store.setString(_prefKeyAccounts, payload);
-    } catch (e) {
-      debugPrint('AuthService: secure write failed, keeping prefs copy: $e');
-      await store.setString(_prefKeyAccounts, payload);
-    }
+    final store = await SharedPreferences.getInstance();
 
     if (activeAccountId != null) {
       await store.setString(_prefKeyActiveAccount, activeAccountId);
@@ -349,6 +429,16 @@ class AuthService extends ChangeNotifier {
       await store.setString(_prefKeyActiveProfile, activeProfileId);
     } else {
       await store.remove(_prefKeyActiveProfile);
+    }
+
+    if (accounts.isEmpty) {
+      await _forget(store);
+    } else if (await _writeSecure(_encode(accounts))) {
+      await _removePlain(store);
+      if (newSignIn) unawaited(_clearWebCookies());
+    } else {
+      if (removal) await _forget(store);
+      if (newSignIn || !await _isStored(accounts, store)) _tellNotKept();
     }
   }
 
@@ -436,11 +526,8 @@ class AuthService extends ChangeNotifier {
       accounts: _accounts,
       activeAccountId: _activeAccountId,
       activeProfileId: _activeProfileId,
+      newSignIn: true,
     );
-    // Also drop the legacy key: its job is done and leaving it means a later
-    // keystore failure silently resurrects a stale jar.
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefKeyLegacyCookies);
 
     notifyListeners();
   }
@@ -554,7 +641,9 @@ class AuthService extends ChangeNotifier {
       accounts: _accounts,
       activeAccountId: _activeAccountId,
       activeProfileId: _activeProfileId,
+      removal: true,
     );
+    unawaited(_clearWebCookies());
     notifyListeners();
   }
 
@@ -575,19 +664,22 @@ class AuthService extends ChangeNotifier {
     // would never be reached at all.
     notifyListeners();
 
-    try {
-      await _secure.delete(key: _accountKey);
-    } catch (e) {
-      debugPrint('AuthService: secure delete failed: $e');
-    }
+    unawaited(_clearWebCookies());
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefKeyLegacyCookies);
-    await prefs.remove(_prefKeyAccounts);
+    await _forget(prefs);
     await prefs.remove(_prefKeyActiveAccount);
     await prefs.remove(_prefKeyActiveProfile);
   }
 
   // ── Test support ───────────────────────────────────────────────────────
+
+  /// A stand-in keystore and WebView jar; null puts the real one back.
+  @visibleForTesting
+  void debugUseStores(
+      {FlutterSecureStorage? secure, Future<void> Function()? clearWebCookies}) {
+    _secure = secure ?? _platformStore;
+    _clearWebCookies = clearWebCookies ?? _clearWebView;
+  }
 
   /// Forget that a restore happened, and drop all in-memory state.
   ///
@@ -598,6 +690,7 @@ class AuthService extends ChangeNotifier {
     _accounts = const [];
     _activeAccountId = null;
     _activeProfileId = null;
+    _toldNotKept = false;
   }
 }
 

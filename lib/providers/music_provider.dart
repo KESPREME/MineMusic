@@ -1786,6 +1786,7 @@ for (final track in releases)
     _downloads.addListener(notifyListeners);
     // Attach auth-flip session reset (owned handle; detached in dispose).
     _authSessionReset;
+    _authNotices = AuthService().notices.listen(_tell);
     _bindMediaSession();
     _bindTransitions();
     _initialize();
@@ -2134,6 +2135,8 @@ for (final track in releases)
   }
 
   /// Session reset handle for YouTube login/logout flips (owned).
+  late final StreamSubscription<String> _authNotices;
+
   late final AuthSessionReset _authSessionReset = AuthSessionReset(
     onIdentityFlipped: _refreshFeedForNewIdentity,
   );
@@ -7647,6 +7650,7 @@ for (final track in releases)
   void dispose() {
     debugPrint('MusicProvider: Disposing...');
     _disposed = true;
+    unawaited(_authNotices.cancel());
     unawaited(_notices.close());
     _session.dispose();
     WidgetsBinding.instance.removeObserver(this); // Stop lifecycle updates
