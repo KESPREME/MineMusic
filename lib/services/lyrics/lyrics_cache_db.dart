@@ -105,7 +105,9 @@ class LyricsCacheSchema {
   /// 4: rows from the sources that were removed are dropped. A row holds the
   /// words and timings themselves, not a pointer to them, so keeping one would
   /// go on showing what that source sent.
-  static const int version = 4;
+  ///
+  /// 5: rows from KuGou are dropped. Some hold another song by the same artist.
+  static const int version = 5;
 
   /// What [LyricsCacheEntry.provider] held for the sources removed in 4.
   static const List<String> removedProviders = [
@@ -147,6 +149,9 @@ class LyricsCacheSchema {
     if (oldVersion < 4) {
       final names = removedProviders.map((n) => "'$n'").join(', ');
       await db.execute('DELETE FROM $table WHERE provider IN ($names)');
+    }
+    if (oldVersion < 5) {
+      await db.execute("DELETE FROM $table WHERE provider IN ('kugou')");
     }
   }
 

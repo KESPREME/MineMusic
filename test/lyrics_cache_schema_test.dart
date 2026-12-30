@@ -92,14 +92,20 @@ void main() {
         'lrcRed',
         'paxSenix',
         'paxSenixSpotify',
-        'kugou',
+        'lrclib',
         'paxSenixMusixmatch',
       ]);
       await LyricsCacheSchema.upgrade(db, 3, LyricsCacheSchema.version);
-      expect(db.providers, ['lrcRed', 'kugou']);
+      expect(db.providers, ['lrcRed', 'lrclib']);
     });
 
-    test('the version is 4', () => expect(LyricsCacheSchema.version, 4));
+    test('words KuGou may have given for another song are dropped', () async {
+      final db = _FakeDb(columns: {'timings'}, providers: ['lrcRed', 'kugou']);
+      await LyricsCacheSchema.upgrade(db, 4, LyricsCacheSchema.version);
+      expect(db.providers, ['lrcRed']);
+    });
+
+    test('the version is 5', () => expect(LyricsCacheSchema.version, 5));
   });
 
   group('shell back', () {
