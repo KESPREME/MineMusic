@@ -519,6 +519,8 @@ effect is not in the pipeline, which would hang init forever).
    on load. clearHomeCache() also clears memory.
 11. **Stagger/hero/mini-player/nav are user-approved** — don't redesign without ask.
 12. **MY variant (material_you_*) is FROZEN** — 28 files untouched by agreement.
+    Its replacement grows beside it in `lib/m3/` (see 28). The old files go only
+    when the new screens have replaced them and the owner has agreed.
 13. **Playlist/mood covers are SQUARE** (user: collages were too small landscape).
 14. **New releases = squareRail** not grid (user: "make slider like others").
 15. **NEVER `dart format` innertube_service.dart / home_screen.dart /
@@ -530,7 +532,8 @@ effect is not in the pipeline, which would hang init forever).
     is `Curves.easeOutBack`: it clears its target at ~60% of the clock and unwinds
     for the rest, so the motion finishes before the animation does and reads as
     "it jumped early". Reserve it for something that genuinely wants overshoot.
-    See "Layout-swap motion" above.
+    See "Layout-swap motion" above. Not in `lib/m3/`, whose spatial springs do
+    overshoot (see 28).
 17. **NEVER `Opacity`/`AnimatedOpacity` anywhere above or around a glass lens.**
     The nav bar and mini-player are backdrop lenses; a translucent layer between
     a lens and its content isolates the backdrop it samples and the glass goes
@@ -637,6 +640,14 @@ effect is not in the pipeline, which would hang init forever).
     frame (two cost about 2 ms per scrolling frame on Library). Use
     `BakedShadowText` / `BakedShadowIcon` (`lib/widgets/baked_shadow.dart`).
     `BoxShadow` on rectangles, rounded rectangles and circles is fine.
+28. **`lib/m3/` is the Material 3 Expressive theme, and stands alone.** It takes
+    nothing from glass or `material_you_*`, and only the files named in
+    `test/m3/m3_guard_test.dart` may use it. Colours come from the scheme, never
+    `Colors.*` or a literal. Position, size and shape move on `M3SpatialSpring`
+    (may overshoot); colour and opacity on `M3EffectsSpring` (never does); both
+    from `M3Motion`, which also carries reduced motion. Material You only: glass
+    keeps 16. Look at a change in the gallery, an app of its own:
+    `flutter build apk --profile -t lib/m3/gallery/main.dart`.
 
 ---
 
