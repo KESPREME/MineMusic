@@ -101,7 +101,9 @@ class FakeAudio extends Fake implements AudioService {
     String? artist,
     String? artUri,
     String? id,
+    Future<bool>? confirm,
   }) async {
+    if (confirm != null && !await confirm) throw const LinkRefused();
     window
       ..clear()
       ..addAll(sources.map(_idOf));

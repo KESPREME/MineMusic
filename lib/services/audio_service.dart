@@ -19,6 +19,14 @@ import 'audio_proxy/isolate_audio_proxy.dart';
 import 'innertube/innertube_service.dart';
 
 
+/// The link a song was loaded with failed its check: nothing was played.
+class LinkRefused implements Exception {
+  const LinkRefused();
+
+  @override
+  String toString() => 'LinkRefused';
+}
+
 class AudioService {
   /// The pair of decks. [_audioPlayer] is whichever one is the session deck
   /// right now; every call below that said "the player" still means that one.
@@ -1017,6 +1025,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     String? artist,
     String? artUri,
     String? id,
+    Future<bool>? confirm,
   }) async {
     if (sources.isEmpty) {
       throw Exception('playSources: empty window');
@@ -1065,6 +1074,15 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     if (_speed != 1.0) await _audioPlayer.setSpeed(_speed);
     if (_pitch != 1.0) await setPitch(_pitch);
     _publishQueue();
+    // A link checked beside the load: nothing is heard from one that fails. The
+    // load nearly always takes longer than the check; a check that is slower
+    // than this does not hold the song back (the recovery answers a link that
+    // turns out bad).
+    if (confirm != null) {
+      final passed = await confirm.timeout(_confirmPatience, onTimeout: () => true);
+      if (epoch != _sourceEpoch) return;
+      if (!passed) throw const LinkRefused();
+    }
     // `play()` must not be awaited bare. Its future resolves when the player
     // reports playing, and that report can already have happened - or arrive
     // via a path the request is not listening on - while audio is genuinely
@@ -1078,6 +1096,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       if (kDebugMode) debugPrint('AudioService: play() returned');
     }));
   }
+
+  static const Duration _confirmPatience = Duration(milliseconds: 1500);
 
   /// Extends the live window without interrupting playback.
   Future<void> appendWindow(List<AudioSource> sources) async {

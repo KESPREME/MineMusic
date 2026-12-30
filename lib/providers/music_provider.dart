@@ -4344,12 +4344,14 @@ for (final track in releases)
       for (var attempt = 0; attempt < 3; attempt++) {
         if (gen != _playbackGeneration) return;
         try {
-          resolved = await _streamResolution.resolve(ResolveRequest(
-            videoId: playableId,
-            title: effectiveTrack.trackName,
-            artist: effectiveTrack.artistName,
-            durationMs: effectiveTrack.durationMs,
-          ));
+          resolved = await _streamResolution.resolve(
+              ResolveRequest(
+                videoId: playableId,
+                title: effectiveTrack.trackName,
+                artist: effectiveTrack.artistName,
+                durationMs: effectiveTrack.durationMs,
+              ),
+              checkBeside: true);
         } catch (e) {
           lastResolveError = e;
           resolved = null;
@@ -4422,6 +4424,7 @@ for (final track in releases)
             artist: effectiveTrack.artistName,
             artUri: effectiveTrack.albumArtUrl,
             id: effectiveTrack.id,
+            confirm: current.confirmed,
           );
           if (gen == _playbackGeneration) _windowIsStale = false;
           // Used: the player started there.
@@ -4435,12 +4438,14 @@ for (final track in releases)
                 'MusicProvider: Playback failed ($e). Re-resolving (attempt ${attempt + 1}/3)...');
           }
           _streamResolution.invalidate(playableId);
-          final retry = await _streamResolution.resolve(ResolveRequest(
-            videoId: playableId,
-            title: effectiveTrack.trackName,
-            artist: effectiveTrack.artistName,
-            durationMs: effectiveTrack.durationMs,
-          ));
+          final retry = await _streamResolution.resolve(
+              ResolveRequest(
+                videoId: playableId,
+                title: effectiveTrack.trackName,
+                artist: effectiveTrack.artistName,
+                durationMs: effectiveTrack.durationMs,
+              ),
+              checkBeside: true);
           if (gen != _playbackGeneration) return;
           if (retry == null || retry.url.isEmpty) rethrow;
           current = retry;
