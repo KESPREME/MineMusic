@@ -254,7 +254,7 @@ ExploreController bootstrapExploreController(BuildContext context,
         recentlyPlayed: provider.recentlyPlayed,
         regionalChart: [...charts, ...homeShelves],
         globalChart: officialChartTracks,
-        newReleases: releases,
+        newReleases: releases.where((t) => t.id.length == 11).toList(),
       );
     },
     play: (track, upcoming) => provider.playTrack(track,

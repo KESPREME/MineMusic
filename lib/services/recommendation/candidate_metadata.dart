@@ -76,6 +76,7 @@ class RichCandidate {
       case 'local_history':
       case 'local_favorites':
       case 'search_followup':
+      case 'new_release':
         return SourceTrust.high;
       case 'native_home':
         return SourceTrust.medium;

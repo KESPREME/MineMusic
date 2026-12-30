@@ -585,7 +585,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       chartTracks: chartWithRank,
       favorites: _likedSongs,
       recentlyPlayed: _recentlyPlayed,
-      newReleases: _newReleases,
+      // The shelf is mostly albums; a pick has to be a song.
+      newReleases: _newReleases.where((t) => t.id.length == 11).toList(),
       profile: _buildTasteProfile(),
       searchQueries: List.unmodifiable(_recentSearchQueries),
       generation: _quickPicksGeneration,
