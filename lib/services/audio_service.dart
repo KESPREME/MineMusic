@@ -468,7 +468,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         useLazyPreparation: true,
         audioLoadConfiguration: const AudioLoadConfiguration(
           androidLoadControl: AndroidLoadControl(
-            minBufferDuration: Duration(milliseconds: 1000),
+            // Once loading has stopped (a seek inside a song that is all here), it does
+            // not start again until less than this is left. At 1 s the NEXT song was not
+            // even opened until the last second of this one: after a mix, whose song
+            // the player still has to cross, that was heard as seconds of silence. Longer
+            // than the longest mix and what may be left of the song behind it.
+            minBufferDuration: Duration(seconds: 60),
             // Far beyond any single track. Latency comes from bytes being on
             // disk before the track is reached, not from a smaller threshold,
             // so the thresholds below stay aggressive. Duration is set past any
