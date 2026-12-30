@@ -9,8 +9,10 @@ import '../models/track.dart';
 import '../presentation/detail/album_page.dart';
 import '../presentation/detail/detail_canvas.dart';
 import '../presentation/detail/detail_load_error.dart';
+import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
 import '../presentation/detail/detail_palette.dart';
+import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../models/bitchord_page_models.dart';
 import '../utils/app_image_cache.dart';
@@ -97,6 +99,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   final DetailCanvas _canvas = DetailCanvas();
   late final ReconnectListener _reconnect;
 
+  /// Play or Shuffle pressed while the songs were on their way.
+  final PendingPlay _pending = PendingPlay();
+
   @override
   void initState() {
     super.initState();
@@ -179,10 +184,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       _adoptTrackMetadata();
     });
     _startCanvas();
+    final asked = _pending.take(context.read<MusicProvider>());
+    if (asked != null) _play(asked);
   }
 
   void _fail(Object error) {
     if (!mounted) return;
+    _pending.drop();
     setState(() {
       _failure = error;
       _isLoading = false;
@@ -384,6 +392,20 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     SharePlus.instance.share(ShareParams(text: '$title$who$link'));
   }
 
+  /// Play and Shuffle: at once when the songs are here, else when they land.
+  void _play(DetailPlay play) {
+    final provider = context.read<MusicProvider>();
+    if (_isLoading) {
+      setState(() => _pending.remember(play, provider));
+    } else if (_tracks.isEmpty) {
+      _toast('Nothing to play yet');
+    } else if (play == DetailPlay.shuffled) {
+      _playFrom(List<Track>.from(_tracks)..shuffle(), 0);
+    } else {
+      _playFrom(_sortedTracks(), 0);
+    }
+  }
+
   void _playFrom(List<Track> order, int index) {
     if (order.isEmpty) return;
     context.read<MusicProvider>().playTrackList(order, initialIndex: index.clamp(0, order.length - 1));
@@ -479,53 +501,52 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
               ),
             ),
           ),
-          if (_resolvedArtist != null && _resolvedArtist!.isNotEmpty)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _openArtist(musicProvider),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
-                child: Text(
-                  _resolvedArtist!,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppFont.style(
-                    color: Color.lerp(accent, Colors.white, 0.35),
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ),
-            ),
-          if (metadataLine.isNotEmpty && !_isLoading)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
-              child: Text(
-                metadataLine,
-                key: const ValueKey('album_meta'),
-                textAlign: TextAlign.center,
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _openArtist(musicProvider),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
+              child: DetailLateLine(
+                text: _resolvedArtist,
                 style: AppFont.style(
-                  color: Colors.white.withValues(alpha: 0.66),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
+                  color: Color.lerp(accent, Colors.white, 0.35),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
                 ),
               ),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
+            child: DetailLateLine(
+              text: _isLoading ? null : metadataLine,
+              textKey: const ValueKey('album_meta'),
+              style: AppFont.style(
+                color: Colors.white.withValues(alpha: 0.66),
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
           const SizedBox(height: 14),
           DetailActionRow(
             accent: accent,
-            onPlay: () => _playFrom(_sortedTracks(), 0),
+            playLabel: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
+            onPlay: () => _play(DetailPlay.inOrder),
             leading: DetailGlassCircle(
               icon: Icons.shuffle_rounded,
               label: 'Shuffle',
               size: DetailGlass.actionSize,
               accent: accent,
-              onTap: () {
-                if (_tracks.isEmpty) return;
-                _playFrom(List<Track>.from(_tracks)..shuffle(), 0);
-              },
+              onTap: () => _play(DetailPlay.shuffled),
+              child: _pending.asked == DetailPlay.shuffled
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                    )
+                  : null,
             ),
             trailing: Selector<MusicProvider, ReleaseDownloadState>(
               selector: (_, mp) => _downloadState(mp),

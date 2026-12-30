@@ -16,50 +16,12 @@ import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart';
 import 'package:music_streaming_app/widgets/covered_gate.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+import 'detail_fakes.dart';
 
 /// One load per page, applied once, after the page has arrived; the newest ask
 /// wins; one video decoder, playing only while it can be seen.
-
-class _P extends MusicProvider {
-  final albums = <String, Completer<AlbumDetailData>>{};
-  final byName = <String, Completer<Album?>>{};
-  final artists = <Completer<ArtistDetailData>>[];
-  int albumAsks = 0;
-  bool offline = false;
-
-  @override
-  bool get isOfflineMode => offline;
-
-  void setOffline(bool value) {
-    offline = value;
-    notifyListeners();
-  }
-
-  @override
-  Future<AlbumDetailData> fetchAlbumPageData(String browseId) {
-    albumAsks++;
-    return (albums[browseId] = Completer<AlbumDetailData>()).future;
-  }
-
-  @override
-  Future<List<Track>> fetchAlbumTracks(String albumBrowseId) async => [];
-
-  @override
-  Future<Album?> loadAlbumByName(String albumName, String artistName) =>
-      (byName[albumName] = Completer<Album?>()).future;
-
-  @override
-  Future<ArtistDetailData> fetchArtistPageData(String browseId) {
-    final c = Completer<ArtistDetailData>();
-    artists.add(c);
-    return c.future;
-  }
-
-  @override
-  Future<Map<String, dynamic>> fetchArtistDetails(String browseId) async => {};
-}
 
 class _Videos extends VideoPlayerPlatform {
   int _next = 0;
@@ -128,18 +90,7 @@ class _Videos extends VideoPlayerPlatform {
   Future<void> setPreventsDisplaySleepDuringVideoPlayback(int playerId, bool prevents) async {}
 }
 
-Track _t(String id, {String? name}) => Track(
-      id: id,
-      trackName: name ?? 'Song $id',
-      artistName: 'Artist',
-      albumName: 'Record',
-      previewUrl: '',
-      albumArtUrl: '',
-      duration: const Duration(minutes: 3),
-    );
-
-AlbumDetailData _albumData(List<Track> tracks, {String title = 'Record'}) =>
-    AlbumDetailData(title: title, artistName: 'Artist', coverUrl: '', tracks: tracks);
+Track _t(String id, {String? name}) => detailTrack(id, name: name);
 
 Album _named(String name, List<Track> tracks) =>
     Album(id: 'album_$name', name: name, artistName: 'Artist', imageUrl: '', tracks: tracks);
@@ -148,32 +99,16 @@ AlbumDetailScreen _browseAlbum([String id = 'MPREb_x']) =>
     AlbumDetailScreen(albumId: id, albumName: 'Record', artistName: 'Artist');
 
 void main() {
-  late _P p;
+  late DetailProvider p;
   late _Videos videos;
   late List<String> canvasAsks;
   final covered = ValueNotifier<bool>(false);
   final navigator = GlobalKey<NavigatorState>();
 
-  setUpAll(() async {
-    TestWidgetsFlutterBinding.ensureInitialized();
-    SharedPreferences.setMockInitialValues({});
-    final ready = Completer<void>();
-    final original = debugPrint;
-    debugPrint = (msg, {wrapWidth}) {
-      if (msg != null && msg.contains('Initialization complete') && !ready.isCompleted) ready.complete();
-    };
-    p = _P();
-    await ready.future.timeout(const Duration(seconds: 20), onTimeout: () {});
-    debugPrint = original;
-  });
+  setUpAll(() async => p = await startDetailProvider());
 
   setUp(() {
-    p
-      ..albums.clear()
-      ..byName.clear()
-      ..artists.clear()
-      ..albumAsks = 0
-      ..offline = false;
+    p.reset();
     covered.value = false;
     videos = _Videos();
     VideoPlayerPlatform.instance = videos;
@@ -189,28 +124,15 @@ void main() {
     DetailPalette.debugResolve = null;
   });
 
-  Future<void> pumpApp(WidgetTester tester, Widget home) async {
-    tester.view.physicalSize = const Size(1200, 2700);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(ChangeNotifierProvider<MusicProvider>.value(
-      value: p,
-      child: MaterialApp(
-        navigatorKey: navigator,
+  Future<void> pumpApp(WidgetTester tester, Widget home) => pumpDetailApp(
+        tester,
+        p,
+        home,
+        navigator: navigator,
         builder: (context, child) => CoveredScope(covered: covered, child: child!),
-        home: home,
-      ),
-    ));
-  }
+      );
 
   void push(Widget page) => navigator.currentState!.push(MaterialPageRoute(builder: (_) => page));
-
-  /// Frames for a route to arrive. Not pumpAndSettle: a skeleton never settles.
-  Future<void> arrive(WidgetTester tester) async {
-    for (var i = 0; i < 8; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
 
   group('one load, applied once', () {
     testWidgets('an answer in the middle of the slide waits for the page to arrive', (tester) async {
@@ -218,7 +140,7 @@ void main() {
       push(_browseAlbum());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
-      p.albums['MPREb_x']!.complete(_albumData([_t('a', name: 'Alpha')]));
+      p.albums['MPREb_x']!.complete(albumData([_t('a', name: 'Alpha')]));
       await tester.pump(const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 20));
       expect(find.text('Alpha'), findsNothing, reason: 'still sliding in');
@@ -230,7 +152,7 @@ void main() {
 
     testWidgets('an answer that is there at once does not wait, and shows no skeleton', (tester) async {
       await pumpApp(tester, const SizedBox());
-      final cached = _P2(p, _albumData([_t('a', name: 'Alpha')]));
+      final cached = _P2(p, albumData([_t('a', name: 'Alpha')]));
       push(ChangeNotifierProvider<MusicProvider>.value(value: cached, child: _browseAlbum()));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
@@ -273,7 +195,7 @@ void main() {
       final gone = p.albums['MPREb_x']!;
       navigator.currentState!.pop();
       await arrive(tester);
-      gone.complete(_albumData([_t('a')]));
+      gone.complete(albumData([_t('a')]));
       await arrive(tester);
       expect(tester.takeException(), isNull);
       expect(canvasAsks, isEmpty);
@@ -342,14 +264,14 @@ void main() {
   group('when there is nothing to show', () {
     testWidgets('an empty album says so, and Try again asks again', (tester) async {
       await pumpApp(tester, _browseAlbum());
-      p.albums['MPREb_x']!.complete(_albumData(const []));
+      p.albums['MPREb_x']!.complete(albumData(const []));
       await arrive(tester);
       expect(find.text('No songs here'), findsOneWidget);
       expect(find.textContaining('0 songs'), findsNothing);
       await tester.tap(find.text('Try again'));
       await tester.pump();
       expect(find.byType(BitchordTracklistSkeleton), findsOneWidget);
-      p.albums['MPREb_x']!.complete(_albumData([_t('a', name: 'Alpha')]));
+      p.albums['MPREb_x']!.complete(albumData([_t('a', name: 'Alpha')]));
       await arrive(tester);
       expect(find.text('Alpha'), findsOneWidget);
     });
@@ -371,7 +293,7 @@ void main() {
       p.setOffline(false);
       await tester.pump();
       expect(p.albumAsks, 2);
-      p.albums['MPREb_x']!.complete(_albumData([_t('a', name: 'Alpha')]));
+      p.albums['MPREb_x']!.complete(albumData([_t('a', name: 'Alpha')]));
       await arrive(tester);
       expect(find.text('Alpha'), findsOneWidget);
     });
@@ -405,7 +327,7 @@ void main() {
       await pumpApp(tester, const SizedBox());
       push(_browseAlbum());
       await arrive(tester);
-      p.albums['MPREb_x']!.complete(_albumData([for (var i = 0; i < 30; i++) _t('$i')]));
+      p.albums['MPREb_x']!.complete(albumData([for (var i = 0; i < 30; i++) _t('$i')]));
       // The decoder, then its first position report.
       await arrive(tester);
     }

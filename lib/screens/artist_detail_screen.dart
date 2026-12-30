@@ -9,8 +9,10 @@ import '../models/bitchord_page_models.dart';
 import '../models/track.dart';
 import '../presentation/detail/artist_page.dart';
 import '../presentation/detail/detail_load_error.dart';
+import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
 import '../presentation/detail/detail_palette.dart';
+import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../core/navigation/root_navigator.dart';
 import '../services/auth_service.dart';
@@ -115,6 +117,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
   );
   late final ReconnectListener _reconnect;
 
+  /// Play or Shuffle pressed while the songs were on their way.
+  final PendingPlay _pending = PendingPlay();
+
   @override
   void initState() {
     super.initState();
@@ -173,6 +178,21 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
       _isLoading = false;
     });
     _palette.show(_resolvedArtistImage);
+    final asked = _pending.take(context.read<MusicProvider>());
+    if (asked != null && _topSongs.isNotEmpty) _play(asked);
+  }
+
+  /// Play and Shuffle: at once when the songs are here, else when they land.
+  void _play(DetailPlay play) {
+    final provider = context.read<MusicProvider>();
+    if (_isLoading) {
+      setState(() => _pending.remember(play, provider));
+    } else if (_topSongs.isEmpty) {
+      _toast('Nothing to play yet');
+    } else {
+      final songs = play == DetailPlay.shuffled ? (List<Track>.from(_topSongs)..shuffle()) : _topSongs;
+      provider.playTrackList(songs, initialIndex: 0);
+    }
   }
 
   void _fail(Object error) => _apply(const ArtistPage(failure: ArtistFailure.failed));
@@ -344,23 +364,27 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               ),
             ),
           ),
-          if (caption != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Text(
-                caption,
-                key: const ValueKey('artist_listeners'),
-                textAlign: TextAlign.center,
-                style: AppFont.style(
-                  color: Colors.white.withValues(alpha: 0.72),
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w500,
-                ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: DetailLateLine(
+              text: caption,
+              textKey: const ValueKey('artist_listeners'),
+              style: AppFont.style(
+                color: Colors.white.withValues(alpha: 0.72),
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
               ),
             ),
-          if (_topSongs.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            DetailGlassScope(
+          ),
+          const SizedBox(height: 14),
+          // There from the first frame, so the name never moves. A page that
+          // turns out to have no songs keeps the room and hides the buttons.
+          Visibility(
+            visible: _isLoading || _failure != null || _topSongs.isNotEmpty,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: DetailGlassScope(
               accent: accent,
               child: Padding(
                 // Room for the press to inflate without being clipped.
@@ -373,14 +397,23 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                       label: 'Shuffle',
                       size: DetailGlass.actionSize,
                       accent: accent,
-                      onTap: () {
-                        final shuffled = List<Track>.from(_topSongs)..shuffle();
-                        musicProvider.playTrackList(shuffled, initialIndex: 0);
-                      },
+                      onTap: () => _play(DetailPlay.shuffled),
+                      child: _pending.asked == DetailPlay.shuffled
+                          ? SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                            )
+                          : null,
                     ),
                     const SizedBox(width: 26),
-                    DetailGlassPill.disc(
-                      onTap: () => musicProvider.playTrackList(_topSongs, initialIndex: 0),
+                    DetailBusyRing(
+                      busy: _pending.asked == DetailPlay.inOrder,
+                      color: accent,
+                      child: DetailGlassPill.disc(
+                        label: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
+                        onTap: () => _play(DetailPlay.inOrder),
+                      ),
                     ),
                     const SizedBox(width: 26),
                     Selector<MusicProvider, ReleaseDownloadState>(
@@ -409,7 +442,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 ),
               ),
             ),
-          ],
+          ),
         ],
       ),
     );
