@@ -64,6 +64,22 @@ void main() {
     expect(nextSeen.toSet(), {'b'});
   });
 
+  test('dropping what follows takes the copy along, and nothing puts it back', () async {
+    expect(await clip(), isTrue);
+    await audio.dropWindowAfter('a');
+    await audio.restoreNextAfterNativeMix();
+    await _settle();
+    expect(platform.deck.uris, ['https://x/a']);
+    expect(audio.hasNextInWindow, isFalse);
+  });
+
+  test('dropping what follows a later song keeps everything up to it', () async {
+    await audio.dropWindowAfter('b');
+    await _settle();
+    expect(platform.deck.uris, ['https://x/a', 'https://x/b']);
+    expect(platform.deck.index, 0, reason: 'the playing song is not touched');
+  });
+
   test('a next item that is not the expected song is left alone', () async {
     expect(
         await audio.clipNextForNativeMix(

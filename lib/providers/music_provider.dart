@@ -2100,8 +2100,7 @@ for (final track in releases)
   }
 
   void _onSleepFadeDone() {
-    _stopAfterCurrentTrack = false;
-    unawaited(stopTrack());
+    unawaited(_stopForSleep());
     notifyListeners();
   }
 
@@ -2659,7 +2658,8 @@ for (final track in releases)
     // the player was parked on a silent dummy. Repeat-all stays here — the
     // window is only a few tracks, so the player would loop the window rather
     // than the playlist.
-    unawaited(_audioService.applyRepeatMode(repeatOne: mode == RepeatMode.one));
+    unawaited(_audioService.applyRepeatMode(
+        repeatOne: mode == RepeatMode.one && !_stopAfterCurrentTrack));
     _saveSettings();
     notifyListeners();
   }
@@ -2783,15 +2783,8 @@ for (final track in releases)
   /// next-track). The dummy-item auto-advance that used to arrive here is gone:
   /// the player now holds real tracks and reports its own index changes.
   Future<void> _handleAutoSkipToNext() async {
-    // Sleep timer is honored here, at the authoritative advance signal —
-    // ProcessingState.completed only ever fires on padding items, so the
-    // old completed-path stop check was effectively unreachable.
-    if (_stopAfterCurrentTrack) {
-      _stopAfterCurrentTrack = false;
-      stopTrack();
-      return;
-    }
-
+    // "End of Track" is not looked at here: a skip is not the song ending, and
+    // the choice stays for the song skipped to.
     _recordListenSignal();
 
     if (_repeatMode == RepeatMode.one && _currentTrack != null) {
@@ -2837,8 +2830,7 @@ for (final track in releases)
           'MusicProvider: _onTrackComplete event for ${_currentTrack?.trackName}');
 
     if (_stopAfterCurrentTrack) {
-      _stopAfterCurrentTrack = false;
-      stopTrack();
+      await _stopForSleep();
       return;
     }
 
@@ -3629,8 +3621,7 @@ for (final track in releases)
     if (_stopAfterCurrentTrack &&
         _duration > Duration.zero &&
         _position >= _duration - const Duration(seconds: 3)) {
-      _stopAfterCurrentTrack = false;
-      unawaited(stopTrack());
+      unawaited(_stopForSleep());
       notifyListeners();
       return;
     }
@@ -3679,6 +3670,8 @@ for (final track in releases)
 
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
     _windowIsStale = false; // the player moved there itself
+    // Gone back inside the window: what follows now must not start either.
+    if (_stopAfterCurrentTrack) unawaited(_holdAtEndOfTrack());
     listeningStats.onTrackChanged(_currentTrack);
     // A new current track clears the dry-window latch, so whichever track
     // finishes next gets its own repair rather than being skipped as "already
@@ -3767,6 +3760,11 @@ for (final track in releases)
     // radio requests.
     final finishedId = _currentTrack?.id;
     if (finishedId == null) return;
+    if (_stopAfterCurrentTrack) {
+      _hasPlayedCurrentTrack = false;
+      await _stopForSleep();
+      return;
+    }
     if (_dryRepairFor == finishedId) return;
     _dryRepairFor = finishedId;
     _hasPlayedCurrentTrack = false;
@@ -3817,6 +3815,11 @@ for (final track in releases)
 
       final source = await _sourceForTrack(next);
       if (superseded()) return;
+      // Chosen while this was resolving.
+      if (_stopAfterCurrentTrack) {
+        await _stopForSleep();
+        return;
+      }
       if (source == null) {
         // Could not resolve the one thing we meant to play. Try once more via
         // the queue decision so a single bad resolve does not end the session.
@@ -3885,6 +3888,7 @@ for (final track in releases)
         },
         resolve: _sourceForTrack,
         append: (source) async {
+          if (_stopAfterCurrentTrack) return; // see _holdAtEndOfTrack
           await _audioService.appendWindow([source]);
           if (kDebugMode) {
             debugPrint('MusicProvider: window filled -> '
@@ -7529,12 +7533,21 @@ for (final track in releases)
 
   // --- Sleep Timer ---
   Timer? _sleepTimer;
+  int? _sleepChoice;
+
+  /// The sleep setting in force: minutes, 0 for "End of Track", null when off.
+  int? get sleepTimerChoice => _sleepChoice;
 
   void setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
     transitions.cancelSleepFade();
+    // The newest choice is the only one in force.
+    final held = _stopAfterCurrentTrack;
+    _stopAfterCurrentTrack = minutes == 0;
+    _sleepChoice = minutes >= 0 ? minutes : null;
     if (minutes > 0) {
       _sleepTimer = Timer(Duration(minutes: minutes), () {
+        _sleepChoice = null;
         // Fade out instead of cutting, when the listener allows it.
         if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
           transitions.fadeOutNow();
@@ -7545,22 +7558,53 @@ for (final track in releases)
       });
       _errorMessage = "Sleep timer set for $minutes minutes.";
     } else if (minutes == 0) {
-      // Logic for "End of Track" could be handled in _onTrackComplete
-      // For now, we'll just treat 0 as "cancel" if passed explicitly, or handle "End of Track" differently if needed.
-      // If the UI sends 0 for "End of Track", we might need a flag.
-      // Let's assume 0 means cancel for now based on typical UI, or we can add a specific flag.
-      // If the UI meant "End of Track", we'd need a bool flag _stopAfterCurrentTrack.
-      // Let's implement _stopAfterCurrentTrack logic.
-      _stopAfterCurrentTrack = true;
       _errorMessage = "Playback will stop after this track.";
-      transitions.poke(); // it fades the song out as it ends
+      unawaited(_holdAtEndOfTrack());
     } else {
       _errorMessage = "Sleep timer cancelled.";
     }
+    if (held && !_stopAfterCurrentTrack) _releaseEndOfTrack();
+    transitions.poke();
     notifyListeners();
   }
 
   bool _stopAfterCurrentTrack = false;
+
+  /// "End of Track": the player is left with nothing to move on to, so the song
+  /// ends by itself. Once the next one has started it is too late.
+  Future<void> _holdAtEndOfTrack() async {
+    final id = _currentTrack?.id;
+    if (id == null) return;
+    try {
+      // A looping song never ends.
+      await _audioService.applyRepeatMode(repeatOne: false);
+      if (_stopAfterCurrentTrack) await _audioService.dropWindowAfter(id);
+    } catch (e) {
+      debugPrint('MusicProvider: could not hold at end of track: $e');
+    }
+  }
+
+  /// "End of Track" is no longer wanted: the loop and the queue come back.
+  void _releaseEndOfTrack() {
+    unawaited(_audioService.applyRepeatMode(
+        repeatOne: _repeatMode == RepeatMode.one));
+    final current = _currentTrack;
+    if (current != null) unawaited(_extendWindowFrom(current));
+  }
+
+  /// The sleep timer's stop. The choice is spent.
+  Future<void> _stopForSleep() async {
+    final held = _stopAfterCurrentTrack;
+    _sleepTimer?.cancel();
+    _sleepChoice = null;
+    _stopAfterCurrentTrack = false;
+    await stopTrack();
+    // After the stop: a loop set on a finished player could start it again.
+    if (held && !_disposed) {
+      await _audioService.applyRepeatMode(
+          repeatOne: _repeatMode == RepeatMode.one);
+    }
+  }
 
   // --- Palette (delegates to PaletteService) ---
   /// Feed the dominant palette color to the app accent when album-adaptive

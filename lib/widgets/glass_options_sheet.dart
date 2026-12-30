@@ -831,6 +831,11 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     // options sheet that opened them has closed - so the confirmation must go
     // through the navigator's context, not this sheet's (which is gone by then).
     final host = Navigator.of(context).context;
+    // What is in force now, ticked in the list.
+    final active = provider.sleepTimerChoice;
+    Widget? tick(int choice) => active == choice
+        ? const Icon(Icons.check_rounded, color: Colors.white)
+        : null;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -874,6 +879,8 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                           '$mins Minutes',
                           style: AppFont.style(color: Colors.white),
                         ),
+                        selected: active == mins,
+                        trailing: tick(mins),
                         onTap: () {
                           provider.setSleepTimer(mins);
                           Navigator.pop(ctx);
@@ -886,6 +893,8 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                         'End of Track',
                         style: AppFont.style(color: Colors.white),
                       ),
+                      selected: active == 0,
+                      trailing: tick(0),
                       onTap: () {
                         provider.setSleepTimer(0);
                         Navigator.pop(ctx);

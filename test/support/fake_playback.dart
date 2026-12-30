@@ -211,8 +211,32 @@ class FakeAudio extends Fake implements AudioService {
   Future<void> setPitch(double pitch) async {}
   @override
   Future<void> setVolume(double volume) async {}
+  /// The player loops the current item.
+  bool repeatOne = false;
   @override
-  Future<void> applyRepeatMode({required bool repeatOne}) async {}
+  Future<void> applyRepeatMode({required bool repeatOne}) async =>
+      this.repeatOne = repeatOne;
+
+  @override
+  Future<void> dropWindowAfter(String id) async {
+    var keep = window.indexOf(id, index);
+    if (keep < 0) keep = index;
+    if (keep + 1 < window.length) window.removeRange(keep + 1, window.length);
+  }
+
+  // What the transition engine looks at.
+  @override
+  double get speed => 1.0;
+  @override
+  bool get activePlaying => playing;
+  @override
+  Duration? get activeDuration => currentDuration;
+  @override
+  Duration activePosition = Duration.zero;
+  double gain = 1.0;
+  @override
+  void setDeckGains({required double active, required double standby}) =>
+      gain = active;
   @override
   Future<void> setShuffleOn(bool enabled) async {}
   @override
@@ -227,6 +251,24 @@ class FakeAudio extends Fake implements AudioService {
   /// Pushes what the player would report on its own.
   void reportPosition(Duration d) => _position.add(d);
   void reportDuration(Duration d) => _duration.add(d);
+
+  /// The next button of the notification or the lock screen.
+  void pressNext() => _next.add(null);
+
+  /// The song reaches its end, as the player takes it: looped, on to the next
+  /// item, or finished.
+  Future<void> endSong() async {
+    _duration.add(const Duration(seconds: 200));
+    _position.add(const Duration(seconds: 200));
+    await Future<void>.delayed(Duration.zero);
+    if (repeatOne) return;
+    if (hasNextInWindow) {
+      index++;
+      _window.add(window[index]);
+    } else {
+      reportCompleted();
+    }
+  }
 }
 
 /// A stream resolver the test answers by hand: nothing resolves until [finish].

@@ -469,7 +469,21 @@ class TransitionEngine {
   /// Whether idle has anything to wait for.
   bool get _watching =>
       decks.activePlaying &&
-      (settings.active || (settings.sleepFade && hooks.stopAfterTrack));
+      (hooks.stopAfterTrack ? settings.sleepFade : settings.active);
+
+  /// A mix that has not yet taken the listener to the next song.
+  bool get _mixPending =>
+      _phase == TransitionPhase.arming ||
+      (_phase == TransitionPhase.fading && !_handedOff);
+
+  /// "End of Track" was chosen with a mix already planned or under way. Given up
+  /// like a bail, so the pair is not blocked and comes back if the choice does.
+  void _dropMixForSleep() {
+    final wasNative = _nativeRun;
+    bail();
+    // No transport follows here to put the real next song back.
+    if (wasNative) unawaited(native?.restoreNext());
+  }
 
   /// The listener (or the app) is about to change what is playing.
   void bail() {
@@ -540,6 +554,7 @@ class TransitionEngine {
   /// One step of whichever phase is current. Public so tests can drive it.
   void tick() {
     if (_disposed) return;
+    if (hooks.stopAfterTrack && _mixPending) _dropMixForSleep();
     Duration? next;
     switch (_phase) {
       case TransitionPhase.idle:
@@ -587,7 +602,8 @@ class TransitionEngine {
       return Duration(milliseconds: wait.clamp(250, 30000));
     }
 
-    if (!settings.active) {
+    // Nothing is mixed into when the listener asked to stop after this song.
+    if (!settings.active || hooks.stopAfterTrack) {
       _setUpcoming(null);
       return null;
     }
@@ -839,7 +855,7 @@ class TransitionEngine {
 
   /// Works out what the end of this song will hold, without arming anything.
   void _refreshUpcoming() {
-    if (!settings.active) {
+    if (!settings.active || hooks.stopAfterTrack) {
       _setUpcoming(null);
       return;
     }

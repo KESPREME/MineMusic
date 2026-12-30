@@ -851,6 +851,11 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `pumpAndSettle` never settles on `TransitionDiagram` while enabled (use `pump(Duration)`);
   the queue's `LiquidGlassSegmented` thumb only highlights the FIRST active segment, which
   is why the transition toggle is a chip, not a 4th segment.
+- Sleep timer: the newest choice is the only one in force (`sleepTimerChoice`; 0 = End of Track).
+  While End of Track waits the player holds NOTHING after the current song (`dropWindowAfter`,
+  appends refused, loop-one off), so it ends by itself; checking at the advance is too late. The
+  engine mixes into nothing then, and gives up a planned mix like a bail (pair not blocked,
+  native clip restored), so Turn Off brings it back. A skip is not the song ending.
 - Quality pass (plan section 12): `loudness.dart` (BS.1770 meter, mid+side, validated against
   ffmpeg), `level_plan.dart` (pair balancing; `mixGains` is the one gain law, used by the
   engine AND the lab), `phase_lock.dart` (speed-trim beat lock), `MixTrace` / `UpcomingMix` on
