@@ -1,17 +1,21 @@
 // lib/widgets/bitchord_detail/detail_glass.dart
 //
-// Liquid-glass chrome for the album and artist pages (plan:
+// Glass chrome for the album and artist pages (plan:
 // docs/PLAN-glass-detail-pages.md). Material behaviour and numbers after
 // BitChord's DetailScreen top bar and action row (GPLv3; no code copied).
 //
-// WHY THESE ARE THE SAME AS THE BOTTOM BAR. The bottom bar's jelly (the press
-// that inflates, the squash when dragged, the specular glow that follows the
-// finger) is liquid_glass_widgets' GlassButton / GlassTabBar physics, and the
-// settings below are LiquidGlassNavBar's, so a pill here has the same material
-// and the same spring. Nothing is re-implemented: the physics is the package's.
+// TWO KINDS (CONTEXT invariant 26). What scrolls with the page - the action row
+// and its circles - is painted: only the ambient wash is behind it, and live
+// glass there is a backdrop read per control per frame for the same pixels.
+// What floats over the scrolling page ([DetailTopBar]) is live
+// liquid_glass_widgets glass, with the bottom bar's settings and physics.
 //
-// HAPTICS. One buzz per touch, on confirm (lightImpact in each onTap). There used
-// to be a second, touch-down tick as well: two buzzes per tap.
+// TOUCH. Painted or live, a control inflates under the finger, leans after a
+// drag, glows where it is touched and settles on release: [JellyPress] does it
+// for the painted ones, the package for the live ones.
+//
+// HAPTICS. One buzz per touch, on confirm (lightImpact). There used to be a
+// second, touch-down tick as well: two buzzes per tap.
 //
 // QUALITY. Standard everywhere ([DetailGlass.quality]): the package keeps
 // premium for static, non-scrolling surfaces, and this chrome floats over a
@@ -21,7 +25,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
+import '../../design/glass/glass_materials.dart' show GlassPlacement;
+import '../../design/glass/painted_glass.dart';
 import '../../theme/app_font.dart';
+import '../jelly_press.dart';
 
 abstract final class DetailGlass {
   /// A bar button / one slot of the top-right capsule.
@@ -45,43 +52,49 @@ abstract final class DetailGlass {
             const Color(0x0EFFFFFF),
       );
 
-  /// The Play pill: the same glass, frosted white. `prominent` multiplies this
-  /// colour's alpha by 2.5 (clamped to 0.4..0.9), so 0.34 lands near 0.85.
-  static lgw.LiquidGlassSettings playMaterial() => lgw.LiquidGlassSettings(
-        thickness: 24,
-        blur: 24,
-        chromaticAberration: 0.04,
-        lightIntensity: 0.85,
-        refractiveIndex: 1.18,
-        saturation: 1.15,
-        ambientStrength: 0.9,
-        glassColor: Colors.white.withValues(alpha: 0.34),
-      );
-
   static Color glow(Color accent) => accent.withValues(alpha: 0.38);
 
   /// How hard a drag across a pill stretches it. The package's default is 0.5
   /// ("balanced"); these chrome buttons are small and meant to feel alive.
   static const double stretch = 0.7;
+
+  /// The press of a painted circle: it inflates, as the live glass does, and
+  /// springs back past rest on release.
+  static const JellyProfile circlePress =
+      JellyProfile(pressScale: 1.08, kick: -1.8, stretch: 0.08, glow: true);
+
+  /// The same for the Play pill, which is wide and so moves less.
+  static const JellyProfile pillPress =
+      JellyProfile(pressScale: 1.04, kick: -1.0, stretch: 0.06, glow: true);
 }
 
-/// The shared glass layer for a group of pills.
+/// The shared glass layer for a group of live pills. Painted pills need none, so
+/// unless [placement] floats this is just [child].
 class DetailGlassScope extends StatelessWidget {
-  const DetailGlassScope({super.key, required this.accent, required this.child});
+  const DetailGlassScope({
+    super.key,
+    required this.accent,
+    required this.child,
+    this.placement = GlassPlacement.content,
+  });
 
   final Color accent;
   final Widget child;
+  final GlassPlacement placement;
 
   @override
-  Widget build(BuildContext context) => lgw.AdaptiveLiquidGlassLayer(
-        settings: DetailGlass.material(accent),
-        quality: DetailGlass.quality,
-        child: child,
-      );
+  Widget build(BuildContext context) => placement == GlassPlacement.content
+      ? child
+      : lgw.AdaptiveLiquidGlassLayer(
+          settings: DetailGlass.material(accent),
+          quality: DetailGlass.quality,
+          child: child,
+        );
 }
 
 /// A glass circle: back, shuffle, download. Press inflates it, a drag stretches
-/// it, hold keeps it inflated (the package's `persistPressOnDrag`).
+/// it, hold keeps it inflated. Painted in a page; [GlassPlacement.floating] over
+/// moving content.
 class DetailGlassCircle extends StatelessWidget {
   const DetailGlassCircle({
     super.key,
@@ -92,6 +105,7 @@ class DetailGlassCircle extends StatelessWidget {
     this.size = DetailGlass.barSize,
     this.accent = Colors.white,
     this.iconColor = Colors.white,
+    this.placement = GlassPlacement.content,
   }) : assert(icon != null || child != null);
 
   final String label;
@@ -103,6 +117,7 @@ class DetailGlassCircle extends StatelessWidget {
   final double size;
   final Color accent;
   final Color iconColor;
+  final GlassPlacement placement;
 
   void _tap() {
     HapticFeedback.lightImpact();
@@ -110,9 +125,34 @@ class DetailGlassCircle extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: label,
+        // Or a screen reader is told of a button it cannot press.
+        onTap: _tap,
+        excludeSemantics: true,
+        child: placement == GlassPlacement.content ? _painted() : _live(),
+      );
+
+  Widget _painted() => JellyPress(
+        profile: DetailGlass.circlePress,
+        haptic: JellyHaptic.light,
+        borderRadius: size / 2,
+        onTap: onTap,
+        child: PaintedGlass(
+          borderRadius: size / 2,
+          look: PaintedGlassLook.lit,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Center(child: child ?? Icon(icon, size: size * 0.46, color: iconColor)),
+          ),
+        ),
+      );
+
+  Widget _live() {
     final glow = DetailGlass.glow(accent);
-    final button = child != null
+    return child != null
         ? lgw.GlassButton.custom(
             width: size,
             height: size,
@@ -135,16 +175,10 @@ class DetailGlassCircle extends StatelessWidget {
             stretch: DetailGlass.stretch,
             excludeFromSemantics: true,
           );
-    return Semantics(
-      button: true,
-      label: label,
-      excludeSemantics: true,
-      child: button,
-    );
   }
 }
 
-/// The Play pill: frosted white glass with a dark label.
+/// The Play pill: frosted white glass with a dark label, painted.
 class DetailGlassPill extends StatelessWidget {
   const DetailGlassPill({
     super.key,
@@ -171,44 +205,71 @@ class DetailGlassPill extends StatelessWidget {
   final double height;
   final bool iconOnly;
 
+  void _tap() {
+    HapticFeedback.lightImpact();
+    onTap();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final button = lgw.GlassButton.custom(
-      width: width,
-      height: height,
-      shape: lgw.LiquidRoundedSuperellipse(borderRadius: height / 2),
-      style: lgw.GlassButtonStyle.prominent,
-      useOwnLayer: true,
-      settings: DetailGlass.playMaterial(),
-      quality: DetailGlass.quality,
-      glowColor: Colors.white.withValues(alpha: 0.5),
-      stretch: DetailGlass.stretch,
-      label: label,
-      excludeFromSemantics: true,
-      onTap: () {
-        HapticFeedback.lightImpact();
-        onTap();
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.play_arrow_rounded, color: Colors.black, size: iconOnly ? 40 : 28),
-          if (!iconOnly) ...[
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: AppFont.style(
-                color: Colors.black,
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.1,
+    final radius = BorderRadius.circular(height / 2);
+    final face = DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: radius,
+          side: const BorderSide(color: Color(0x73FFFFFF)),
+        ),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xEDFFFFFF), Color(0xD6FFFFFF)],
+        ),
+      ),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: width == null ? 24 : 0),
+          child: Center(
+            widthFactor: width == null ? 1 : null,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.play_arrow_rounded, color: Colors.black, size: iconOnly ? 40 : 28),
+                  if (!iconOnly) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: AppFont.style(
+                        color: Colors.black,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.1,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ],
-        ],
+          ),
+        ),
       ),
     );
-    return Semantics(button: true, label: label, excludeSemantics: true, child: button);
+    return Semantics(
+      button: true,
+      label: label,
+      onTap: _tap,
+      excludeSemantics: true,
+      child: JellyPress(
+        profile: DetailGlass.pillPress,
+        haptic: JellyHaptic.light,
+        borderRadius: height / 2,
+        onTap: onTap,
+        child: face,
+      ),
+    );
   }
 }
 
@@ -227,6 +288,8 @@ class DetailActionRow extends StatelessWidget {
   final Widget trailing;
   final VoidCallback onPlay;
   final String playLabel;
+
+  /// Painted glass takes no tint; kept for the callers that pass it.
   final Color accent;
 
   static const double gap = 14;
@@ -234,27 +297,24 @@ class DetailActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DetailGlassScope(
-      accent: accent,
-      child: Padding(
-        // Room for the press to inflate without being clipped by the sliver.
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final room = c.maxWidth - DetailGlass.actionSize * 2 - gap * 2;
-            final pill = room.clamp(120.0, maxPillWidth);
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                leading,
-                const SizedBox(width: gap),
-                DetailGlassPill(onTap: onPlay, label: playLabel, width: pill),
-                const SizedBox(width: gap),
-                trailing,
-              ],
-            );
-          },
-        ),
+    return Padding(
+      // Room for the press to inflate without being clipped by the sliver.
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final room = c.maxWidth - DetailGlass.actionSize * 2 - gap * 2;
+          final pill = room.clamp(120.0, maxPillWidth);
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              leading,
+              const SizedBox(width: gap),
+              DetailGlassPill(onTap: onPlay, label: playLabel, width: pill),
+              const SizedBox(width: gap),
+              trailing,
+            ],
+          );
+        },
       ),
     );
   }
@@ -353,6 +413,7 @@ class _CapsuleSlotState extends State<_CapsuleSlot> {
     Widget tappable(VoidCallback onTap) => Semantics(
           button: true,
           label: slot.label,
+          onTap: onTap,
           excludeSemantics: true,
           child: Listener(
             behavior: HitTestBehavior.translucent,
@@ -527,6 +588,7 @@ class _DetailTopBarState extends State<DetailTopBar> {
             padding: EdgeInsets.fromLTRB(12, top + 8, 12, 0),
             child: DetailGlassScope(
               accent: widget.accent,
+              placement: GlassPlacement.floating,
               child: SizedBox(
                 height: DetailGlass.barSize,
                 child: Stack(
@@ -560,6 +622,7 @@ class _DetailTopBarState extends State<DetailTopBar> {
                           icon: Icons.arrow_back_rounded,
                           label: 'Back',
                           accent: widget.accent,
+                          placement: GlassPlacement.floating,
                           onTap: widget.onBack ?? () => Navigator.maybePop(context),
                         ),
                         const Spacer(),

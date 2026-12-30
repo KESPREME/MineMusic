@@ -11,19 +11,43 @@ import 'package:provider/provider.dart';
 
 import 'package:music_streaming_app/design/glass/glass_surface.dart' as design;
 import 'package:music_streaming_app/design/glass/painted_glass.dart';
+import 'package:music_streaming_app/models/bitchord_page_models.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/presentation/home/home_view_mode.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/screens/album_detail_screen.dart';
+import 'package:music_streaming_app/screens/artist_detail_screen.dart';
 import 'package:music_streaming_app/screens/home_screen.dart';
 import 'package:music_streaming_app/services/auth_service.dart';
 import 'package:music_streaming_app/services/home/home_models.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
+import 'package:music_streaming_app/widgets/bitchord_detail/detail_glass.dart';
 import 'package:music_streaming_app/widgets/glass_circle_button.dart';
 import 'package:music_streaming_app/widgets/library/library_filter_bar.dart';
 import 'package:music_streaming_app/widgets/library/library_header.dart';
 import 'package:music_streaming_app/widgets/section_view_toggle.dart';
 
 import 'muzo_enhancements_test.dart' show MockMusicProvider;
+
+class _PageProvider extends MockMusicProvider {
+  _PageProvider() : super(loggedIn: true, playing: false);
+
+  @override
+  Future<ArtistDetailData> fetchArtistPageData(String browseId) async => ArtistDetailData(
+        name: 'Artist',
+        heroImageUrl: '',
+        topSongs: [_song(1), _song(2)],
+      );
+}
+
+Track _song(int n) => Track(
+      id: 'vid${n.toString().padLeft(8, '0')}',
+      trackName: 'Title $n',
+      artistName: 'Artist',
+      albumName: 'Album',
+      albumArtUrl: '',
+      previewUrl: '',
+    );
 
 /// Every widget that makes the GPU read what is behind it.
 final Finder _liveGlass = find.byWidgetPredicate(
@@ -97,6 +121,45 @@ void main() {
     )));
     expect(find.byType(GlassCircleButton), findsNWidgets(3));
     expect(_liveGlass, findsNothing);
+  });
+
+  final pages = <String, Widget>{
+    'album': AlbumDetailScreen(
+      albumId: 'x',
+      albumName: 'Album',
+      artistName: 'Artist',
+      cachedTracks: [_song(1), _song(2)],
+    ),
+    'artist': const ArtistDetailScreen(artistId: 'UCartist', artistName: 'Artist'),
+  };
+  pages.forEach((name, page) {
+    testWidgets('the $name header row is painted; only the floating bar is live', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(ChangeNotifierProvider<MusicProvider>.value(
+        value: _PageProvider(),
+        child: MaterialApp(home: page),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final live = find.byWidgetPredicate(
+        (w) =>
+            w is BackdropFilter ||
+            w is lgw.GlassContainer ||
+            w is lgw.GlassButton ||
+            w is lgw.AdaptiveLiquidGlassLayer,
+        description: 'live glass',
+      );
+      final inBar = find.descendant(of: find.byType(DetailTopBar), matching: live);
+      expect(inBar, findsWidgets, reason: 'the bar floats over the page');
+      expect(live.evaluate().length, inBar.evaluate().length, reason: 'nothing in the page is live');
+      for (final label in ['Shuffle', 'Play', 'Download']) {
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      expect(find.byType(DetailGlassCircle), findsNWidgets(3), reason: 'back, shuffle, download');
+    });
   });
 
   testWidgets('Home content has no live glass', (tester) async {
