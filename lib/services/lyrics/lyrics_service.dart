@@ -741,8 +741,8 @@ class LyricsService {
     }
 
     if (kDebugMode) debugPrint('LyricsService: Disk cache hit for "$title"');
-    // Rows saved before credits were left out still hold them.
-    final withGaps = withInstrumentalGaps(withoutCredits(entries));
+    // Rows saved before their words were cleaned still need it.
+    final withGaps = withInstrumentalGaps(cleanLyrics(entries));
     _storeMemory(cacheKey, withGaps, diskEntry.provider);
     return LyricsLookupResult(
       entries: withGaps,
@@ -818,7 +818,7 @@ class LyricsService {
           plainIsLastResort: provider == LyricsProvider.youtubeMusic,
           fetch: () async {
             final entries = await _fetchFrom(provider, context, cacheKey);
-            return entries == null ? null : withoutCredits(entries);
+            return entries == null ? null : cleanLyrics(entries);
           },
         ),
     ];

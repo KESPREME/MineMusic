@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/services/lyrics/lyric_words.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
 import 'package:music_streaming_app/services/lyrics/lyric_credits.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_cache_db.dart';
@@ -91,6 +92,31 @@ void main() {
     final r = await service.lookup(title: 'T', artist: 'A');
     expect(r.fromCache, isTrue);
     expect(_sung(r), ['Baby I', 'I wanna know']);
+  });
+
+  test('codes left in the words are written out, and timings follow', () {
+    final cleaned = cleanLyrics([
+      LyricsEntry(timeMs: 0, text: 'untouched'),
+      LyricsEntry(
+        timeMs: 1000,
+        text: 'I&apos;m comin&#39;',
+        words: const [
+          WordTiming(timeMs: 1000, durationMs: 200, text: 'I&apos;m'),
+        ],
+        lyricWords: const [
+          LyricWord(startMs: 1000, endMs: 1200, text: 'I&apos;m', syllables: [
+            LyricSyllable(startMs: 1000, endMs: 1100, start: 0, end: 7),
+            LyricSyllable(startMs: 1100, endMs: 1200, start: 7, end: 8),
+          ]),
+        ],
+      ),
+    ]);
+    expect(cleaned.first.text, 'untouched');
+    expect(cleaned.last.text, "I'm comin'");
+    expect(cleaned.last.words!.single.text, "I'm");
+    final word = cleaned.last.lyricWords!.single;
+    expect(word.text, "I'm");
+    expect([for (final s in word.syllables) (s.start, s.end)], [(0, 2), (2, 3)]);
   });
 }
 
