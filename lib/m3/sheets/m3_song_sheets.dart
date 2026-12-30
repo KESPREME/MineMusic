@@ -2,9 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../../models/track.dart';
 import '../../widgets/song_sheet_plan.dart';
-import '../../widgets/themed_options_sheet.dart';
+import 'm3_add_to_playlist_sheet.dart';
+import 'm3_lyrics_source_sheet.dart';
+import 'm3_output_sheet.dart';
+import 'm3_sleep_timer_sheet.dart';
+import 'm3_song_menu_sheet.dart';
 
-/// What can be done with a song.
+export 'm3_song_menu_sheet.dart' show M3SongMenu;
+
+/// What can be done with a song. [onDislike] adds "Not interested".
 Future<void> showM3SongSheet(
   BuildContext context, {
   required Track track,
@@ -12,21 +18,30 @@ Future<void> showM3SongSheet(
   bool inQueue = false,
   bool recentlyPlayed = false,
   SongSheetOrigin origin = SongSheetOrigin.auto,
+  VoidCallback? onDislike,
 }) =>
-    ThemedOptionsSheet.show(
+    openM3SongMenu(
       context,
       track: track,
       playlistId: playlistId,
-      isInQueueContext: inQueue,
-      isRecentlyPlayedContext: recentlyPlayed,
+      inQueue: inQueue,
+      recentlyPlayed: recentlyPlayed,
       origin: origin,
+      onDislike: onDislike,
     );
 
 /// When to stop playing.
-Future<void> showM3SleepTimerSheet(BuildContext context) async {}
+Future<void> showM3SleepTimerSheet(BuildContext context) =>
+    openM3SleepTimer(context);
 
 /// Where the sound comes out, and how loud.
-Future<void> showM3OutputSheet(BuildContext context) async {}
+Future<void> showM3OutputSheet(BuildContext context) => openM3Output(context);
 
 /// Which source the words come from.
-Future<void> showM3LyricsSourceSheet(BuildContext context) async {}
+Future<void> showM3LyricsSourceSheet(BuildContext context) =>
+    openM3LyricsSource(context);
+
+/// Which playlists [tracks] go in.
+Future<void> showM3AddToPlaylistSheet(
+        BuildContext context, List<Track> tracks) =>
+    openM3AddToPlaylist(context, tracks);
