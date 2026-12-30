@@ -14,7 +14,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../screens/software_update_screen.dart';
+import '../themed_extra_screens.dart';
 import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import '../../theme/amoled_theme.dart';
@@ -216,7 +216,7 @@ class _PromptBody extends StatelessWidget {
                   TextButton(
                     onPressed: () {
                       Navigator.of(context).pop();
-                      SoftwareUpdateScreen.open(context);
+                      ThemedSoftwareUpdateScreen.open(context);
                     },
                     child: Text('Details', style: _quiet),
                   ),
