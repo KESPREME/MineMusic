@@ -62,6 +62,12 @@ void main() {
       'lib/widgets/themed_genre_songs_screen.dart',
       'lib/widgets/themed_recently_played_screen.dart',
       'lib/widgets/themed_trending_now_screen.dart',
+      'lib/widgets/themed_library_screen.dart',
+      'lib/widgets/themed_search_screen.dart',
+      'lib/widgets/themed_downloaded_songs_screen.dart',
+      'lib/widgets/themed_local_music_screen.dart',
+      'lib/widgets/themed_user_playlist_screen.dart',
+      'lib/widgets/themed_playlist_import_screen.dart',
     };
     final outside = dart('lib').where(
         (f) => !path(f).startsWith('lib/m3/') && !allowed.contains(path(f)));

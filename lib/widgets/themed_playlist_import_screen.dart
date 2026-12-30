@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/playlist_import_screen.dart';
-import '../screens/material_you_playlist_import_screen.dart';
+import '../m3/pages/library/m3_import_page.dart';
 
 class ThemedPlaylistImportScreen extends StatelessWidget {
   const ThemedPlaylistImportScreen({super.key});
@@ -11,7 +11,7 @@ class ThemedPlaylistImportScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     return themeProvider.isMaterialYou
-        ? const MaterialYouPlaylistImportScreen()
+        ? const M3ImportPage()
         : const PlaylistImportScreen();
   }
 }
