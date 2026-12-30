@@ -82,7 +82,9 @@ class _M3AppBarState extends State<M3AppBar> {
         _measured = (
           asked,
           (height(title, large, 2) +
-                  (subtitle == null ? 0 : height(subtitle, under, 1)) +
+                  (subtitle == null
+                      ? 0
+                      : height(subtitle, under, 1) + _Bar.gap) +
                   _Bar.below)
               .ceilToDouble(),
         );
@@ -95,8 +97,7 @@ class _M3AppBarState extends State<M3AppBar> {
           leading: back,
           actions: widget.actions,
           large: large,
-          small:
-              type.emphasized.titleLarge!.copyWith(color: colors.onSurface),
+          small: type.emphasized.titleLarge!.copyWith(color: colors.onSurface),
           under: under,
           rest: colors.surface,
           scrolled: colors.surfaceContainer,
@@ -126,6 +127,9 @@ class _Bar extends SliverPersistentHeaderDelegate {
   static const double height = 64;
   static const double side = 16;
   static const double below = 20;
+
+  /// Between the title and the subtitle.
+  static const double gap = 4;
 
   final String title;
   final String? subtitle;
@@ -195,11 +199,14 @@ class _Bar extends SliverPersistentHeaderDelegate {
                                 ),
                               ),
                               if (subtitle != null)
-                                Text(
-                                  subtitle!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: under,
+                                Padding(
+                                  padding: const EdgeInsets.only(top: _Bar.gap),
+                                  child: Text(
+                                    subtitle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: under,
+                                  ),
                                 ),
                             ],
                           ),

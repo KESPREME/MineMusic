@@ -300,7 +300,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
       _wave.jumpTo(target);
       _placed = _width != null;
     } else if (target != _wave.target) {
-      _wave.animateTo(target, _motion.effectsDefault);
+      _wave.animateTo(target, _motion.effectsSlow);
     }
     final grown = _pressed || _focused ? 1.0 : 0.0;
     if (_motion.reduced) {

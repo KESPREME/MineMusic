@@ -134,7 +134,10 @@ class _M3SwitchState extends State<M3Switch> with TickerProviderStateMixin {
     final track = Color.lerp(
         off, faded(enabled ? scheme.primary : scheme.onSurface, .12), t)!;
     final edge = Color.lerp(
-        faded(enabled ? scheme.outline : scheme.onSurface, .12), track, t)!;
+        faded(enabled ? scheme.outline : scheme.onSurface, .12),
+        // Goes with the outline; a clear track must not show it twice.
+        enabled ? track : track.withValues(alpha: 0),
+        t)!;
     final thumb = Color.lerp(
         faded(enabled ? scheme.outline : scheme.onSurface, .38),
         enabled ? scheme.onPrimary : scheme.surface,

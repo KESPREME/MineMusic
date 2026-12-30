@@ -4,6 +4,7 @@ import '../motion/m3_spring_builder.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_type.dart';
 import 'm3_press.dart';
+import 'm3_tone.dart';
 
 /// The search bar: a pill that tightens its corners and lifts its tone while it
 /// has the keyboard.
@@ -109,7 +110,8 @@ class _M3SearchFieldState extends State<M3SearchField> {
     final scheme = Theme.of(context).colorScheme;
     final style = M3Type.of(context).baseline.bodyLarge!;
     final focused = _focus.hasFocus;
-    final quiet = scheme.onSurfaceVariant;
+    final quiet =
+        widget.enabled ? scheme.onSurfaceVariant : m3DisabledContent(scheme);
 
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 56),
@@ -136,7 +138,8 @@ class _M3SearchFieldState extends State<M3SearchField> {
                 onChanged: widget.onChanged,
                 onSubmitted: widget.onSubmitted,
                 textInputAction: TextInputAction.search,
-                style: style.copyWith(color: scheme.onSurface),
+                style: style.copyWith(
+                    color: widget.enabled ? scheme.onSurface : quiet),
                 decoration: InputDecoration(
                   isCollapsed: true,
                   filled: false,
@@ -173,8 +176,10 @@ class _M3SearchFieldState extends State<M3SearchField> {
         spring: (m) => m.effectsDefault,
         child: child,
         builder: (context, tint, child) => Material(
-          color: Color.lerp(scheme.surfaceContainerHigh,
-              scheme.surfaceContainerHighest, tint),
+          color: widget.enabled
+              ? Color.lerp(scheme.surfaceContainerHigh,
+                  scheme.surfaceContainerHighest, tint)
+              : m3DisabledContainer(scheme),
           clipBehavior: Clip.antiAlias,
           borderRadius: BorderRadius.circular(M3Corners.extraLarge +
               (M3Corners.large - M3Corners.extraLarge) * shape),

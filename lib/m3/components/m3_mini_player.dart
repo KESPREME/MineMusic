@@ -197,7 +197,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 4, 4),
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 4, 8),
             child: Row(
               children: [
                 Expanded(
@@ -237,7 +237,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: widget.progressBar ?? _line(colors),
           ),
         ],

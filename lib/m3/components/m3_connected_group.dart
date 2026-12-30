@@ -229,27 +229,52 @@ class _M3ConnectedGroupState<T> extends State<M3ConnectedGroup<T>>
     // Fills the width it has, or scrolls when even icons do not fit in it.
     return SizedBox(
       height: math.max(height, kMinInteractiveDimension),
-      child: CustomScrollView(
-        scrollDirection: Axis.horizontal,
-        slivers: [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: RepaintBoundary(
-              child: M3GroupLayout(
-                slots: slots,
-                height: height,
-                gap: 2,
-                pressedRadius: M3Corners.extraSmall,
-                expandedRatio: 0,
-                connected: true,
-                children: children,
+      child: ClipRRect(
+        // The group keeps its round ends where it scrolls off.
+        clipper: _Ends(height),
+        child: CustomScrollView(
+          // Clipped above.
+          clipBehavior: Clip.none,
+          scrollDirection: Axis.horizontal,
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: RepaintBoundary(
+                child: M3GroupLayout(
+                  slots: slots,
+                  height: height,
+                  gap: 2,
+                  pressedRadius: M3Corners.extraSmall,
+                  expandedRatio: 0,
+                  connected: true,
+                  children: children,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+}
+
+/// The outline of a whole group [height] tall in a taller touch target.
+class _Ends extends CustomClipper<RRect> {
+  const _Ends(this.height);
+
+  final double height;
+
+  @override
+  RRect getClip(Size size) => RRect.fromRectAndRadius(
+        Rect.fromCenter(
+            center: size.center(Offset.zero),
+            width: size.width,
+            height: height),
+        Radius.circular(height / 2),
+      );
+
+  @override
+  bool shouldReclip(_Ends old) => height != old.height;
 }
 
 /// Icon then label in the middle, or the icon alone when the group says there

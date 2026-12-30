@@ -96,7 +96,7 @@ class _M3SliderSectionState extends State<M3SliderSection> {
           Specimen(
             'Equalizer bands',
             SizedBox(
-              height: 220,
+              height: 228,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
@@ -121,6 +121,7 @@ class _M3SliderSectionState extends State<M3SliderSection> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: 8),
                         Text(band, style: text.labelMedium),
                       ],
                     ),

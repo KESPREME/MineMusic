@@ -104,7 +104,7 @@ class _TrackRowSectionState extends State<TrackRowSection> {
             for (var i = 0; i < _songs.length; i++)
               if (!_removed.contains(i)) _row(i),
           ]),
-          _title('Single, selected, disabled, drag handle'),
+          _title('Single, selected, not tappable, drag handle'),
           const M3TrackRow(
               title: 'Selected',
               subtitle: 'Long press to pick',

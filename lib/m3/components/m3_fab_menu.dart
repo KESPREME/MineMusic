@@ -53,11 +53,14 @@ class M3FabMenu extends StatefulWidget {
 
 class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
   /// How far apart the actions start, as a share of the spring's way.
-  static const double _stagger = 0.15;
+  static const double _stagger = 0.3;
 
   final OverlayPortalController _portal = OverlayPortalController();
   late final M3Spring _shape = M3Spring(vsync: this);
   late final M3Spring _fade = M3Spring(vsync: this);
+
+  /// The actions: slower than the button, so that one is seen after another.
+  late final M3Spring _rise = M3Spring(vsync: this);
   bool _open = false;
 
   bool get _wanted => widget.open ?? _open;
@@ -85,6 +88,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
   void dispose() {
     _shape.dispose();
     _fade.dispose();
+    _rise.dispose();
     super.dispose();
   }
 
@@ -94,9 +98,12 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
     if (motion.reduced) {
       _shape.jumpTo(to);
       _fade.jumpTo(to);
+      _rise.jumpTo(to);
     } else if (_shape.target != to) {
       _shape.animateTo(to, motion.spatialFast);
       _fade.animateTo(to, motion.effectsDefault);
+      _rise.animateTo(
+          to, _wanted ? motion.spatialDefault : motion.spatialFast);
     }
   }
 
@@ -187,7 +194,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
     final ltr = direction == TextDirection.ltr;
     final top = MediaQuery.paddingOf(context).top;
     return AnimatedBuilder(
-      animation: Listenable.merge([_shape, _fade]),
+      animation: Listenable.merge([_rise, _fade]),
       builder: (context, _) {
         final open = _wanted;
         if (!open && _fade.value <= 0) return const SizedBox.shrink();
@@ -240,7 +247,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
   Widget _item(
       BuildContext context, M3FabMenuItem item, int rank, int count) {
     final colors = Theme.of(context).colorScheme;
-    final spring = _shape.value;
+    final spring = _rise.value;
     // Staggered on the way, together for the overshoot.
     final t = spring < 1
         ? (spring * (1 + (count - 1) * _stagger) - rank * _stagger)

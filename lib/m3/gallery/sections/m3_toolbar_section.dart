@@ -65,7 +65,10 @@ class _M3ToolbarSectionState extends State<M3ToolbarSection> {
           padding: const EdgeInsets.only(top: 16),
           child: Text(text, style: type.emphasized.titleSmall),
         );
+    final colors = Theme.of(context).colorScheme;
     final fab = FloatingActionButton(
+      backgroundColor: colors.tertiaryContainer,
+      foregroundColor: colors.onTertiaryContainer,
       heroTag: null,
       tooltip: 'Play',
       onPressed: () {},

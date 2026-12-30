@@ -466,7 +466,10 @@ class M3Button extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: size.padding,
-            vertical: M3Corners.extraSmall,
+            // Only a wrapped label needs it; one line leaves more by itself.
+            vertical: size == M3ButtonSize.extraSmall
+                ? M3Corners.extraSmall
+                : M3Corners.small,
           ),
           child: _Label(size: size, label: label, icon: icon),
         ),

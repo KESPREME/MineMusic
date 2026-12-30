@@ -129,8 +129,6 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
     final colors = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final selected = index == widget.selectedIndex;
-    final label =
-        (selected ? type.emphasized : type.baseline).labelMedium!;
     return M3Press(
       onTap: () => widget.onSelected(index),
       semanticLabel: destination.label,
@@ -141,32 +139,38 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
         child: M3SpringBuilder(
           target: selected ? 1 : 0,
           spring: (m) => m.effectsDefault,
-          builder: (context, t, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: _pillWidth,
-                height: _pillHeight,
-                child: Transform.scale(
-                  scale: 1 - 0.1 * pressed,
-                  child: Icon(
-                    selected ? destination.selectedIcon : destination.icon,
-                    color: Color.lerp(colors.onSurfaceVariant,
-                        colors.onSecondaryContainer, t),
+          builder: (context, t, _) {
+            // Turns once the pill is on its way over, not before it has left.
+            final on = t >= 0.5;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: _pillWidth,
+                  height: _pillHeight,
+                  child: Transform.scale(
+                    scale: 1 - 0.1 * pressed,
+                    child: Icon(
+                      on ? destination.selectedIcon : destination.icon,
+                      color: Color.lerp(colors.onSurfaceVariant,
+                          colors.onSecondaryContainer, t),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                destination.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: label.copyWith(
-                    color: Color.lerp(
-                        colors.onSurfaceVariant, colors.secondary, t)),
-              ),
-            ],
-          ),
+                const SizedBox(height: 4),
+                Text(
+                  destination.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: (on ? type.emphasized : type.baseline)
+                      .labelMedium!
+                      .copyWith(
+                          color: Color.lerp(
+                              colors.onSurfaceVariant, colors.secondary, t)),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -186,8 +190,8 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
               color: colors.tertiaryContainer, shape: _searchShape(pressed)),
           child: SizedBox.square(
             dimension: 48,
-            child: Icon(Icons.search_rounded,
-                color: colors.onTertiaryContainer),
+            child:
+                Icon(Icons.search_rounded, color: colors.onTertiaryContainer),
           ),
         ),
       ),
@@ -373,8 +377,8 @@ class _M3BottomStackState extends State<M3BottomStack>
           data: media.viewInsets.bottom > 0
               ? media
               : media.copyWith(
-                  viewPadding: media.viewPadding
-                      .copyWith(bottom: media.padding.bottom)),
+                  viewPadding:
+                      media.viewPadding.copyWith(bottom: media.padding.bottom)),
           child: NotificationListener<ScrollNotification>(
               onNotification: _onScroll, child: widget.body),
         );
