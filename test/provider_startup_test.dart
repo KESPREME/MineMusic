@@ -20,6 +20,10 @@ void main() {
   late MusicProvider provider;
   late FakeAudio audio;
 
+  /// Everything the provider has told the listener. A later message replaces
+  /// an earlier one, so the last alone does not say what was shown.
+  final told = <String>{};
+
   Map<String, Object> saved({Map<String, Object> more = const {}}) => {
         'userPlaylists': jsonEncode([
           Playlist(id: 'p', name: 'Mine', imageUrl: '', tracks: songs).toJson()
@@ -37,12 +41,17 @@ void main() {
 
   void start({SessionStore? store}) {
     mockPlaybackChannels();
+    told.clear();
     provider = MusicProvider(
       audioService: audio = FakeAudio(),
       innerTubeService: QuietInnerTube(),
       lyricsService: FakeLyricsWorld().service,
       sessionStore: store ?? (SessionStore()..enable()),
     );
+    provider.addListener(() {
+      final message = provider.errorMessage;
+      if (message != null) told.add(message);
+    });
   }
 
   tearDown(() => provider.dispose());
@@ -57,7 +66,10 @@ void main() {
       })
         ..enable(),
     );
-    await settle(600);
+    await waitUntil(
+        () =>
+            provider.userPlaylists.isNotEmpty && provider.likedSongs.isNotEmpty,
+        'the library');
 
     expect(provider.userPlaylists.map((p) => p.name), ['Mine']);
     expect(provider.likedSongs.map((t) => t.id), [songs.first.id]);
@@ -68,11 +80,13 @@ void main() {
     expect(provider.duration, Duration.zero);
 
     gate.complete();
-    await settle(600);
-    expect(provider.currentTrack?.id, songs[2].id);
-    audio.reportDuration(const Duration(seconds: 10));
-    await settle();
-    expect(provider.duration, const Duration(seconds: 10));
+    await waitUntil(
+        () => provider.currentTrack?.id == songs[2].id, 'the last song');
+    // The player is listened to a moment later.
+    await waitUntil(() {
+      audio.reportDuration(const Duration(seconds: 10));
+      return provider.duration == const Duration(seconds: 10);
+    }, 'the length the player reports');
   });
 
   // The session is restored with the shuffle setting, so settings come first.
@@ -80,7 +94,8 @@ void main() {
     SharedPreferences.setMockInitialValues(
         saved(more: {'shuffleEnabled': true}));
     start();
-    await settle(600);
+    await waitUntil(
+        () => provider.upcomingCollection.isNotEmpty, 'the restored list');
 
     expect(provider.upcomingCollection.map((t) => t.id), [songs[0].id, songs[1].id]);
   });
@@ -90,11 +105,12 @@ void main() {
     SharedPreferences.setMockInitialValues(saved(
         more: {'offlineMode': true, 'userManuallySetOffline': true}));
     start();
-    await settle(600);
-
-    expect(provider.isOfflineMode, isTrue);
     // What the offline branch says, not the silence of a start that went online.
-    expect(provider.errorMessage,
-        anyOf('Currently in offline mode.', contains('Tap to go online')));
+    await waitUntil(
+        () => told.any((m) =>
+            m == 'Currently in offline mode.' ||
+            m.contains('Tap to go online')),
+        'the offline message');
+    expect(provider.isOfflineMode, isTrue);
   });
 }

@@ -433,3 +433,25 @@ void mockPlaybackChannels() {
 /// Lets the provider's init and unawaited work run.
 Future<void> settle([int ms = 50]) =>
     Future<void>.delayed(Duration(milliseconds: ms));
+
+/// Waits for [condition], however long a busy machine takes over it. Fails
+/// naming [what] when it never comes.
+Future<void> waitUntil(bool Function() condition, String what,
+    {Duration limit = const Duration(seconds: 15)}) async {
+  final clock = Stopwatch()..start();
+  while (!condition()) {
+    if (clock.elapsed > limit) fail('Waited $limit for: $what');
+    await settle(10);
+  }
+}
+
+/// [waitUntil] in a widget test: frames go on, and so does real work.
+Future<void> pumpUntil(WidgetTester tester, Finder finder,
+    {Duration limit = const Duration(seconds: 10)}) async {
+  final clock = Stopwatch()..start();
+  while (finder.evaluate().isEmpty) {
+    if (clock.elapsed > limit) fail('Waited $limit for: $finder');
+    await tester.runAsync(() => settle(5));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
