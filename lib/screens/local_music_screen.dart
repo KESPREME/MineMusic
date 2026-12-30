@@ -145,7 +145,6 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
             onTap: () => context.read<MusicProvider>().sortLocalTracks(c),
           ),
       ],
-      scrollControlled: true,
     );
   }
 

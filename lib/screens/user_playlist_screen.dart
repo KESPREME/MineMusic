@@ -173,11 +173,20 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restorePlaylist(removed);
-        },
+        onPressed: () => provider.restorePlaylist(removed),
       ),
     );
+  }
+
+  /// The menu was drawn from the playlist as it was when it opened: a row acts
+  /// on the playlist as it is when tapped.
+  void _onLive(String id, void Function(Playlist live) act) {
+    final live = context.read<MusicProvider>().playlistById(id);
+    if (live == null) {
+      showCollectionToast(context, 'That playlist was deleted', icon: Icons.delete_outline_rounded);
+    } else {
+      act(live);
+    }
   }
 
   void _openMenu(Playlist p) {
@@ -202,20 +211,24 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        SheetRow(icon: Icons.play_arrow_rounded, label: 'Play', onTap: () => _play(p)),
-        SheetRow(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => _play(p, shuffle: true)),
+        SheetRow(icon: Icons.play_arrow_rounded, label: 'Play', onTap: () => _onLive(p.id, (l) => _play(l))),
+        SheetRow(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => _onLive(p.id, (l) => _play(l, shuffle: true))),
         SheetRow(
           icon: p.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
           label: p.pinned ? 'Unpin' : 'Pin to top',
-          onTap: () => context.read<MusicProvider>().setPlaylistPinned(p.id, !p.pinned),
+          onTap: () => _onLive(p.id, (l) => context.read<MusicProvider>().setPlaylistPinned(l.id, !p.pinned)),
         ),
-        SheetRow(icon: Icons.download_rounded, label: 'Download', onTap: () => _download(p)),
+        SheetRow(icon: Icons.download_rounded, label: 'Download', onTap: () => _onLive(p.id, _download)),
         SheetRow(
           icon: Icons.edit_rounded,
           label: 'Edit details',
-          onTap: () => showPlaylistEditSheet(context, existing: context.read<MusicProvider>().playlistById(p.id) ?? p),
+          onTap: () => _onLive(p.id, (l) => showPlaylistEditSheet(context, existing: l)),
         ),
-        SheetRow(icon: Icons.delete_outline_rounded, label: 'Delete playlist', destructive: true, onTap: () => _delete(p)),
+        SheetRow(
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete playlist',
+            destructive: true,
+            onTap: () => _onLive(p.id, _delete)),
       ],
     );
   }
@@ -269,6 +282,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
 
   Future<void> _copyYouTube(YouTubeLibraryPlaylist y) async {
     showCollectionToast(context, 'Copying "${y.title}"…', icon: Icons.downloading_rounded);
+    final navigator = Navigator.of(context);
     final made = await context.read<MusicProvider>().saveYouTubePlaylistCopy(y);
     if (!mounted) return;
     if (made == null) {
@@ -281,7 +295,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
         action: SnackBarAction(
           label: 'Open',
           textColor: CollectionStyle.accent,
-          onPressed: () => openUserPlaylist(context, made),
+          onPressed: () => openUserPlaylist(navigator.context, made),
         ),
       );
     }
@@ -629,6 +643,7 @@ class _ViewToggle extends StatelessWidget {
       button: true,
       selected: on,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.circle,
@@ -697,6 +712,8 @@ class _PlaylistRow extends StatelessWidget {
               selected: current,
               label: '${p.name}, $meta${hit == null ? '' : ', contains $hit'}'
                   '${current ? (playing ? ', now playing' : ', paused') : ''}',
+              onTap: onTap,
+              onLongPress: onMenu,
               excludeSemantics: true,
               child: PressableScale(
                 onTap: onTap,
@@ -809,6 +826,7 @@ class _LikedRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Liked Songs, $meta',
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -873,6 +891,7 @@ class _LikedTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Liked Songs, ${count == 1 ? '1 song' : '$count songs'}',
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -916,6 +935,8 @@ class _PlaylistTile extends StatelessWidget {
       button: true,
       selected: current,
       label: '${p.name}, $meta${current ? (playing ? ', now playing' : ', paused') : ''}',
+      onTap: onTap,
+      onLongPress: onMenu,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -1071,6 +1092,8 @@ class _YouTubeSection extends StatelessWidget {
       children.add(Semantics(
         button: true,
         label: '${y.title}, $meta, from YouTube Music',
+        onTap: () => onOpen(y),
+        onLongPress: () => onMenu(y),
         excludeSemantics: true,
         child: PressableScale(
           onTap: () => onOpen(y),

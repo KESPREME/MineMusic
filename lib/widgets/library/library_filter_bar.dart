@@ -5,6 +5,7 @@ import '../../theme/app_font.dart';
 import '../glass_circle_button.dart';
 import '../glass_surface.dart';
 import '../jelly_press.dart';
+import '../sheet_safe_area.dart';
 
 enum LibrarySortOption {
   recentlyAdded('Recently Added', Icons.access_time_rounded),
@@ -50,10 +51,12 @@ class LibraryFilterBar extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => GlassSurface(
         tier: GlassTier.chrome,
         borderRadius: 24,
-        child: SafeArea(
+        child: SheetSafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
             child: Column(
@@ -80,41 +83,50 @@ class LibraryFilterBar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                for (final option in LibrarySortOption.values)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      option.icon,
-                      color: currentSort == option
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.55),
-                      size: 22,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                      for (final option in LibrarySortOption.values)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            option.icon,
+                            color: currentSort == option
+                                ? Colors.white
+                                : Colors.white.withValues(alpha: 0.55),
+                            size: 22,
+                          ),
+                          title: Text(
+                            option.label,
+                            style: AppFont.style(
+                              color: currentSort == option
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.75),
+                              fontWeight: currentSort == option
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          trailing: currentSort == option
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                )
+                              : null,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            Navigator.pop(sheetContext);
+                            onSortChanged(option);
+                          },
+                        ),
+                      ],
                     ),
-                    title: Text(
-                      option.label,
-                      style: AppFont.style(
-                        color: currentSort == option
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.75),
-                        fontWeight: currentSort == option
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        fontSize: 14.5,
-                      ),
-                    ),
-                    trailing: currentSort == option
-                        ? const Icon(
-                            Icons.check_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          )
-                        : null,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      Navigator.pop(sheetContext);
-                      onSortChanged(option);
-                    },
                   ),
+                ),
                 const SizedBox(height: 8),
               ],
             ),

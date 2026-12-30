@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
 import '../services/audio_output_service.dart';
 import 'device_volume_slider.dart';
+import 'sheet_safe_area.dart';
 
 /// Audio output picker: which sink the music reaches, and how loud.
 ///
@@ -30,6 +31,7 @@ class AudioOutputSheet extends StatelessWidget {
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.28),
       isScrollControlled: true,
+      useSafeArea: true,
       sheetAnimationStyle: const AnimationStyle(
         curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
@@ -48,8 +50,7 @@ class AudioOutputSheet extends StatelessWidget {
         color: Color(0xFF1E1E1E),
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      child: SafeArea(
-        top: false,
+      child: SheetSafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
           child: Column(
@@ -77,26 +78,35 @@ class AudioOutputSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
-              if (audio.outputs.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Center(
-                    child: Text(
-                      'No outputs found',
-                      style: AppFont.style(
-                        color: Colors.white.withValues(alpha: 0.55),
-                        fontSize: 14,
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                    if (audio.outputs.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        child: Center(
+                          child: Text(
+                            'No outputs found',
+                            style: AppFont.style(
+                              color: Colors.white.withValues(alpha: 0.55),
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      ...audio.outputs.map(
+                        (d) => _OutputRow(
+                          device: d,
+                          onTap: () => _onRowTap(context, audio, d),
+                        ),
                       ),
-                    ),
-                  ),
-                )
-              else
-                ...audio.outputs.map(
-                  (d) => _OutputRow(
-                    device: d,
-                    onTap: () => _onRowTap(context, audio, d),
+                    ],
                   ),
                 ),
+              ),
               const SizedBox(height: 10),
               _VolumeRow(audio: audio),
               const SizedBox(height: 6),

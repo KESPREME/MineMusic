@@ -82,7 +82,8 @@ class _RecentlyPlayedScreenState extends State<RecentlyPlayedScreen> {
   }
 
   void _remove(Iterable<String> ids, {bool clearing = false}) {
-    final removed = context.read<MusicProvider>().removeRecentlyPlayed(ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.removeRecentlyPlayed(ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -96,9 +97,7 @@ class _RecentlyPlayedScreenState extends State<RecentlyPlayedScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restoreRecentlyPlayed(removed);
-        },
+        onPressed: () => provider.restoreRecentlyPlayed(removed),
       ),
     );
   }

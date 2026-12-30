@@ -35,6 +35,7 @@ import '../widgets/jelly_press.dart';
 import '../widgets/liquid_switch.dart';
 import '../widgets/settings/glass_settings_group.dart';
 import '../widgets/edge_scrim.dart';
+import '../widgets/sheet_safe_area.dart';
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({super.key, this.service});
@@ -90,8 +91,11 @@ class _EqualizerScreenState extends State<EqualizerScreen>
       backgroundColor: AmoledTheme.surfaceOf(context, const Color(0xFF161616)),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (context) => SafeArea(
-        child: Column(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SheetSafeArea(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 10),
@@ -125,6 +129,7 @@ class _EqualizerScreenState extends State<EqualizerScreen>
             ),
             const SizedBox(height: 8),
           ],
+          ),
         ),
       ),
     );

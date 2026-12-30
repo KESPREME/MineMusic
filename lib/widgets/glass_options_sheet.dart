@@ -27,9 +27,10 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'art_placeholder.dart';
+import 'download_message.dart';
+import 'sheet_safe_area.dart';
 
 class GlassOptionsSheet extends StatelessWidget {
-  final BuildContext? parentContext;
   final Track track;
   final String? playlistId;
   final bool isInQueueContext;
@@ -45,7 +46,6 @@ class GlassOptionsSheet extends StatelessWidget {
 
   const GlassOptionsSheet({
     super.key,
-    this.parentContext,
     required this.track,
     this.playlistId,
     this.isInQueueContext = false,
@@ -102,13 +102,13 @@ class GlassOptionsSheet extends StatelessWidget {
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black.withValues(alpha: 0.28),
         isScrollControlled: true,
+        useSafeArea: true,
         sheetAnimationStyle: const AnimationStyle(
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
           duration: Duration(milliseconds: 320),
         ),
         builder: (_) => GlassOptionsSheet(
-          parentContext: context,
           track: track,
           playlistId: playlistId,
           isInQueueContext: isInQueueContext,
@@ -231,7 +231,7 @@ class GlassOptionsSheet extends StatelessWidget {
                 GlassSurface(
                   tier: GlassTier.sheet,
                   borderRadius: 32,
-                  child: SafeArea(
+                  child: SheetSafeArea(
                     child: Material(
                       type: MaterialType.transparency,
                       child: Column(
@@ -253,7 +253,6 @@ class GlassOptionsSheet extends StatelessWidget {
                               provider: provider,
                               accent: dynAccent,
                               origin: resolvedOrigin,
-                              parentContext: parentContext,
                               playlistId: playlistId,
                               isHistory: isRecentlyPlayedContext ||
                                   resolvedOrigin == SongSheetOrigin.history,
@@ -313,7 +312,6 @@ class SongOptionsContent extends StatefulWidget {
     required this.provider,
     required this.accent,
     required this.origin,
-    this.parentContext,
     this.playlistId,
     this.isHistory = false,
     this.onDislike,
@@ -323,7 +321,6 @@ class SongOptionsContent extends StatefulWidget {
   final MusicProvider provider;
   final Color accent;
   final SongSheetOrigin origin;
-  final BuildContext? parentContext;
   final String? playlistId;
   final bool isHistory;
   final VoidCallback? onDislike;
@@ -448,13 +445,14 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
   }
 
   void _goToAlbum() {
-    final target = widget.parentContext ?? context;
+    // Not the opener: its row can be gone by now, the navigator cannot.
+    final target = _host;
     Navigator.pop(context);
     _navigateToAlbum(target, provider, track);
   }
 
   void _goToArtist() {
-    final target = widget.parentContext ?? context;
+    final target = _host;
     Navigator.pop(context);
     if (ArtistPickerSheet.hasMultipleArtists(track.artistName)) {
       ArtistPickerSheet.showIfNeeded(target, provider, track.artistName, fallbackImage: track.albumArtUrl);
@@ -836,10 +834,12 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => GlassSurface(
         tier: GlassTier.sheet,
         borderRadius: GlassTokens.radiusSheet,
-        child: SafeArea(
+        child: SheetSafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -863,40 +863,49 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                   ),
                 ),
               ),
-              ...[15, 30, 45, 60].map(
-                (mins) => ListTile(
-                  title: Text(
-                    '$mins Minutes',
-                    style: AppFont.style(color: Colors.white),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                    ...[15, 30, 45, 60].map(
+                      (mins) => ListTile(
+                        title: Text(
+                          '$mins Minutes',
+                          style: AppFont.style(color: Colors.white),
+                        ),
+                        onTap: () {
+                          provider.setSleepTimer(mins);
+                          Navigator.pop(ctx);
+                          showGlassSnackBar(host, 'Sleep timer set for $mins minutes');
+                        },
+                      ),
+                    ),
+                    ListTile(
+                      title: Text(
+                        'End of Track',
+                        style: AppFont.style(color: Colors.white),
+                      ),
+                      onTap: () {
+                        provider.setSleepTimer(0);
+                        Navigator.pop(ctx);
+                        showGlassSnackBar(host, 'Playback will stop after this track');
+                      },
+                    ),
+                    ListTile(
+                      title: Text(
+                        'Turn Off',
+                        style: AppFont.style(color: Colors.white54),
+                      ),
+                      onTap: () {
+                        provider.setSleepTimer(-1);
+                        Navigator.pop(ctx);
+                        showGlassSnackBar(host, 'Sleep timer turned off');
+                      },
+                    ),
+                    ],
                   ),
-                  onTap: () {
-                    provider.setSleepTimer(mins);
-                    Navigator.pop(ctx);
-                    showGlassSnackBar(host, 'Sleep timer set for $mins minutes');
-                  },
                 ),
-              ),
-              ListTile(
-                title: Text(
-                  'End of Track',
-                  style: AppFont.style(color: Colors.white),
-                ),
-                onTap: () {
-                  provider.setSleepTimer(0);
-                  Navigator.pop(ctx);
-                  showGlassSnackBar(host, 'Playback will stop after this track');
-                },
-              ),
-              ListTile(
-                title: Text(
-                  'Turn Off',
-                  style: AppFont.style(color: Colors.white54),
-                ),
-                onTap: () {
-                  provider.setSleepTimer(-1);
-                  Navigator.pop(ctx);
-                  showGlassSnackBar(host, 'Sleep timer turned off');
-                },
               ),
               const SizedBox(height: 16),
             ],
@@ -963,6 +972,7 @@ class _LikeButton extends StatelessWidget {
       button: true,
       toggled: liked,
       label: liked ? 'Unlike' : 'Like',
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.circle,
@@ -1027,6 +1037,7 @@ class _QuickTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: shownLabel,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.pill,
@@ -1373,12 +1384,15 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
     required List<Track> tracks,
   }) async {
     final provider = Provider.of<MusicProvider>(context, listen: false);
-    provider.setHideMiniPlayer(true);
+    // Put back only what this sheet changed.
+    final hides = !provider.hideMiniPlayer && !provider.isPlayerExpanded;
+    if (hides) provider.setHideMiniPlayer(true);
     try {
       await showModalBottomSheet(
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
+        useSafeArea: true,
         builder: (_) => GlassPlaylistOptionsSheet(
           playlistName: playlistName,
           playlistImage: playlistImage,
@@ -1386,7 +1400,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
         ),
       );
     } finally {
-      provider.setHideMiniPlayer(false);
+      if (hides) provider.setHideMiniPlayer(false);
     }
   }
 
@@ -1398,7 +1412,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
     return GlassSurface(
       tier: GlassTier.sheet,
       borderRadius: GlassTokens.radiusSheet,
-      child: SafeArea(
+      child: SheetSafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1462,11 +1476,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                       label: 'Download Playlist',
                       onTap: () {
                         Navigator.pop(context);
-                        provider.downloadTracks(tracks);
-                        showGlassSnackBar(
-                          context,
-                          'Downloading ${tracks.length} tracks',
-                        );
+                        final todo = provider.notYetDownloaded(tracks);
+                        if (todo.isNotEmpty) provider.downloadTracks(todo);
+                        showGlassSnackBar(context, downloadMessage(tracks, todo));
                       },
                     ),
                     _buildOption(
@@ -1481,6 +1493,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                           await showModalBottomSheet(
                             context: host,
                             isScrollControlled: true,
+                            useSafeArea: true,
                             backgroundColor: Colors.transparent,
                             builder: (c) => GlassDownloadSelectionSheet(
                               tracks: tracks,
@@ -1501,7 +1514,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                         }
                         showGlassSnackBar(
                           context,
-                          'Added ${tracks.length} to queue',
+                          tracks.isEmpty
+                              ? kNoSongsYet
+                              : 'Added ${tracks.length} to queue',
                         );
                       },
                     ),

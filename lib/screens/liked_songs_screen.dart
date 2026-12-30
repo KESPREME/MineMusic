@@ -125,7 +125,8 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
   // ── Actions ──────────────────────────────────────────────────────────────
 
   void _remove(Iterable<String> ids) {
-    final removed = context.read<MusicProvider>().unlikeSongs(ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.unlikeSongs(ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -137,9 +138,7 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restoreLikedSongs(removed);
-        },
+        onPressed: () => provider.restoreLikedSongs(removed),
       ),
     );
   }

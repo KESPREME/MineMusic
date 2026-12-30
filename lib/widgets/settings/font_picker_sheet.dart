@@ -7,6 +7,7 @@ import '../../core/test_environment.dart';
 import '../../providers/theme_provider.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
+import '../sheet_safe_area.dart';
 
 /// Settings > Appearance > Font: the typeface, and the weight of all text.
 ///
@@ -87,8 +88,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
           color: Color(0xFF1E1E1E),
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

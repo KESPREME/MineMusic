@@ -28,6 +28,7 @@ import '../glass_surface.dart';
 import '../jelly_press.dart';
 import '../home_sections.dart' show PressableScale;
 import '../art_placeholder.dart';
+import '../sheet_safe_area.dart';
 
 /// Tokens shared by the collection screens.
 abstract final class CollectionStyle {
@@ -64,7 +65,12 @@ double collectionBottomClearance(BuildContext context) =>
     MediaQuery.paddingOf(context).bottom;
 
 /// A floating confirmation that sits above the mini player. With an [action]
-/// (Undo) it stays long enough to use.
+/// (Undo) it stays long enough to use. It always leaves on its own: left to
+/// itself a SnackBar with an action stays until it is tapped, and lay over the
+/// rows under it.
+///
+/// Its action can be tapped after the page that showed it is gone, so it must
+/// not go through that page's context or state.
 void showCollectionToast(
   BuildContext context,
   String message, {
@@ -72,10 +78,15 @@ void showCollectionToast(
   SnackBarAction? action,
 }) {
   final messenger = ScaffoldMessenger.of(context);
+  // The outermost Scaffold draws it. The shell's has the nav bar (which hosts
+  // the pill) as its bottom bar and already floats the toast above that; adding
+  // the clearance again put it up among the rows.
+  final shell = context.findRootAncestorStateOfType<ScaffoldState>();
+  final lift = shell?.widget.bottomNavigationBar != null ? 8.0 : collectionBottomClearance(context) - 8;
   messenger.clearSnackBars();
   messenger.showSnackBar(SnackBar(
     behavior: SnackBarBehavior.floating,
-    margin: EdgeInsets.fromLTRB(16, 0, 16, collectionBottomClearance(context) - 8),
+    margin: EdgeInsets.fromLTRB(16, 0, 16, lift),
     duration: Duration(milliseconds: action == null ? 1600 : 5000),
     content: Row(
       children: [
@@ -90,40 +101,64 @@ void showCollectionToast(
       ],
     ),
     action: action,
+    persist: false,
   ));
 }
 
 /// A modal bottom sheet in the app's glass: handle, then [children].
+///
+/// As tall as its content, up to the status bar. What comes before the first
+/// [SheetRow] is the sheet's header and stays with the handle; the rest scrolls
+/// when it does not fit.
 Future<T?> showCollectionSheet<T>(
   BuildContext context,
-  List<Widget> Function(BuildContext sheet) children, {
-  bool scrollControlled = false,
-}) {
+  List<Widget> Function(BuildContext sheet) children,
+) {
   return showModalBottomSheet<T>(
     context: context,
     backgroundColor: Colors.transparent,
-    isScrollControlled: scrollControlled,
-    builder: (sheet) => GlassSurface(
-      tier: GlassTier.chrome,
-      borderRadius: 24,
-      child: Material(
-        type: MaterialType.transparency,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SheetHandle(),
-                const SizedBox(height: 14),
-                ...children(sheet),
-              ],
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (sheet) {
+      final items = children(sheet);
+      final first = items.indexWhere((w) => w is SheetRow);
+      final header = first < 0 ? const <Widget>[] : items.sublist(0, first);
+      return GlassSurface(
+        tier: GlassTier.chrome,
+        borderRadius: 24,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SheetSafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SheetHandle(),
+                  const SizedBox(height: 14),
+                  ...header,
+                  Flexible(
+                    // No stretch: it renders black under glass on Android.
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(sheet).copyWith(overscroll: false),
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: items.sublist(header.length),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

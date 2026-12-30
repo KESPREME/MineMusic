@@ -31,10 +31,12 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'artist_picker_sheet.dart';
 import 'collection_play_disc.dart' show CollectionPlay;
+import 'download_message.dart';
 import 'glass_snackbar.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 import 'playlist/add_to_playlist_sheet.dart';
+import 'sheet_safe_area.dart';
 import 'themed_artist_detail_screen.dart';
 
 /// What an extra row of the sheet is handed when it runs.
@@ -269,8 +271,9 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   }
 
   Future<void> _download(List<Track> tracks) async {
-    _toast('Downloading ${_songs(tracks.length)}');
-    await widget.provider.downloadTracks(tracks);
+    final todo = widget.provider.notYetDownloaded(tracks);
+    _toast(downloadMessage(tracks, todo));
+    if (todo.isNotEmpty) await widget.provider.downloadTracks(todo);
   }
 
   Future<void> _addToPlaylist(List<Track> tracks) async {
@@ -369,8 +372,7 @@ class _CollectionSheetState extends State<_CollectionSheet> {
             GlassSurface(
               tier: GlassTier.sheet,
               borderRadius: 32,
-              child: SafeArea(
-                top: false,
+              child: SheetSafeArea(
                 child: Material(
                   type: MaterialType.transparency,
                   child: Column(
@@ -590,6 +592,7 @@ class _Row extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 22),
@@ -637,6 +640,7 @@ class _ActionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.pill,

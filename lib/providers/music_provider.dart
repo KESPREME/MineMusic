@@ -6205,14 +6205,63 @@ for (final track in releases)
   }
 
   // --- Playlist Management ---
-  Future<void> loadUserPlaylists() async {
+
+  /// The read in progress. A save asked for meanwhile waits for it, so that a
+  /// playlist made while the app is starting is added to the stored ones and
+  /// not written over them.
+  Future<void>? _playlistsReading;
+  bool _playlistsRead = false;
+
+  /// Moved on by every change (all of them save), so that a later read knows
+  /// the screen has moved past what it read.
+  int _playlistEdits = 0;
+
+  /// Stored entries this build cannot read, written back as they were.
+  List<Object?> _unreadablePlaylists = const [];
+  static const String _kUnreadablePlaylistsKey = 'userPlaylists_unreadable';
+
+  Future<void> loadUserPlaylists() {
+    final reading = _readUserPlaylists();
+    _playlistsReading = reading;
+    return reading.whenComplete(() {
+      if (identical(_playlistsReading, reading)) _playlistsReading = null;
+    });
+  }
+
+  Future<void> _readUserPlaylists() async {
+    final editsBefore = _playlistEdits;
     try {
       final p = await SharedPreferences.getInstance();
       final s = p.getString('userPlaylists');
-      if (s != null)
-        _userPlaylists = (await compute(_jsonDecode, s))
-            .map((j) => Playlist.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
+      if (s != null) {
+        final read = <Playlist>[];
+        final unreadable = <Object?>[];
+        var whole = true;
+        try {
+          for (final entry in await compute(_jsonDecode, s)) {
+            final (playlist, complete) = _playlistFrom(entry);
+            playlist == null ? unreadable.add(entry) : read.add(playlist);
+            whole = whole && complete;
+          }
+        } catch (_) {
+          whole = false;
+        }
+        // A copy, before anything can be saved over what could not be read.
+        if (!whole) await p.setString(_kUnreadablePlaylistsKey, s);
+        _unreadablePlaylists = unreadable;
+        if (!_playlistsRead) {
+          // What is already here was made while reading, and joins the rest.
+          final here = {for (final pl in _userPlaylists) pl.id};
+          _userPlaylists = [
+            for (final pl in read)
+              if (!here.contains(pl.id)) pl,
+            ..._userPlaylists,
+          ];
+        } else if (_playlistEdits == editsBefore) {
+          _userPlaylists = read;
+        }
+      }
+      _playlistsRead = true;
       final played = p.getString(_kPlaylistPlayedKey);
       if (played != null) {
         final m = jsonDecode(played);
@@ -6226,15 +6275,51 @@ for (final track in releases)
         }
       }
       _bumpHomeContent();
+    } catch (e) {
+      // The list on screen stays: emptying it would have the next save do the
+      // same to the stored one.
+      debugPrint('MusicProvider: playlists could not be read: $e');
+    }
+  }
+
+  /// One stored playlist, and whether all of it could be read. A bad song
+  /// costs that song; a bad playlist, that playlist.
+  static (Playlist?, bool) _playlistFrom(Object? entry) {
+    try {
+      return (Playlist.fromJson(Map<String, dynamic>.from(entry as Map)), true);
+    } catch (_) {}
+    try {
+      final json = Map<String, dynamic>.from(entry as Map);
+      json['tracks'] = [
+        for (final t in json['tracks'] as List)
+          if (_isStoredTrack(t)) t,
+      ];
+      return (Playlist.fromJson(json), false);
     } catch (_) {
-      _userPlaylists = [];
+      return (null, false);
+    }
+  }
+
+  static bool _isStoredTrack(Object? json) {
+    try {
+      Track.fromJson(json as Map<String, dynamic>);
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
   Future<void> saveUserPlaylists() async {
+    _playlistEdits++;
     try {
-      await _writeLibraryList('userPlaylists',
-          () => _userPlaylists.map((pl) => pl.toJson()).toList());
+      final reading = _playlistsReading;
+      if (reading != null) await reading;
+      await _writeLibraryList(
+          'userPlaylists',
+          () => [
+                for (final pl in _userPlaylists) pl.toJson(),
+                ..._unreadablePlaylists,
+              ]);
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save playlists', saveUserPlaylists));
     }
@@ -6315,16 +6400,11 @@ for (final track in releases)
     }
     final i = _userPlaylists.indexWhere((p) => p.id == playlistId);
     if (i < 0) return;
-    try {
-      _userPlaylists[i] = _userPlaylists[i]
-          .copyWith(name: newName.trim(), updatedAtMs: _nowMs());
-      await saveUserPlaylists();
-      _errorMessage = "Renamed.";
-      notifyListeners();
-    } catch (e) {
-      _errorMessage = "Failed to rename (${e.runtimeType}): $e";
-      notifyListeners();
-    }
+    _userPlaylists[i] = _userPlaylists[i]
+        .copyWith(name: newName.trim(), updatedAtMs: _nowMs());
+    _errorMessage = "Renamed.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   Future<void> addTrackToPlaylist(String playlistId, Track track) async {
@@ -6340,42 +6420,24 @@ for (final track in releases)
       notifyListeners();
       return;
     }
-    try {
-      // Create a clean copy of the track to ensure no transient fields cause issues
-      final cleanTrack = track.copyWith();
-      _userPlaylists[i] = pl.copyWith(
-          tracks: [...pl.tracks, cleanTrack], updatedAtMs: _nowMs());
-      await saveUserPlaylists();
-      _errorMessage = "Added to ${pl.name}.";
-      notifyListeners();
-    } catch (e, stack) {
-      debugPrint("Error adding to playlist: $e\n$stack");
-      _errorMessage = 'Failed to add track (${e.runtimeType}): $e';
-      notifyListeners();
-    }
+    // Create a clean copy of the track to ensure no transient fields cause issues
+    final cleanTrack = track.copyWith();
+    _userPlaylists[i] = pl.copyWith(
+        tracks: [...pl.tracks, cleanTrack], updatedAtMs: _nowMs());
+    _errorMessage = "Added to ${pl.name}.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   Future<void> removeTrackFromPlaylist(
       String playlistId, String trackId) async {
-    final i = _userPlaylists.indexWhere((p) => p.id == playlistId);
-    if (i < 0) return;
-    final pl = _userPlaylists[i];
-    final tN =
-        pl.tracks.firstWhereOrNull((t) => t.id == trackId)?.trackName ?? '?';
-    try {
-      final uT = pl.tracks.where((t) => t.id != trackId).toList();
-      if (uT.length < pl.tracks.length) {
-        _userPlaylists[i] = pl.copyWith(tracks: uT, updatedAtMs: _nowMs());
-        await saveUserPlaylists();
-        _errorMessage = "Removed '$tN'.";
-        if (_currentPlaylistId == playlistId && _currentTrack?.id == trackId)
-          await skipToNext();
-        notifyListeners();
-      }
-    } catch (e) {
-      _errorMessage = 'Failed to remove track: $e';
-      notifyListeners();
-    }
+    final track = playlistById(playlistId)
+        ?.tracks
+        .firstWhereOrNull((t) => t.id == trackId);
+    if (track == null) return;
+    _errorMessage = "Removed '${track.trackName}'.";
+    // What is playing keeps playing: the queue holds its own copy.
+    removeTracksFromPlaylist(playlistId, [trackId]);
   }
 
   // --- YouTube Music library playlists (signed-in, read-only) ----------------
@@ -6646,22 +6708,15 @@ for (final track in releases)
       createdAtMs: playlist.createdAtMs ?? now,
       updatedAtMs: now,
     );
-    try {
-      final i = _userPlaylists.indexWhere((p) => p.id == playlist.id);
-      if (i >= 0) {
-        _userPlaylists[i] = playlist;
-      } else {
-        _userPlaylists.add(playlist);
-      }
-      await saveUserPlaylists();
-      _errorMessage = "Imported '${playlist.name}'.";
-      notifyListeners();
-    } catch (e) {
-      _errorMessage = 'Failed to import playlist.';
-      _addToRetryQueue(_RetryOperation(
-          'Import: ${playlist.name}', () => importPlaylist(playlist)));
-      notifyListeners();
+    final i = _userPlaylists.indexWhere((p) => p.id == playlist.id);
+    if (i >= 0) {
+      _userPlaylists[i] = playlist;
+    } else {
+      _userPlaylists.add(playlist);
     }
+    _errorMessage = "Imported '${playlist.name}'.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   // --- Downloading (delegates to DownloadManager) ---
