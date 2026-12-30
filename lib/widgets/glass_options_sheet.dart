@@ -27,6 +27,7 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'art_placeholder.dart';
+import 'sheet_safe_area.dart';
 
 class GlassOptionsSheet extends StatelessWidget {
   final BuildContext? parentContext;
@@ -102,6 +103,7 @@ class GlassOptionsSheet extends StatelessWidget {
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black.withValues(alpha: 0.28),
         isScrollControlled: true,
+        useSafeArea: true,
         sheetAnimationStyle: const AnimationStyle(
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
@@ -231,7 +233,7 @@ class GlassOptionsSheet extends StatelessWidget {
                 GlassSurface(
                   tier: GlassTier.sheet,
                   borderRadius: 32,
-                  child: SafeArea(
+                  child: SheetSafeArea(
                     child: Material(
                       type: MaterialType.transparency,
                       child: Column(
@@ -836,10 +838,12 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => GlassSurface(
         tier: GlassTier.sheet,
         borderRadius: GlassTokens.radiusSheet,
-        child: SafeArea(
+        child: SheetSafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -863,40 +867,49 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                   ),
                 ),
               ),
-              ...[15, 30, 45, 60].map(
-                (mins) => ListTile(
-                  title: Text(
-                    '$mins Minutes',
-                    style: AppFont.style(color: Colors.white),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                    ...[15, 30, 45, 60].map(
+                      (mins) => ListTile(
+                        title: Text(
+                          '$mins Minutes',
+                          style: AppFont.style(color: Colors.white),
+                        ),
+                        onTap: () {
+                          provider.setSleepTimer(mins);
+                          Navigator.pop(ctx);
+                          showGlassSnackBar(host, 'Sleep timer set for $mins minutes');
+                        },
+                      ),
+                    ),
+                    ListTile(
+                      title: Text(
+                        'End of Track',
+                        style: AppFont.style(color: Colors.white),
+                      ),
+                      onTap: () {
+                        provider.setSleepTimer(0);
+                        Navigator.pop(ctx);
+                        showGlassSnackBar(host, 'Playback will stop after this track');
+                      },
+                    ),
+                    ListTile(
+                      title: Text(
+                        'Turn Off',
+                        style: AppFont.style(color: Colors.white54),
+                      ),
+                      onTap: () {
+                        provider.setSleepTimer(-1);
+                        Navigator.pop(ctx);
+                        showGlassSnackBar(host, 'Sleep timer turned off');
+                      },
+                    ),
+                    ],
                   ),
-                  onTap: () {
-                    provider.setSleepTimer(mins);
-                    Navigator.pop(ctx);
-                    showGlassSnackBar(host, 'Sleep timer set for $mins minutes');
-                  },
                 ),
-              ),
-              ListTile(
-                title: Text(
-                  'End of Track',
-                  style: AppFont.style(color: Colors.white),
-                ),
-                onTap: () {
-                  provider.setSleepTimer(0);
-                  Navigator.pop(ctx);
-                  showGlassSnackBar(host, 'Playback will stop after this track');
-                },
-              ),
-              ListTile(
-                title: Text(
-                  'Turn Off',
-                  style: AppFont.style(color: Colors.white54),
-                ),
-                onTap: () {
-                  provider.setSleepTimer(-1);
-                  Navigator.pop(ctx);
-                  showGlassSnackBar(host, 'Sleep timer turned off');
-                },
               ),
               const SizedBox(height: 16),
             ],
@@ -1379,6 +1392,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
+        useSafeArea: true,
         builder: (_) => GlassPlaylistOptionsSheet(
           playlistName: playlistName,
           playlistImage: playlistImage,
@@ -1398,7 +1412,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
     return GlassSurface(
       tier: GlassTier.sheet,
       borderRadius: GlassTokens.radiusSheet,
-      child: SafeArea(
+      child: SheetSafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1481,6 +1495,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                           await showModalBottomSheet(
                             context: host,
                             isScrollControlled: true,
+                            useSafeArea: true,
                             backgroundColor: Colors.transparent,
                             builder: (c) => GlassDownloadSelectionSheet(
                               tracks: tracks,

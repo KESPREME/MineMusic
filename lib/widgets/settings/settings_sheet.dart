@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../design/tokens/motion.dart';
 import '../../design/tokens/space.dart';
 import '../../theme/amoled_theme.dart';
+import '../sheet_safe_area.dart';
 
 Future<T?> showSettingsSheet<T>(
   BuildContext context, {
@@ -45,8 +46,7 @@ class _SheetFrame extends StatelessWidget {
         borderRadius:
             const BorderRadius.vertical(top: Radius.circular(Radii.sheet)),
         clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
             child: Column(

@@ -35,6 +35,7 @@ import 'glass_snackbar.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 import 'playlist/add_to_playlist_sheet.dart';
+import 'sheet_safe_area.dart';
 import 'themed_artist_detail_screen.dart';
 
 /// What an extra row of the sheet is handed when it runs.
@@ -369,8 +370,7 @@ class _CollectionSheetState extends State<_CollectionSheet> {
             GlassSurface(
               tier: GlassTier.sheet,
               borderRadius: 32,
-              child: SafeArea(
-                top: false,
+              child: SheetSafeArea(
                 child: Material(
                   type: MaterialType.transparency,
                   child: Column(

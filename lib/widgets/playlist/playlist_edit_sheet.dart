@@ -18,6 +18,7 @@ import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../collection/collection_kit.dart';
 import '../home_sections.dart' show PressableScale;
+import '../sheet_safe_area.dart';
 import 'playlist_cover.dart';
 import 'playlist_cover_store.dart';
 
@@ -195,8 +196,7 @@ class _EditBodyState extends State<_EditBody> {
           borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.8),
         ),
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
             child: Column(

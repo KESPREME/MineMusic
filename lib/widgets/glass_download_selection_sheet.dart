@@ -7,6 +7,7 @@ import '../theme/glass_tokens.dart';
 import 'glass_surface.dart';
 import 'glass_snackbar.dart';
 import 'art_placeholder.dart';
+import 'sheet_safe_area.dart';
 
 class GlassDownloadSelectionSheet extends StatefulWidget {
   final List<Track> tracks;
@@ -72,166 +73,168 @@ class _GlassDownloadSelectionSheetState
       child: GlassSurface(
         tier: GlassTier.sheet,
         borderRadius: GlassTokens.radiusSheet,
-        child: Column(
-          children: [
-            // Handle
-            Center(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: colorScheme.onSurface.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(2),
+        child: SheetSafeArea(
+          child: Column(
+            children: [
+              // Handle
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colorScheme.onSurface.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
 
-            // Header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Select Tracks',
-                          style: AppFont.style(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 20,
-                            color: colorScheme.onSurface,
-                          ),
-                        ),
-                        if (widget.playlistName != null)
+              // Header
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            'from ${widget.playlistName}',
+                            'Select Tracks',
                             style: AppFont.style(
-                              fontSize: 14,
-                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 20,
+                              color: colorScheme.onSurface,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                      ],
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _toggleAll,
-                    child: Text(
-                      _isAllSelected ? 'Deselect All' : 'Select All',
-                      style: AppFont.style(
-                        color: colorScheme.onSurface,
-                        fontWeight: FontWeight.w600,
+                          if (widget.playlistName != null)
+                            Text(
+                              'from ${widget.playlistName}',
+                              style: AppFont.style(
+                                fontSize: 14,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-                ],
+                    TextButton(
+                      onPressed: _toggleAll,
+                      child: Text(
+                        _isAllSelected ? 'Deselect All' : 'Select All',
+                        style: AppFont.style(
+                          color: colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
-            const Divider(height: 1, thickness: 0.5),
+              const Divider(height: 1, thickness: 0.5),
 
-            // List
-            Expanded(
-              child: ListView.builder(
-                padding: const EdgeInsets.only(bottom: 80), // Space for fab/bar
-                itemCount: widget.tracks.length,
-                itemBuilder: (context, index) {
-                  final track = widget.tracks[index];
-                  final isSelected = _selectedIds.contains(track.id);
+              // List
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 80), // Space for fab/bar
+                  itemCount: widget.tracks.length,
+                  itemBuilder: (context, index) {
+                    final track = widget.tracks[index];
+                    final isSelected = _selectedIds.contains(track.id);
 
-                  return CheckboxListTile(
-                    value: isSelected,
-                    activeColor: colorScheme.onSurface,
-                    checkColor: colorScheme.surface,
-                    onChanged: (bool? value) {
-                      setState(() {
-                        if (value == true) {
-                          _selectedIds.add(track.id);
-                        } else {
-                          _selectedIds.remove(track.id);
-                        }
-                        _isAllSelected =
-                            _selectedIds.length == widget.tracks.length;
-                      });
-                    },
-                    secondary: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: Image.network(
-                        track.albumArtUrl,
-                        width: 40,
-                        height: 40,
-                        fit: BoxFit.cover,
-                        frameBuilder: fadeInFrame,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: Colors.grey[800],
+                    return CheckboxListTile(
+                      value: isSelected,
+                      activeColor: colorScheme.onSurface,
+                      checkColor: colorScheme.surface,
+                      onChanged: (bool? value) {
+                        setState(() {
+                          if (value == true) {
+                            _selectedIds.add(track.id);
+                          } else {
+                            _selectedIds.remove(track.id);
+                          }
+                          _isAllSelected =
+                              _selectedIds.length == widget.tracks.length;
+                        });
+                      },
+                      secondary: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: Image.network(
+                          track.albumArtUrl,
                           width: 40,
                           height: 40,
+                          fit: BoxFit.cover,
+                          frameBuilder: fadeInFrame,
+                          errorBuilder: (_, __, ___) => Container(
+                            color: Colors.grey[800],
+                            width: 40,
+                            height: 40,
+                          ),
                         ),
                       ),
-                    ),
-                    title: Text(
-                      track.trackName,
-                      style: AppFont.style(
-                        fontWeight: FontWeight.w500,
-                        color: colorScheme.onSurface,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      track.artistName,
-                      style: AppFont.style(
-                        fontSize: 12,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                    controlAffinity: ListTileControlAffinity.trailing,
-                  );
-                },
-              ),
-            ),
-
-            // Action Button
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: SizedBox(
-                width: double.infinity,
-                child: Consumer<MusicProvider>(
-                  builder: (context, provider, _) {
-                    return ElevatedButton(
-                      onPressed: _selectedIds.isEmpty
-                          ? null
-                          : () => _downloadSelected(provider),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: colorScheme.onSurface,
-                        foregroundColor: colorScheme.surface,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        elevation: 0,
-                        disabledBackgroundColor:
-                            colorScheme.onSurface.withValues(alpha: 0.12),
-                      ),
-                      child: Text(
-                        'Download ${_selectedIds.length} Tracks',
+                      title: Text(
+                        track.trackName,
                         style: AppFont.style(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: colorScheme.onSurface,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                      subtitle: Text(
+                        track.artistName,
+                        style: AppFont.style(
+                          fontSize: 12,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                      controlAffinity: ListTileControlAffinity.trailing,
                     );
                   },
                 ),
               ),
-            ),
-          ],
+
+              // Action Button
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Consumer<MusicProvider>(
+                    builder: (context, provider, _) {
+                      return ElevatedButton(
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : () => _downloadSelected(provider),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: colorScheme.onSurface,
+                          foregroundColor: colorScheme.surface,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          elevation: 0,
+                          disabledBackgroundColor:
+                              colorScheme.onSurface.withValues(alpha: 0.12),
+                        ),
+                        child: Text(
+                          'Download ${_selectedIds.length} Tracks',
+                          style: AppFont.style(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

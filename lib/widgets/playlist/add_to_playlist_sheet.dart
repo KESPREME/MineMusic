@@ -19,6 +19,7 @@ import '../../providers/music_provider.dart';
 import '../collection/collection_kit.dart';
 import '../glass_surface.dart';
 import '../home_sections.dart' show PressableScale;
+import '../sheet_safe_area.dart';
 import 'playlist_cover.dart';
 import 'playlist_edit_sheet.dart';
 
@@ -137,8 +138,7 @@ class _AddBodyState extends State<_AddBody> {
         borderRadius: 24,
         child: Material(
           type: MaterialType.transparency,
-          child: SafeArea(
-            top: false,
+          child: SheetSafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.78),
               child: Column(
