@@ -5,6 +5,7 @@ import 'song_sheet_plan.dart';
 import '../theme/app_font.dart';
 import '../design/tokens/motion.dart';
 import '../utils/app_image_cache.dart';
+import '../utils/audio_facts.dart';
 import 'package:flutter/services.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
@@ -430,8 +431,11 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
   }
 
   void _info() {
+    final facts = provider.audioFactsFor(track);
     Navigator.pop(context);
-    showDialog(context: context, builder: (_) => SongInfoDialog(track: track));
+    showDialog(
+        context: context,
+        builder: (_) => SongInfoDialog(track: track, facts: facts));
   }
 
   void _sleep() {
@@ -1225,7 +1229,10 @@ class _SheetRow extends StatelessWidget {
 class SongInfoDialog extends StatelessWidget {
   final Track track;
 
-  const SongInfoDialog({super.key, required this.track});
+  /// How it is encoded; the line is left out until and unless that is known.
+  final Future<AudioFacts?>? facts;
+
+  const SongInfoDialog({super.key, required this.track, this.facts});
 
   @override
   Widget build(BuildContext context) {
@@ -1296,7 +1303,12 @@ class SongInfoDialog extends StatelessWidget {
                 track.albumName.isNotEmpty ? track.albumName : 'Single',
               ),
               _buildInfoRow('Duration', _formatDuration(track.duration ?? (track.durationMs != null ? Duration(milliseconds: track.durationMs!) : null))),
-              _buildInfoRow('Quality', 'Lossless • High Fidelity (320kbps AAC)'),
+              FutureBuilder<AudioFacts?>(
+                future: facts,
+                builder: (context, known) => known.data == null
+                    ? const SizedBox.shrink()
+                    : _buildInfoRow('Quality', known.data!.label),
+              ),
               _buildInfoRow(
                 'Source',
                 track.source.isNotEmpty

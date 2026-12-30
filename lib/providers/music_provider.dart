@@ -22,6 +22,7 @@ import 'package:collection/collection.dart'; // For firstWhereOrNull
 
 // Your Project Model Imports
 import '../utils/album_match.dart';
+import '../utils/audio_facts.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
 import 'stored_list.dart';
@@ -3699,6 +3700,20 @@ for (final track in releases)
     } catch (_) {
       return null;
     }
+  }
+
+  /// How [track] is encoded, as far as its file or the link in use says. Null
+  /// when neither is there to ask: a song that has not been played has no
+  /// format yet.
+  Future<AudioFacts?> audioFactsFor(Track track) async {
+    final file = await _localFileFor(track) ?? await _cachedFileFor(track);
+    if (file != null) {
+      final ms = track.durationMs ?? track.duration?.inMilliseconds;
+      return AudioFacts.ofFile(file,
+          length: ms == null ? null : Duration(milliseconds: ms));
+    }
+    final link = _streamResolution.cachedUrlFor(track.id)?.url;
+    return link == null ? null : AudioFacts.fromUrl(link);
   }
 
   /// True when playback context is a real ordered list of tracks, as opposed to

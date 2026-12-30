@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/track.dart';
+import '../../providers/music_provider.dart';
+import '../../utils/audio_facts.dart';
 import '../components/m3_shaped_art.dart';
 import 'm3_sheet_parts.dart';
 
@@ -10,6 +13,7 @@ Future<void> openM3SongInfo(BuildContext context, Track track) {
       (track.durationMs == null
           ? null
           : Duration(seconds: track.durationMs! ~/ 1000));
+  final quality = context.read<MusicProvider>().audioFactsFor(track);
   final facts = [
     ('Album', track.albumName.isNotEmpty ? track.albumName : 'Single'),
     ('Duration', _clock(length)),
@@ -29,14 +33,21 @@ Future<void> openM3SongInfo(BuildContext context, Track track) {
               image: m3CoverProvider(track.albumArtUrl), size: 56),
         ),
         Flexible(
-          child: M3SheetScroll(
-            controller: controller,
-            children: [
-              M3SheetGroup(children: [
-                for (final (name, value) in facts)
-                  M3SheetRow(label: name, subtitle: value),
-              ]),
-            ],
+          child: FutureBuilder<AudioFacts?>(
+            future: quality,
+            builder: (context, known) => M3SheetScroll(
+              controller: controller,
+              children: [
+                M3SheetGroup(children: [
+                  for (final (name, value) in [
+                    ...facts,
+                    // Only what the file or the link itself says.
+                    if (known.data != null) ('Quality', known.data!.label),
+                  ])
+                    M3SheetRow(label: name, subtitle: value),
+                ]),
+              ],
+            ),
           ),
         ),
       ],

@@ -19,6 +19,7 @@ import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/services/audio_output_service.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
+import 'package:music_streaming_app/utils/audio_facts.dart';
 import 'package:music_streaming_app/widgets/song_sheet_plan.dart';
 import 'package:music_streaming_app/widgets/themed_album_detail_screen.dart';
 import 'package:music_streaming_app/widgets/themed_artist_detail_screen.dart';
@@ -44,6 +45,10 @@ Track _song({
     );
 
 class _Music extends MusicProvider {
+  AudioFacts? facts;
+  @override
+  Future<AudioFacts?> audioFactsFor(Track track) async => facts;
+
   final log = <String>[];
   final downloaded = <String>{};
   final running = <String, bool>{};
@@ -484,7 +489,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('3:05'), findsOneWidget);
       expect(find.text('YouTube'), findsOneWidget);
+      expect(find.text('Quality'), findsNothing, reason: 'it is not known');
       expect(find.byType(M3Sheet), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      music.facts = const AudioFacts('Opus', kbps: 141);
+      await song(tester);
+      await tapAction(tester, SongAction.songInfo);
+      await tester.pumpAndSettle();
+      expect(find.text('Quality'), findsOneWidget);
+      expect(find.text('Opus \u00b7 141 kbps'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
       await song(tester);
