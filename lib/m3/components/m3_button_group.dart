@@ -1,0 +1,312 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../motion/m3_spring.dart';
+import '../tokens/m3_corners.dart';
+import '../tokens/m3_haptics.dart';
+import '../tokens/m3_motion.dart';
+import 'group_layout.dart';
+import 'm3_play_pause.dart';
+import 'm3_press.dart';
+import 'm3_spring_value.dart';
+import 'm3_tone.dart';
+
+/// One button of an [M3ButtonGroup].
+class M3GroupButton {
+  const M3GroupButton({
+    this.icon,
+    this.label,
+    this.semanticLabel,
+    required this.onPressed,
+    this.tone = M3Tone.secondaryContainer,
+    this.width,
+  })  : assert(icon != null || label != null),
+        assert(label != null || semanticLabel != null),
+        _face = null,
+        _square = null,
+        _squareRadius = null,
+        _haptic = M3Haptic.tap;
+
+  /// A face of its own that also squares up, for the transport row.
+  const M3GroupButton._morphing({
+    required Widget face,
+    required String this.semanticLabel,
+    required this.onPressed,
+    required this.tone,
+    required this.width,
+    required ValueListenable<double> square,
+    required double squareRadius,
+    required M3Haptic haptic,
+  })  : icon = null,
+        label = null,
+        _face = face,
+        _square = square,
+        _squareRadius = squareRadius,
+        _haptic = haptic;
+
+  final IconData? icon;
+  final String? label;
+
+  /// Required without a [label].
+  final String? semanticLabel;
+
+  /// Null to disable.
+  final VoidCallback? onPressed;
+
+  final M3Tone tone;
+
+  /// Of its slot. By default as wide as it is tall, or as its label needs.
+  final double? width;
+
+  final Widget? _face;
+  final ValueListenable<double>? _square;
+  final double? _squareRadius;
+  final M3Haptic _haptic;
+}
+
+/// The standard button group: the button under the finger grows by 15 percent
+/// and its neighbours give up the room, then everything springs back.
+class M3ButtonGroup extends StatefulWidget {
+  const M3ButtonGroup({
+    super.key,
+    required this.buttons,
+    this.height = 56,
+    this.gap = M3Corners.small,
+  });
+
+  final List<M3GroupButton> buttons;
+  final double height;
+  final double gap;
+
+  @override
+  State<M3ButtonGroup> createState() => _M3ButtonGroupState();
+}
+
+class _M3ButtonGroupState extends State<M3ButtonGroup> {
+  final List<M3PressController> _presses = [];
+  final List<M3GroupOutline> _outlines = [];
+
+  @override
+  void dispose() {
+    for (final press in _presses) {
+      press.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    while (_presses.length < widget.buttons.length) {
+      _presses.add(M3PressController());
+      _outlines.add(M3GroupOutline());
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final height = widget.height;
+    final iconSize = height >= 96 ? 32.0 : (height >= 56 ? 24.0 : 20.0);
+    final style = height >= 56 ? text.titleMedium : text.labelLarge;
+
+    final slots = <M3GroupSlot>[];
+    final children = <Widget>[];
+    for (final (i, button) in widget.buttons.indexed) {
+      final enabled = button.onPressed != null;
+      final content =
+          enabled ? button.tone.content(scheme) : m3DisabledContent(scheme);
+      final label = button.label;
+      var natural = button.icon == null ? 0.0 : iconSize;
+      if (label != null) {
+        natural += m3MeasureText(context, label, style).width +
+            (button.icon == null ? 0 : M3Corners.small);
+      }
+      // A label needs room from the round ends.
+      final side = label == null ? M3Corners.small : M3Corners.large;
+      final width =
+          button.width ?? (natural + 48).clamp(height, double.infinity);
+      slots.add(
+        M3GroupSlot(
+          width: width,
+          minContent: natural + 2 * side,
+          floor: label == null
+              ? kMinInteractiveDimension
+              : iconSize + M3Corners.small + 2 * side,
+          color: enabled
+              ? button.tone.container(scheme)
+              : m3DisabledContainer(scheme),
+          press: _presses[i],
+          outline: _outlines[i],
+          shape: button._square,
+          squareRadius: button._squareRadius,
+        ),
+      );
+
+      final face = Center(
+        child: button._face ??
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: label == null ? M3Corners.extraSmall : side,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (button.icon case final icon?)
+                    Icon(icon, size: iconSize, color: content),
+                  if (button.icon != null && label != null)
+                    const SizedBox(width: M3Corners.small),
+                  if (label != null)
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style?.copyWith(color: content),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+      );
+      final outline = _outlines[i];
+      children.add(
+        M3Press(
+          controller: _presses[i],
+          onTap: button.onPressed,
+          semanticLabel: button.semanticLabel,
+          haptic: button._haptic,
+          stateLayerColor: content,
+          stateLayerShape: (_) => outline.border,
+          builder: (context, pressed, states) => face,
+        ),
+      );
+    }
+
+    return RepaintBoundary(
+      child: M3GroupLayout(
+        slots: slots,
+        height: height,
+        gap: widget.gap,
+        pressedRadius: height >= 96
+            ? M3Corners.large
+            : (height >= 56 ? M3Corners.medium : M3Corners.small),
+        // Widths hold still for someone who asked for no movement.
+        expandedRatio: M3Motion.of(context).reduced ? 0 : 0.15,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// Previous, play or pause, next. The wide middle one contrasts, and squares up
+/// while playing. The order does not mirror in right to left: media controls
+/// follow the timeline, not the text.
+class M3TransportGroup extends StatefulWidget {
+  const M3TransportGroup({
+    super.key,
+    required this.playing,
+    this.loading = false,
+    required this.onPrevious,
+    required this.onPlayPause,
+    required this.onNext,
+    this.height = 96,
+    this.sideTone = M3Tone.secondaryContainer,
+    this.playTone = M3Tone.primary,
+    this.loadingBuilder,
+  });
+
+  final bool playing;
+
+  /// The raw state of the player; the button itself waits before showing it.
+  final bool loading;
+
+  final VoidCallback? onPrevious;
+  final VoidCallback? onPlayPause;
+  final VoidCallback? onNext;
+  final double height;
+  final M3Tone sideTone;
+  final M3Tone playTone;
+  final M3LoadingBuilder? loadingBuilder;
+
+  @override
+  State<M3TransportGroup> createState() => _M3TransportGroupState();
+}
+
+class _M3TransportGroupState extends State<M3TransportGroup>
+    with SingleTickerProviderStateMixin {
+  late final M3Spring _play = M3Spring(
+    vsync: this,
+    value: widget.playing ? 1 : 0,
+  );
+
+  void _drive() {
+    final motion = M3Motion.of(context);
+    _play.drive(widget.playing ? 1 : 0, motion.spatialFast, motion);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _drive();
+  }
+
+  @override
+  void didUpdateWidget(M3TransportGroup oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _drive();
+  }
+
+  @override
+  void dispose() {
+    _play.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final height = widget.height;
+    final content = widget.onPlayPause == null
+        ? m3DisabledContent(scheme)
+        : widget.playTone.content(scheme);
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: M3LoadingDelay(
+        loading: widget.loading,
+        builder: (context, waiting) => M3ButtonGroup(
+          height: height,
+          buttons: [
+            M3GroupButton(
+              icon: Icons.skip_previous_rounded,
+              semanticLabel: 'Previous',
+              onPressed: widget.onPrevious,
+              tone: widget.sideTone,
+              width: height * 5 / 6,
+            ),
+            M3GroupButton._morphing(
+              face: M3PlayFace(
+                progress: _play,
+                waiting: waiting,
+                color: content,
+                size: height,
+                loadingBuilder: widget.loadingBuilder,
+              ),
+              semanticLabel:
+                  waiting ? 'Loading' : (widget.playing ? 'Pause' : 'Play'),
+              onPressed: widget.onPlayPause,
+              tone: widget.playTone,
+              width: height * 17 / 12,
+              square: _play,
+              squareRadius: height * 28 / 96,
+              haptic: widget.playing ? M3Haptic.toggleOff : M3Haptic.toggleOn,
+            ),
+            M3GroupButton(
+              icon: Icons.skip_next_rounded,
+              semanticLabel: 'Next',
+              onPressed: widget.onNext,
+              tone: widget.sideTone,
+              width: height * 5 / 6,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
