@@ -972,6 +972,7 @@ class _LikeButton extends StatelessWidget {
       button: true,
       toggled: liked,
       label: liked ? 'Unlike' : 'Like',
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.circle,
@@ -1036,6 +1037,7 @@ class _QuickTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: shownLabel,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.pill,

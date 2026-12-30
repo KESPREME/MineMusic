@@ -78,10 +78,15 @@ void showCollectionToast(
   SnackBarAction? action,
 }) {
   final messenger = ScaffoldMessenger.of(context);
+  // The outermost Scaffold draws it. The shell's has the nav bar (which hosts
+  // the pill) as its bottom bar and already floats the toast above that; adding
+  // the clearance again put it up among the rows.
+  final shell = context.findRootAncestorStateOfType<ScaffoldState>();
+  final lift = shell?.widget.bottomNavigationBar != null ? 8.0 : collectionBottomClearance(context) - 8;
   messenger.clearSnackBars();
   messenger.showSnackBar(SnackBar(
     behavior: SnackBarBehavior.floating,
-    margin: EdgeInsets.fromLTRB(16, 0, 16, collectionBottomClearance(context) - 8),
+    margin: EdgeInsets.fromLTRB(16, 0, 16, lift),
     duration: Duration(milliseconds: action == null ? 1600 : 5000),
     content: Row(
       children: [

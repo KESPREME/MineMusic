@@ -592,6 +592,7 @@ class _Row extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 22),
@@ -639,6 +640,7 @@ class _ActionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.pill,

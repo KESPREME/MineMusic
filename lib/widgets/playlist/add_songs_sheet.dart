@@ -270,6 +270,7 @@ class _SongAddRow extends StatelessWidget {
       button: !added,
       enabled: !added,
       label: '${added ? 'Added: ' : 'Add '}${track.trackName}, ${track.artistName}',
+      onTap: added ? null : onAdd,
       excludeSemantics: true,
       child: PressableScale(
         onTap: added ? null : onAdd,

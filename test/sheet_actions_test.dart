@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/core/navigation/root_navigator.dart';
 import 'package:music_streaming_app/models/playlist.dart';
@@ -15,6 +16,9 @@ import 'package:music_streaming_app/widgets/collection/collection_kit.dart';
 import 'package:music_streaming_app/widgets/collection_options_sheet.dart';
 import 'package:music_streaming_app/widgets/glass_circle_button.dart';
 import 'package:music_streaming_app/widgets/glass_options_sheet.dart';
+import 'package:music_streaming_app/widgets/playlist/add_songs_sheet.dart';
+import 'package:music_streaming_app/widgets/playlist/add_to_playlist_sheet.dart';
+import 'package:music_streaming_app/widgets/playlist/playlist_edit_sheet.dart';
 import 'package:music_streaming_app/widgets/song_sheet_plan.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -304,6 +308,61 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('Two'), findsOneWidget, reason: 'the picker did not open');
+  });
+
+  // `excludeSemantics` drops the child's tap, so the node has to carry its own.
+  group('a screen reader can press', () {
+    void canPress(WidgetTester tester, Pattern label) {
+      final data = tester.getSemantics(find.bySemanticsLabel(label)).getSemanticsData();
+      expect(data.hasAction(SemanticsAction.tap), isTrue, reason: '$label cannot be activated');
+    }
+
+    testWidgets('the album and playlist sheet', (tester) async {
+      final handle = tester.ensureSemantics();
+      await opener(
+        tester,
+        (c) => showCollectionOptionsSheet(c,
+            title: 'Album', subtitle: '', artworkUrl: '', collectionId: '', loadTracks: () async => [_t('a')]),
+      );
+      for (final label in ['Play', 'Shuffle', 'Play next', 'Add to queue', 'Download']) {
+        canPress(tester, label);
+      }
+      handle.dispose();
+    });
+
+    testWidgets('the song sheet', (tester) async {
+      final handle = tester.ensureSemantics();
+      await opener(tester, (c) => GlassOptionsSheet.show(c, track: _t('a'), origin: SongSheetOrigin.generic));
+      for (final label in ['Play next', 'Add to queue', 'Share', 'Like']) {
+        canPress(tester, label);
+      }
+      handle.dispose();
+    });
+
+    testWidgets('add to playlist', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.runAsync(() => p.createPlaylistWith(name: 'Mix'));
+      await opener(tester, (c) => showAddToPlaylistSheet(c, [_t('a')]));
+      canPress(tester, 'New playlist');
+      canPress(tester, RegExp('^Mix, '));
+      handle.dispose();
+    });
+
+    testWidgets('add songs and the cover in the editor', (tester) async {
+      final handle = tester.ensureSemantics();
+      late Playlist pl;
+      await tester.runAsync(() async => pl = (await p.createPlaylistWith(name: 'Mix', tracks: [_t('a')]))!);
+      await opener(tester, (c) => showPlaylistEditSheet(c, existing: pl));
+      canPress(tester, 'Change image');
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      p.toggleLike(_t('z'));
+      await opener(tester, (c) => showAddSongsSheet(c, pl.id));
+      await tester.tap(find.text('Liked'));
+      await settle(tester);
+      canPress(tester, RegExp('^Add Song z'));
+      handle.dispose();
+    });
   });
 
   group('a menu acts on the playlist as it is now:', () {

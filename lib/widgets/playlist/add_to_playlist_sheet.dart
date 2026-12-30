@@ -235,6 +235,7 @@ class _NewRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'New playlist',
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -293,6 +294,7 @@ class _PlaylistRow extends StatelessWidget {
       enabled: !complete,
       selected: picked || complete,
       label: '${playlist.name}, $meta',
+      onTap: complete ? null : onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,

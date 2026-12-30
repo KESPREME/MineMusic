@@ -228,6 +228,7 @@ class _EditBodyState extends State<_EditBody> {
                 Semantics(
                   button: true,
                   label: 'Change image',
+                  onTap: _chooseCover,
                   excludeSemantics: true,
                   child: PressableScale(
                     onTap: _chooseCover,

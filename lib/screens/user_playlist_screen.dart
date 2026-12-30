@@ -643,6 +643,7 @@ class _ViewToggle extends StatelessWidget {
       button: true,
       selected: on,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.circle,
@@ -711,6 +712,8 @@ class _PlaylistRow extends StatelessWidget {
               selected: current,
               label: '${p.name}, $meta${hit == null ? '' : ', contains $hit'}'
                   '${current ? (playing ? ', now playing' : ', paused') : ''}',
+              onTap: onTap,
+              onLongPress: onMenu,
               excludeSemantics: true,
               child: PressableScale(
                 onTap: onTap,
@@ -823,6 +826,7 @@ class _LikedRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Liked Songs, $meta',
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -887,6 +891,7 @@ class _LikedTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Liked Songs, ${count == 1 ? '1 song' : '$count songs'}',
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -930,6 +935,8 @@ class _PlaylistTile extends StatelessWidget {
       button: true,
       selected: current,
       label: '${p.name}, $meta${current ? (playing ? ', now playing' : ', paused') : ''}',
+      onTap: onTap,
+      onLongPress: onMenu,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -1085,6 +1092,8 @@ class _YouTubeSection extends StatelessWidget {
       children.add(Semantics(
         button: true,
         label: '${y.title}, $meta, from YouTube Music',
+        onTap: () => onOpen(y),
+        onLongPress: () => onMenu(y),
         excludeSemantics: true,
         child: PressableScale(
           onTap: () => onOpen(y),
