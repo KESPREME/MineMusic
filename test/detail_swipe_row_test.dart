@@ -12,6 +12,9 @@ import 'package:music_streaming_app/widgets/glass_snackbar.dart';
 import 'package:provider/provider.dart';
 
 class _Queue extends ChangeNotifier implements MusicProvider {
+  @override
+  bool get isPlayerExpanded => false; // a toast asks where to sit
+
   final calls = <String>[];
 
   @override

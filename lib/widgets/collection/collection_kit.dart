@@ -16,10 +16,13 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../jelly_icon_button.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import '../../design/motion/ambient_loop.dart';
 import '../../theme/app_font.dart';
 
 import '../../models/track.dart';
+import '../../providers/music_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../theme/glass_tokens.dart';
 import '../../utils/app_image_cache.dart';
 import '../../utils/image_quality_utils.dart';
@@ -64,6 +67,21 @@ double collectionBottomClearance(BuildContext context) =>
     20 +
     MediaQuery.paddingOf(context).bottom;
 
+/// How far above the bottom of the Scaffold that draws it (the outermost one) a
+/// floating toast goes in the glass theme. Null where that is not known (Material
+/// You, over the full player, from above every Scaffold): the caller keeps its
+/// own distance.
+double? glassToastLift(BuildContext context) {
+  if (Provider.of<ThemeProvider?>(context, listen: false)?.isMaterialYou ?? false) return null;
+  if (Provider.of<MusicProvider?>(context, listen: false)?.isPlayerExpanded ?? false) return null;
+  final outer = context.findRootAncestorStateOfType<ScaffoldState>();
+  if (outer == null) return null;
+  // The shell's has the nav bar, with the pill on it, as its bottom bar and
+  // already floats a toast above that; the clearance on top of it put the toast
+  // up among the rows.
+  return outer.widget.bottomNavigationBar != null ? 8 : collectionBottomClearance(context) - 8;
+}
+
 /// A floating confirmation that sits above the mini player. With an [action]
 /// (Undo) it stays long enough to use. It always leaves on its own: left to
 /// itself a SnackBar with an action stays until it is tapped, and lay over the
@@ -78,11 +96,7 @@ void showCollectionToast(
   SnackBarAction? action,
 }) {
   final messenger = ScaffoldMessenger.of(context);
-  // The outermost Scaffold draws it. The shell's has the nav bar (which hosts
-  // the pill) as its bottom bar and already floats the toast above that; adding
-  // the clearance again put it up among the rows.
-  final shell = context.findRootAncestorStateOfType<ScaffoldState>();
-  final lift = shell?.widget.bottomNavigationBar != null ? 8.0 : collectionBottomClearance(context) - 8;
+  final lift = glassToastLift(context) ?? collectionBottomClearance(context) - 8;
   messenger.clearSnackBars();
   messenger.showSnackBar(SnackBar(
     behavior: SnackBarBehavior.floating,
@@ -404,6 +418,7 @@ class CollectionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -533,6 +548,7 @@ class CollectionSortRow extends StatelessWidget {
             child: Semantics(
             button: true,
             label: 'Sort: $label',
+            onTap: onSort,
             excludeSemantics: true,
             // Opens a sheet, which is a navigation rather than a state change, so
             // it stays silent like the rest of the sheet openers.
@@ -600,6 +616,7 @@ class CollectionChips extends StatelessWidget {
             button: true,
             selected: on,
             label: 'Filter: ${c.label}',
+            onTap: () => onTap(c),
             excludeSemantics: true,
             child: JellyPress(
               profile: JellyProfile.pill,
@@ -724,6 +741,8 @@ class CollectionTrackRow extends StatelessWidget {
       label: '${track.trackName}, ${track.artistName}'
           '${current ? (playing ? ', now playing' : ', paused') : ''}',
       hint: selecting ? (selected ? 'Selected' : 'Not selected') : null,
+      onTap: onTap,
+      onLongPress: selecting || reorderHandle != null ? null : onLongPress,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -981,6 +1000,11 @@ class SelectionAction {
 class CollectionSelectionBar extends StatelessWidget {
   const CollectionSelectionBar({super.key, required this.visible, required this.actions});
 
+  void _run(SelectionAction a) {
+    HapticFeedback.lightImpact();
+    a.onTap();
+  }
+
   final bool visible;
   final List<SelectionAction> actions;
 
@@ -1008,13 +1032,11 @@ class CollectionSelectionBar extends StatelessWidget {
                       child: Semantics(
                         button: true,
                         label: a.label,
+                        onTap: () => _run(a),
                         excludeSemantics: true,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            a.onTap();
-                          },
+                          onTap: () => _run(a),
                           child: SizedBox(
                             height: 60,
                             child: Column(

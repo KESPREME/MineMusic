@@ -7,6 +7,9 @@ import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart
 import 'package:provider/provider.dart';
 
 class _MockMusicProvider extends ChangeNotifier implements MusicProvider {
+  @override
+  bool get isPlayerExpanded => false; // a toast asks where to sit
+
   Track? _lastPlayedNext;
   Track? _lastAddedToQueue;
   Track? _currentTrack;
