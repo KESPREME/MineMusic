@@ -14,6 +14,16 @@ import '../../components/m3_loading_indicator.dart';
 import '../../sheets/m3_artist_sheet.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../sheets/m3_song_sheets.dart';
+import '../../tokens/m3_corners.dart';
+import '../m3_art.dart';
+import 'm3_library_parts.dart';
+
+/// The picture at the head of the menu.
+Widget m3MenuCover(String url, {IconData icon = Icons.album_rounded}) =>
+    ClipRRect(
+      borderRadius: BorderRadius.circular(M3Corners.medium),
+      child: M3Art(url, icon: icon),
+    );
 
 /// What an added row of the sheet gets to work with.
 typedef M3CollectionCall = ({
@@ -185,12 +195,12 @@ class _BodyState extends State<_Body> {
     for (final t in tracks.reversed) {
       widget.music.playNext(t);
     }
-    _tell('Playing next: ${tracks.length} songs');
+    _tell('Playing next: ${m3Count(tracks.length)}');
   }
 
   Future<void> _queue(List<Track> tracks) async {
     widget.music.addListToQueue(tracks);
-    _tell('Added ${tracks.length} songs to the queue');
+    _tell('Added ${m3Count(tracks.length)} to the queue');
   }
 
   Future<void> _download(List<Track> tracks) async {

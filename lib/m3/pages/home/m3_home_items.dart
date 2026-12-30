@@ -17,7 +17,8 @@ import '../../components/m3_snack.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_corners.dart';
 import 'm3_cards.dart';
-import 'm3_collection_sheet.dart';
+import '../library/m3_collection_sheet.dart';
+import 'm3_play_collection.dart';
 
 /// The page of an album or playlist id.
 Widget m3CollectionPage(
@@ -88,10 +89,10 @@ VoidCallback? m3HoldHomeItem(BuildContext context, HomeItem item) {
           context,
           title: item.title,
           subtitle: item.subtitle,
-          artworkUrl: item.artworkUrl,
+          cover: m3MenuCover(item.artworkUrl),
           collectionId: homeCollectionId(item),
           artistName: homeItemArtist(item),
-          load: () => loadHomeCollectionTracks(music, item),
+          loadTracks: () => loadHomeCollectionTracks(music, item),
         );
   }
   final track = homeItemToTrack(item);

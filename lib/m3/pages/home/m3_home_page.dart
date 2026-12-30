@@ -4,12 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../core/navigation/root_navigator.dart';
 import '../../../models/discover_models.dart';
 import '../../../models/track.dart';
 import '../../../presentation/home/home_shelf_plan.dart';
 import '../../../providers/music_provider.dart';
-import '../../../screens/login_screen.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/home/home_models.dart';
 import '../../../services/innertube/innertube_service.dart';
@@ -20,7 +18,9 @@ import '../../components/m3_chip.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_loading_indicator.dart';
 import '../../sheets/m3_artist_sheet.dart' show m3PrimaryArtist;
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
+import '../more/m3_sign_in_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_account_button.dart';
 import 'm3_cards.dart';
@@ -438,8 +438,7 @@ class _M3HomePageState extends State<M3HomePage> {
                 message: 'Get picks from your own listening',
                 action: M3Button(
                   label: 'Sign in',
-                  onPressed: () => pushAboveShell<void>(
-                      context, const LoginScreen(addAnotherAccount: false)),
+                  onPressed: () => openM3SignIn(context),
                 ),
               ),
             ),

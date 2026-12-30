@@ -13,6 +13,7 @@ import '../../components/m3_press.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_cards.dart';

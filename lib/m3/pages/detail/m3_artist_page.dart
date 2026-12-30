@@ -17,6 +17,7 @@ import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import '../more/m3_account_page.dart';
@@ -342,8 +343,8 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
                 : null,
           ),
         ),
-        M3Arrive(
-          sliver: M3SongRows(
+        M3FadeIn.sliver(
+          child: M3SongRows(
             tracks: shown,
             // The queue is every top song, shown or not.
             onPlay: (i) => context

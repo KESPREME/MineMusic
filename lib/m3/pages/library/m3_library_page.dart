@@ -7,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../models/playlist.dart';
 import '../../../models/track.dart';
 import '../../../providers/music_provider.dart';
-import '../../../screens/replay_screen.dart';
 import '../../../services/innertube/library_playlists_parser.dart';
 import '../../../services/session/session_store.dart';
 import '../../../widgets/song_sheet_plan.dart';
@@ -30,13 +29,17 @@ import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../detail/m3_playlist_sheets.dart';
 import '../m3_page.dart';
+import '../more/m3_replay_page.dart';
+import '../more/m3_route.dart';
 import '../m3_song_rows.dart';
 import 'm3_collections.dart';
 import 'm3_library_parts.dart';
 import 'm3_library_search_page.dart';
 import 'm3_playlist_actions.dart';
 import 'm3_shifter.dart';
+import '../m3_art.dart';
 
 /// In the order the glass library stores its own sort.
 enum M3LibrarySort {
@@ -150,7 +153,7 @@ class _M3LibraryPageState extends State<M3LibraryPage>
       .push(MaterialPageRoute<void>(builder: (_) => page));
 
   Future<void> _create() async {
-    final made = await showM3PlaylistEditor(context);
+    final made = await showM3PlaylistEditSheet(context);
     if (made == null || !mounted) return;
     _push(m3PlaylistPage(made));
   }
@@ -552,7 +555,7 @@ class _Pinned extends StatelessWidget {
                 label: 'Replay',
                 icon: Icons.auto_awesome_rounded,
                 variant: M3ButtonVariant.tonal,
-                onPressed: () => ReplayScreen.open(context),
+                onPressed: () => m3Push<void>(context, const M3ReplayPage()),
               ),
               M3Button(
                 label: 'Import',

@@ -1,11 +1,9 @@
-import 'dart:io';
-
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/music_provider.dart';
 import '../../../widgets/artist_picker_sheet.dart' show ArtistPickerSheet;
-import '../../../widgets/fallback_network_image.dart';
 import '../../components/m3_press.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../shapes/m3_shapes.dart';
@@ -13,38 +11,7 @@ import '../../sheets/m3_sheet_parts.dart' show m3CoverProvider;
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
-
-/// A cover filling its box, with a plain tonal face until it arrives.
-class M3Art extends StatelessWidget {
-  const M3Art(this.url,
-      {super.key, this.icon = Icons.music_note_rounded, this.width = 320});
-
-  final String url;
-  final IconData icon;
-
-  /// How wide it is decoded, in pixels.
-  final int width;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final blank = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(child: Icon(icon, color: scheme.onSurfaceVariant)),
-    );
-    if (url.isEmpty) return blank;
-    if (url.startsWith('file:') || !url.contains('://')) {
-      return Image.file(
-        url.startsWith('file:') ? File.fromUri(Uri.parse(url)) : File(url),
-        fit: BoxFit.cover,
-        cacheWidth: width,
-        errorBuilder: (_, __, ___) => blank,
-      );
-    }
-    return FallbackNetworkImage.forUrl(url,
-        placeholder: blank, memCacheWidth: width);
-  }
-}
+import '../m3_art.dart';
 
 /// Height of the two caption lines under a card, at the reader's text size.
 double m3CaptionHeight(BuildContext context) {
@@ -56,7 +23,7 @@ double m3CaptionHeight(BuildContext context) {
 DateTime _lastOpen = DateTime.fromMillisecondsSinceEpoch(0);
 void m3OpenOnce(VoidCallback open) {
   final now = DateTime.now();
-  if (now.difference(_lastOpen) < const Duration(milliseconds: 250)) return;
+  if (now.difference(_lastOpen) < kDoubleTapTimeout) return;
   _lastOpen = now;
   open();
 }

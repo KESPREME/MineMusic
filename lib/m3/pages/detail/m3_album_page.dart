@@ -23,6 +23,7 @@ import '../../components/m3_snack.dart';
 import '../../sheets/m3_artist_sheet.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_detail_art.dart';
@@ -450,8 +451,8 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
           ),
         )
       else
-        M3Arrive(
-          sliver: M3SongRows(
+        M3FadeIn.sliver(
+          child: M3SongRows(
             tracks: [for (final i in shown) ordered[i]],
             origin: SongSheetOrigin.album,
             // The queue is the whole album in the order shown.

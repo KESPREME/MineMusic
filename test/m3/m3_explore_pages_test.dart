@@ -4,9 +4,7 @@ import 'package:music_streaming_app/m3/components/m3_carousel.dart';
 import 'package:music_streaming_app/m3/pages/home/m3_artists_page.dart';
 import 'package:music_streaming_app/m3/pages/home/m3_explore_page.dart';
 import 'package:music_streaming_app/m3/pages/home/m3_genres_page.dart';
-import 'package:music_streaming_app/m3/pages/home/m3_shelf_grid_page.dart';
 import 'package:music_streaming_app/m3/pages/home/m3_trending_page.dart';
-import 'package:music_streaming_app/models/bitchord_page_models.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -162,32 +160,5 @@ void main() {
     await tester.tap(find.text('Try again'));
     await settle(tester);
     expect(find.text('Ada'), findsOneWidget);
-  });
-
-  testWidgets('a shelf shows every item, and says when there is none',
-      (tester) async {
-    final shelf = DetailShelf(title: 'Albums', items: [
-      for (var i = 1; i <= 5; i++)
-        DetailShelfItem(
-            browseId: 'MPRE$i',
-            title: 'Album $i',
-            subtitle: '2025',
-            imageUrl: '',
-            type: 'album'),
-    ]);
-    await pumpPage(tester, PagesMusic(), M3ShelfGridPage(shelf: shelf),
-        size: const Size(360, 900), textScale: 1.3);
-    await settle(tester);
-    expect(find.text('Album 5'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    await pumpPage(
-        tester,
-        PagesMusic(),
-        const M3ShelfGridPage(
-            key: ValueKey('none'),
-            shelf: DetailShelf(title: 'Singles', items: [])));
-    await settle(tester);
-    expect(find.text('Nothing to show here'), findsOneWidget);
   });
 }

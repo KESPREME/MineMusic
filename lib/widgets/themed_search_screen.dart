@@ -8,15 +8,17 @@ import '../m3/pages/search/m3_search_page.dart';
 /// Switches between SearchScreen (Glassmorphism) and M3SearchPage (Material You)
 class ThemedSearchScreen extends StatelessWidget {
   final void Function(Widget screen)? onPushDetail;
-  const ThemedSearchScreen({super.key, this.onPushDetail});
+  final String? initialQuery;
+  const ThemedSearchScreen({super.key, this.onPushDetail, this.initialQuery});
 
   @override
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     
     return themeProvider.isMaterialYou
-        ? M3SearchPage(onPushDetail: onPushDetail)
-        : SearchScreen(onPushDetail: onPushDetail);
+        ? M3SearchPage(onPushDetail: onPushDetail, initialQuery: initialQuery)
+        : SearchScreen(
+            onPushDetail: onPushDetail, initialQuery: initialQuery);
   }
 }
 

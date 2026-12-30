@@ -23,12 +23,13 @@ import '../../components/m3_carousel.dart';
 import '../../components/m3_track_row.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
+import '../library/m3_playlist_actions.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import 'm3_cards.dart';
-import 'm3_collection_sheet.dart';
 import 'm3_home_items.dart';
-import 'm3_home_parts.dart';
 import 'm3_quick_picks.dart';
+import '../m3_art.dart';
 
 /// Plays [track] with [list] after it, as every Home shelf does.
 void m3PlayInList(BuildContext context, Track track, List<Track> list,
@@ -152,13 +153,10 @@ class M3Hero extends StatelessWidget {
             semanticLabel: (i) =>
                 'Play ${tracks[i].trackName}, ${tracks[i].artistName}',
             onTap: (i) => m3PlayInList(context, tracks[i], tracks),
-            itemBuilder: (context, i) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onLongPress: () => m3SongOptions(context, tracks[i]),
-              child: M3Art(
-                  ImageQualityUtils.getHighResArtwork(tracks[i].albumArtUrl),
-                  width: 800),
-            ),
+            onLongPress: (i) => m3SongOptions(context, tracks[i]),
+            itemBuilder: (context, i) => M3Art(
+                ImageQualityUtils.getHighResArtwork(tracks[i].albumArtUrl),
+                width: 800),
             labelBuilder: (context, i) => DecoratedBox(
               decoration: BoxDecoration(
                 color: scheme.surfaceContainerHigh,
@@ -637,7 +635,7 @@ class M3YourPlaylists extends StatelessWidget {
                 playlistImage: p.imageUrl,
                 cachedTracks: p.tracks,
               ),
-              onLongPress: () => showM3PlaylistSheet(context, p),
+              onLongPress: () => showM3PlaylistMenu(context, p),
               action: M3PlayDisc(
                 title: p.name,
                 emptyMessage: '"${p.name}" is empty',

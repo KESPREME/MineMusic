@@ -9,6 +9,7 @@ import '../../../providers/music_provider.dart';
 import '../../../services/innertube/innertube_service.dart';
 import '../../../widgets/themed_artist_detail_screen.dart';
 import '../../components/m3_empty.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import 'm3_cards.dart';
 import 'm3_home_parts.dart';

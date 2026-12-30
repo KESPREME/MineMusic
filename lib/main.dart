@@ -23,6 +23,7 @@ import 'core/perf_trace.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
+import 'm3/pages/home/m3_explore_page.dart';
 import 'm3/player/m3_mini_bar.dart';
 import 'm3/theme/m3_theme.dart';
 import 'package:palette_generator/palette_generator.dart';
@@ -336,7 +337,7 @@ class _MyAppState extends State<MyApp> {
         Navigator.push(
           navContext,
           MaterialPageRoute(
-            builder: (_) => SearchScreen(initialQuery: link.query),
+            builder: (_) => ThemedSearchScreen(initialQuery: link.query),
           ),
         );
         break;
@@ -456,6 +457,20 @@ class _ThemedExploreScreenState extends State<ThemedExploreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (context.select<ThemeProvider, bool>((t) => t.isMaterialYou)) {
+      if (_controller != null) {
+        // Glass was here, whose feed hides the player.
+        _controller = null;
+        final music = context.read<MusicProvider>();
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => music.setHideMiniPlayer(false));
+      }
+      return M3ExplorePage(
+        isActive: widget.isActive,
+        onDiscover: () => ExploreScreen.open(context,
+            seed: context.read<MusicProvider>().currentTrack),
+      );
+    }
     return ChangeNotifierProvider<ExploreController>(
       create: (ctx) {
         final c = bootstrapExploreController(ctx, autoStart: false);
@@ -568,7 +583,8 @@ class _MainScreenState extends State<MainScreen> {
     _tabState.value = (index: index, searchMode: false);
     final session = SessionStore.instance;
     unawaited(session.saveUi(session.ui.copyWith(tab: index == 1 ? 0 : index)));
-    if (isExplore) {
+    // Glass explores by playing, a page for each song. Material You lists.
+    if (isExplore && !context.read<ThemeProvider>().isMaterialYou) {
       context.read<MusicProvider>().setHideMiniPlayer(true);
     } else if (wasExplore) {
       context.read<MusicProvider>().setHideMiniPlayer(false);

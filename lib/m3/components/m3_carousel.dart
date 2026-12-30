@@ -40,6 +40,7 @@ class M3Carousel extends StatefulWidget {
     required this.semanticLabel,
     this.labelBuilder,
     this.onTap,
+    this.onLongPress,
     this.layout = M3CarouselLayout.multiBrowse,
     this.height = 220,
     this.itemExtent = 186,
@@ -58,6 +59,7 @@ class M3Carousel extends StatefulWidget {
   final IndexedWidgetBuilder? labelBuilder;
 
   final ValueChanged<int>? onTap;
+  final ValueChanged<int>? onLongPress;
   final M3CarouselLayout layout;
   final double height;
 
@@ -118,6 +120,9 @@ class M3CarouselState extends State<M3Carousel> {
           )
         : M3Press(
             onTap: () => onTap(i),
+            onLongPress: widget.onLongPress == null
+                ? null
+                : () => widget.onLongPress!(i),
             semanticLabel: label,
             stateLayerShape: (_) => const RoundedRectangleBorder(),
             builder: (context, pressed, states) => image,

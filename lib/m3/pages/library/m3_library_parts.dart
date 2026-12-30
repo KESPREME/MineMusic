@@ -10,35 +10,6 @@ import '../../tokens/m3_type.dart';
 String m3Count(int n, [String one = 'song', String? many]) =>
     n == 1 ? '1 $one' : '$n ${many ?? '${one}s'}';
 
-/// A cover that fills its box, with a glyph while there is none.
-class M3Art extends StatelessWidget {
-  const M3Art(this.url, {super.key, this.icon = Icons.music_note_rounded});
-
-  final String url;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final blank = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(child: Icon(icon, color: scheme.onSurfaceVariant)),
-    );
-    final image = m3CoverProvider(url);
-    if (image == null) return blank;
-    return Image(
-      image: ResizeImage.resizeIfNeeded(400, null, image),
-      fit: BoxFit.cover,
-      width: double.infinity,
-      height: double.infinity,
-      gaplessPlayback: true,
-      errorBuilder: (_, __, ___) => blank,
-      frameBuilder: (_, child, frame, sync) =>
-          sync || frame != null ? child : blank,
-    );
-  }
-}
-
 /// One choice of several, in a sheet. Returns the one picked.
 Future<T?> showM3Choice<T>(
   BuildContext context, {

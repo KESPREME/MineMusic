@@ -15,27 +15,37 @@ import '../../../widgets/themed_trending_now_screen.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_carousel.dart';
 import '../../components/m3_empty.dart';
+import '../../components/m3_press.dart';
+import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_artist_sheet.dart' show m3PrimaryArtist;
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../library/m3_collection_sheet.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_cards.dart';
-import 'm3_collection_sheet.dart';
 import 'm3_genres_page.dart';
 import 'm3_home_items.dart';
 import 'm3_home_page.dart' show M3MoodsLoader, m3LoadMoods;
 import 'm3_home_parts.dart';
 import 'm3_home_sections.dart';
+import '../m3_art.dart';
 
 /// The Explore tab: what is new, what is charting, moods and artists.
 class M3ExplorePage extends StatefulWidget {
   const M3ExplorePage(
-      {super.key, this.isActive = true, this.loadMoods = m3LoadMoods});
+      {super.key,
+      this.isActive = true,
+      this.onDiscover,
+      this.loadMoods = m3LoadMoods});
 
   /// Nothing is asked of the network until the tab is first looked at.
   final bool isActive;
+
+  /// Opens the feed of songs to swipe through; null leaves its card out.
+  final VoidCallback? onDiscover;
   final M3MoodsLoader loadMoods;
 
   @override
@@ -108,7 +118,10 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
         : music.trendingTracks;
     final empty = releases.isEmpty && trending.isEmpty && _moods.isEmpty;
 
-    final slivers = <Widget>[];
+    final slivers = <Widget>[
+      if (widget.onDiscover case final open? when !music.isOfflineMode)
+        SliverToBoxAdapter(child: _Discover(onTap: open)),
+    ];
     if (empty) {
       if (_loading) {
         slivers.add(const M3Wait());
@@ -210,6 +223,67 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
   }
 }
 
+/// The way into the feed: one song at a time, picked for the listener.
+class _Discover extends StatelessWidget {
+  const _Discover({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final type = M3Type.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(kM3PageSide, 8, kM3PageSide, 0),
+      child: M3Press(
+        onTap: onTap,
+        semanticLabel: 'Discover. Swipe through songs picked for you',
+        builder: (context, pressed, states) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.tertiaryContainer,
+            borderRadius:
+                BorderRadius.circular(M3Corners.extraLarge - 12 * pressed),
+          ),
+          child: ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Discover',
+                            style: type.emphasized.headlineSmall!.copyWith(
+                                color: scheme.onTertiaryContainer)),
+                        const SizedBox(height: 4),
+                        Text('Swipe through songs picked for you',
+                            style: type.baseline.bodyMedium!.copyWith(
+                                color: scheme.onTertiaryContainer)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  DecoratedBox(
+                    decoration: ShapeDecoration(
+                        color: scheme.tertiary,
+                        shape: M3ShapeBorder(M3Shapes.cookie9Sided)),
+                    child: SizedBox.square(
+                      dimension: 64,
+                      child: Icon(Icons.swipe_vertical_rounded,
+                          size: 28, color: scheme.onTertiary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// New albums and singles, large and small side by side.
 class _Releases extends StatefulWidget {
   const _Releases({super.key, required this.releases});
@@ -246,10 +320,10 @@ class _ReleasesState extends State<_Releases> {
       context,
       title: t.trackName,
       subtitle: t.artistName,
-      artworkUrl: t.albumArtUrl,
+      cover: m3MenuCover(t.albumArtUrl),
       collectionId: t.id,
       artistName: t.artistName,
-      load: () => loadCollectionTracks(music, t.id),
+      loadTracks: () => loadCollectionTracks(music, t.id),
     );
   }
 
@@ -275,13 +349,10 @@ class _ReleasesState extends State<_Releases> {
             semanticLabel: (i) =>
                 '${releases[i].trackName}, ${releases[i].artistName}',
             onTap: (i) => _open(releases[i]),
+            onLongPress: (i) => _hold(releases[i]),
             itemBuilder: (context, i) {
               final t = releases[i];
-              final art = GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onLongPress: () => _hold(t),
-                child: _art(t),
-              );
+              final art = _art(t);
               if (_isSong(t)) return art;
               return M3Open(
                 key: _keys.putIfAbsent(t.id, GlobalKey<M3OpenState>.new),

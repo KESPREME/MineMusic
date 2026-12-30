@@ -13,6 +13,7 @@ import '../../tokens/m3_type.dart';
 import '../m3_page.dart';
 import 'm3_library_parts.dart';
 import 'm3_playlist_actions.dart';
+import '../m3_art.dart';
 
 /// One finished import.
 class M3ImportResult {

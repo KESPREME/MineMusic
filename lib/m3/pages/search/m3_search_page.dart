@@ -25,12 +25,14 @@ import '../../components/m3_search_field.dart';
 import '../../components/m3_track_row.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_corners.dart';
+import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../library/m3_collection_sheet.dart';
 import '../library/m3_library_parts.dart';
 import '../library/m3_playlist_actions.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import '../m3_art.dart';
 
 const _kinds = {
   SearchKind.songs: 'Songs',
@@ -105,7 +107,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
   void _changed() {
     _debounce?.cancel();
     if (_words.text == _query) return;
-    _debounce = Timer(const Duration(milliseconds: 500), () {
+    _debounce = Timer(M3Motion.typingRest, () {
       if (!mounted) return;
       setState(() => _query = _words.text);
       if (_query.trim().isEmpty) {
@@ -506,10 +508,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
               : 'Playlist',
           collectionId: r.id,
           artistName: album && artist.isNotEmpty ? artist : null,
-          cover: ClipRRect(
-            borderRadius: BorderRadius.circular(M3Corners.medium),
-            child: M3Art(r.albumArtUrl, icon: Icons.album_rounded),
-          ),
+          cover: m3MenuCover(r.albumArtUrl),
           loadTracks: () => loadCollectionTracks(music, r.id),
         );
   }

@@ -16,6 +16,7 @@ import '../../components/m3_track_row.dart';
 import '../../player/m3_queue_rows.dart' show m3QueueCover;
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
+import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_detail_art.dart';
@@ -373,8 +374,8 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           ),
         )
       else
-        M3Arrive(
-          sliver: M3SongRows(
+        M3FadeIn.sliver(
+          child: M3SongRows(
             tracks: shown,
             origin: SongSheetOrigin.remotePlaylist,
             // The whole playlist is the queue, whatever is searched for.

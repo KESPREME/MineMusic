@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/navigation/root_navigator.dart';
-import '../../../screens/account_switcher_sheet.dart';
 import '../../../services/auth_service.dart';
 import '../../../widgets/account_button.dart' show AccountButton;
 import '../../../widgets/themed_settings_screen.dart';
@@ -13,6 +12,7 @@ import '../../motion/m3_spring.dart';
 import '../../tokens/m3_haptics.dart';
 import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
+import '../more/m3_account_page.dart';
 
 void m3OpenSettings(BuildContext context) =>
     pushAboveShell<void>(context, const ThemedSettingsScreen());
@@ -96,7 +96,7 @@ class _M3AccountButtonState extends State<M3AccountButton>
       onVerticalDragCancel: signedIn ? _drop : null,
       child: M3Press(
         onTap: () => signedIn
-            ? AccountSwitcherSheet.show(context)
+            ? openM3AccountSwitcher(context)
             : m3OpenSettings(context),
         semanticLabel: signedIn ? 'Account: $name' : 'Sign in',
         builder: (context, pressed, states) => ValueListenableBuilder<double>(

@@ -17,11 +17,13 @@ import '../../components/m3_loading_indicator.dart';
 import '../../components/m3_search_field.dart';
 import '../../components/m3_track_row.dart';
 import '../../tokens/m3_motion.dart';
+import '../detail/m3_playlist_sheets.dart';
 import '../m3_page.dart';
 import 'm3_collections.dart';
 import 'm3_library_parts.dart';
 import 'm3_playlist_actions.dart';
 import 'm3_shifter.dart';
+import '../m3_art.dart';
 
 // The keys the glass page saves under, so a choice holds in both themes.
 const String _sortPref = 'playlists_sort_v1';
@@ -109,7 +111,7 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
   }
 
   Future<void> _create() async {
-    final made = await showM3PlaylistEditor(context);
+    final made = await showM3PlaylistEditSheet(context);
     if (made != null && mounted) {
       Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => m3PlaylistPage(made)));

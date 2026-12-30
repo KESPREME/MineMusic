@@ -10,10 +10,8 @@ import '../../components/m3_empty.dart';
 import '../../components/m3_loading_indicator.dart';
 import '../../components/m3_search_field.dart';
 import '../../components/m3_snack.dart';
-import '../../motion/m3_spring.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_corners.dart';
-import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_page.dart';
 
@@ -342,43 +340,6 @@ class _M3AboutState extends State<M3About> {
       ),
     );
   }
-}
-
-/// Rows that have just arrived fade in, once.
-class M3Arrive extends StatefulWidget {
-  const M3Arrive({super.key, required this.sliver});
-
-  final Widget sliver;
-
-  @override
-  State<M3Arrive> createState() => _M3ArriveState();
-}
-
-class _M3ArriveState extends State<M3Arrive>
-    with SingleTickerProviderStateMixin {
-  late final M3Spring _in = M3Spring(vsync: this, value: 0);
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _in.animateTo(1, M3Motion.of(context).effectsSlow);
-    });
-  }
-
-  @override
-  void dispose() {
-    _in.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<double>(
-        valueListenable: _in,
-        child: widget.sliver,
-        builder: (context, t, child) =>
-            SliverOpacity(opacity: t.clamp(0.0, 1.0), sliver: child),
-      );
 }
 
 /// Songs on their way, after a short wait.
