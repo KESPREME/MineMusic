@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
+import 'package:music_streaming_app/design/glass/glass_materials.dart';
+import 'package:music_streaming_app/design/glass/painted_glass.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/detail_glass.dart';
 
 /// What can be proven about the glass chrome without a phone: it builds under
@@ -31,7 +34,79 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Shuffle'));
       await tester.pump();
       expect(taps, 1);
+      expect(find.byType(PaintedGlass), findsOneWidget);
+      expect(find.byType(lgw.GlassButton), findsNothing);
+    });
+
+    testWidgets('floating, it is the live glass', (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(_host(Center(
+        child: DetailGlassScope(
+          accent: Colors.orange,
+          placement: GlassPlacement.floating,
+          child: DetailGlassCircle(
+            icon: Icons.arrow_back_rounded,
+            label: 'Back',
+            placement: GlassPlacement.floating,
+            onTap: () => taps++,
+          ),
+        ),
+      )));
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pump();
+      expect(taps, 1);
       expect(find.byType(lgw.GlassButton), findsOneWidget);
+      expect(find.byType(PaintedGlass), findsNothing);
+    });
+
+    testWidgets('painted, it inflates under the finger, settles, and buzzes once', (tester) async {
+      final buzzes = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') buzzes.add(call.arguments);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      await tester.pumpWidget(_host(Center(
+        child: DetailGlassCircle(icon: Icons.shuffle_rounded, label: 'Shuffle', size: 56, onTap: () {}),
+      )));
+      double width() {
+        final box = tester.renderObject<RenderBox>(find.byType(PaintedGlass));
+        final left = box.localToGlobal(Offset.zero).dx;
+        return box.localToGlobal(Offset(box.size.width, 0)).dx - left;
+      }
+
+      final finger = await tester.startGesture(tester.getCenter(find.byType(PaintedGlass)));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(width(), greaterThan(58), reason: 'inflated while held');
+      expect(buzzes, isEmpty);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(width(), closeTo(56, 0.1), reason: 'back to rest');
+      expect(buzzes, hasLength(1));
+    });
+
+    testWidgets('a screen reader can press it', (tester) async {
+      final semantics = tester.ensureSemantics();
+      var taps = 0;
+      await tester.pumpWidget(_host(Center(
+        child: DetailActionRow(
+          accent: Colors.orange,
+          onPlay: () => taps++,
+          leading: DetailGlassCircle(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => taps++),
+          trailing: DetailGlassCircle(icon: Icons.download_rounded, label: 'Download', onTap: () => taps++),
+        ),
+      )));
+      for (final label in ['Shuffle', 'Play', 'Download']) {
+        final node = tester.getSemantics(find.bySemanticsLabel(label));
+        expect(node, isSemantics(isButton: true, hasTapAction: true), reason: label);
+        tester.semantics.tap(find.semantics.byLabel(label));
+      }
+      await tester.pump();
+      expect(taps, 3);
+      semantics.dispose();
     });
 
     testWidgets('a hold does not tap, and releasing it inside does', (tester) async {
@@ -42,7 +117,7 @@ void main() {
           child: DetailGlassCircle(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => taps++),
         ),
       )));
-      final g = await tester.startGesture(tester.getCenter(find.byType(lgw.GlassButton)));
+      final g = await tester.startGesture(tester.getCenter(find.byType(PaintedGlass)));
       await tester.pump(const Duration(milliseconds: 400));
       expect(taps, 0, reason: 'held down: nothing fires yet');
       await g.up();
@@ -73,7 +148,8 @@ void main() {
       await tester.pumpWidget(_host(Center(
         child: DetailGlassPill(width: 200, onTap: () => plays++),
       )));
-      expect(tester.getSize(find.byType(lgw.GlassButton)).width, 200);
+      expect(tester.getSize(find.byType(DetailGlassPill)).width, 200);
+      expect(tester.widget<Icon>(find.byIcon(Icons.play_arrow_rounded)).color, Colors.black);
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();
       expect(plays, 1);
@@ -112,6 +188,7 @@ void main() {
             padding: const EdgeInsets.all(12),
             child: DetailGlassScope(
               accent: Colors.orange,
+              placement: GlassPlacement.floating,
               child: DetailGlassCapsule(slots: [
                 DetailGlassSlot(icon: Icons.search_rounded, label: 'Search', onTap: () => taps[0]++),
                 DetailGlassSlot(icon: Icons.sort_rounded, label: 'Sort', onTap: () => taps[1]++),
