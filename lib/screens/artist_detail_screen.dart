@@ -14,12 +14,12 @@ import '../presentation/detail/detail_page_loader.dart';
 import '../presentation/detail/detail_palette.dart';
 import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
-import '../core/navigation/root_navigator.dart';
 import '../design/tokens/motion.dart';
 import '../services/auth_service.dart';
 import '../widgets/account_button.dart';
-import '../widgets/themed_settings_screen.dart';
+import 'account_screen.dart';
 import 'account_switcher_sheet.dart';
+import 'login_screen.dart';
 import '../utils/artwork_palette_resolver.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
 import '../widgets/baked_shadow.dart';
@@ -287,13 +287,15 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     }
   }
 
-  /// Signed in: the account switcher. Signed out: Settings, which is where
-  /// sign-in lives (the same two destinations as the avatar on Home).
+  /// Signed in: the account switcher. Signed out: straight to signing in, by
+  /// the same door as Settings.
   void _openAccount(AuthService? auth) {
-    if (auth != null && auth.isLoggedIn) {
+    if (auth == null) {
+      LoginScreen.open(context);
+    } else if (auth.isLoggedIn) {
       AccountSwitcherSheet.show(context);
     } else {
-      pushAboveShell<void>(context, const ThemedSettingsScreen());
+      AccountScreen.open(context);
     }
   }
 
@@ -358,19 +360,22 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: BakedShadowText(
-              _resolvedArtistName,
-              key: const ValueKey('artist_name'),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppFont.style(
-                color: Colors.white,
-                fontSize: 38,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -1.0,
-                height: 1.05,
-                shadows: const [Shadow(color: Color(0x66000000), blurRadius: 16)],
+            child: Semantics(
+              header: true,
+              child: BakedShadowText(
+                _resolvedArtistName,
+                key: const ValueKey('artist_name'),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppFont.style(
+                  color: Colors.white,
+                  fontSize: 38,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.0,
+                  height: 1.05,
+                  shadows: const [Shadow(color: Color(0x66000000), blurRadius: 16)],
+                ),
               ),
             ),
           ),
@@ -573,22 +578,27 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                       key: const PageStorageKey('top-songs'),
                       animation: _reveal,
                       index: 1,
-                      child: Selector<MusicProvider, ({Track? currentTrack, bool isPlaying})>(
-                        // Nothing to the grid unless the song is one of its own.
-                        selector: (_, mp) {
-                          final current = mp.currentTrack;
-                          final here = current != null && _shownSongs.any((s) => s.isSameTrackAs(current));
-                          return (currentTrack: here ? current : null, isPlaying: here && mp.isPlaying);
-                        },
-                        builder: (context, playbackState, _) => TopSongsPagerGrid(
-                          songs: _shownSongs,
-                          onSongTap: (queue, index) {
-                            context.read<MusicProvider>().playTrackList(queue, initialIndex: index);
+                      // The grid's rows are a fixed 60dp: past this the two
+                      // lines of a song no longer fit in one.
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.15,
+                        child: Selector<MusicProvider, ({Track? currentTrack, bool isPlaying})>(
+                          // Nothing to the grid unless the song is one of its own.
+                          selector: (_, mp) {
+                            final current = mp.currentTrack;
+                            final here = current != null && _shownSongs.any((s) => s.isSameTrackAs(current));
+                            return (currentTrack: here ? current : null, isPlaying: here && mp.isPlaying);
                           },
-                          currentTrack: playbackState.currentTrack,
-                          isPlaying: playbackState.isPlaying,
-                          accentColor: accentColor,
-                          palette: artPalette,
+                          builder: (context, playbackState, _) => TopSongsPagerGrid(
+                            songs: _shownSongs,
+                            onSongTap: (queue, index) {
+                              context.read<MusicProvider>().playTrackList(queue, initialIndex: index);
+                            },
+                            currentTrack: playbackState.currentTrack,
+                            isPlaying: playbackState.isPlaying,
+                            accentColor: accentColor,
+                            palette: artPalette,
+                          ),
                         ),
                       ),
                     ),

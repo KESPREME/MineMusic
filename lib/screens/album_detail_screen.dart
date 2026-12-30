@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../widgets/jelly_icon_button.dart';
+import '../widgets/jelly_press.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -88,6 +91,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
   /// The height of the header, for telling when it is scrolled off.
   double _headerHeight = 0;
 
+  /// Where the page rests with the top of the list under the bar.
+  double _listTop = 0;
+
+  /// The new order's arrival after a sort.
+  late final AnimationController _resort =
+      AnimationController(vsync: this, duration: Motion.normal, value: 1);
+  late final Animation<double> _resortIn = _resort.drive(CurveTween(curve: Motion.enter));
+
   final RouteEntrance _entrance = RouteEntrance();
   late final DetailPalette _palette = DetailPalette(_entrance);
 
@@ -159,6 +170,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     _canvas.dispose();
     _entrance.dispose();
     _reveal.dispose();
+    _resort.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -377,6 +389,48 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     }
   }
 
+  // ── Search and sort ────────────────────────────────────────────────────────
+
+  void _openSearch() {
+    setState(() => _isSearching = true);
+    // After the frame that adds the field: only then can the page rest there.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bringFieldIntoView());
+  }
+
+  void _closeSearch() {
+    setState(() {
+      _isSearching = false;
+      _searchQuery = '';
+      _searchController.clear();
+    });
+  }
+
+  /// The field under the bar, with the matches below it and above the keyboard.
+  void _bringFieldIntoView() {
+    if (!mounted || !_isSearching || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final to = math.min(_listTop, position.maxScrollExtent);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      position.jumpTo(to);
+      return;
+    }
+    // From below, only a last short stretch is travelled: gliding over every
+    // row would build each of them on the way. It also keeps the field on the
+    // screen when it takes focus, which would otherwise move the page itself.
+    if (position.pixels > to) position.jumpTo(math.max(0, to - 48));
+    position.animateTo(to, duration: Motion.emphasized, curve: Motion.standard);
+  }
+
+  /// A new order is read from its start, and fades in rather than cutting.
+  void _setSort(AlbumSort sort) {
+    if (sort == _sort) return;
+    setState(() => _sort = sort);
+    if (_scrollController.hasClients && _scrollController.offset > _listTop) {
+      _scrollController.jumpTo(_listTop);
+    }
+    if (!MediaQuery.disableAnimationsOf(context)) _resort.forward(from: 0);
+  }
+
   // ── Actions ────────────────────────────────────────────────────────────────
 
   void _toast(String message) =>
@@ -481,7 +535,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
             icon: Icon(s.icon),
             isSelected: s == _sort,
             trailing: s == _sort ? const Icon(Icons.check_rounded, size: 18) : null,
-            onTap: () => setState(() => _sort = s),
+            onTap: () => _setSort(s),
           ),
       ];
 
@@ -505,6 +559,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     required MusicProvider musicProvider,
   }) {
     final accent = pal.accent;
+    final hasArtist = _resolvedArtist?.isNotEmpty ?? false;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -512,44 +567,57 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: BakedShadowText(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppFont.style(
-                color: Colors.white,
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.7,
-                height: 1.1,
-                shadows: const [Shadow(color: Color(0x66000000), blurRadius: 14)],
+            child: Semantics(
+              header: true,
+              child: BakedShadowText(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppFont.style(
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.7,
+                  height: 1.1,
+                  shadows: const [Shadow(color: Color(0x66000000), blurRadius: 14)],
+                ),
               ),
             ),
           ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _openArtist(musicProvider),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
-              // Text only, so it can ease with the colours without the page
-              // being rebuilt.
-              child: ListenableBuilder(
-                listenable: _colours,
-                builder: (context, _) => DetailLateLine(
-                  text: _resolvedArtist,
-                  style: AppFont.style(
-                    color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
+          // A full-sized target that gives under the finger, round the words.
+          Semantics(
+            button: hasArtist,
+            child: JellyPress(
+              onTap: hasArtist ? () => _openArtist(musicProvider) : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    // Text only, so it can ease with the colours without the
+                    // page being rebuilt.
+                    child: ListenableBuilder(
+                      listenable: _colours,
+                      builder: (context, _) => DetailLateLine(
+                        text: _resolvedArtist,
+                        style: AppFont.style(
+                          color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 28),
             child: DetailLateLine(
               text: _isLoading ? null : metadataLine,
               textKey: const ValueKey('album_meta'),
@@ -560,7 +628,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           DetailActionRow(
             accent: accent,
             playLabel: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
@@ -607,6 +675,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     );
   }
 
+  void _openRowSheet(Track track) =>
+      ThemedOptionsSheet.show(context, origin: SongSheetOrigin.album, track: track);
+
   Widget _trackRow({required _Row row, required ArtworkPalette pal}) {
     final accent = pal.accent;
     final track = row.track;
@@ -627,9 +698,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
             palette: pal,
             child: Material(
               color: current ? accent.withValues(alpha: 0.12) : Colors.transparent,
-              child: InkWell(
+              child: Semantics(
+                button: true,
+                child: InkWell(
                 // The queue is the album in the order SHOWN, from this row.
                 onTap: () => _playFrom(order, row.queueIndex),
+                // The same sheet as the dots.
+                onLongPress: () => _openRowSheet(track),
                 splashColor: Colors.white.withValues(alpha: 0.08),
                 highlightColor: Colors.white.withValues(alpha: 0.04),
                 child: Padding(
@@ -644,6 +719,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                                 ? Icon(Icons.play_arrow_rounded, color: accent, size: 20)
                                 : Text(
                                     '$number',
+                                    maxLines: 1,
+                                    softWrap: false,
                                     style: AppFont.style(
                                       color: Colors.white.withValues(alpha: 0.45),
                                       fontSize: 16,
@@ -706,11 +783,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                       JellyIconButton(
                         tooltip: 'More',
                         icon: Icon(Icons.more_vert_rounded, color: Colors.white.withValues(alpha: 0.5), size: 20),
-                        onPressed: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.album, track: track),
+                        onPressed: () => _openRowSheet(track),
                       ),
                     ],
                   ),
                 ),
+              ),
               ),
             ),
           );
@@ -746,10 +824,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     // block always sits over the fade and never over the picture's subject.
     final heroH = (media.size.width / 0.92).clamp(media.padding.top + 56 + 262, 560.0);
     _headerHeight = heroH;
+    _listTop = math.max(0, heroH - media.padding.top - 60);
     _list();
     final rows = _rows;
     final title = _resolvedTitle ?? widget.albumName;
-    final hasAbout = _resolvedDescription != null && _resolvedDescription!.isNotEmpty;
+    // Out of the way while a query is typed: the matches sit under the field.
+    final hasAbout = (_resolvedDescription?.isNotEmpty ?? false) && _searchQuery.trim().isEmpty;
     // Where each block stands among those arriving after the skeleton.
     final firstRow = hasAbout ? 1 : 0;
 
@@ -762,7 +842,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
     final dl = _downloadState(musicProvider);
 
-    return Scaffold(
+    return PopScope<Object?>(
+      canPop: !_isSearching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSearching) _closeSearch();
+      },
+      child: Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
@@ -780,6 +865,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
           CustomScrollView(
             controller: _scrollController,
             physics: const BouncingScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverToBoxAdapter(
                 child: ImmersiveHeader(
@@ -800,17 +886,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
               if (_isSearching)
                 SliverToBoxAdapter(
+                  key: const ValueKey('search'),
                   child: DetailSearchField(
                     controller: _searchController,
                     onChanged: (val) => setState(() => _searchQuery = val),
-                    onClose: () {
-                      setState(() {
-                        _isSearching = false;
-                        _searchQuery = '';
-                        _searchController.clear();
-                      });
-                    },
+                    onClose: _closeSearch,
                     accentColor: pal.accent,
+                    // Focusing must not leave the field under the bar.
+                    scrollPadding: EdgeInsets.fromLTRB(20, media.padding.top + 68, 20, 20),
                   ),
                 ),
 
@@ -851,19 +934,22 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                     ),
                   ),
 
-                SliverPadding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 8),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) => DetailReveal(
-                        key: ValueKey('row:${rows[index].number}'),
-                        animation: _reveal,
-                        index: firstRow + index,
-                        child: _trackRow(row: rows[index], pal: pal),
+                SliverFadeTransition(
+                  opacity: _resortIn,
+                  sliver: SliverPadding(
+                    padding: const EdgeInsets.only(top: 8, bottom: 8),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => DetailReveal(
+                          key: ValueKey('row:${rows[index].number}'),
+                          animation: _reveal,
+                          index: firstRow + index,
+                          child: _trackRow(row: rows[index], pal: pal),
+                        ),
+                        childCount: rows.length,
+                        addRepaintBoundaries: true,
+                        addAutomaticKeepAlives: false,
                       ),
-                      childCount: rows.length,
-                      addRepaintBoundaries: true,
-                      addAutomaticKeepAlives: false,
                     ),
                   ),
                 ),
@@ -914,9 +1000,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                     child: ShelfCarousel(shelf: _shelves[i], artistNameHint: _resolvedArtist),
                   ),
                 ),
-
-                const SliverToBoxAdapter(child: SizedBox(height: 120)), // mini player + nav bar
               ],
+
+              // Room for the mini player and nav bar; while searching, enough
+              // that the field stays under the bar however few songs match.
+              SliverLayoutBuilder(
+                builder: (context, constraints) {
+                  final clearance = math.max(120.0, media.padding.bottom + 24);
+                  final hold = _isSearching
+                      ? _listTop + constraints.viewportMainAxisExtent - constraints.precedingScrollExtent
+                      : 0.0;
+                  return SliverToBoxAdapter(child: SizedBox(height: math.max(clearance, hold)));
+                },
+              ),
             ],
           ),
 
@@ -931,13 +1027,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
               DetailGlassSlot(
                 icon: _isSearching ? Icons.search_off_rounded : Icons.search_rounded,
                 label: _isSearching ? 'Close search' : 'Search in album',
-                onTap: () => setState(() {
-                  _isSearching = !_isSearching;
-                  if (!_isSearching) {
-                    _searchQuery = '';
-                    _searchController.clear();
-                  }
-                }),
+                onTap: _isSearching ? _closeSearch : _openSearch,
               ),
               DetailGlassSlot(
                 icon: Icons.sort_rounded,
@@ -955,6 +1045,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
           ),
         ],
       ),
+    ),
     );
   }
 }
