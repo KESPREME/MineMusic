@@ -47,7 +47,6 @@ public final class LockScreenActivity extends Activity implements LockPlayerView
     private LockPlayerView view;
     private boolean started;
     private boolean watchingTime;
-    private String songId = "";
     private String artKey = "";
     private int artRequest;
 
@@ -200,7 +199,6 @@ public final class LockScreenActivity extends Activity implements LockPlayerView
         view.setSong(string(metadata, MediaMetadataCompat.METADATA_KEY_TITLE),
                 string(metadata, MediaMetadataCompat.METADATA_KEY_ARTIST));
         showArt(metadata, id);
-        if (!id.equals(songId)) songId = id;
         onLyricsChanged();
         showPosition();
     }
