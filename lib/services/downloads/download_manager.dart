@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/track.dart';
+import '../app_platform.dart';
 import 'chunked_downloader.dart';
 
 String _jsonEncodeData(Object data) => jsonEncode(data);
@@ -25,6 +26,10 @@ List<dynamic> _jsonDecodeData(String s) => jsonDecode(s) as List<dynamic>;
 ///  - [onTransientFailure] lets the provider enqueue its generic retry op.
 ///  - [isOffline] / [isConnected] gate when downloads may run.
 ///  - [stopActiveTrack] is invoked before deleting a currently playing file.
+///  - [onNoSpace] says the queue has stopped for want of room.
+///
+/// Every song asked for and not yet on the phone is persisted, in the order it
+/// was asked for, and is back in the queue at the next start.
 ///  - [removeLocalTrackByPath] keeps the local-music list in sync when a
 ///    downloaded file disappears on disk.
 ///  - [artworkRecoveryPath] lets the palette engine recover legacy artwork.
@@ -39,6 +44,9 @@ class DownloadManager extends ChangeNotifier {
     required this.removeLocalTrackByPath,
     this.cachedStreamFile,
     this.onStaleStream,
+    this.onNoSpace,
+    this.freeSpace = AppPlatform.freeBytes,
+    this.queueWriteDelay = const Duration(milliseconds: 300),
     ChunkedDownloader? downloader,
     Future<Directory> Function()? baseDirectory,
     this.artworkTimeout = const Duration(seconds: 20),
@@ -53,6 +61,15 @@ class DownloadManager extends ChangeNotifier {
   /// resolve gets a fresh one.
   final void Function(String streamId)? onStaleStream;
 
+  /// The queue stopped because the phone is full.
+  final void Function()? onNoSpace;
+
+  /// Bytes free where [path] is, or null when that cannot be told.
+  final Future<int?> Function(String path) freeSpace;
+
+  /// Changes to the queue within this long are written once.
+  final Duration queueWriteDelay;
+
   /// How long a cover may go without a byte before the song stops waiting.
   final Duration artworkTimeout;
 
@@ -60,6 +77,13 @@ class DownloadManager extends ChangeNotifier {
   final Future<Directory> Function() _baseDirectory;
 
   static const String _metadataKey = 'downloadedTracks';
+  static const String _metadataCopyKey = '${_metadataKey}_unreadable';
+  static const String _queueKey = 'downloadQueue';
+
+  /// Room left over after a download, and what to wait for when the size of
+  /// the one that did not fit is unknown.
+  static const int _spareBytes = 5 * 1024 * 1024;
+  static const int _unknownNeedBytes = 50 * 1024 * 1024;
 
   /// Files at once. Each one uses [ChunkedDownloader.connections] connections,
   /// so 3 is already 12 parallel ranges.
@@ -85,6 +109,24 @@ class DownloadManager extends ChangeNotifier {
   final List<Track> _downloadQueue = [];
   Map<String, Map<String, dynamic>> _metadata = {};
   List<Track>? _downloadedTracksCache;
+
+  /// Every song asked for and not done with, in the order asked: queued,
+  /// running, or waiting to be retried.
+  final Map<String, Track> _pending = {};
+  bool _queueRestored = false;
+  Timer? _queueWrite;
+
+  /// Stored entries this build cannot read, written back as they were.
+  final List<Object?> _badEntries = [];
+
+  /// The stored library could not be read and there is nowhere to copy it:
+  /// nothing is saved over it.
+  bool _keepStored = false;
+
+  int? _spaceNeeded;
+
+  /// The queue is waiting for room on the phone.
+  bool get isPausedForSpace => _spaceNeeded != null;
 
   Map<String, double> get downloadProgress => Map.unmodifiable(_downloadProgress);
 
@@ -123,19 +165,34 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> loadMetadata() async {
     unawaited(_sweepStalePartials());
+    await _loadLibrary();
+    await _restoreQueue();
+  }
+
+  Future<void> _loadLibrary() async {
     try {
       final p = await SharedPreferences.getInstance();
       final s = p.getString(_metadataKey);
       if (s != null) {
-        final l = await compute(_jsonDecodeData, s);
+        final List<dynamic> l;
+        try {
+          l = await compute(_jsonDecodeData, s);
+        } catch (_) {
+          // Kept before anything is saved over it. One copy.
+          final copy = p.getString(_metadataCopyKey);
+          _keepStored = copy != s &&
+              (copy != null || !await p.setString(_metadataCopyKey, s));
+          rethrow;
+        }
         final dDir = await getDownloadsDirectory();
 
         // Filled aside: nobody sees (or saves) a half-loaded library.
         final loaded = <String, Map<String, dynamic>>{};
+        final bad = <Object?>[];
         for (var i in l) {
-          if (i['id'] != null && i['filePath'] != null && i['track'] != null) {
-            String storedPath = i['filePath'];
-            String id = i['id'];
+          try {
+            String storedPath = i['filePath'] as String;
+            String id = i['id'] as String;
 
             // Normalize path if it doesn't exist at stored location but exists
             // in the current downloads directory.
@@ -159,8 +216,13 @@ class DownloadManager extends ChangeNotifier {
                   ? DateTime.fromMillisecondsSinceEpoch(i['downloadDate'])
                   : null
             };
+          } catch (_) {
+            bad.add(i); // this one only
           }
         }
+        _badEntries
+          ..clear()
+          ..addAll(bad);
         // A download may have finished meanwhile.
         final finishedMeanwhile = _metadata.isNotEmpty;
         _metadata = {...loaded, ..._metadata};
@@ -169,11 +231,132 @@ class DownloadManager extends ChangeNotifier {
         notifyListeners();
         if (finishedMeanwhile) await _saveMetadataInternal();
       }
-      unawaited(_sweepStrayCovers());
+      // A cover whose song could not be read is not a stray.
+      if (_badEntries.isEmpty) unawaited(_sweepStrayCovers());
     } catch (e) {
       if (kDebugMode) debugPrint("DownloadManager: Error loading download metadata: $e");
       _metadata = {};
     }
+  }
+
+  // --- The queue on disk ------------------------------------------------------
+
+  /// Puts back what was waiting when the app last closed. A song that is on the
+  /// phone by now is dropped. Nothing starts here: see [processQueue].
+  Future<void> _restoreQueue() async {
+    if (_queueRestored) return;
+    final waiting = <String, Track>{};
+    var stored = false;
+    try {
+      final p = await SharedPreferences.getInstance();
+      final s = p.getString(_queueKey);
+      if (s != null) {
+        stored = true;
+        for (final entry in jsonDecode(s) as List<dynamic>) {
+          try {
+            final t = Track.fromJson(Map<String, dynamic>.from(entry as Map));
+            if (t.source != 'local' && !await _hasFile(t.id)) waiting[t.id] = t;
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      debugPrint('DownloadManager: the queue could not be read: $e');
+    }
+    // Older than anything asked for while this was being read.
+    final newer = Map<String, Track>.of(_pending);
+    _pending
+      ..clear()
+      ..addAll(waiting)
+      ..addAll(newer);
+    for (final t in waiting.values) {
+      if (_isDownloading[t.id] != true) _requeue(t);
+    }
+    _queueRestored = true;
+    if (stored || newer.isNotEmpty) _queueChanged();
+    if (_downloadQueue.isNotEmpty) notifyListeners();
+  }
+
+  Future<bool> _hasFile(String id) async {
+    final path = _metadata[id]?['filePath'] as String?;
+    if (path == null) return false;
+    final file = File(path);
+    return await file.exists() && await file.length() > _minValidFileBytes;
+  }
+
+  void _queueChanged() {
+    // Not before the stored queue has been read: the write would replace it.
+    if (!_queueRestored) return;
+    _queueWrite ??= Timer(queueWriteDelay, () => unawaited(_writeQueue()));
+  }
+
+  Future<void> _writeQueue() async {
+    _queueWrite = null;
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (_pending.isEmpty) {
+        await p.remove(_queueKey);
+      } else {
+        await p.setString(
+            _queueKey, jsonEncode([for (final t in _pending.values) t.toJson()]));
+      }
+    } catch (e) {
+      debugPrint('DownloadManager: the queue could not be saved: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_queueWrite != null) {
+      _queueWrite!.cancel();
+      unawaited(_writeQueue());
+    }
+    super.dispose();
+  }
+
+  /// Back into the queue, in its place in the order asked.
+  void _requeue(Track track) {
+    if (!_pending.containsKey(track.id) ||
+        _downloadQueue.any((t) => t.id == track.id)) {
+      return;
+    }
+    final order = _pending.keys.toList();
+    final mine = order.indexOf(track.id);
+    final at = _downloadQueue.indexWhere((t) => order.indexOf(t.id) > mine);
+    _downloadQueue.insert(at < 0 ? _downloadQueue.length : at, track);
+  }
+
+  void _done(String trackId) {
+    if (_pending.remove(trackId) != null) _queueChanged();
+  }
+
+  // --- Room on the phone --------------------------------------------------------
+
+  Future<void> _checkRoom(int needed, String path) async {
+    final free = await freeSpace(File(path).parent.path);
+    if (free != null && free < needed + _spareBytes) {
+      throw NoSpaceException(needed + _spareBytes);
+    }
+  }
+
+  void _pauseForSpace(Object e) {
+    final first = _spaceNeeded == null;
+    _spaceNeeded = (e is NoSpaceException ? e.needed : null) ?? _unknownNeedBytes;
+    if (first) onNoSpace?.call();
+  }
+
+  /// Tries the queue again: the listener asked for a download.
+  void resume() {
+    if (_spaceNeeded == null) return;
+    _spaceNeeded = null;
+    notifyListeners();
+    _processQueue();
+  }
+
+  Future<void> _resumeIfRoom() async {
+    final needed = _spaceNeeded;
+    if (needed == null) return;
+    final free = await freeSpace((await getDownloadsDirectory()).path);
+    if (free != null && free >= needed) resume();
   }
 
   Future<void> saveMetadata() => _saveMetadataInternal();
@@ -183,6 +366,7 @@ class DownloadManager extends ChangeNotifier {
   int _metadataSaves = 0;
 
   Future<void> _saveMetadataInternal() async {
+    if (_keepStored) return;
     final save = ++_metadataSaves;
     final l = _metadata.values
         .map((m) => {
@@ -193,6 +377,8 @@ class DownloadManager extends ChangeNotifier {
                   (m['downloadDate'] as DateTime?)?.millisecondsSinceEpoch,
               'track': (m['track'] as Track).toJson()
             })
+        .cast<Object?>()
+        .followedBy(_badEntries)
         .toList();
     try {
       final p = await SharedPreferences.getInstance();
@@ -244,7 +430,14 @@ class DownloadManager extends ChangeNotifier {
 
   // --- Core operations ------------------------------------------------------
 
-  Future<void> downloadTrack(Track track) async {
+  /// The listener asks for [track]. A queue paused for want of room is tried
+  /// again, what was already waiting first.
+  Future<void> downloadTrack(Track track) {
+    resume();
+    return _start(track);
+  }
+
+  Future<void> _start(Track track) async {
     final id = track.id;
     if (_isDownloading[id] == true) {
       onMessage("${track.trackName} downloading.");
@@ -260,6 +453,7 @@ class DownloadManager extends ChangeNotifier {
     if (_metadata.containsKey(id)) {
       if (await isTrackDownloaded(id)) {
         onMessage("${track.trackName} downloaded.");
+        _done(id);
         return;
       }
       if (_isDownloading[id] == true) return;
@@ -268,7 +462,7 @@ class DownloadManager extends ChangeNotifier {
       onMessage('Offline: Cannot download.');
       return;
     }
-    if (_concurrentDownloads >= _maxConcurrent) {
+    if (_concurrentDownloads >= _maxConcurrent || isPausedForSpace) {
       _addToQueue(track);
       return;
     }
@@ -286,6 +480,9 @@ class DownloadManager extends ChangeNotifier {
     _downloadProgress[id] = 0.0;
     _downloadCancelTokens[id] = cT;
     _concurrentDownloads++;
+    _pending.putIfAbsent(id, () => track);
+    _downloadQueue.removeWhere((t) => t.id == id);
+    _queueChanged();
     if (!_currentlyDownloadingTracks.any((t) => t.id == id)) {
       _currentlyDownloadingTracks.add(track);
     }
@@ -303,6 +500,7 @@ class DownloadManager extends ChangeNotifier {
       // byte. Copy it instead of fetching the song again.
       final cached = await cachedStreamFile?.call(id);
       if (cached != null && await File(cached).exists()) {
+        await _checkRoom(await File(cached).length(), fP);
         await File(cached).copy('$fP.tmp');
         if (await File(fP).exists()) await File(fP).delete();
         await File('$fP.tmp').rename(fP);
@@ -325,6 +523,7 @@ class DownloadManager extends ChangeNotifier {
         };
         await saveMetadata();
         _invalidateCache();
+        _done(id);
         onMessage("${track.trackName} downloaded.");
       } else {
         // File too small or missing - likely an error page or empty
@@ -335,10 +534,17 @@ class DownloadManager extends ChangeNotifier {
       final paused = _pausedIds.remove(id);
       if (paused) {
         // Connection dropped: keep the finished ranges, resume first.
-        if (!_downloadQueue.any((t) => t.id == id)) _downloadQueue.insert(0, track);
+        _requeue(track);
       } else if (cT.isCancelled || e is DownloadCancelled) {
+        _done(id);
         onMessage("${track.trackName} cancelled.");
         if (fP.isNotEmpty) await ChunkedDownloader.discardPartial(fP);
+      } else if (isOutOfSpace(e)) {
+        // The finished ranges stay, as in any pause; the half-written files go,
+        // for they are never resumed from and there is no room to spare.
+        if (fP.isNotEmpty) await _discardHalfWritten(fP);
+        _requeue(track);
+        _pauseForSpace(e);
       } else {
         onMessage('Download failed: ${track.trackName}');
         final transient = e is SocketException ||
@@ -356,9 +562,13 @@ class DownloadManager extends ChangeNotifier {
         if (transient) {
           // Finished ranges stay on disk: the retry resumes, it does not
           // start over.
-          onTransientFailure('Download: ${track.trackName}', () => downloadTrack(track));
-        } else if (fP.isNotEmpty) {
-          await ChunkedDownloader.discardPartial(fP);
+          onTransientFailure('Download: ${track.trackName}', () async {
+            // Cancelled meanwhile: it stays cancelled.
+            if (_pending.containsKey(id)) await _start(track);
+          });
+        } else {
+          _done(id);
+          if (fP.isNotEmpty) await ChunkedDownloader.discardPartial(fP);
         }
       }
     } finally {
@@ -377,6 +587,15 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  Future<void> _discardHalfWritten(String path) async {
+    for (final f in ChunkedDownloader.partialFiles(path).toList()) {
+      if (!f.path.endsWith('.tmp')) continue;
+      try {
+        await f.delete();
+      } catch (_) {}
+    }
+  }
+
   /// Resolves and fetches the song. An expired URL (403/410) is forgotten and
   /// resolved once more; the finished ranges are reused if the new URL is the
   /// same file.
@@ -386,6 +605,14 @@ class DownloadManager extends ChangeNotifier {
       final url = resolved?.url;
       if (url == null) throw Exception('No downloadable stream found.');
       if (cT.isCancelled) throw const DownloadCancelled();
+      // Where the URL says how big the song is, a full phone is told before
+      // anything is fetched. The ranges and the joined file exist together.
+      final size = ChunkedDownloader.contentLengthFromUrl(Uri.parse(url));
+      if (size != null) {
+        final have = ChunkedDownloader.partialFiles(path)
+            .fold<int>(0, (sum, f) => sum + f.lengthSync());
+        await _checkRoom(max(0, 2 * size - have), path);
+      }
       try {
         await _downloader.download(
           url: Uri.parse(url),
@@ -431,6 +658,7 @@ class DownloadManager extends ChangeNotifier {
 
   void cancelDownload(String trackId) {
     _downloadQueue.removeWhere((t) => t.id == trackId);
+    _done(trackId);
     _pausedIds.remove(trackId);
     _downloadCancelTokens[trackId]?.cancel('Cancelled by user.');
     notifyListeners();
@@ -456,6 +684,8 @@ class DownloadManager extends ChangeNotifier {
         if (await af.exists()) await af.delete();
       }
       _metadata.remove(trackId);
+      _downloadQueue.removeWhere((t) => t.id == trackId);
+      _done(trackId);
       await saveMetadata();
       _invalidateCache();
       onMessage("Removed $tn.");
@@ -539,6 +769,8 @@ class DownloadManager extends ChangeNotifier {
         _metadata.containsKey(track.id)) {
       return;
     }
+    _pending.putIfAbsent(track.id, () => track);
+    _queueChanged();
     _downloadQueue.add(track);
     onMessage('${track.trackName} queued.');
     notifyListeners();
@@ -548,22 +780,31 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _processQueue() async {
     // Fill every free slot, not one per finished download.
     while (_downloadQueue.isNotEmpty &&
+        !isPausedForSpace &&
         !isOffline() &&
         isConnected() &&
         _concurrentDownloads < _maxConcurrent) {
       final t = _downloadQueue.removeAt(0);
       notifyListeners();
       final before = _concurrentDownloads;
-      unawaited(downloadTrack(t));
-      // downloadTrack takes its slot only after an await (the downloaded
+      unawaited(_start(t));
+      // _start takes its slot only after an await (the downloaded
       // check); stop here rather than overfill, the finishing download calls
       // back in.
       if (_concurrentDownloads == before) break;
     }
   }
 
-  /// Kick the queue after connectivity/offline state changes.
-  void processQueue() => _processQueue();
+  /// Kick the queue: at start, and after connectivity, offline-mode or
+  /// lifecycle changes. A queue paused for want of room goes on only if there
+  /// is room now.
+  void processQueue() {
+    if (isPausedForSpace) {
+      unawaited(_resumeIfRoom());
+    } else {
+      _processQueue();
+    }
+  }
 
   void pauseAllDownloads({bool clearQueue = false}) {
     final ids = List<String>.from(_downloadCancelTokens.keys);
@@ -573,9 +814,15 @@ class DownloadManager extends ChangeNotifier {
       _downloadCancelTokens[id]?.cancel("Downloads paused");
     }
     if (ids.isNotEmpty && kDebugMode) debugPrint("Paused ${ids.length} downloads.");
-    if (clearQueue && _downloadQueue.isNotEmpty) {
-      _downloadQueue.clear();
-      notifyListeners();
+    if (clearQueue) {
+      if (_pending.isNotEmpty) {
+        _pending.clear();
+        _queueChanged();
+      }
+      if (_downloadQueue.isNotEmpty) {
+        _downloadQueue.clear();
+        notifyListeners();
+      }
     }
   }
 

@@ -923,6 +923,7 @@ for (final track in releases)
     },
     cachedStreamFile: (id) => _audioService.cachedAudioFile(id),
     onStaleStream: (streamId) => _streamResolution.invalidate(streamId),
+    onNoSpace: () => _tell('Not enough space on this phone'),
   );
   DownloadManager get downloads => _downloads;
 
@@ -2272,6 +2273,7 @@ for (final track in releases)
       case AppLifecycleState.resumed:
         // App returning to foreground - resume normal operation
         _startRetryTimer();
+        _downloads.processQueue(); // the listener may have made room
         // Force refresh palette if track changed while in background
         if (_currentTrack != null && paletteGenerator == null) {
           updatePalette();
@@ -6686,6 +6688,7 @@ for (final track in releases)
   /// Batch download multiple tracks - adds to queue efficiently
   Future<void> downloadTracks(List<Track> tracks,
       {bool skipDownloaded = true}) async {
+    _downloads.resume(); // what was waiting for room goes first
     int added = 0;
     for (final track in tracks) {
       if (skipDownloaded && await isTrackDownloaded(track.id)) continue;

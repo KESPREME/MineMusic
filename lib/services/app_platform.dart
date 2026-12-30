@@ -97,6 +97,15 @@ class AppPlatform {
     }
   }
 
+  /// Bytes free on the volume holding [path], or null when the host cannot say.
+  static Future<int?> freeBytes(String path) async {
+    try {
+      return await channel.invokeMethod<int>('freeBytes', {'path': path});
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Sends the task to the background, as Spotify and YouTube Music do on back
   /// from their root screen. Finishing the activity instead forgets the Flutter
   /// view and makes the next launch a cold one. Falls back to the normal exit

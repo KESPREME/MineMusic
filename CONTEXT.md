@@ -1533,3 +1533,11 @@ FAKE one - take turns with `tester.runAsync` and `pump` (see `letItRun` in `upda
   first. For these three there is ONE copy and a second failure does not replace it (the stored
   value is then left in place and nothing is saved over it). The listening log takes its copy back
   in as soon as it can be read. Clearing the history or the searches removes the copy too.
+
+## Downloads: the queue and a full phone
+
+- Every song asked for and not yet on the phone is in `downloadQueue` (prefs), in the order asked,
+  written once per burst of changes. Restored by `loadMetadata`; started by the connectivity kick.
+- Full phone (errno 28, or `freeBytes` against the URL's `clen`): the queue PAUSES, says
+  "Not enough space on this phone" once, keeps finished ranges. It goes on when a download is asked
+  for, or at a connectivity/lifecycle kick that finds room. No services, no WorkManager.
