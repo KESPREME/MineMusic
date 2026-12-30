@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
@@ -63,125 +65,221 @@ Color _withHsl(
 }
 
 /// Extracts and caches BitChord [ArtworkPalette] instances from artwork URLs.
+///
+/// The picture is decoded once, at [_kDecodeWidth], and quantised in a
+/// background isolate: it happens while an album or artist page is sliding in,
+/// and the UI isolate is also the audio thread.
 class ArtworkPaletteResolver {
   static const int _kMaxCacheEntries = 128;
+  static const int _kDecodeWidth = 128;
+  static const Duration _kLoadTimeout = Duration(seconds: 4);
+
+  /// Least recently read first.
   static final LinkedHashMap<String, ArtworkPalette> _cache = LinkedHashMap();
+  static final Map<String, Future<ArtworkPalette>> _inFlight = {};
+
+  /// Test seam: the picture behind a URL.
+  @visibleForTesting
+  static ImageProvider Function(String url)? debugProvider;
+
+  @visibleForTesting
+  static void debugClear() {
+    _cache.clear();
+    _inFlight.clear();
+  }
 
   /// Synchronously returns cached palette if previously extracted.
   static ArtworkPalette? getCached(String? imageUrl) {
     if (imageUrl == null || imageUrl.isEmpty) return null;
-    return _cache[imageUrl];
+    final hit = _cache.remove(imageUrl);
+    if (hit != null) _cache[imageUrl] = hit;
+    return hit;
   }
 
   /// Manually seeds the cache (e.g. for testing or pre-warmed art).
   static void putCached(String imageUrl, ArtworkPalette palette) {
+    _cache.remove(imageUrl);
     _cache[imageUrl] = palette;
+    while (_cache.length > _kMaxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
   }
 
   /// Extracts [ArtworkPalette] from [imageUrl] asynchronously.
-  /// If cached, returns immediately.
+  /// If cached, returns immediately. Calls that overlap share one extraction.
+  /// A failure answers [ArtworkPalette.defaultDark] and is not remembered.
   static Future<ArtworkPalette> resolve(
     String? imageUrl, {
     bool dark = true,
-  }) async {
+  }) {
     if (imageUrl == null || imageUrl.isEmpty) {
-      return ArtworkPalette.defaultDark;
+      return Future.value(ArtworkPalette.defaultDark);
     }
 
-    final cached = _cache[imageUrl];
-    if (cached != null) return cached;
+    final cached = getCached(imageUrl);
+    if (cached != null) return Future.value(cached);
 
+    final key = '$dark|$imageUrl';
+    return _inFlight[key] ??= _extract(imageUrl, dark).whenComplete(() {
+      _inFlight.remove(key); // block body: must not return a Future
+    });
+  }
+
+  static Future<ArtworkPalette> _extract(String imageUrl, bool dark) async {
     try {
-      final imageProvider = CachedNetworkImageProvider(imageUrl);
-      // BitChord ArtworkPalette.kt parity: clear filters so near-red/orange/skin/sand tones
-      // (e.g. The Slow Rush) and monochrome black/white sleeves are not discarded.
-      final paletteGen = await PaletteGenerator.fromImageProvider(
-        imageProvider,
-        size: const Size(128, 128),
-        maximumColorCount: 24,
-        filters: const [],
-      ).timeout(const Duration(seconds: 4));
-
-      final colors = paletteGen.paletteColors;
-      if (colors.isEmpty) {
-        return ArtworkPalette.defaultDark;
-      }
-
-      // 1. Dominant: Swatch with maximum population
-      var dominantSwatch = colors.first;
-      for (final swatch in colors) {
-        if (swatch.population > dominantSwatch.population) {
-          dominantSwatch = swatch;
-        }
-      }
-
-      // 2. Vibrant: Score saturation against sqrt(population)
-      // BitChord: hsl[1] * sqrt(swatch.population.toFloat())
-      var vibrantSwatch = colors.first;
-      var maxVibrantScore = -1.0;
-      for (final swatch in colors) {
-        final hsl = HSLColor.fromColor(swatch.color);
-        final score = hsl.saturation * sqrt(swatch.population);
-        if (score > maxVibrantScore) {
-          maxVibrantScore = score;
-          vibrantSwatch = swatch;
-        }
-      }
-
-      final dominantColor = dominantSwatch.color;
-      final vibrantColor = vibrantSwatch.color;
-
-      // 3. Bottom edge color (BitChord bottomEdgeColor parity):
-      // Calculate the arithmetic mean of the bottom 18% band of the artwork.
-      // With filters: const [], desert sand, warm earth, or monochrome edges are never rejected.
-      Color edgeColor = dominantColor;
-      try {
-        final edgeGen = await PaletteGenerator.fromImageProvider(
-          imageProvider,
-          size: const Size(128, 128),
-          region: const Rect.fromLTWH(0, 104, 128, 24), // Bottom 18% (128 * 0.18 ≈ 23)
-          maximumColorCount: 8,
-          filters: const [],
-        ).timeout(const Duration(milliseconds: 2500));
-
-        if (edgeGen.paletteColors.isNotEmpty) {
-          double totalWeight = 0;
-          double r = 0, g = 0, b = 0;
-          for (final pc in edgeGen.paletteColors) {
-            final w = pc.population.toDouble();
-            r += pc.color.r * 255.0 * w;
-            g += pc.color.g * 255.0 * w;
-            b += pc.color.b * 255.0 * w;
-            totalWeight += w;
-          }
-          if (totalWeight > 0) {
-            edgeColor = Color.fromARGB(
-              255,
-              (r / totalWeight).round().clamp(0, 255),
-              (g / totalWeight).round().clamp(0, 255),
-              (b / totalWeight).round().clamp(0, 255),
-            );
-          }
-        }
-      } catch (_) {
-        edgeColor = dominantColor;
-      }
-
-      final palette = fromColors(
-        dominantColor,
-        vibrantColor: vibrantColor,
-        edgeColor: edgeColor,
-        dark: dark,
-      );
-
-      _cache[imageUrl] = palette;
-      if (_cache.length > _kMaxCacheEntries) {
-        _cache.remove(_cache.keys.first);
-      }
+      final (rgba, width, height) = await _decodeSmall(imageUrl);
+      final palette =
+          await compute(_paletteInBackground, (rgba, width, height, dark));
+      if (palette == null) return ArtworkPalette.defaultDark;
+      putCached(imageUrl, palette);
       return palette;
     } catch (_) {
       return ArtworkPalette.defaultDark;
     }
+  }
+
+  /// The picture's RGBA bytes, [_kDecodeWidth] wide (never scaled up).
+  static Future<(Uint8List, int, int)> _decodeSmall(String imageUrl) async {
+    final provider = ResizeImage(
+      debugProvider?.call(imageUrl) ?? CachedNetworkImageProvider(imageUrl),
+      width: _kDecodeWidth,
+    );
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final loaded = Completer<ImageInfo>();
+    final listener = ImageStreamListener(
+      (info, _) {
+        if (loaded.isCompleted) {
+          info.dispose();
+        } else {
+          loaded.complete(info);
+        }
+      },
+      onError: (error, stack) {
+        if (!loaded.isCompleted) loaded.completeError(error, stack);
+      },
+    );
+    stream.addListener(listener);
+    try {
+      final info = await loaded.future.timeout(_kLoadTimeout);
+      try {
+        final data = await info.image.toByteData();
+        if (data == null) throw StateError('No pixels for $imageUrl');
+        return (
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          info.image.width,
+          info.image.height,
+        );
+      } finally {
+        info.dispose();
+      }
+    } catch (_) {
+      // Or the image cache hands the same failed load to the next attempt.
+      unawaited(provider.evict());
+      rethrow;
+    } finally {
+      stream.removeListener(listener);
+    }
+  }
+
+  static Future<ArtworkPalette?> _paletteInBackground(
+          (Uint8List, int, int, bool) picture) =>
+      paletteFromPixels(picture.$1, picture.$2, picture.$3, dark: picture.$4);
+
+  /// The palette of an RGBA picture, or null when it has no colour at all.
+  /// Pure Dart: it runs in a background isolate.
+  @visibleForTesting
+  static Future<ArtworkPalette?> paletteFromPixels(
+    Uint8List rgba,
+    int width,
+    int height, {
+    bool dark = true,
+  }) async {
+    final picture = EncodedImage(
+      rgba.buffer.asByteData(rgba.offsetInBytes, rgba.lengthInBytes),
+      width: width,
+      height: height,
+    );
+
+    // BitChord ArtworkPalette.kt parity: clear filters so near-red/orange/skin/sand tones
+    // (e.g. The Slow Rush) and monochrome black/white sleeves are not discarded.
+    final paletteGen = await PaletteGenerator.fromByteData(
+      picture,
+      maximumColorCount: 24,
+      filters: const [],
+    );
+
+    final colors = paletteGen.paletteColors;
+    if (colors.isEmpty) return null;
+
+    // 1. Dominant: Swatch with maximum population
+    var dominantSwatch = colors.first;
+    for (final swatch in colors) {
+      if (swatch.population > dominantSwatch.population) {
+        dominantSwatch = swatch;
+      }
+    }
+
+    // 2. Vibrant: Score saturation against sqrt(population)
+    // BitChord: hsl[1] * sqrt(swatch.population.toFloat())
+    var vibrantSwatch = colors.first;
+    var maxVibrantScore = -1.0;
+    for (final swatch in colors) {
+      final hsl = HSLColor.fromColor(swatch.color);
+      final score = hsl.saturation * sqrt(swatch.population);
+      if (score > maxVibrantScore) {
+        maxVibrantScore = score;
+        vibrantSwatch = swatch;
+      }
+    }
+
+    final dominantColor = dominantSwatch.color;
+    final vibrantColor = vibrantSwatch.color;
+
+    // 3. Bottom edge color (BitChord bottomEdgeColor parity):
+    // Calculate the arithmetic mean of the bottom 18% band of the artwork.
+    // With filters: const [], desert sand, warm earth, or monochrome edges are never rejected.
+    //
+    // The band is rows 104-128 of a 128-wide picture, scaled by the width. A
+    // picture wider than it is tall has no such rows, and its edge is the
+    // dominant colour.
+    Color edgeColor = dominantColor;
+    final scale = width / 128;
+    final band = Rect.fromLTRB(0, 104 * scale, width.toDouble(), width.toDouble());
+    if (band.bottom <= height) {
+      final edgeGen = await PaletteGenerator.fromByteData(
+        picture,
+        region: band,
+        maximumColorCount: 8,
+        filters: const [],
+      );
+
+      if (edgeGen.paletteColors.isNotEmpty) {
+        double totalWeight = 0;
+        double r = 0, g = 0, b = 0;
+        for (final pc in edgeGen.paletteColors) {
+          final w = pc.population.toDouble();
+          r += pc.color.r * 255.0 * w;
+          g += pc.color.g * 255.0 * w;
+          b += pc.color.b * 255.0 * w;
+          totalWeight += w;
+        }
+        if (totalWeight > 0) {
+          edgeColor = Color.fromARGB(
+            255,
+            (r / totalWeight).round().clamp(0, 255),
+            (g / totalWeight).round().clamp(0, 255),
+            (b / totalWeight).round().clamp(0, 255),
+          );
+        }
+      }
+    }
+
+    return fromColors(
+      dominantColor,
+      vibrantColor: vibrantColor,
+      edgeColor: edgeColor,
+      dark: dark,
+    );
   }
 
   /// Generates an [ArtworkPalette] directly from dominant, vibrant, and edge colors.
