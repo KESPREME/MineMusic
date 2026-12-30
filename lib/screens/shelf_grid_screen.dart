@@ -1,19 +1,15 @@
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
-import '../design/tokens/motion.dart';
 import '../models/bitchord_page_models.dart';
 import '../presentation/detail/detail_page_loader.dart';
 import '../presentation/detail/detail_palette.dart';
 import '../theme/app_font.dart';
-import '../utils/app_image_cache.dart';
 import '../utils/artwork_palette_resolver.dart';
-import '../widgets/art_placeholder.dart';
 import '../widgets/bitchord_detail/artwork_wash.dart';
 import '../widgets/bitchord_detail/detail_glass.dart';
-import '../widgets/bitchord_detail/shelf_carousel.dart' show openDetailShelfItem;
+import '../widgets/bitchord_detail/shelf_carousel.dart' show ShelfCover, openDetailShelfItem;
 import '../widgets/home_sections.dart' show PressableScale;
 
 /// Every item of a shelf as a grid ("Show all"), in the detail pages' own
@@ -277,26 +273,8 @@ class _GridCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                width: width,
-                height: width,
-                color: Colors.white.withValues(alpha: 0.08),
-                child: item.imageUrl.isEmpty
-                    ? const ArtPlaceholder(icon: Icons.album_rounded)
-                    : CachedNetworkImage(
-                        imageUrl: item.imageUrl,
-                        // The shelf card's decode: the picture just tapped
-                        // past is in the cache already.
-                        memCacheWidth: AppImageCache.cardMemCache,
-                        memCacheHeight: AppImageCache.cardMemCache,
-                        fit: BoxFit.cover,
-                        fadeInDuration: Motion.resolve(context, Motion.normal),
-                        errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.album_rounded),
-                      ),
-              ),
-            ),
+            // The shelf card's own cover: just tapped past, so in memory already.
+            ShelfCover(imageUrl: item.imageUrl, side: width),
             const SizedBox(height: 8),
             Text(
               item.title,

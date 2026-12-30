@@ -24,6 +24,22 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 
 ## CURRENT STATE (commit 7f6777a)
 
+### Album and artist pages, search (2026-12-30; goals: docs/GOALS.md, evidence: docs/research/)
+- **Opening.** `DetailPageLoader` + `RouteEntrance`: one load per page, applied once, after the page has
+  slid in; an answer for another load is dropped (generations). Colours (`artwork_palette_resolver`) and
+  the page JSON are worked out in background isolates; pages stay in memory for 10 min. Widget tests that
+  fake a successful InnerTube answer need `tester.runAsync`.
+- **First frame.** `DetailHeroPhoto` finds the tapped picture as it was DECODED (`cached_picture.dart`):
+  the size and the loader are part of the image cache's key. A new card size must be added to its lists.
+  Colours are `DetailPalette.neutral` until the picture is read, then ease (`DetailPaletteFade`, paint only).
+- **Header glass is painted** (`detail_glass.dart`); only the top bar is live. Its menu closes on system
+  Back (`_BackClosingMenu`): `lgw.GlassMenu` tells the navigator nothing.
+- **Swipe a row:** right is Play next, left is Add to queue.
+- **Search is a page of the shell** (`search_stage.dart`). The overlay only fades it in and out; once
+  landed it moves, by GlobalKey, into the shell's navigator, so a page pushed by ANYONE covers it. Never
+  put a full-screen layer above that navigator that a pushed page must hide. Material You keeps its overlay.
+- Search has no browse or genre grid (the owner disliked it): recent searches, or one quiet line.
+
 ### Glass detail pages (plan: docs/PLAN-glass-detail-pages.md)
 - **Full bleed, ONE surface** (`bitchord_detail/immersive_header.dart`): album and artist use `ImmersiveHeader`.
   `MergeBand`, `ArtworkFootFade`, `BitchordSliverAppBar` were deleted:

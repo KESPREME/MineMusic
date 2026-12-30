@@ -468,11 +468,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                           children: [
                             Row(
                               children: [
-                                if (track.isExplicit) ...[
-                                  const BitchordExplicitBadge(),
-                                  const SizedBox(width: 6),
-                                ],
-                                Expanded(
+                                Flexible(
                                   child: Text(
                                     track.trackName,
                                     maxLines: 1,
@@ -484,6 +480,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                     ),
                                   ),
                                 ),
+                                if (track.isExplicit) ...[
+                                  const SizedBox(width: 6),
+                                  const BitchordExplicitBadge(),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 3),

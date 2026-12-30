@@ -3,7 +3,7 @@
 // Album and artist page headers after BitChord's release / artist pages
 // (behaviour and numbers only; BitChord is GPLv3 and no code is copied):
 //   * a framed square sleeve on the flat palette colour, not a full-bleed hero;
-//   * one meta line, "Album · 2008 · 14 tracks · 59 min", built only from what
+//   * one meta line, "Album · 2008 · 14 songs · 59 min", built only from what
 //     the page knows (no invented year);
 //   * a shuffle circle, a white Play pill that takes the width, and one
 //     trailing circle;
@@ -20,7 +20,7 @@ export '../../models/bitchord_page_models.dart' show releaseKindFrom;
 import '../../utils/artwork_palette_resolver.dart';
 import 'shelf_carousel.dart' show ShelfCover;
 
-/// "Album · 2008 · 14 tracks · 59 min". Unknown parts are left out rather
+/// "Album · 2008 · 14 songs · 59 min". Unknown parts are left out rather
 /// than guessed; [totalSeconds] of 0 means the durations are unknown.
 String releaseMetaLine({
   String? kind,
@@ -31,7 +31,7 @@ String releaseMetaLine({
   final parts = <String>[
     if (kind != null && kind.trim().isNotEmpty) kind.trim(),
     if (year != null && year.trim().isNotEmpty) year.trim(),
-    if (trackCount > 0) '$trackCount ${trackCount == 1 ? 'track' : 'tracks'}',
+    if (trackCount > 0) '$trackCount ${trackCount == 1 ? 'song' : 'songs'}',
     if (totalSeconds > 0) releaseDurationText(totalSeconds),
   ];
   return parts.join(' · ');

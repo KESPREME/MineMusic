@@ -284,11 +284,7 @@ class _SongRow extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        if (song.isExplicit) ...[
-                          const BitchordExplicitBadge(),
-                          const SizedBox(width: 5),
-                        ],
-                        Expanded(
+                        Flexible(
                           child: Text(
                             song.trackName,
                             maxLines: 1,
@@ -300,6 +296,10 @@ class _SongRow extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (song.isExplicit) ...[
+                          const SizedBox(width: 5),
+                          const BitchordExplicitBadge(),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 2),

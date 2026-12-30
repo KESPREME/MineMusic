@@ -387,14 +387,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
   String _formatTotalDuration() {
     final totalSec = _seconds;
-    if (totalSec <= 0) return '${_tracks.length} songs';
+    final songs = '${_tracks.length} ${_tracks.length == 1 ? 'song' : 'songs'}';
+    if (totalSec <= 0) return songs;
     final mins = (totalSec / 60).round();
     if (mins < 60) {
-      return '${_tracks.length} songs, $mins min';
+      return '$songs, $mins min';
     } else {
       final hrs = mins ~/ 60;
       final remMins = mins % 60;
-      return '${_tracks.length} songs, $hrs hr $remMins min';
+      return '$songs, $hrs hr $remMins min';
     }
   }
 
@@ -754,11 +755,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                           children: [
                             Row(
                               children: [
-                                if (track.isExplicit) ...[
-                                  const BitchordExplicitBadge(),
-                                  const SizedBox(width: 6),
-                                ],
-                                Expanded(
+                                Flexible(
                                   child: Text(
                                     track.trackName,
                                     maxLines: 1,
@@ -770,6 +767,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                                     ),
                                   ),
                                 ),
+                                if (track.isExplicit) ...[
+                                  const SizedBox(width: 6),
+                                  const BitchordExplicitBadge(),
+                                ],
                               ],
                             ),
                             if (_namesAnother(track.artistName)) ...[

@@ -101,7 +101,7 @@ void main() {
     await pump(tester, page());
     expect(find.text('Road Trip'), findsWidgets);
     expect(tester.widget<Text>(find.byKey(const ValueKey('playlist_curator'))).data, 'Tems');
-    expect(find.text('Playlist · 3 tracks · 12 min'), findsOneWidget);
+    expect(find.text('Playlist · 3 songs · 12 min'), findsOneWidget);
   });
 
   testWidgets('glass Play, Shuffle and Download do what they say', (tester) async {

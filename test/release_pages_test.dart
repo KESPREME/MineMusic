@@ -57,12 +57,12 @@ void main() {
     test('kind · year · tracks · runtime', () {
       expect(
         releaseMetaLine(kind: 'Album', year: '2008', trackCount: 14, totalSeconds: 59 * 60),
-        'Album · 2008 · 14 tracks · 59 min',
+        'Album · 2008 · 14 songs · 59 min',
       );
     });
     test('unknown parts are left out, never invented', () {
-      expect(releaseMetaLine(kind: 'Album', trackCount: 3), 'Album · 3 tracks');
-      expect(releaseMetaLine(trackCount: 1), '1 track');
+      expect(releaseMetaLine(kind: 'Album', trackCount: 3), 'Album · 3 songs');
+      expect(releaseMetaLine(trackCount: 1), '1 song');
       expect(releaseMetaLine(trackCount: 0), '');
     });
     test('hours read as hours', () {
@@ -144,7 +144,7 @@ void main() {
 
     testWidgets('album: one honest meta line, durations, original track numbers', (tester) async {
       await pump(tester, albumPage());
-      expect(find.text('Album · 3 tracks · 12 min'), findsOneWidget);
+      expect(find.text('Album · 3 songs · 12 min'), findsOneWidget);
       expect(find.textContaining('2024'), findsNothing);
       expect(find.byKey(const ValueKey('duration_a1')), findsOneWidget);
       expect(find.text('4:00'), findsOneWidget);
@@ -263,7 +263,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Troubadour (Deluxe)'), findsWidgets);
-      expect(find.text('EP · 2009 · 3 tracks · 12 min'), findsOneWidget);
+      expect(find.text('EP · 2009 · 3 songs · 12 min'), findsOneWidget);
 
       await tester.scrollUntilVisible(find.text("More by K'naan"), 300, scrollable: find.byType(Scrollable).first);
       expect(find.byType(ShelfCarousel), findsOneWidget);

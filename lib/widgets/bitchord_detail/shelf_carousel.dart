@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../../theme/app_font.dart';
 
 import '../../models/bitchord_page_models.dart';
+import '../../screens/shelf_grid_screen.dart';
 import '../../utils/app_image_cache.dart';
 import '../home_sections.dart' show PressableScale;
 import '../themed_album_detail_screen.dart';
@@ -222,53 +223,6 @@ class _ShelfCardBody extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Every item of a shelf as a two-column grid ("Show all").
-class ShelfGridScreen extends StatelessWidget {
-  final DetailShelf shelf;
-  final String? artistNameHint;
-
-  const ShelfGridScreen({super.key, required this.shelf, this.artistNameHint});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF121212),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        title: Text(
-          shelf.title,
-          style: AppFont.style(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
-        ),
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          const gutter = 20.0;
-          const gap = 14.0;
-          final cardW = (constraints.maxWidth - gutter * 2 - gap) / 2;
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(gutter, 8, gutter, 120),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: gap,
-              mainAxisSpacing: 18,
-              // Square art + 8 gap + two caption lines.
-              childAspectRatio: cardW / (cardW + 56),
-            ),
-            itemCount: shelf.items.length,
-            itemBuilder: (context, i) => _ShelfCardBody(
-              item: shelf.items[i],
-              width: cardW,
-              artistNameHint: artistNameHint,
-            ),
-          );
-        },
       ),
     );
   }
