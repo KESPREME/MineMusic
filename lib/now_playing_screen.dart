@@ -41,6 +41,7 @@ import '../widgets/stagger_in.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/in_place_canvas_player.dart';
 import '../widgets/player_dock.dart';
+import '../widgets/player/loading_glyph.dart';
 import '../widgets/player/morph_hero.dart';
 import '../widgets/player/morph_title.dart';
 import '../screens/lyrics_screen.dart';
@@ -1941,30 +1942,42 @@ child: Transform.scale(
         ),
 
         // Play / Pause (Image 1: Large solid white icon directly on backdrop)
-        Semantics(
-          label: isPlaying ? 'Pause' : 'Play',
-          button: true,
-          child: JellyPress(
-            profile: JellyProfile.icon,
-            haptic: JellyHaptic.light,
-            onTap: () {
-              if (isPlaying) {
-                provider.pauseTrack();
-              } else {
-                provider.resumeTrack();
-              }
-            },
-            child: Container(
-              width: 72,
-              height: 72,
-              alignment: Alignment.center,
-              child: Icon(
-                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: Colors.white,
-                size: 58,
+        Selector<MusicProvider, bool>(
+          selector: (_, p) => !p.isPlaying && p.isLoadingTrack,
+          builder: (context, loading, _) {
+            // A song on its way counts as playing: a tap pauses it.
+            final sounding = isPlaying || loading;
+            return Semantics(
+              label: loading ? 'Loading' : (sounding ? 'Pause' : 'Play'),
+              button: true,
+              child: JellyPress(
+                profile: JellyProfile.icon,
+                haptic: JellyHaptic.light,
+                onTap: () {
+                  if (sounding) {
+                    provider.pauseTrack();
+                  } else {
+                    provider.resumeTrack();
+                  }
+                },
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  alignment: Alignment.center,
+                  child: LoadingGlyph(
+                    loading: loading,
+                    size: 58,
+                    color: Colors.white,
+                    child: Icon(
+                      sounding ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 58,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
 
         // Next track (Image 1: >>)

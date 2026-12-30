@@ -17,6 +17,7 @@ import '../utils/color_utils.dart';
 import '../utils/app_image_cache.dart';
 import 'covered_gate.dart';
 import 'jelly_press.dart';
+import 'player/loading_glyph.dart';
 import 'player_dock.dart';
 import 'seek_zone.dart';
 import 'track_swap.dart';
@@ -40,6 +41,7 @@ class MiniPlayer extends StatelessWidget {
           p.isPlaying,
           p.paletteGenerator,
           p.duration,
+          p.isLoadingTrack,
         ));
     final musicProvider = context.read<MusicProvider>();
     final currentTrack = musicProvider.currentTrack;
@@ -424,6 +426,29 @@ class _PillBody extends StatelessWidget {
     );
   }
 
+  /// Play, pause, or the song on its way (a tap then pauses it).
+  Widget _playPause(MusicProvider musicProvider) {
+    final loading = !musicProvider.isPlaying && musicProvider.isLoadingTrack;
+    final sounding = musicProvider.isPlaying || loading;
+    return Semantics(
+      label: loading ? 'Loading' : (sounding ? 'Pause' : 'Play'),
+      button: true,
+      child: _MiniGlyph(
+        icon: sounding ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        loading: loading,
+        target: 36,
+        size: 28,
+        onTap: () {
+          if (sounding) {
+            musicProvider.pauseTrack();
+          } else {
+            musicProvider.resumeTrack();
+          }
+        },
+      ),
+    );
+  }
+
   /// The cover, changing with the title when a transition moves the session on.
   Widget _cover(Track track, MusicProvider musicProvider, double size) {
     final handover = musicProvider.sessionHandover.value;
@@ -473,24 +498,7 @@ class _PillBody extends StatelessWidget {
           const SizedBox(width: 4),
 
           // Play / Pause button
-          Semantics(
-            label: musicProvider.isPlaying ? 'Pause' : 'Play',
-            button: true,
-            child: _MiniGlyph(
-              icon: musicProvider.isPlaying
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
-              target: 36,
-              size: 28,
-              onTap: () {
-                if (musicProvider.isPlaying) {
-                  musicProvider.pauseTrack();
-                } else {
-                  musicProvider.resumeTrack();
-                }
-              },
-            ),
-          ),
+          _playPause(musicProvider),
         ],
       ),
     );
@@ -569,24 +577,7 @@ class _PillBody extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 2),
-              Semantics(
-                label: musicProvider.isPlaying ? 'Pause' : 'Play',
-                button: true,
-                child: _MiniGlyph(
-                  icon: musicProvider.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  target: 36,
-                  size: 28,
-                  onTap: () {
-                    if (musicProvider.isPlaying) {
-                      musicProvider.pauseTrack();
-                    } else {
-                      musicProvider.resumeTrack();
-                    }
-                  },
-                ),
-              ),
+              _playPause(musicProvider),
               const SizedBox(width: 2),
               Semantics(
                 label: 'Next track',
@@ -615,12 +606,14 @@ class _MiniGlyph extends StatelessWidget {
     required this.target,
     required this.size,
     required this.onTap,
+    this.loading = false,
   });
 
   final IconData icon;
   final double target;
   final double size;
   final VoidCallback onTap;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -631,7 +624,14 @@ class _MiniGlyph extends StatelessWidget {
       child: SizedBox(
         width: target,
         height: target,
-        child: Icon(icon, color: Colors.white, size: size),
+        child: Center(
+          child: LoadingGlyph(
+            loading: loading,
+            size: size,
+            color: Colors.white,
+            child: Icon(icon, color: Colors.white, size: size),
+          ),
+        ),
       ),
     );
   }

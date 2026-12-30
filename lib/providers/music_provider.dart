@@ -5352,6 +5352,7 @@ for (final track in releases)
     if (gen != _playbackGeneration) return; // something else was picked
     _isPlaying = false;
     _position = Duration.zero;
+    notifyListeners(); // no longer loading
     _tell(message);
   }
 
