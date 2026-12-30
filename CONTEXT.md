@@ -956,6 +956,19 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
 - A change of song keeps the old cover (`ArtHold`, 4 s) and the old colours until the new
   ones are ready. Do not clear the palette on a track change.
 
+## LOCK SCREEN PLAYER (2026-12-30)
+Off by default (Settings > Lock screen). Android only; plain Views, no Flutter engine of its own.
+- `android/.../lockscreen/`. `LockScreenController` (one per process) watches screen on/off while the player
+  service lives and opens `LockScreenActivity` over the keyguard; `LockScreenRules` and `LyricLines` are plain
+  Java with JVM tests. No wake lock, and it never turns the screen on.
+- Needs "Display over other apps" (Android lets nothing open from the background without it). The switch asks
+  for it, and goes on when the listener comes back having allowed it.
+- Everything shown comes from the media session (title, art, state, position extrapolated from its last
+  report); lyrics are pushed by Dart (`lib/services/lock_screen/`). An old report is not a late one: the session
+  only speaks when something changes.
+- Leaves on unlock, on swipe up (to the normal lock screen, still locked), on stop, and after 60 s paused unless
+  "Show while paused" is on.
+
 ## SHELL FACTS THAT COST A BUG EACH (2026-12-28)
 
 - The player's navigator stands beside the app's. Its `NavigationNotification`s are
