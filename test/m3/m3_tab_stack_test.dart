@@ -42,37 +42,78 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('the mini player comes down to the foot of a page',
-      (tester) async {
-    await tester.pumpWidget(const MaterialApp(
-      home: Align(
-        alignment: Alignment.bottomCenter,
-        child: M3MiniAtFoot(child: SizedBox(key: Key('mini'), height: 60)),
-      ),
-    ));
-    final start = tester.getTopLeft(find.byKey(const Key('mini'))).dy;
-    await tester.pumpAndSettle();
-    final end = tester.getTopLeft(find.byKey(const Key('mini'))).dy;
-    expect(end - start, M3BottomStack.lift);
-  });
-
-  testWidgets('over the bar it is gone while a page covers the shell',
-      (tester) async {
+  group('the mini player', () {
     final atRoot = AppRouteObserver.instance.isAtRoot;
-    addTearDown(() => atRoot.value = true);
-    atRoot.value = true;
-    await tester.pumpWidget(const MaterialApp(
-      home: Center(child: M3MiniOverBar(child: Text('mini'))),
-    ));
-    final home = tester.getTopLeft(find.text('mini')).dy;
-    expect(find.text('mini').hitTestable(), findsOneWidget);
-    atRoot.value = false;
-    await tester.pumpAndSettle();
-    expect(find.text('mini').hitTestable(), findsNothing);
-    atRoot.value = true;
-    await tester.pump();
-    expect(tester.getTopLeft(find.text('mini')).dy, greaterThan(home));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(find.text('mini')).dy, home);
+    Finder at(String key) => find.byKey(Key(key)).hitTestable();
+    double top(WidgetTester tester) => tester.getTopLeft(at('foot')).dy;
+
+    Future<void> show(WidgetTester tester, {bool reduced = false}) async {
+      atRoot.value = true;
+      addTearDown(() => atRoot.value = true);
+      await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: const Stack(children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 64,
+              child: M3MiniOverBar(
+                  child: ColoredBox(
+                      key: Key('bar'),
+                      color: Colors.black,
+                      child: SizedBox(height: 60))),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: M3MiniAtFoot(
+                  child: ColoredBox(
+                      key: Key('foot'),
+                      color: Colors.black,
+                      child: SizedBox(height: 60))),
+            ),
+          ]),
+        ),
+      ));
+      await tester.pump();
+    }
+
+    testWidgets('goes down with a page and back up, and is never there twice',
+        (tester) async {
+      await show(tester);
+      expect(at('bar'), findsOneWidget);
+      expect(at('foot'), findsNothing);
+      final home = tester.getTopLeft(at('bar')).dy;
+
+      atRoot.value = false;
+      await tester.pump();
+      expect(at('bar'), findsNothing);
+      expect(top(tester), home);
+      await tester.pumpAndSettle();
+      expect(top(tester), home + M3BottomStack.lift);
+
+      atRoot.value = true;
+      await tester.pump();
+      expect(at('bar'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(top(tester), greaterThan(home));
+      await tester.pumpAndSettle();
+      expect(at('foot'), findsNothing);
+      expect(at('bar'), findsOneWidget);
+    });
+
+    testWidgets('with reduced motion it is simply there', (tester) async {
+      await show(tester, reduced: true);
+      atRoot.value = false;
+      await tester.pump();
+      expect(top(tester), 540);
+      expect(tester.hasRunningAnimations, isFalse);
+      atRoot.value = true;
+      await tester.pump();
+      expect(at('bar'), findsOneWidget);
+      expect(at('foot'), findsNothing);
+    });
   });
 }

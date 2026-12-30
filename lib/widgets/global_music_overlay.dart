@@ -742,7 +742,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
           // second copy here would be a duplicate pill directly on top of it.
           // Everywhere else - pushed routes with no nav bar - this is the host.
           final showPill = !musicProvider.hideMiniPlayer;
-          if (isAtRoot || (!isGlassTheme && !showPill)) {
+          // The Material You one comes and goes by itself.
+          if (isGlassTheme ? isAtRoot : !showPill) {
             return const SizedBox.shrink();
           }
           if (!isGlassTheme) {
