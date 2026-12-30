@@ -45,6 +45,9 @@ class _FakeProvider extends ChangeNotifier implements MusicProvider {
   _FakeProvider(this.listeningStats);
 
   @override
+  bool get isPlayerExpanded => false; // a toast asks where to sit
+
+  @override
   final ListeningStats listeningStats;
 
   final List<String> played = [];

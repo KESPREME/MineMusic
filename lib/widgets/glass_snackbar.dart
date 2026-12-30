@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_font.dart';
 
 import '../theme/glass_tokens.dart';
+import 'collection/collection_kit.dart' show glassToastLift;
 import 'glass_surface.dart';
 
 class GlassSnackBar extends StatelessWidget {
@@ -51,13 +52,16 @@ void showGlassSnackBar(
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
+  // Among the rows in the shell, and under the mini player on a pushed page,
+  // where the fixed distance stood.
+  final lift = glassToastLift(context) ?? 88;
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
       backgroundColor: Colors.transparent,
       elevation: 0,
       behavior: SnackBarBehavior.floating, // Pill style float
-      margin: const EdgeInsets.fromLTRB(40, 20, 40, 88), // Float above bottom bar
+      margin: EdgeInsets.fromLTRB(40, 20, 40, lift), // Float above bottom bar
       padding: EdgeInsets.zero,
       content: Center(
         // Center content to make it look like a pill rather than full width
