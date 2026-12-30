@@ -140,6 +140,44 @@ void openDetailShelfItem(BuildContext context, DetailShelfItem item, {String? ar
         }
 }
 
+/// A release's cover at rest and arriving: a quiet square until the picture is
+/// there, and no fade when it is already in memory.
+///
+/// Every cover is read through the same provider at the same width, whatever
+/// size it is drawn at, so one shown twice is one request and one decode.
+class ShelfCover extends StatelessWidget {
+  const ShelfCover({super.key, required this.imageUrl, required this.side});
+
+  final String imageUrl;
+  final double side;
+
+  @override
+  Widget build(BuildContext context) {
+    const missing = ArtPlaceholder(icon: Icons.album_rounded);
+    // BitChord's 10dp corners, for all.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: side,
+        height: side,
+        color: Colors.white.withValues(alpha: 0.08),
+        child: imageUrl.isEmpty
+            ? missing
+            : Image(
+                // Width only: a height as well squashes a picture that is not
+                // square.
+                image: FallbackNetworkImage.providerFor(imageUrl,
+                    memCacheWidth: AppImageCache.cardMemCache),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                frameBuilder: fadeInFrame,
+                errorBuilder: (_, __, ___) => missing,
+              ),
+      ),
+    );
+  }
+}
+
 class _ShelfCardBody extends StatelessWidget {
   final DetailShelfItem item;
   final double width;
@@ -157,28 +195,7 @@ class _ShelfCardBody extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Artwork / Thumbnail (Squircle for all, matching BitChord's 10dp radius)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                width: cardWidth,
-                height: cardWidth,
-                color: Colors.white.withValues(alpha: 0.08),
-                child: item.imageUrl.isNotEmpty
-                    ? Image(
-                        // Width only: a height as well squashes a picture that
-                        // is not square.
-                        image: FallbackNetworkImage.providerFor(item.imageUrl,
-                            memCacheWidth: AppImageCache.cardMemCache),
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        frameBuilder: fadeInFrame,
-                        errorBuilder: (_, __, ___) =>
-                            const ArtPlaceholder(icon: Icons.album_rounded),
-                      )
-                    : const ArtPlaceholder(icon: Icons.album_rounded),
-              ),
-            ),
+            ShelfCover(imageUrl: item.imageUrl, side: cardWidth),
             const SizedBox(height: 8),
             // Title
             Text(
