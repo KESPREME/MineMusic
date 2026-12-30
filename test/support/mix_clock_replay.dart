@@ -16,6 +16,7 @@ import 'package:music_streaming_app/services/lyrics/lyric_clock.dart';
 import 'package:music_streaming_app/services/lyrics/lyric_clock_feed.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/native_handoff.dart';
+import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_lyrics_world.dart';
@@ -68,21 +69,12 @@ class _Words {
   final int t, words, truth, position;
 }
 
-class MixReplay {
-  MixReplay(this.mix);
-
-  final ReplayMix mix;
+/// The provider on a fake player, its lyric feed and clock, on simulated time,
+/// and how far the words were from the song at each frame.
+class ReplayStage {
   final Track a = song('A', durationMs: 210000), b = song('B', durationMs: 180000);
 
   int now = 0;
-  int _nextReading = 0;
-
-  /// On the incoming item: the player's clock and the sound.
-  int? _switchedAt, _splicedAt;
-
-  /// Whether the song is advancing, and how far it has been moved and held.
-  bool playing = true;
-  int _songMs = 0;
 
   late final FakeAudio audio;
   late final MusicProvider provider;
@@ -90,17 +82,14 @@ class MixReplay {
   late final LyricClockFeed feed;
   final List<Duration> announced = <Duration>[];
   final List<_Words> samples = <_Words>[];
-  bool _handedOff = false;
 
-  /// The outgoing item's reading the run starts at, and the one the handoff is
-  /// published at.
-  static const int _start = ReplayMix.takeoverMs - 500;
-  static const int _handoffAt = ReplayMix.takeoverMs + ReplayMix.mixMs ~/ 4;
+  FakeAudio createAudio() => FakeAudio();
 
-  Future<void> start() async {
+  /// Song [a] is playing, with [b] next in the window.
+  Future<void> open({required int durationMs}) async {
     SharedPreferences.setMockInitialValues({});
     mockPlaybackChannels();
-    audio = FakeAudio();
+    audio = createAudio();
     provider = MusicProvider(
       audioService: audio,
       streamResolution: FakeResolver().service,
@@ -117,7 +106,7 @@ class MixReplay {
       ..debugSetCurrentTrack(a)
       ..debugRegisterWindowed(a)
       ..debugRegisterWindowed(b)
-      ..debugSetDuration(_ms(mix.outDurMs))
+      ..debugSetDuration(_ms(durationMs))
       ..debugSetPlaying(true);
     provider.seekEvents.listen(announced.add);
     clock = LyricClock(vsync: const TestVSync(), now: () => now.toDouble());
@@ -130,6 +119,57 @@ class MixReplay {
     clock.dispose();
     provider.dispose();
   }
+
+  void frame(int truth) {
+    clock.advanceFrame();
+    samples.add(_Words(now, clock.positionMs, truth, provider.position.inMilliseconds));
+  }
+
+  /// The widest the words were off the song between [from] and [to].
+  int worst({int from = 0, int? to}) {
+    var worst = 0;
+    for (final s in samples) {
+      if (s.t < from || (to != null && s.t > to)) continue;
+      final off = (s.words - s.truth).abs();
+      if (off > worst) worst = off;
+    }
+    return worst;
+  }
+
+  /// The largest single step backwards the words took since [from].
+  int backwards({int from = 0}) {
+    var worst = 0;
+    for (var i = 1; i < samples.length; i++) {
+      if (samples[i].t < from) continue;
+      final back = samples[i - 1].words - samples[i].words;
+      if (back > worst) worst = back;
+    }
+    return worst;
+  }
+}
+
+class MixReplay extends ReplayStage {
+  MixReplay(this.mix);
+
+  final ReplayMix mix;
+
+  int _nextReading = 0;
+
+  /// On the incoming item: the player's clock and the sound.
+  int? _switchedAt, _splicedAt;
+
+  /// Whether the song is advancing, and how far it has been moved and held.
+  bool playing = true;
+  int _songMs = 0;
+
+  bool _handedOff = false;
+
+  /// The outgoing item's reading the run starts at, and the one the handoff is
+  /// published at.
+  static const int _start = ReplayMix.takeoverMs - 500;
+  static const int _handoffAt = ReplayMix.takeoverMs + ReplayMix.mixMs ~/ 4;
+
+  Future<void> start() => open(durationMs: mix.outDurMs);
 
   /// The player's real outgoing length, which the view may have been told wrong.
   int get _fileMs => mix.outDurMs + mix.durationErrorMs;
@@ -200,38 +240,98 @@ class MixReplay {
         await report();
       }
       if (now % 16 == 0) {
-        clock.advanceFrame();
-        if (_handedOff) {
-          samples.add(_Words(now, clock.positionMs, truth, provider.position.inMilliseconds));
-        }
+        _handedOff ? frame(truth) : clock.advanceFrame();
       }
       await each?.call();
     }
   }
 
-  /// The widest the words were off the song between [from] and [to].
-  int worst({int from = 0, int? to}) {
-    var worst = 0;
-    for (final s in samples) {
-      if (s.t < from || (to != null && s.t > to)) continue;
-      final off = (s.words - s.truth).abs();
-      if (off > worst) worst = off;
-    }
-    return worst;
-  }
-
-  /// The largest single step backwards the words took since [from].
-  int backwards({int from = 0}) {
-    var worst = 0;
-    for (var i = 1; i < samples.length; i++) {
-      if (samples[i].t < from) continue;
-      final back = samples[i - 1].words - samples[i].words;
-      if (back > worst) worst = back;
-    }
-    return worst;
-  }
-
   /// When the player's clock was stepped onto the sound, in [now]'s terms.
   int? get splicedNow => _splicedAt == null ? null : now - (_songMs - _splicedAt!);
   int? get switchedNow => _switchedAt == null ? null : now - (_songMs - _switchedAt!);
+}
+
+class _DeckAudio extends FakeAudio {
+  Duration heard = Duration.zero;
+  @override
+  Duration get activePosition => heard;
+}
+
+/// The two-deck engine: the incoming song runs on its own deck, tempo-bent; at
+/// the midpoint the decks trade roles and the readings are the incoming deck's;
+/// after the overlap its speed walks back to 1.0 in twelve half-second steps.
+class DeckReplay extends ReplayStage {
+  DeckReplay({this.rate = 1.04, this.staleMs = 0, this.notifyEveryMs});
+
+  /// The incoming deck's speed during the overlap.
+  final double rate;
+
+  /// How old the position is that the app holds at the handover.
+  final int staleMs;
+
+  /// How often the provider notifies anyway (queue top-ups, artwork), which
+  /// tells the clock the app's speed again.
+  final int? notifyEveryMs;
+
+  static const int overlapMs = 8000, handoverMs = overlapMs ~/ 2;
+  static const int easeMs = 6000;
+
+  /// When the speed is back to 1.0.
+  static const int settledMs = overlapMs + easeMs;
+
+  double _incoming = 0;
+  bool _swapped = false;
+
+  Future<void> start() => open(durationMs: 204000);
+
+  @override
+  FakeAudio createAudio() => _DeckAudio();
+
+  double get _speed {
+    if (now < overlapMs) return rate;
+    final k = (now - overlapMs) ~/ 500;
+    return k >= 12 ? 1.0 : rate + (1.0 - rate) * (k / 12);
+  }
+
+  Future<void> run(int forMs) async {
+    for (final end = now + forMs; now < end;) {
+      now += 8;
+      _incoming += 8 * _speed;
+      final outgoing = 196000 + now;
+      var due = now % 200 == 0;
+      if (!_swapped && now >= handoverMs) {
+        _swapped = true;
+        // The relay replays the new deck's position at once; with a stale one held, the next
+        // reading is a period away.
+        due = staleMs == 0;
+        (audio as _DeckAudio).heard = _ms(_incoming.round() - staleMs);
+        provider.transitions.ui.value = TransitionUiState(
+          phase: TransitionPhase.fading,
+          progress: 0.5,
+          outgoingId: a.id,
+          incomingId: b.id,
+          handedOff: true,
+        );
+        audio
+          ..window.clear()
+          ..window.add(b.id)
+          ..index = 0;
+        provider.debugOnWindowItem(b.id);
+        await pumpEventQueue(times: 20);
+        provider.debugSetPlaying(true);
+      }
+      if (due) {
+        audio.reportPosition(_ms(_swapped ? _incoming.round() : outgoing));
+        await pumpEventQueue(times: 5);
+      }
+      final every = notifyEveryMs;
+      if (every != null && now % every == 0) {
+        // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+        provider.notifyListeners();
+      }
+      if (now % 16 == 0) {
+        _swapped ? frame(_incoming.round()) : clock.advanceFrame();
+      }
+    }
+  }
 }

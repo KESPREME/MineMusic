@@ -84,7 +84,7 @@ const double _minRateSpanMs = 900.0;
 const double _rateWindowMs = 4000.0;
 const int _history = 16;
 
-/// Before then, a rough step from each pair at least this far apart.
+/// Before then, a rough step once the readings span this much.
 const double _minPairSpanMs = 300.0;
 const double _pairLearning = 0.5;
 
@@ -189,6 +189,13 @@ class LyricPlayhead {
     restart();
     _displayedMs = positionMs.toDouble();
     _heldAtMs = nowMs;
+  }
+
+  /// Another song: the rate held says little about it (an AutoMix brings the
+  /// incoming one in stretched), so it is measured again as quickly as at first.
+  void newSong() {
+    _rateSettled = false;
+    _historySize = 0;
   }
 
   /// Adopts a playback speed the app set, so the first second at 1.5x is not
@@ -350,14 +357,12 @@ class LyricPlayhead {
       _rateSettled = true;
       return;
     }
-    // Not enough of a stretch yet: a rough step from the last two, so the first
-    // second of a song at 1.5x is not spent believing it is at 1x.
-    final pairSpan = _historyAt[newest] - _historyAt[newest - 1];
-    if (!_rateSettled && pairSpan >= _minPairSpanMs) {
-      final measured =
-          ((_historyMs[newest] - _historyMs[newest - 1]) / pairSpan)
-              .clamp(minPlausibleRate, maxPlausibleRate)
-              .toDouble();
+    // Not enough of a stretch yet: a rough step across what there is, so the
+    // first second of a song at 1.5x is not spent believing it is at 1x.
+    if (!_rateSettled && span >= _minPairSpanMs) {
+      final measured = ((_historyMs[newest] - _historyMs[oldest]) / span)
+          .clamp(minPlausibleRate, maxPlausibleRate)
+          .toDouble();
       _rate += (measured - _rate) * _pairLearning;
     }
   }
@@ -578,6 +583,7 @@ class LyricClock extends ChangeNotifier {
   /// A new track: forget everything and sit at [positionMs].
   void reset([int positionMs = 0]) {
     _unread = true;
+    _head.newSong();
     _discontinuity++;
     _reportedMs = positionMs;
     _sampledAtMs = _nowMs();

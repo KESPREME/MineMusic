@@ -40,6 +40,7 @@ class LyricClockFeed with WidgetsBindingObserver {
   StreamSubscription<Duration>? _positions;
   StreamSubscription<Duration>? _seeks;
   String? _trackId;
+  double _speed = 1.0;
   bool _started = false;
 
   /// False while the app is not on screen (paused or hidden).
@@ -64,7 +65,7 @@ class LyricClockFeed with WidgetsBindingObserver {
 
     _trackId = provider.currentTrack?.id;
     clock.reset(provider.position.inMilliseconds);
-    clock.setSpeed(provider.playbackSpeed);
+    clock.setSpeed(_speed = provider.playbackSpeed);
     clock.setPlaying(_clockShouldRun);
     clock.report(provider.position.inMilliseconds);
 
@@ -91,12 +92,17 @@ class LyricClockFeed with WidgetsBindingObserver {
 
   void _onProvider() {
     final id = provider.currentTrack?.id;
-    if (id != _trackId) {
+    final newSong = id != _trackId;
+    if (newSong) {
       // A new song: nothing about the old one's position means anything.
       _trackId = id;
       clock.reset(provider.position.inMilliseconds);
     }
-    clock.setSpeed(provider.playbackSpeed);
+    // Only when there is something to tell: the provider notifies for much else, and the app's
+    // speed again would throw away what the clock measured (a mix's stretched incoming song).
+    if (newSong || provider.playbackSpeed != _speed) {
+      clock.setSpeed(_speed = provider.playbackSpeed);
+    }
     clock.setPlaying(_clockShouldRun);
   }
 
