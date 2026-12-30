@@ -21,7 +21,7 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:collection/collection.dart'; // For firstWhereOrNull
 
 // Your Project Model Imports
-import '../presentation/detail/album_match.dart';
+import '../utils/album_match.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
 import '../models/artist.dart'; // Import new model

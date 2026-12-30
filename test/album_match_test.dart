@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/bitchord_page_models.dart';
 import 'package:music_streaming_app/models/track.dart';
-import 'package:music_streaming_app/presentation/detail/album_match.dart';
 import 'package:music_streaming_app/presentation/detail/album_page.dart';
+import 'package:music_streaming_app/utils/album_match.dart';
 
 import 'detail_fakes.dart';
 
@@ -38,6 +38,23 @@ void main() {
     ];
     expect(songsFromAlbum(songs, 'The Slow Rush', 'Tame Impala').map((s) => s.id), ['1']);
     expect(songsFromAlbum(songs, 'Currents', 'Tame Impala'), isEmpty);
+  });
+
+  test('an animated cover is of the same release, whatever its edition', () {
+    bool same(String title, String wanted, [String by = 'A', String wantedBy = 'A']) =>
+        isSameRelease(title, by, wanted, wantedBy);
+    expect(same('The Slow Rush', 'The Slow Rush'), isTrue);
+    expect(same('Currents (Deluxe Edition)', 'Currents'), isTrue);
+    expect(same('Abbey Road (Remastered 2009)', 'Abbey Road [50th Anniversary Edition]'), isTrue);
+    expect(same('Loser - Single', 'Loser'), isTrue);
+    expect(same('1989', '1989 (Deluxe)'), isTrue);
+
+    expect(same('The Slow Rush B-Sides & Remixes', 'The Slow Rush'), isFalse);
+    expect(same("1989 (Taylor's Version)", '1989'), isFalse);
+    expect(same('Hits', 'Hits', 'Someone', 'Another'), isFalse);
+    expect(same('आशिकी', 'दिल'), isFalse, reason: 'other scripts are not empty titles');
+    expect(same('आशिकी', 'आशिकी'), isTrue);
+    expect(same('', ''), isFalse);
   });
 
   test('a page asked for by name shows the real album', () async {

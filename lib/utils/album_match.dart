@@ -1,4 +1,4 @@
-import '../../models/track.dart';
+import '../models/track.dart';
 
 /// Finding an album when all that is known is its name and an artist's: a song
 /// in a search result carries no album id.
@@ -36,4 +36,35 @@ List<Track> songsFromAlbum(List<Track> songs, String name, String artist) {
   final of = [for (final s in songs) if (wanted.isNotEmpty && _plain(s.albumName) == wanted) s];
   final by = [for (final s in of) if (_sameArtist(s.artistName, artist)) s];
   return by.isEmpty ? of : by;
+}
+
+/// What an edition may add to a title and still wear the same cover.
+final RegExp _editionPart = RegExp(
+    r'\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s[-–—]\s([^-–—]*))\s*$');
+const Set<String> _editionWords = {
+  'deluxe', 'super', 'expanded', 'extended', 'remaster', 'remastered', 'explicit', 'clean', 'edition',
+  'version', 'anniversary', 'bonus', 'track', 'tracks', 'digital', 'single', 'ep', 'album', 'the', 'original',
+};
+
+/// The title without "(Deluxe Edition)", "[2011 Remaster]", " - Single".
+String _release(String title) {
+  var t = title.trim();
+  while (true) {
+    final part = _editionPart.firstMatch(t);
+    if (part == null || part.start == 0) return _plain(t);
+    final words = _plain(part[1] ?? part[2] ?? part[3] ?? '').split(' ');
+    final edition = words.any((w) => _editionWords.contains(w)) &&
+        words.every((w) => _editionWords.contains(w) || RegExp(r'^\d+(st|nd|rd|th)?$').hasMatch(w));
+    if (!edition) return _plain(t);
+    t = t.substring(0, part.start);
+  }
+}
+
+/// Whether [title] by [artist] is the release [wanted] by [wantedArtist], in any
+/// edition of it. "The Slow Rush B-Sides & Remixes" is not "The Slow Rush": it
+/// has a cover of its own.
+bool isSameRelease(String title, String artist, String wanted, String wantedArtist) {
+  final a = _release(title);
+  if (a.isEmpty || a != _release(wanted)) return false;
+  return _plain(wantedArtist).isEmpty || _sameArtist(artist, wantedArtist);
 }
