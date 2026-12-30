@@ -2452,6 +2452,15 @@ for (final track in releases)
   bool _isOnPhone(Track t) =>
       t.source == 'local' || _downloads.metadata.containsKey(t.id);
 
+  /// Left whole in the stream cache by an earlier play: it needs no link and
+  /// no connection.
+  Future<String?> _cachedFileFor(Track t) async => t.source == 'spotify'
+      ? null // cached under the YouTube song standing in for it
+      : _audioService.cachedAudioFile(t.id);
+
+  Future<bool> _canPlayCutOff(Track t) async =>
+      _isOnPhone(t) || await _cachedFileFor(t) != null;
+
   String get _offlineReason => _isOfflineMode && _userManuallySetOffline
       ? 'Offline mode is on.'
       : "You're offline.";
@@ -2491,7 +2500,7 @@ for (final track in releases)
     final next = _peekNextAfter(_currentTrack?.id);
     // Nothing queued: only the radio could go on, and it needs a connection.
     if (next == null) return !_autoplayEnabled || _suppressAutoplayOnce;
-    return _isOnPhone(next);
+    return _canPlayCutOff(next);
   }
 
   void _onRecoveryStopped(String id, RecoveryStop why) {
@@ -3373,7 +3382,7 @@ for (final track in releases)
       // Updating it here causes playTrack to think we are toggling the current song.
       // _currentTrack = track;
       _updateCurrentIndex();
-      if (_cutOff && !_isOnPhone(track)) return _waitForNetwork(track);
+      if (_cutOff && !await _canPlayCutOff(track)) return _waitForNetwork(track);
     }
 
     // Check offline status
@@ -3397,7 +3406,7 @@ for (final track in releases)
       debugPrint("Error in _playTrackInternal: $e");
       // The connection went while it was loading.
       if (!setContext && _cutOff && _currentTrack?.id == track.id && !_isPlaying) {
-        await _waitForNetwork(track);
+        if (!await _canPlayCutOff(track)) await _waitForNetwork(track);
       }
     }
   }
@@ -3477,6 +3486,18 @@ for (final track in releases)
           title: t.trackName,
           artist: t.artistName,
           artUri: art,
+          id: t.id,
+          cacheWrites: !forTransition,
+        );
+      }
+      final cached = preferStream ? null : await _cachedFileFor(t);
+      if (cached != null) {
+        return await _audioService.buildSource(
+          url: cached,
+          isLocal: true,
+          title: t.trackName,
+          artist: t.artistName,
+          artUri: t.albumArtUrl,
           id: t.id,
           cacheWrites: !forTransition,
         );
@@ -4077,14 +4098,14 @@ for (final track in releases)
     // 1. If in a real curated playlist with a previous index, go back in that playlist
     if (isRealCuratedPlaylist && _currentIndex > 0) {
       final prevTrack = list[_currentIndex - 1];
-      if (_refusedOffline(prevTrack)) return;
+      if (_cutOff && await _refusedOffline(prevTrack)) return;
       await _playTrackInternal(prevTrack, setContext: false);
       return;
     }
 
     // 2. If we have a session playback history stack (e.g. from autoplay, queue, jump back in, search)
     if (_playbackHistory.isNotEmpty) {
-      if (_refusedOffline(_playbackHistory.last)) return;
+      if (_cutOff && await _refusedOffline(_playbackHistory.last)) return;
       final prevTrack = _playbackHistory.removeLast();
       // Put current track back into the front of queue so 'next' goes back to it
       if (_currentTrack != null) {
@@ -4109,8 +4130,8 @@ for (final track in releases)
 
   /// Going back to [track] needs a connection there is not: said, and what is
   /// playing plays on.
-  bool _refusedOffline(Track track) {
-    if (!_cutOff || _isOnPhone(track)) return false;
+  Future<bool> _refusedOffline(Track track) async {
+    if (!_cutOff || await _canPlayCutOff(track)) return false;
     _tell("$_offlineReason The song before isn't on this phone.");
     return true;
   }
@@ -4195,7 +4216,7 @@ for (final track in releases)
 
     // A new pick that cannot be had without a connection leaves what is playing,
     // and its queue, alone.
-    if (_cutOff && !_isOnPhone(track)) {
+    if (_cutOff && !await _canPlayCutOff(track)) {
       final message = "$_offlineReason ${track.trackName} isn't on this phone.";
       _tell(message);
       if (isQueueRowPlayback) throw StateError(message); // its row stays queued
@@ -4238,13 +4259,19 @@ for (final track in releases)
         return;
       }
 
-      // Check network availability for online playback
-      if (_isOfflineMode) {
-        throw Exception('Offline mode enabled. Track not available offline.');
-      }
+      // Already whole on disk: no link to find, and no connection needed.
+      String? cachedFile = await _cachedFileFor(track);
+      if (gen != _playbackGeneration) return;
 
-      if (!_networkService.isConnected) {
-        throw Exception('No internet connection available.');
+      // Check network availability for online playback
+      if (cachedFile == null) {
+        if (_isOfflineMode) {
+          throw Exception('Offline mode enabled. Track not available offline.');
+        }
+
+        if (!_networkService.isConnected) {
+          throw Exception('No internet connection available.');
+        }
       }
 
       // Update current track state
@@ -4319,9 +4346,15 @@ for (final track in releases)
 
       _playableHead = effectiveTrack;
 
+      // A Spotify song's file is under the id just found for it.
+      if (track.source == 'spotify') {
+        cachedFile = await _cachedFileFor(effectiveTrack);
+        if (gen != _playbackGeneration) return;
+      }
+
       // Await the bitrate that was started earlier
       final bitrate = await bitrateFuture;
-      if (bitrate == 0) {
+      if (bitrate == 0 && cachedFile == null) {
         throw Exception('Cannot determine bitrate - check network connection.');
       }
 
@@ -4339,9 +4372,11 @@ for (final track in releases)
       // used to end in [_handlePlaybackError] -> `skipToNext()`, which threw the
       // listener's own song away one second after they asked for it. The skip is
       // still the fallback; it just is not the first thing we reach for.
-      ResolvedStream? resolved;
+      ResolvedStream? resolved = cachedFile == null
+          ? null
+          : ResolvedStream(url: cachedFile, source: 'disk');
       Object? lastResolveError;
-      for (var attempt = 0; attempt < 3; attempt++) {
+      for (var attempt = 0; resolved == null && attempt < 3; attempt++) {
         if (gen != _playbackGeneration) return;
         try {
           resolved = await _streamResolution.resolve(
@@ -4397,6 +4432,7 @@ for (final track in releases)
           // it is resolved alongside so a slow entry cannot delay first audio.
           final headSource = await _audioService.buildSource(
             url: current.url,
+            isLocal: current.source == 'disk',
             headers: headers.isNotEmpty ? headers : null,
             title: effectiveTrack.trackName,
             artist: effectiveTrack.artistName,
@@ -4436,6 +4472,11 @@ for (final track in releases)
           if (kDebugMode) {
             debugPrint(
                 'MusicProvider: Playback failed ($e). Re-resolving (attempt ${attempt + 1}/3)...');
+          }
+          // A cached file the player cannot open would be picked up for ever.
+          if (current.source == 'disk') {
+            await _audioService.dropCachedAudio(playableId);
+            if (gen != _playbackGeneration) return;
           }
           _streamResolution.invalidate(playableId);
           final retry = await _streamResolution.resolve(
@@ -7715,22 +7756,9 @@ for (final track in releases)
 
     if (!_isOfflineMode && !_isOfflineTrack && nextTrack.source != 'spotify') {
       // Audio prefetch — warms the StreamResolutionService cache so the
-      // next track starts without a network round-trip.
-      _streamResolution
-          .resolve(ResolveRequest(
-        videoId: nextTrack.id,
-        title: nextTrack.trackName,
-        artist: nextTrack.artistName,
-        durationMs: nextTrack.durationMs,
-      ))
-          .then((resolved) {
-        if (kDebugMode && resolved != null) {
-          debugPrint(
-              'MusicProvider: Stream URL prefetched for ${nextTrack!.trackName}');
-        }
-      }).catchError((e) {
-        if (kDebugMode) debugPrint('MusicProvider: Stream prefetch failed: $e');
-      });
+      // next track starts without a network round-trip. A song already on
+      // disk needs no link.
+      unawaited(_prefetchLink(nextTrack));
 
       // Lyrics Prefetch
       //
@@ -7758,6 +7786,23 @@ for (final track in releases)
       });
     }
   }
+
+  Future<void> _prefetchLink(Track track) async {
+    try {
+      if (await _isOnDisk(track)) return;
+      await _streamResolution.resolve(ResolveRequest(
+        videoId: track.id,
+        title: track.trackName,
+        artist: track.artistName,
+        durationMs: track.durationMs,
+      ));
+    } catch (e) {
+      if (kDebugMode) debugPrint('MusicProvider: Stream prefetch failed: $e');
+    }
+  }
+
+  Future<bool> _isOnDisk(Track track) async =>
+      _isOnPhone(track) || await _cachedFileFor(track) != null;
 
   // --- Smart Artist Recommendations ---
   Future<List<dynamic>> getSmartLibraryArtists() async {

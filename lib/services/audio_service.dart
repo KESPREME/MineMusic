@@ -89,6 +89,16 @@ class AudioService {
     return null;
   }
 
+  /// Removes [id]'s cache file: one the player cannot open would be picked up
+  /// for ever. Only the cache, never a download or the listener's own file.
+  Future<void> dropCachedAudio(String id) async {
+    final path = await cachedAudioFile(id);
+    if (path == null) return;
+    try {
+      await File(path).delete();
+    } catch (_) {}
+  }
+
   /// Where [id]'s finished cache file belongs (it may not exist yet).
   Future<String?> audioCachePathFor(String id) async {
     try {

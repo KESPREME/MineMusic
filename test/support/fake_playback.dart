@@ -73,6 +73,12 @@ class FakeAudio extends Fake implements AudioService {
   /// Songs whose source cannot be built (a full disk, a bad path).
   final Set<String> unbuildable = <String>{};
 
+  /// Songs whole in the stream cache.
+  final Set<String> cached = <String>{};
+
+  /// Songs whose source was built from a file, not a link.
+  final Set<String> fromFile = <String>{};
+
   @override
   Future<IndexedAudioSource?> buildSource({
     String? url,
@@ -85,6 +91,8 @@ class FakeAudio extends Fake implements AudioService {
     bool cacheWrites = true,
   }) async {
     if (unbuildable.contains(id)) throw const FileSystemException('no space');
+    if (isLocal) fromFile.add(id!);
+    if (!isLocal) fromFile.remove(id);
     return AudioSource.uri(Uri.parse('http://fake/$id'),
         tag: MediaItem(id: id!, title: title ?? ''));
   }
@@ -218,7 +226,10 @@ class FakeAudio extends Fake implements AudioService {
   @override
   Future<void> setShuffleOn(bool enabled) async {}
   @override
-  Future<String?> cachedAudioFile(String id) async => null;
+  Future<String?> cachedAudioFile(String id) async =>
+      cached.contains(id) ? '/cache/$id.m4a' : null;
+  @override
+  Future<void> dropCachedAudio(String id) async => cached.remove(id);
   @override
   void dispose() {}
 
@@ -234,12 +245,16 @@ class FakeAudio extends Fake implements AudioService {
 /// A stream resolver the test answers by hand: nothing resolves until [finish].
 class FakeResolver {
   final Map<String, Completer<LegResult?>> _pending = {};
+
+  /// Every song a link was asked for, in order.
+  final List<String> asked = <String>[];
   final Set<String> ready = <String>{};
   final Set<String> failed = <String>{};
 
   late final StreamResolutionService service = StreamResolutionService(
     legs: [
       (r) {
+        asked.add(r.videoId);
         if (ready.contains(r.videoId)) return Future.value(_result(r.videoId));
         if (failed.contains(r.videoId)) return Future.value();
         return (_pending[r.videoId] ??= Completer<LegResult?>()).future;
