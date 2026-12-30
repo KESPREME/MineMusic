@@ -21,6 +21,8 @@
 // premium for static, non-scrolling surfaces, and this chrome floats over a
 // scrolling photo. One constant to flip if a device shows it can afford more.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -472,6 +474,9 @@ class _BackClosingMenu extends StatefulWidget {
 }
 
 class _BackClosingMenuState extends State<_BackClosingMenu> {
+  /// The least space between a menu and the screen edge or a system bar.
+  static const double _margin = 12;
+
   final _menu = lgw.GlassMenuController();
   bool _open = false;
   int _closes = 0;
@@ -495,6 +500,13 @@ class _BackClosingMenuState extends State<_BackClosingMenu> {
 
   @override
   Widget build(BuildContext context) {
+    // Wider with larger text, so the labels still fit, and never wider than
+    // the screen. The package leaves the menu where it grows, off the screen
+    // if need be, unless it is told to keep it inside.
+    final textScale = MediaQuery.textScalerOf(context).scale(17) / 17;
+    final room = MediaQuery.sizeOf(context).width -
+        MediaQuery.viewPaddingOf(context).horizontal -
+        _margin * 2;
     return PopScope<Object?>(
       canPop: !_open,
       onPopInvokedWithResult: (didPop, _) {
@@ -503,7 +515,9 @@ class _BackClosingMenuState extends State<_BackClosingMenu> {
       child: lgw.GlassMenu(
         controller: _menu,
         onClose: _closed,
-        menuWidth: widget.menuWidth,
+        menuWidth: math.min(widget.menuWidth * textScale, room),
+        autoAdjustToScreen: true,
+        menuPadding: const EdgeInsets.all(_margin),
         triggerBuilder: (context, toggle) => widget.triggerBuilder(() => _toggle(toggle)),
         items: widget.items,
       ),
