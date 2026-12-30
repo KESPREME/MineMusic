@@ -50,7 +50,7 @@ abstract final class M3Theme {
       dialogTheme: DialogThemeData(shape: rounded(M3Corners.extraLarge)),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: rounded(M3Corners.extraSmall),
+        shape: rounded(M3Corners.large),
       ),
       switchTheme: SwitchThemeData(
         thumbIcon: WidgetStateProperty.resolveWith((states) =>

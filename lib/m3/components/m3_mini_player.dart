@@ -75,8 +75,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
   static const double _flickDistance = 16;
   static const double _flickVelocity = 700;
 
-  static final M3Morph _cover =
-      M3Morph(M3Shapes.circle, M3Shapes.cookie9Sided);
+  static final M3Morph _cover = M3Morph(M3Shapes.circle, M3Shapes.cookie9Sided);
 
   late final M3Spring _offset =
       M3Spring(vsync: this, tolerance: M3Spring.pixels);
@@ -193,8 +192,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
     );
 
     final content = DecoratedBox(
-      decoration:
-          ShapeDecoration(color: colors.primaryContainer, shape: shape),
+      decoration: ShapeDecoration(color: colors.primaryContainer, shape: shape),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -228,7 +226,10 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
                     child: Transform.scale(
                       scale: 1 - 0.1 * pressed,
                       child: Icon(Icons.skip_next_rounded,
-                          color: colors.onPrimaryContainer),
+                          color: widget.onNext == null
+                              ? colors.onPrimaryContainer
+                                  .withValues(alpha: 0.38)
+                              : colors.onPrimaryContainer),
                     ),
                   ),
                 ),
@@ -260,8 +261,8 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
           onTap: widget.onTap,
           stateLayerColor: colors.onPrimaryContainer,
           stateLayerShape: (_) => shape,
-          builder: (context, pressed, _) => Transform.scale(
-              scale: 1 - 0.02 * pressed, child: content),
+          builder: (context, pressed, _) =>
+              Transform.scale(scale: 1 - 0.02 * pressed, child: content),
         ),
       ),
     );
