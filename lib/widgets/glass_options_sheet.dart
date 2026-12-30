@@ -27,10 +27,10 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'art_placeholder.dart';
+import 'download_message.dart';
 import 'sheet_safe_area.dart';
 
 class GlassOptionsSheet extends StatelessWidget {
-  final BuildContext? parentContext;
   final Track track;
   final String? playlistId;
   final bool isInQueueContext;
@@ -46,7 +46,6 @@ class GlassOptionsSheet extends StatelessWidget {
 
   const GlassOptionsSheet({
     super.key,
-    this.parentContext,
     required this.track,
     this.playlistId,
     this.isInQueueContext = false,
@@ -110,7 +109,6 @@ class GlassOptionsSheet extends StatelessWidget {
           duration: Duration(milliseconds: 320),
         ),
         builder: (_) => GlassOptionsSheet(
-          parentContext: context,
           track: track,
           playlistId: playlistId,
           isInQueueContext: isInQueueContext,
@@ -255,7 +253,6 @@ class GlassOptionsSheet extends StatelessWidget {
                               provider: provider,
                               accent: dynAccent,
                               origin: resolvedOrigin,
-                              parentContext: parentContext,
                               playlistId: playlistId,
                               isHistory: isRecentlyPlayedContext ||
                                   resolvedOrigin == SongSheetOrigin.history,
@@ -315,7 +312,6 @@ class SongOptionsContent extends StatefulWidget {
     required this.provider,
     required this.accent,
     required this.origin,
-    this.parentContext,
     this.playlistId,
     this.isHistory = false,
     this.onDislike,
@@ -325,7 +321,6 @@ class SongOptionsContent extends StatefulWidget {
   final MusicProvider provider;
   final Color accent;
   final SongSheetOrigin origin;
-  final BuildContext? parentContext;
   final String? playlistId;
   final bool isHistory;
   final VoidCallback? onDislike;
@@ -450,13 +445,14 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
   }
 
   void _goToAlbum() {
-    final target = widget.parentContext ?? context;
+    // Not the opener: its row can be gone by now, the navigator cannot.
+    final target = _host;
     Navigator.pop(context);
     _navigateToAlbum(target, provider, track);
   }
 
   void _goToArtist() {
-    final target = widget.parentContext ?? context;
+    final target = _host;
     Navigator.pop(context);
     if (ArtistPickerSheet.hasMultipleArtists(track.artistName)) {
       ArtistPickerSheet.showIfNeeded(target, provider, track.artistName, fallbackImage: track.albumArtUrl);
@@ -1386,7 +1382,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
     required List<Track> tracks,
   }) async {
     final provider = Provider.of<MusicProvider>(context, listen: false);
-    provider.setHideMiniPlayer(true);
+    // Put back only what this sheet changed.
+    final hides = !provider.hideMiniPlayer && !provider.isPlayerExpanded;
+    if (hides) provider.setHideMiniPlayer(true);
     try {
       await showModalBottomSheet(
         context: context,
@@ -1400,7 +1398,7 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
         ),
       );
     } finally {
-      provider.setHideMiniPlayer(false);
+      if (hides) provider.setHideMiniPlayer(false);
     }
   }
 
@@ -1476,11 +1474,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                       label: 'Download Playlist',
                       onTap: () {
                         Navigator.pop(context);
-                        provider.downloadTracks(tracks);
-                        showGlassSnackBar(
-                          context,
-                          'Downloading ${tracks.length} tracks',
-                        );
+                        final todo = provider.notYetDownloaded(tracks);
+                        if (todo.isNotEmpty) provider.downloadTracks(todo);
+                        showGlassSnackBar(context, downloadMessage(tracks, todo));
                       },
                     ),
                     _buildOption(
@@ -1516,7 +1512,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                         }
                         showGlassSnackBar(
                           context,
-                          'Added ${tracks.length} to queue',
+                          tracks.isEmpty
+                              ? kNoSongsYet
+                              : 'Added ${tracks.length} to queue',
                         );
                       },
                     ),

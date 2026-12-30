@@ -31,6 +31,7 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'artist_picker_sheet.dart';
 import 'collection_play_disc.dart' show CollectionPlay;
+import 'download_message.dart';
 import 'glass_snackbar.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
@@ -270,8 +271,9 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   }
 
   Future<void> _download(List<Track> tracks) async {
-    _toast('Downloading ${_songs(tracks.length)}');
-    await widget.provider.downloadTracks(tracks);
+    final todo = widget.provider.notYetDownloaded(tracks);
+    _toast(downloadMessage(tracks, todo));
+    if (todo.isNotEmpty) await widget.provider.downloadTracks(todo);
   }
 
   Future<void> _addToPlaylist(List<Track> tracks) async {

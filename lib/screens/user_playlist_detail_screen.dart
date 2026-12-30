@@ -190,6 +190,17 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     setState(() => _selected.contains(id) ? _selected.remove(id) : _selected.add(id));
   }
 
+  /// The menu was drawn from the playlist as it was when it opened: a row acts
+  /// on the playlist as it is when tapped.
+  void _onLive(void Function(Playlist live) act) {
+    final live = context.read<MusicProvider>().playlistById(widget.playlistId);
+    if (live == null) {
+      showCollectionToast(context, 'That playlist was deleted', icon: Icons.delete_outline_rounded);
+    } else {
+      act(live);
+    }
+  }
+
   void _openMenu(Playlist p) {
     HapticFeedback.lightImpact();
     showCollectionSheet<void>(
@@ -197,8 +208,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
       (sheet) => [
         Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
         const SizedBox(height: 6),
-        SheetRow(icon: Icons.edit_rounded, label: 'Edit details', onTap: () => _edit(p)),
-        SheetRow(icon: Icons.playlist_add_rounded, label: 'Add songs', onTap: () => showAddSongsSheet(context, p.id)),
+        SheetRow(icon: Icons.edit_rounded, label: 'Edit details', onTap: () => _onLive(_edit)),
+        SheetRow(icon: Icons.playlist_add_rounded, label: 'Add songs', onTap: () => _onLive((l) => showAddSongsSheet(context, l.id))),
         if (p.tracks.length > 1)
           SheetRow(
             icon: Icons.drag_indicator_rounded,
@@ -213,17 +224,21 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
           SheetRow(
             icon: Icons.checklist_rounded,
             label: 'Select songs',
-            onTap: () => setState(() => _selected.add(p.tracks.first.id)),
+            onTap: () => _onLive((l) => setState(() => _selected.addAll(l.tracks.take(1).map((t) => t.id)))),
           ),
-          SheetRow(icon: Icons.queue_music_rounded, label: 'Add all to queue', onTap: () => _queue(p.tracks)),
-          SheetRow(icon: Icons.download_rounded, label: 'Download all', onTap: () => _download(p.tracks)),
+          SheetRow(icon: Icons.queue_music_rounded, label: 'Add all to queue', onTap: () => _onLive((l) => _queue(l.tracks))),
+          SheetRow(icon: Icons.download_rounded, label: 'Download all', onTap: () => _onLive((l) => _download(l.tracks))),
         ],
         SheetRow(
           icon: p.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
           label: p.pinned ? 'Unpin' : 'Pin to top',
-          onTap: () => context.read<MusicProvider>().setPlaylistPinned(p.id, !p.pinned),
+          onTap: () => _onLive((l) => context.read<MusicProvider>().setPlaylistPinned(l.id, !p.pinned)),
         ),
-        SheetRow(icon: Icons.delete_outline_rounded, label: 'Delete playlist', destructive: true, onTap: () => _deletePlaylist(p)),
+        SheetRow(
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete playlist',
+            destructive: true,
+            onTap: () => _onLive(_deletePlaylist)),
       ],
     );
   }
@@ -241,13 +256,12 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     if (p == null) {
       // Deleted elsewhere while open. Only close THIS page, and only while it is
       // on top: when it was deleted from its own menu it is already leaving, and
-      // a second pop would close the screen under it.
-      if (!_popping) {
+      // a second pop would close the screen under it. Under a sheet it is not on
+      // top yet; it is built again when the sheet closes, and leaves then.
+      if (!_popping && (ModalRoute.of(context)?.isCurrent ?? false)) {
         _popping = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          final route = ModalRoute.of(context);
-          if (route != null && route.isCurrent) Navigator.of(context).maybePop();
+          if (mounted) Navigator.of(context).maybePop();
         });
       }
       return const Scaffold(backgroundColor: Colors.black);

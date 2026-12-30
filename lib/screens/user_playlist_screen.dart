@@ -178,6 +178,17 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
     );
   }
 
+  /// The menu was drawn from the playlist as it was when it opened: a row acts
+  /// on the playlist as it is when tapped.
+  void _onLive(String id, void Function(Playlist live) act) {
+    final live = context.read<MusicProvider>().playlistById(id);
+    if (live == null) {
+      showCollectionToast(context, 'That playlist was deleted', icon: Icons.delete_outline_rounded);
+    } else {
+      act(live);
+    }
+  }
+
   void _openMenu(Playlist p) {
     HapticFeedback.mediumImpact();
     showCollectionSheet<void>(
@@ -200,20 +211,24 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        SheetRow(icon: Icons.play_arrow_rounded, label: 'Play', onTap: () => _play(p)),
-        SheetRow(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => _play(p, shuffle: true)),
+        SheetRow(icon: Icons.play_arrow_rounded, label: 'Play', onTap: () => _onLive(p.id, (l) => _play(l))),
+        SheetRow(icon: Icons.shuffle_rounded, label: 'Shuffle', onTap: () => _onLive(p.id, (l) => _play(l, shuffle: true))),
         SheetRow(
           icon: p.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
           label: p.pinned ? 'Unpin' : 'Pin to top',
-          onTap: () => context.read<MusicProvider>().setPlaylistPinned(p.id, !p.pinned),
+          onTap: () => _onLive(p.id, (l) => context.read<MusicProvider>().setPlaylistPinned(l.id, !p.pinned)),
         ),
-        SheetRow(icon: Icons.download_rounded, label: 'Download', onTap: () => _download(p)),
+        SheetRow(icon: Icons.download_rounded, label: 'Download', onTap: () => _onLive(p.id, _download)),
         SheetRow(
           icon: Icons.edit_rounded,
           label: 'Edit details',
-          onTap: () => showPlaylistEditSheet(context, existing: context.read<MusicProvider>().playlistById(p.id) ?? p),
+          onTap: () => _onLive(p.id, (l) => showPlaylistEditSheet(context, existing: l)),
         ),
-        SheetRow(icon: Icons.delete_outline_rounded, label: 'Delete playlist', destructive: true, onTap: () => _delete(p)),
+        SheetRow(
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete playlist',
+            destructive: true,
+            onTap: () => _onLive(p.id, _delete)),
       ],
     );
   }
