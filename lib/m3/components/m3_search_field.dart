@@ -1,0 +1,186 @@
+import 'package:flutter/material.dart';
+
+import '../motion/m3_spring_builder.dart';
+import '../tokens/m3_corners.dart';
+import '../tokens/m3_type.dart';
+import 'm3_press.dart';
+
+/// The search bar: a pill that tightens its corners and lifts its tone while it
+/// has the keyboard.
+class M3SearchField extends StatefulWidget {
+  const M3SearchField({
+    super.key,
+    this.controller,
+    this.focusNode,
+    required this.hint,
+    this.onChanged,
+    this.onSubmitted,
+    this.onBack,
+    this.trailing,
+    this.loading,
+    this.autofocus = false,
+    this.enabled = true,
+  });
+
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+
+  /// Also what a screen reader calls the field.
+  final String hint;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  /// What the back arrow does while focused. Without it the arrow lets the
+  /// keyboard go.
+  final VoidCallback? onBack;
+
+  /// Such as a voice or filter button, after the clear button.
+  final Widget? trailing;
+
+  /// Shown at the end while results are on their way; the loading indicator.
+  final Widget? loading;
+  final bool autofocus;
+  final bool enabled;
+
+  @override
+  State<M3SearchField> createState() => _M3SearchFieldState();
+}
+
+class _M3SearchFieldState extends State<M3SearchField> {
+  TextEditingController? _ownText;
+  FocusNode? _ownFocus;
+
+  TextEditingController get _text =>
+      widget.controller ?? (_ownText ??= TextEditingController());
+  FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_changed);
+    _text.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(M3SearchField old) {
+    super.didUpdateWidget(old);
+    if (old.focusNode != widget.focusNode) {
+      (old.focusNode ?? _ownFocus)?.removeListener(_changed);
+      _focus.addListener(_changed);
+    }
+    if (old.controller != widget.controller) {
+      (old.controller ?? _ownText)?.removeListener(_changed);
+      _text.addListener(_changed);
+    }
+  }
+
+  void _changed() => setState(() {});
+
+  @override
+  void dispose() {
+    widget.focusNode?.removeListener(_changed);
+    widget.controller?.removeListener(_changed);
+    _ownFocus?.dispose();
+    _ownText?.dispose();
+    super.dispose();
+  }
+
+  void _clear() {
+    _text.clear();
+    widget.onChanged?.call('');
+    _focus.requestFocus();
+  }
+
+  Widget _button(
+          String label, IconData icon, VoidCallback onTap, Color color) =>
+      M3Press(
+        onTap: onTap,
+        semanticLabel: label,
+        stateLayerColor: color,
+        builder: (context, pressed, states) => Transform.scale(
+          scale: 1 - .1 * pressed,
+          child:
+              SizedBox.square(dimension: 48, child: Icon(icon, color: color)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = M3Type.of(context).baseline.bodyLarge!;
+    final focused = _focus.hasFocus;
+    final quiet = scheme.onSurfaceVariant;
+
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Row(
+        children: [
+          const SizedBox(width: 4),
+          if (focused)
+            _button('Back', Icons.arrow_back_rounded,
+                widget.onBack ?? _focus.unfocus, scheme.onSurface)
+          else
+            SizedBox.square(
+                dimension: 48, child: Icon(Icons.search_rounded, color: quiet)),
+          const SizedBox(width: 4),
+          Expanded(
+            // Outside the field's own node, so the hint names it even once
+            // there is text.
+            child: Semantics(
+              label: widget.hint,
+              child: TextField(
+                controller: _text,
+                focusNode: _focus,
+                autofocus: widget.autofocus,
+                enabled: widget.enabled,
+                onChanged: widget.onChanged,
+                onSubmitted: widget.onSubmitted,
+                textInputAction: TextInputAction.search,
+                style: style.copyWith(color: scheme.onSurface),
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  hint: ExcludeSemantics(
+                    child: Text(widget.hint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style.copyWith(color: quiet)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.loading case final loading?)
+            SizedBox.square(dimension: 48, child: Center(child: loading)),
+          if (_text.text.isNotEmpty && widget.enabled)
+            _button('Clear', Icons.close_rounded, _clear, quiet),
+          if (widget.trailing case final trailing?) trailing,
+          const SizedBox(width: 4),
+        ],
+      ),
+    );
+
+    return M3SpringBuilder(
+      target: focused ? 1 : 0,
+      child: row,
+      builder: (context, shape, child) => M3SpringBuilder(
+        target: focused ? 1 : 0,
+        spring: (m) => m.effectsDefault,
+        child: child,
+        builder: (context, tint, child) => Material(
+          color: Color.lerp(scheme.surfaceContainerHigh,
+              scheme.surfaceContainerHighest, tint),
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.circular(M3Corners.extraLarge +
+              (M3Corners.large - M3Corners.extraLarge) * shape),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
