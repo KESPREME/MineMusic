@@ -25,7 +25,9 @@
 // Test code, not app code: it logs with `debugPrint` outside `kDebugMode` on
 // purpose, because the run is a profile build.
 
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -432,6 +434,7 @@ final List<_Scenario> _scenarios = <_Scenario>[
   const _Scenario('scroll_library', _scrollLibrary),
   const _Scenario('skip5', _skip5Open),
   const _Scenario('skip5_closed', _skip5Closed),
+  const _Scenario('idle_home', _idleHome),
   const _Scenario('open_artist', _openArtist),
   const _Scenario('open_album', _openAlbum),
   const _Scenario('scroll_artist', _scrollArtist),
@@ -638,8 +641,8 @@ Future<String?> _skip5Closed(_Harness h) async {
 /// Pages for the opening scenarios. Each phase opens its own, so an opening is
 /// always a first one: nothing of the page is in memory.
 const Map<String, List<String>> _detailArtists = <String, List<String>>{
-  'paused': <String>['Coldplay', 'Daft Punk', 'Adele'],
-  'playing': <String>['Arctic Monkeys', 'Tame Impala', 'Gorillaz'],
+  'paused': <String>['Coldplay', 'Daft Punk', 'Adele', 'Radiohead', 'Rihanna'],
+  'playing': <String>['Arctic Monkeys', 'Tame Impala', 'Gorillaz', 'The Weeknd', 'Billie Eilish'],
 };
 
 typedef _Pages = ({List<Widget> artists, List<Widget> albums});
@@ -678,22 +681,79 @@ Future<_Pages> _detailPages(_Harness h) async {
   return _pages[h.phase] = (artists: artists, albums: albums);
 }
 
+/// Runs [body] and prints one line with EVERY frame it drew. The engine's trace
+/// buffer holds a few dozen frames on some devices, far less than an opening.
+///
+/// `stall` is what a frame list cannot show: how long the UI isolate was busy in
+/// one go (decoding a page, picking colours), from a timer that should come back
+/// every 4 ms.
+Future<void> _frames(_Harness h, String name, Future<void> Function() body) async {
+  final build = <double>[], raster = <double>[];
+  void onTimings(List<FrameTiming> timings) {
+    for (final t in timings) {
+      build.add(t.buildDuration.inMicroseconds / 1000);
+      raster.add(t.rasterDuration.inMicroseconds / 1000);
+    }
+  }
+
+  final clock = Stopwatch()..start();
+  var last = 0;
+  final gaps = <double>[];
+  final when = <String>[];
+  final timer = Timer.periodic(const Duration(milliseconds: 4), (_) {
+    final now = clock.elapsedMicroseconds;
+    gaps.add((now - last) / 1000);
+    if (now - last > 60000) when.add('${last ~/ 1000}+${(now - last) ~/ 1000}');
+    last = now;
+  });
+  WidgetsBinding.instance.addTimingsCallback(onTimings);
+  try {
+    await body();
+    await h.ms(1100); // timings are reported in batches, up to a second late
+  } finally {
+    timer.cancel();
+    WidgetsBinding.instance.removeTimingsCallback(onTimings);
+  }
+  String line(String what, List<double> v) {
+    if (v.isEmpty) return '$what n=0';
+    v.sort();
+    double p(double q) => v[((v.length - 1) * q).round()];
+    return '$what p50=${p(.5).toStringAsFixed(2)} p90=${p(.9).toStringAsFixed(2)} '
+        'p99=${p(.99).toStringAsFixed(2)} max=${v.last.toStringAsFixed(1)} '
+        'over8=${v.where((x) => x > 8.33).length} over16=${v.where((x) => x > 16.67).length}';
+  }
+
+  final long = gaps.where((g) => g > 24).toList();
+  debugPrint('PERF_FRAMES ${name}_${h.phase} frames=${build.length} | ${line('build', build)} | '
+      '${line('raster', raster)} | stall max=${gaps.fold<double>(0, (a, b) => a > b ? a : b).toStringAsFixed(1)} '
+      'over24=${long.length} sum=${long.fold<double>(0, (a, b) => a + b).toStringAsFixed(0)}');
+  if (when.isNotEmpty) debugPrint('PERF_STALLS ${name}_${h.phase} ${when.take(40).join(' ')}');
+  h.binding.reportData!['${name}_${h.phase}'] = <String, dynamic>{'skipped': 'see PERF_FRAMES'};
+}
+
 void _push(Widget page) => mainNavigatorKey.currentState!
     .push(MaterialPageRoute<void>(builder: (_) => page));
+
+/// Nothing happens: what the numbers of [_frames] look like at rest.
+Future<String?> _idleHome(_Harness h) async {
+  await h.goHome();
+  await _frames(h, 'idle_home', () => h.ms(4000));
+  return null;
+}
 
 /// Push, let the page fill itself, back: once per page, never warmed up.
 Future<String?> _openCold(_Harness h, String name, List<Widget> pages) async {
   if (pages.isEmpty) return 'no page to open (offline?)';
   await h.goHome();
   await h.dismissUpdateSheet();
-  await h.binding.traceAction(() async {
+  await _frames(h, name, () async {
     for (final page in pages) {
       _push(page);
       await h.ms(2600);
       await h.backIfOpen();
       await h.ms(700);
     }
-  }, reportKey: '${name}_${h.phase}');
+  });
   return null;
 }
 
@@ -720,7 +780,8 @@ Future<String?> _onPage(
     await h.ms(100);
   }
   await h.ms(1200);
-  await h.measure(name, body);
+  await body(); // warm
+  await _frames(h, name, body);
   await h.closeAll();
   return null;
 }
