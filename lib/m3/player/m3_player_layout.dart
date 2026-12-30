@@ -1,0 +1,252 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+/// Where everything of the open player goes, for one page size. All rects are
+/// counted from the start edge, so right to left mirrors them.
+///
+/// The cover, the names and the like button have two places each: in the song
+/// view, and in the small header over the words and the queue. They travel
+/// between the two by transform, so both are known here.
+@immutable
+class M3PlayerLayout {
+  const M3PlayerLayout._({
+    required this.size,
+    required this.wide,
+    required this.top,
+    required this.cover,
+    required this.names,
+    required this.like,
+    required this.strip,
+    required this.seek,
+    required this.transport,
+    required this.toggles,
+    required this.volume,
+    required this.views,
+    required this.header,
+    required this.back,
+    required this.miniCover,
+    required this.miniNames,
+    required this.miniLike,
+    required this.miniNamesWidth,
+    required this.deck,
+    required this.titleHeight,
+    required this.artistHeight,
+    required this.titleLine,
+    required this.artistLine,
+    required this.timeLine,
+  });
+
+  /// How much the names shrink in the header.
+  static const double namesScale = 0.8;
+
+  static const double seekBar = 48;
+
+  /// The times sit this far down the seek bar, which is empty below its line.
+  static const double timesTop = 38;
+
+  static const double deckTransport = 56;
+
+  static const double _topBar = 48;
+  static const double _coverMin = 160;
+  static const double _coverFloor = 120;
+  static const double _target = 48;
+
+  final Size size;
+  final bool wide;
+  final Rect top;
+  final Rect cover;
+  final Rect names;
+  final Rect like;
+
+  /// Rows that give way on a short screen are null.
+  final Rect? strip;
+  final Rect seek;
+  final Rect transport;
+  final Rect? toggles;
+  final Rect? volume;
+  final Rect views;
+
+  final Rect header;
+  final Rect back;
+  final Rect miniCover;
+
+  /// Where the names' box starts in the header, before it is scaled.
+  final Offset miniNames;
+  final Rect miniLike;
+  final double miniNamesWidth;
+
+  /// The small seek bar and transport.
+  final Rect deck;
+
+  /// Height of the title's and the artist's rows in the song view.
+  final double titleHeight;
+  final double artistHeight;
+
+  /// Height of one line of each at the reader's text size.
+  final double titleLine;
+  final double artistLine;
+  final double timeLine;
+
+  factory M3PlayerLayout({
+    required Size size,
+    required TextScaler scaler,
+    required bool hasStrip,
+    required bool hasVolume,
+  }) {
+    final width = size.width, height = size.height;
+    // Sizes of the headline, title, label and time styles.
+    final titleLine = scaler.scale(24) * 32 / 24;
+    final artistLine = scaler.scale(16) * 24 / 16;
+    final timeLine = scaler.scale(12) * 16 / 12;
+    final viewsH = math.max(_target, scaler.scale(14) * 20 / 14 + 16) + 4;
+    final seekH = math.max(seekBar, timesTop + timeLine);
+    final wide = width > height && height < 560;
+
+    var titleH = math.max(_target, titleLine);
+    var artistH = math.max(_target, artistLine);
+    var stripH = hasStrip ? _target : 0.0;
+    var transportH = 72.0;
+    var togglesH = _target;
+    var volumeH = hasVolume ? _target : 0.0;
+
+    final available = math.max(0.0, height - _topBar - viewsH);
+    var coverSide = wide
+        ? math.max(0.0, math.min(available - 8, width * 0.42))
+        : _coverMin;
+
+    double rows() =>
+        titleH + artistH + stripH + seekH + transportH + togglesH + volumeH;
+    double need() => rows() + (wide ? 0 : coverSide + 4);
+
+    if (need() > available) stripH = 0;
+    if (need() > available) volumeH = 0;
+    if (!wide && need() > available) {
+      coverSide = math.max(_coverFloor, available - rows() - 4);
+    }
+    if (need() > available) {
+      titleH = titleLine;
+      artistH = artistLine;
+    }
+    if (need() > available) transportH = 56;
+    if (need() > available) togglesH = 0;
+    if (!wide && need() > available) {
+      coverSide = math.max(0, available - rows() - 4);
+    }
+
+    var spare = math.max(0.0, available - need());
+    if (!wide) {
+      final grow = math.max(0.0, math.min(spare, width - 48 - coverSide));
+      coverSide += grow;
+      spare -= grow;
+    }
+    final taller = math.min(spare, 96 - transportH);
+    transportH += taller;
+    spare -= taller;
+
+    final viewsTop = height - viewsH;
+    final Rect cover, names, like;
+    final Rect seek, transport;
+    final Rect? strip, toggles, volume;
+
+    Rect? row(double x, double y, double w, double h) =>
+        h == 0 ? null : Rect.fromLTWH(x, y, w, h);
+
+    if (wide) {
+      const start = 16.0;
+      cover = Rect.fromLTWH(
+          start, _topBar + (available - coverSide) / 2, coverSide, coverSide);
+      final x = cover.right + 16;
+      final w = math.max(0.0, width - x - 16);
+      var y = _topBar + spare / 2;
+      final block = Rect.fromLTWH(x, y, math.max(0, w - 52), titleH + artistH);
+      names = block;
+      like = _beside(block, x + w - _target, titleH, titleLine, artistLine);
+      y = block.bottom;
+      strip = row(x, y, w, stripH);
+      y += stripH;
+      seek = Rect.fromLTWH(x, y, w, seekH);
+      y += seekH;
+      transport = Rect.fromLTWH(x, y, w, transportH);
+      y += transportH;
+      toggles = row(x, y, w, togglesH);
+      y += togglesH;
+      volume = row(x, y, w, volumeH);
+    } else {
+      // What no row can use is shared out between them.
+      final gap = spare / 5;
+      var y = viewsTop - gap;
+      y -= volumeH;
+      volume = row(16, y, width - 32, volumeH);
+      y -= togglesH;
+      toggles = row(16, y, width - 32, togglesH);
+      y -= transportH + (togglesH + volumeH > 0 ? gap : 0);
+      transport = Rect.fromLTWH(16, y, width - 32, transportH);
+      y -= seekH + gap;
+      seek = Rect.fromLTWH(24, y, math.max(0, width - 48), seekH);
+      y -= stripH;
+      strip = row(24, y, math.max(0, width - 48), stripH);
+      y -= titleH + artistH;
+      names = Rect.fromLTWH(
+          24, y, math.max(0, width - 92), titleH + artistH);
+      like = _beside(names, width - 16 - _target, titleH, titleLine,
+          artistLine);
+      cover = Rect.fromLTWH(
+        (width - coverSide) / 2,
+        _topBar + math.max(0, y - _topBar - coverSide) / 2,
+        coverSide,
+        coverSide,
+      );
+    }
+
+    final headerH = math.max(
+        72.0, (titleLine + artistLine) * namesScale + 16);
+    final middle = headerH / 2;
+    final miniNamesWidth = math.max(
+        0.0, math.min(names.width, (width - 124 - 56) / namesScale));
+    // The names keep their two rows' boundary; what is seen is centred.
+    final miniNames = Offset(
+      124,
+      middle -
+          ((titleH - titleLine) + (titleLine + artistLine) / 2) * namesScale,
+    );
+    final deckH = seekH + deckTransport + 4;
+
+    return M3PlayerLayout._(
+      size: size,
+      wide: wide,
+      top: Rect.fromLTWH(0, 0, width, _topBar),
+      cover: cover,
+      names: names,
+      like: like,
+      strip: strip,
+      seek: seek,
+      transport: transport,
+      toggles: toggles,
+      volume: volume,
+      views: Rect.fromLTWH(12, viewsTop, math.max(0, width - 24), viewsH - 4),
+      header: Rect.fromLTWH(0, 0, width, headerH),
+      back: Rect.fromLTWH(4, middle - 24, _target, _target),
+      miniCover: Rect.fromLTWH(56, middle - 28, 56, 56),
+      miniNames: miniNames,
+      miniLike: Rect.fromLTWH(width - 52, middle - 24, _target, _target),
+      miniNamesWidth: miniNamesWidth,
+      deck: Rect.fromLTWH(0, viewsTop - deckH, width, deckH),
+      titleHeight: titleH,
+      artistHeight: artistH,
+      titleLine: titleLine,
+      artistLine: artistLine,
+      timeLine: timeLine,
+    );
+  }
+
+  /// A button level with the two lines of text, not with their taller rows.
+  static Rect _beside(Rect names, double x, double titleH, double titleLine,
+          double artistLine) =>
+      Rect.fromLTWH(
+        x,
+        names.top + titleH + (artistLine - titleLine) / 2 - _target / 2,
+        _target,
+        _target,
+      );
+}

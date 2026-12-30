@@ -1,0 +1,583 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:provider/provider.dart';
+
+import '../../models/lyrics_entry.dart';
+import '../../providers/music_provider.dart';
+import '../../services/audio_output_service.dart';
+import '../../services/lyrics/lyric_clock.dart';
+import '../../services/lyrics/lyric_sweep.dart' show activeLineIndex;
+import '../../services/transition/transition_engine.dart';
+import '../../widgets/transition_glyph.dart';
+import '../components/m3_button_group.dart';
+import '../components/m3_buttons.dart';
+import '../components/m3_connected_group.dart';
+import '../components/m3_play_pause.dart';
+import '../components/m3_press.dart';
+import '../components/m3_tone.dart';
+import '../components/m3_volume_slider.dart';
+import '../components/m3_wavy_seek_bar.dart';
+import '../sheets/m3_song_sheets.dart';
+import '../tokens/m3_corners.dart';
+import '../tokens/m3_type.dart';
+import 'm3_flight.dart';
+import 'm3_player_layout.dart';
+import 'm3_player_screen.dart';
+import 'm3_player_swap.dart';
+
+/// The wavy bar with the time behind and ahead under it, the mark where AutoMix
+/// will leave the song, and "Mixing" while it does.
+class M3PlayerSeek extends StatelessWidget {
+  const M3PlayerSeek({
+    super.key,
+    required this.provider,
+    required this.position,
+    required this.trackId,
+    required this.duration,
+    required this.playing,
+    required this.handover,
+    required this.timeLine,
+    required this.onSeek,
+  });
+
+  final MusicProvider provider;
+  final ValueNotifier<Duration> position;
+  final String trackId;
+  final Duration duration;
+  final bool playing;
+
+  /// See [M3WavySeekBar.handover].
+  final Object? handover;
+  final double timeLine;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top: M3PlayerLayout.timesTop,
+          height: timeLine,
+          child: _Times(
+            provider: provider,
+            position: position,
+            duration: duration,
+          ),
+        ),
+        // Last, so a finger on the times' row still finds the bar.
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: M3PlayerLayout.seekBar,
+          child: ValueListenableBuilder(
+            valueListenable: provider.upcomingMix,
+            builder: (context, mix, _) => M3WavySeekBar(
+              position: position,
+              duration: duration,
+              playing: playing,
+              handover: handover,
+              // The length check keeps a plan for another cut off this bar.
+              markAt: mix != null &&
+                      !mix.isNone &&
+                      mix.isMix &&
+                      mix.currentId == trackId &&
+                      (mix.durationMs - duration.inMilliseconds).abs() <= 1500
+                  ? Duration(milliseconds: mix.startAtMs)
+                  : null,
+              onSeekEnd: onSeek,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Elapsed at the start, remaining at the end. Rebuilds once a second.
+class _Times extends StatefulWidget {
+  const _Times({
+    required this.provider,
+    required this.position,
+    required this.duration,
+  });
+
+  final MusicProvider provider;
+  final ValueNotifier<Duration> position;
+  final Duration duration;
+
+  @override
+  State<_Times> createState() => _TimesState();
+}
+
+class _TimesState extends State<_Times> {
+  late int _second = widget.position.value.inSeconds;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.position.addListener(_onPosition);
+  }
+
+  @override
+  void didUpdateWidget(_Times old) {
+    super.didUpdateWidget(old);
+    _second = widget.position.value.inSeconds;
+  }
+
+  @override
+  void dispose() {
+    widget.position.removeListener(_onPosition);
+    super.dispose();
+  }
+
+  void _onPosition() {
+    final second = widget.position.value.inSeconds;
+    if (second != _second) setState(() => _second = second);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = M3Type.tabular(M3Type.of(context).baseline.labelMedium!)
+        .copyWith(color: scheme.onSurfaceVariant);
+    final at = Duration(seconds: _second);
+    final left = widget.duration - at;
+    // The bar runs from left to right in every language.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(m3Clock(at), maxLines: 1, style: style),
+              Text(
+                '-${m3Clock(left.isNegative ? Duration.zero : left)}',
+                maxLines: 1,
+                style: style,
+              ),
+            ],
+          ),
+          _Mixing(state: widget.provider.transitionState),
+        ],
+      ),
+    );
+  }
+}
+
+/// Names a real mix while the leaving song can still be heard.
+class _Mixing extends StatefulWidget {
+  const _Mixing({required this.state});
+
+  final ValueListenable<TransitionUiState> state;
+
+  @override
+  State<_Mixing> createState() => _MixingState();
+}
+
+class _MixingState extends State<_Mixing> {
+  late bool _on = _mixing;
+
+  bool get _mixing {
+    final s = widget.state.value;
+    return s.phase == TransitionPhase.fading && s.isMix && !s.outgoingGone;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.addListener(_onState);
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onState);
+    super.dispose();
+  }
+
+  // The engine reports every few milliseconds; only a change matters here.
+  void _onState() {
+    if (_mixing != _on) setState(() => _on = _mixing);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = M3Type.of(context)
+        .emphasized
+        .labelMedium!
+        .copyWith(color: scheme.primary);
+    return IgnorePointer(
+      child: M3Swap(
+        identity: _on,
+        from: const Offset(0, 4),
+        child: _on
+            ? Semantics(
+                liveRegion: true,
+                label: 'Mixing',
+                excludeSemantics: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CustomPaint(
+                      size: const Size(14, 12),
+                      painter: TransitionGlyphPainter(scheme.primary),
+                    ),
+                    const SizedBox(width: 4),
+                    Text('Mixing', maxLines: 1, style: style),
+                  ],
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+    );
+  }
+}
+
+/// Previous, a big play button, next. Media controls follow the timeline, so
+/// they keep their order right to left.
+class M3PlayerTransport extends StatelessWidget {
+  const M3PlayerTransport({
+    super.key,
+    required this.height,
+    required this.playing,
+    required this.loading,
+    required this.compact,
+    required this.anchored,
+    required this.playKey,
+    required this.onPrevious,
+    required this.onPlayPause,
+    required this.onNext,
+  });
+
+  final double height;
+
+  /// Sounding, or on its way: a tap pauses it.
+  final bool playing;
+  final bool loading;
+
+  /// The small form under the words and the queue.
+  final bool compact;
+
+  /// This is the play button on screen now, which flies to the mini player.
+  final bool anchored;
+
+  /// Keeps the button when [anchored] changes.
+  final GlobalKey playKey;
+
+  final VoidCallback onPrevious;
+  final VoidCallback onPlayPause;
+  final VoidCallback onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget side(IconData icon, String label, VoidCallback onPressed) => compact
+        ? M3IconButton(
+            icon: icon,
+            semanticLabel: label,
+            onPressed: onPressed,
+            size: M3ButtonSize.medium,
+            variant: M3IconButtonVariant.tonal,
+          )
+        : M3ButtonGroup(
+            height: height,
+            buttons: [
+              M3GroupButton(
+                icon: icon,
+                semanticLabel: label,
+                onPressed: onPressed,
+                tone: M3Tone.secondaryContainer,
+                width: height * 5 / 6,
+              ),
+            ],
+          );
+
+    final button = KeyedSubtree(
+      key: playKey,
+      child: M3PlayPause(
+        playing: playing,
+        loading: loading,
+        onPressed: onPlayPause,
+        size: height,
+      ),
+    );
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          side(Icons.skip_previous_rounded, 'Previous', onPrevious),
+          SizedBox(width: compact ? 24 : 16),
+          anchored
+              ? M3FlightAnchor(
+                  end: M3FlightEnd.player,
+                  part: M3FlightPart.play,
+                  child: button,
+                )
+              : button,
+          SizedBox(width: compact ? 24 : 16),
+          side(Icons.skip_next_rounded, 'Next', onNext),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shuffle, repeat, sleep timer, output, lo-fi and animated cover.
+class M3PlayerToggles extends StatelessWidget {
+  const M3PlayerToggles({
+    super.key,
+    required this.provider,
+    required this.shuffle,
+    required this.repeat,
+    required this.sleep,
+    required this.lofi,
+    required this.canvas,
+  });
+
+  final MusicProvider provider;
+  final bool shuffle;
+  final RepeatMode repeat;
+
+  /// Minutes, 0 for the end of the song, null when off.
+  final int? sleep;
+  final bool lofi;
+  final bool canvas;
+
+  static IconData _outputIcon(String? kind) => switch (kind) {
+        'bluetooth' => Icons.bluetooth_audio_rounded,
+        'wired' => Icons.headphones_rounded,
+        'usb' => Icons.usb_rounded,
+        'hdmi' => Icons.tv_rounded,
+        _ => Icons.speaker_rounded,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final (kind, name) = context.select<AudioOutputService?, (String?, String)>(
+        (a) => (a?.active?.kind, a?.activeName ?? 'This phone'));
+
+    Widget toggle(IconData icon, String label, bool on, VoidCallback onPressed) =>
+        M3IconButton(
+          icon: icon,
+          semanticLabel: label,
+          selected: on,
+          variant: M3IconButtonVariant.filled,
+          onPressed: onPressed,
+        );
+
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
+              provider.toggleShuffle),
+          toggle(
+            repeat == RepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+            switch (repeat) {
+              RepeatMode.off => 'Repeat off',
+              RepeatMode.all => 'Repeat all',
+              RepeatMode.one => 'Repeat one',
+            },
+            repeat != RepeatMode.off,
+            provider.cycleRepeatMode,
+          ),
+          toggle(
+            sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
+            switch (sleep) {
+              null => 'Sleep timer',
+              0 => 'Sleep timer, end of song',
+              final minutes => 'Sleep timer, $minutes minutes',
+            },
+            sleep != null,
+            () => showM3SleepTimerSheet(context),
+          ),
+          M3IconButton(
+            icon: _outputIcon(kind),
+            semanticLabel: 'Output, $name',
+            onPressed: () => showM3OutputSheet(context),
+          ),
+          // The two extras leave a very narrow column.
+          if (box.maxWidth >= 6 * kMinInteractiveDimension) ...[
+            toggle(Icons.coffee_rounded, 'Lo-fi', lofi, provider.lofi.toggle),
+            toggle(
+              Icons.motion_photos_on_rounded,
+              'Animated cover',
+              canvas,
+              () => provider.setAnimatedCanvasEnabled(!canvas),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The phone's media volume. A drag writes it without telling everyone else.
+class M3PlayerVolume extends StatefulWidget {
+  const M3PlayerVolume({super.key});
+
+  @override
+  State<M3PlayerVolume> createState() => _M3PlayerVolumeState();
+}
+
+class _M3PlayerVolumeState extends State<M3PlayerVolume> {
+  double? _dragged;
+
+  @override
+  Widget build(BuildContext context) {
+    final audio = context.watch<AudioOutputService?>();
+    if (audio == null) return const SizedBox.shrink();
+    return M3VolumeSlider(
+      value: (_dragged ?? audio.volume).clamp(0.0, 1.0),
+      onChanged: (v) {
+        setState(() => _dragged = v);
+        audio.setDeviceVolume(v, notify: false);
+      },
+      onChangeEnd: (v) {
+        setState(() => _dragged = null);
+        audio.setDeviceVolume(v);
+      },
+    );
+  }
+}
+
+/// The line being sung, over the seek bar. A tap opens all the words.
+class M3PlayerStrip extends StatefulWidget {
+  const M3PlayerStrip({
+    super.key,
+    required this.clock,
+    required this.lyrics,
+    required this.onTap,
+  });
+
+  final LyricClock clock;
+
+  /// Timed, and for the song on screen.
+  final List<LyricsEntry> lyrics;
+  final VoidCallback onTap;
+
+  @override
+  State<M3PlayerStrip> createState() => _M3PlayerStripState();
+}
+
+class _M3PlayerStripState extends State<M3PlayerStrip> {
+  int _index = -1;
+  bool _listening = false;
+
+  void _resolve() {
+    final index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
+    if (index != _index && mounted) setState(() => _index = index);
+  }
+
+  // The clock only runs for who listens, so a hidden strip does not.
+  void _listen(bool on) {
+    if (on == _listening) return;
+    _listening = on;
+    if (on) {
+      widget.clock.addListener(_resolve);
+      _index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
+    } else {
+      widget.clock.removeListener(_resolve);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listen(TickerMode.valuesOf(context).enabled);
+  }
+
+  @override
+  void didUpdateWidget(M3PlayerStrip old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.lyrics, widget.lyrics)) {
+      _index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
+    }
+  }
+
+  @override
+  void dispose() {
+    _listen(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lyrics = widget.lyrics;
+    final line = _index >= 0 && _index < lyrics.length ? lyrics[_index] : null;
+    final words = line == null || line.isMusicalBreak ? '' : line.text.trim();
+    final text = words.isNotEmpty
+        ? words
+        : (_index < 0 ? 'Lyrics start soon' : 'Instrumental');
+    return M3Press(
+      onTap: widget.onTap,
+      semanticLabel: '$text, open lyrics',
+      stateLayerColor: scheme.onSurface,
+      stateLayerShape: (_) => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(M3Corners.medium)),
+      builder: (context, _, __) => SizedBox.expand(
+        child: ClipRect(
+          child: M3Swap(
+            identity: (_index, text),
+            from: const Offset(0, 12),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                text,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: M3Type.of(context).emphasized.bodyLarge!.copyWith(
+                    color: words.isEmpty
+                        ? scheme.onSurfaceVariant
+                        : scheme.primary),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Song, lyrics, up next.
+class M3PlayerViews extends StatelessWidget {
+  const M3PlayerViews({
+    super.key,
+    required this.view,
+    required this.onChanged,
+  });
+
+  final M3PlayerView view;
+  final ValueChanged<M3PlayerView> onChanged;
+
+  @override
+  Widget build(BuildContext context) => M3ConnectedGroup<M3PlayerView>(
+        segments: const [
+          M3Segment(
+              value: M3PlayerView.song,
+              icon: Icons.music_note_rounded,
+              label: 'Song'),
+          M3Segment(
+              value: M3PlayerView.lyrics,
+              icon: Icons.lyrics_rounded,
+              label: 'Lyrics'),
+          M3Segment(
+              value: M3PlayerView.queue,
+              icon: Icons.queue_music_rounded,
+              label: 'Up next'),
+        ],
+        selected: {view},
+        onChanged: (chosen) => onChanged(chosen.first),
+      );
+}
