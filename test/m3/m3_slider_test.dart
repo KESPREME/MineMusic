@@ -130,8 +130,8 @@ void main() {
     final up = _Value(0.5);
     await tester.pumpWidget(_app(up, axis: Axis.vertical));
     expect(tester.getSize(find.byType(M3Slider)), const Size(48, _long));
-    final gesture = await tester
-        .startGesture(_at(tester, 100, axis: Axis.vertical));
+    final gesture =
+        await tester.startGesture(_at(tester, 100, axis: Axis.vertical));
     await gesture.moveTo(_at(tester, 60, axis: Axis.vertical));
     await gesture.moveTo(_at(tester, -40, axis: Axis.vertical));
     expect(up.value, 1);
@@ -246,6 +246,21 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a piece of track too short for its corners is not drawn',
+      (tester) async {
+    // 0.035 of 200 dp of travel leaves 1 dp before the handle's gap.
+    await tester.pumpWidget(_app(_Value(0.035)));
+    final paint = tester.widget<CustomPaint>(find.descendant(
+        of: find.byType(M3Slider), matching: find.byType(CustomPaint)));
+    final canvas = TestRecordingCanvas();
+    paint.painter!.paint(canvas, const Size(_long, 48));
+    final pieces = canvas.invocations
+        .where((c) => c.invocation.memberName == #drawRRect)
+        .map((c) => c.invocation.positionalArguments.first as RRect)
+        .where((r) => r.height == 16);
+    expect(pieces, hasLength(1), reason: 'only what is left to fill');
+  });
+
   testWidgets('disabled takes nothing', (tester) async {
     final handle = tester.ensureSemantics();
     final v = _Value(0.5);
@@ -269,8 +284,8 @@ void main() {
         await tester.pumpWidget(_app(v,
             axis: axis, direction: direction, textScale: 1.3, reduced: true));
         expect(tester.getSize(find.byType(M3Slider)).shortestSide, 48);
-        final gesture = await tester
-            .startGesture(tester.getCenter(find.byType(M3Slider)));
+        final gesture =
+            await tester.startGesture(tester.getCenter(find.byType(M3Slider)));
         await gesture.moveBy(axis == Axis.horizontal
             ? const Offset(30, 0)
             : const Offset(0, 30));

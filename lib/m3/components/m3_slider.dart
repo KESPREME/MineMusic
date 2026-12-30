@@ -264,7 +264,6 @@ class _M3SliderState extends State<M3Slider> with TickerProviderStateMixin {
       container: true,
       slider: true,
       enabled: on,
-      focused: _focused,
       label: widget.semanticLabel,
       value: _say(_value),
       increasedValue: _say(_value + _step),
@@ -292,9 +291,8 @@ class _M3SliderState extends State<M3Slider> with TickerProviderStateMixin {
             onVerticalDragStart: vertical ? start : null,
             onVerticalDragUpdate: vertical ? update : null,
             onVerticalDragEnd: vertical ? end : null,
-            onTapUp: on
-                ? (details) => _set(_valueAt(details.localPosition))
-                : null,
+            onTapUp:
+                on ? (details) => _set(_valueAt(details.localPosition)) : null,
             child: LimitedBox(
               maxWidth: _length,
               maxHeight: _length,
@@ -342,6 +340,7 @@ class _SliderPainter extends CustomPainter {
   final _M3SliderState slider;
   final double value;
   final String label;
+
   /// The widget this painter was made for: its range, axis, icon, thickness.
   final M3Slider was;
   final bool focused;
@@ -367,7 +366,8 @@ class _SliderPainter extends CustomPainter {
   /// A piece of track from [from] to [to] with its own corner at each end.
   void _track(Canvas canvas, double from, double to, double start, double end,
       Color color) {
-    if (to - from <= 0) return;
+    // Shorter than this, its corners squash it into a hairline.
+    if (to - from < _inside * 2) return;
     final half = slider.widget.trackThickness / 2;
     const across = _M3SliderState._across / 2;
     canvas.drawRRect(
@@ -403,8 +403,7 @@ class _SliderPainter extends CustomPainter {
     final travel = length - inset * 2;
     final u = inset + travel * slider._fractionOf(value);
     final press = slider._press.value;
-    final width =
-        math.max(1.0, lerpDouble(_handleRest, _handleDown, press)!);
+    final width = math.max(1.0, lerpDouble(_handleRest, _handleDown, press)!);
     final before = u - width / 2 - _gap;
     final after = u + width / 2 + _gap;
 
@@ -458,9 +457,8 @@ class _SliderPainter extends CustomPainter {
     if (widget.icon case final icon?) {
       // In the filled part while it has room, else just past the handle.
       final fits = before >= _iconSize + _iconPad * 2;
-      final at = fits
-          ? _iconPad + _iconSize / 2
-          : after + _iconPad + _iconSize / 2;
+      final at =
+          fits ? _iconPad + _iconSize / 2 : after + _iconPad + _iconSize / 2;
       _icon(canvas, icon, place(at), fits ? onActive : onRest);
     }
 
