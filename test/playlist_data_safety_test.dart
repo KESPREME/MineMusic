@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/playlist.dart';
+import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -117,6 +118,87 @@ void main() {
       await settle(400);
       expect(names(p), ['b']);
       expect(await idsOnDisk(), ['b']);
+    });
+  });
+
+  group('liked songs and recently played', () {
+    String tracks(List<String> ids) => jsonEncode([for (final id in ids) song(id).toJson()]);
+    List<String> ids(List<String> names) => [for (final n in names) song(n).id];
+
+    Future<List<Object?>> storedIds(String key) async {
+      final prefs = await SharedPreferences.getInstance();
+      return [
+        for (final e in jsonDecode(prefs.getString(key)!) as List<Object?>) e is Map ? e['id'] : e
+      ];
+    }
+
+    final lists = {
+      'likedSongs': (MusicProvider p) => [for (final t in p.likedSongs) t.id],
+      'recentlyPlayed': (MusicProvider p) => [for (final t in p.recentlyPlayed) t.id],
+    };
+    void remove(MusicProvider p, String key, String id) =>
+        key == 'likedSongs' ? p.unlikeSong(id) : p.removeFromRecentlyPlayed(id);
+    // The public way to put a song into each list without playing it.
+    void add(MusicProvider p, String key, Track t) => key == 'likedSongs'
+        ? p.likeSong(t)
+        : p.restoreRecentlyPlayed([RemovedPlaylistTrack(index: 0, track: t)]);
+
+    for (final MapEntry(key: key, value: shown) in lists.entries) {
+      test('$key: one bad entry costs that entry, and is not written away', () async {
+        final bad = {'id': 'broken', 'duration': 'soon'};
+        final text = jsonEncode([song('a').toJson(), bad, 'junk', song('b').toJson()]);
+        final p = make({key: text});
+        await settle(400);
+        expect(shown(p), ids(['a', 'b']));
+
+        remove(p, key, song('a').id);
+        await settle(400);
+        expect(await storedIds(key), [song('b').id, 'broken', 'junk']);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('${key}_unreadable'), text, reason: 'a copy of what was there');
+      });
+
+      test('$key: a value that cannot be read at all is not written over', () async {
+        final p = make({key: 5});
+        await settle(400);
+        add(p, key, song('new'));
+        await settle(400);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.get(key), 5);
+      });
+
+      test('$key: a removal made while the read is running holds', () async {
+        final p = make({key: tracks(['a', 'b'])});
+        remove(p, key, song('a').id);
+        await settle(400);
+        expect(shown(p), ids(['b']));
+        expect(await storedIds(key), ids(['b']));
+      });
+    }
+
+    test('a song liked while the app is starting joins the stored ones', () async {
+      final p = make({'likedSongs': tracks(['a', 'b'])});
+      p.likeSong(song('new'));
+      await settle(400);
+      expect([for (final t in p.likedSongs) t.id], ids(['new', 'a', 'b']));
+      expect(await storedIds('likedSongs'), ids(['new', 'a', 'b']));
+    });
+
+    test('liked and unliked again while the app is starting: not liked', () async {
+      final p = make({'likedSongs': tracks(['a'])});
+      p.likeSong(song('new'));
+      p.toggleLike(song('new'));
+      await settle(400);
+      expect([for (final t in p.likedSongs) t.id], ids(['a']));
+    });
+
+    test('unliked and liked again while the app is starting: liked, once', () async {
+      final p = make({'likedSongs': tracks(['a', 'b'])});
+      p.unlikeSong(song('b').id);
+      p.likeSong(song('b'));
+      await settle(400);
+      expect([for (final t in p.likedSongs) t.id], ids(['b', 'a']));
+      expect(await storedIds('likedSongs'), ids(['b', 'a']));
     });
   });
 

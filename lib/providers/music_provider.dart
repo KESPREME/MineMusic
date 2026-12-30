@@ -24,6 +24,7 @@ import 'package:collection/collection.dart'; // For firstWhereOrNull
 import '../utils/album_match.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
+import 'stored_list.dart';
 import '../models/artist.dart'; // Import new model
 import '../models/album.dart'; // Import new model
 import '../models/session_handover.dart';
@@ -5836,13 +5837,17 @@ for (final track in releases)
   List<RemovedLike> unlikeSongs(Iterable<String> trackIds) {
     final ids = trackIds.toSet();
     if (ids.isEmpty) return const [];
+    final unread = _likes.forget(ids);
     final removed = <RemovedLike>[];
     for (var i = 0; i < _likedSongs.length; i++) {
       if (ids.contains(_likedSongs[i].id)) {
         removed.add(RemovedLike(index: i, track: _likedSongs[i]));
       }
     }
-    if (removed.isEmpty) return const [];
+    if (removed.isEmpty) {
+      if (unread) _saveLikedSongs();
+      return const [];
+    }
     _likedSongs.removeWhere((t) => ids.contains(t.id));
     _saveLikedSongs();
     notifyListeners();
@@ -5867,18 +5872,18 @@ for (final track in releases)
 
   void toggleLike(Track track) =>
       isSongLiked(track.id) ? unlikeSong(track.id) : likeSong(track);
-  Future<void> _loadLikedSongs() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      final s = p.getString('likedSongs');
-      if (s != null)
-        _likedSongs = (await compute(_jsonDecode, s))
-            .map((j) => Track.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
-    } catch (_) {
-      _likedSongs = [];
-    }
-  }
+  late final StoredList<Track> _likes = StoredList(
+    key: 'likedSongs',
+    parse: storedTrack,
+    toJson: (t) => t.toJson(),
+    idOf: (t) => t.id,
+    items: () => _likedSongs,
+    replace: (all) => _likedSongs = all,
+    write: _writeLibraryList,
+    newFirst: true,
+  );
+
+  Future<void> _loadLikedSongs() => _likes.load();
 
   /// The library lists are encoded on another isolate, so an older, larger
   /// save can finish after a newer one: only the newest save of a list is
@@ -5895,8 +5900,7 @@ for (final track in releases)
 
   Future<void> _saveLikedSongs() async {
     try {
-      await _writeLibraryList(
-          'likedSongs', () => _likedSongs.map((t) => t.toJson()).toList());
+      await _likes.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save liked', _saveLikedSongs));
     }
@@ -5937,12 +5941,16 @@ for (final track in releases)
   /// [restoreRecentlyPlayed]. One save, one notify.
   List<RemovedPlaylistTrack> removeRecentlyPlayed(Iterable<String> trackIds) {
     final ids = trackIds.toSet();
+    final unread = _history.forget(ids);
     final removed = <RemovedPlaylistTrack>[
       for (var i = 0; i < _recentlyPlayed.length; i++)
         if (ids.contains(_recentlyPlayed[i].id))
           RemovedPlaylistTrack(index: i, track: _recentlyPlayed[i]),
     ];
-    if (removed.isEmpty) return const [];
+    if (removed.isEmpty) {
+      if (unread) unawaited(_saveRecentlyPlayed());
+      return const [];
+    }
     _recentlyPlayed.removeWhere((t) => ids.contains(t.id));
     unawaited(_saveRecentlyPlayed());
     notifyListeners();
@@ -5963,31 +5971,31 @@ for (final track in releases)
   }
 
   void removeFromRecentlyPlayed(String trackId) {
+    final unread = _history.forget([trackId]);
     int count = _recentlyPlayed.length;
     _recentlyPlayed.removeWhere((t) => t.id == trackId);
-    if (_recentlyPlayed.length < count) {
-      _saveRecentlyPlayed();
-      notifyListeners();
-    }
+    final removed = _recentlyPlayed.length < count;
+    if (removed || unread) _saveRecentlyPlayed();
+    if (removed) notifyListeners();
   }
 
-  Future<void> _loadRecentlyPlayed() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      final s = p.getString('recentlyPlayed');
-      if (s != null)
-        _recentlyPlayed = (await compute(_jsonDecode, s))
-            .map((j) => Track.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
-    } catch (_) {
-      _recentlyPlayed = [];
-    }
-  }
+  late final StoredList<Track> _history = StoredList(
+    key: 'recentlyPlayed',
+    parse: storedTrack,
+    toJson: (t) => t.toJson(),
+    idOf: (t) => t.id,
+    items: () => _recentlyPlayed,
+    replace: (all) => _recentlyPlayed = all,
+    write: _writeLibraryList,
+    newFirst: true,
+    limit: 20,
+  );
+
+  Future<void> _loadRecentlyPlayed() => _history.load();
 
   Future<void> _saveRecentlyPlayed() async {
     try {
-      await _writeLibraryList('recentlyPlayed',
-          () => _recentlyPlayed.map((t) => t.toJson()).toList());
+      await _history.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save recent', _saveRecentlyPlayed));
     }
@@ -6190,62 +6198,20 @@ for (final track in releases)
 
   // --- Playlist Management ---
 
-  /// The read in progress. A save asked for meanwhile waits for it, so that a
-  /// playlist made while the app is starting is added to the stored ones and
-  /// not written over them.
-  Future<void>? _playlistsReading;
-  bool _playlistsRead = false;
+  late final StoredList<Playlist> _playlists = StoredList(
+    key: 'userPlaylists',
+    parse: storedPlaylist,
+    toJson: (pl) => pl.toJson(),
+    idOf: (pl) => pl.id,
+    items: () => _userPlaylists,
+    replace: (all) => _userPlaylists = all,
+    write: _writeLibraryList,
+  );
 
-  /// Moved on by every change (all of them save), so that a later read knows
-  /// the screen has moved past what it read.
-  int _playlistEdits = 0;
-
-  /// Stored entries this build cannot read, written back as they were.
-  List<Object?> _unreadablePlaylists = const [];
-  static const String _kUnreadablePlaylistsKey = 'userPlaylists_unreadable';
-
-  Future<void> loadUserPlaylists() {
-    final reading = _readUserPlaylists();
-    _playlistsReading = reading;
-    return reading.whenComplete(() {
-      if (identical(_playlistsReading, reading)) _playlistsReading = null;
-    });
-  }
-
-  Future<void> _readUserPlaylists() async {
-    final editsBefore = _playlistEdits;
+  Future<void> loadUserPlaylists() async {
+    await _playlists.load();
     try {
       final p = await SharedPreferences.getInstance();
-      final s = p.getString('userPlaylists');
-      if (s != null) {
-        final read = <Playlist>[];
-        final unreadable = <Object?>[];
-        var whole = true;
-        try {
-          for (final entry in await compute(_jsonDecode, s)) {
-            final (playlist, complete) = _playlistFrom(entry);
-            playlist == null ? unreadable.add(entry) : read.add(playlist);
-            whole = whole && complete;
-          }
-        } catch (_) {
-          whole = false;
-        }
-        // A copy, before anything can be saved over what could not be read.
-        if (!whole) await p.setString(_kUnreadablePlaylistsKey, s);
-        _unreadablePlaylists = unreadable;
-        if (!_playlistsRead) {
-          // What is already here was made while reading, and joins the rest.
-          final here = {for (final pl in _userPlaylists) pl.id};
-          _userPlaylists = [
-            for (final pl in read)
-              if (!here.contains(pl.id)) pl,
-            ..._userPlaylists,
-          ];
-        } else if (_playlistEdits == editsBefore) {
-          _userPlaylists = read;
-        }
-      }
-      _playlistsRead = true;
       final played = p.getString(_kPlaylistPlayedKey);
       if (played != null) {
         final m = jsonDecode(played);
@@ -6258,52 +6224,15 @@ for (final track in releases)
             });
         }
       }
-      _bumpHomeContent();
     } catch (e) {
-      // The list on screen stays: emptying it would have the next save do the
-      // same to the stored one.
-      debugPrint('MusicProvider: playlists could not be read: $e');
+      debugPrint('MusicProvider: playlist play times could not be read: $e');
     }
-  }
-
-  /// One stored playlist, and whether all of it could be read. A bad song
-  /// costs that song; a bad playlist, that playlist.
-  static (Playlist?, bool) _playlistFrom(Object? entry) {
-    try {
-      return (Playlist.fromJson(Map<String, dynamic>.from(entry as Map)), true);
-    } catch (_) {}
-    try {
-      final json = Map<String, dynamic>.from(entry as Map);
-      json['tracks'] = [
-        for (final t in json['tracks'] as List)
-          if (_isStoredTrack(t)) t,
-      ];
-      return (Playlist.fromJson(json), false);
-    } catch (_) {
-      return (null, false);
-    }
-  }
-
-  static bool _isStoredTrack(Object? json) {
-    try {
-      Track.fromJson(json as Map<String, dynamic>);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    _bumpHomeContent();
   }
 
   Future<void> saveUserPlaylists() async {
-    _playlistEdits++;
     try {
-      final reading = _playlistsReading;
-      if (reading != null) await reading;
-      await _writeLibraryList(
-          'userPlaylists',
-          () => [
-                for (final pl in _userPlaylists) pl.toJson(),
-                ..._unreadablePlaylists,
-              ]);
+      await _playlists.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save playlists', saveUserPlaylists));
     }
