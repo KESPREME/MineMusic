@@ -4,9 +4,7 @@ import '../../components/m3_buttons.dart';
 import '../../components/m3_dialog.dart';
 import '../../components/m3_press.dart';
 import '../../components/m3_toolbar.dart';
-import '../../components/m3_track_row.dart';
 import '../../sheets/m3_sheet_parts.dart';
-import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 
 String m3Count(int n, [String one = 'song', String? many]) =>
@@ -201,9 +199,3 @@ class M3SelectionBar extends StatelessWidget {
         child: M3Toolbar.floating(actions: actions, visible: visible),
       );
 }
-
-/// Where a row stands in a list that is not an [M3RowGroup].
-M3RowPosition m3Position(int index, int count) =>
-    M3RowPosition.of(index, count);
-
-const double kM3CardCorner = M3Corners.large;
