@@ -79,7 +79,6 @@ class M3AccountPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthService>();
     final accounts = auth.accounts;
-    final scheme = Theme.of(context).colorScheme;
     if (accounts.isEmpty) {
       return M3Page(
         title: 'Account',
@@ -134,7 +133,7 @@ class M3AccountPage extends StatelessWidget {
                   onPressed: () => _signOut(context, auth),
                 ),
               ),
-              SizedBox(height: 8, child: ColoredBox(color: scheme.surface)),
+              const SizedBox(height: 8),
             ],
           ),
         ),

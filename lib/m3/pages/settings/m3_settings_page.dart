@@ -38,9 +38,6 @@ Widget _all(List<Widget> children) => SliverToBoxAdapter(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
     );
 
-SettingItem _item(String id) =>
-    settingsRegistry.firstWhere((item) => item.id == id);
-
 class M3SettingsPage extends StatefulWidget {
   const M3SettingsPage({super.key});
 
@@ -380,7 +377,7 @@ class M3SettingsSubPage extends StatelessWidget {
                   M3SettingAnchor(
                     id: item.id,
                     marked: item.id == highlight,
-                    child: kM3SettingRows[_item(item.id).id]!(),
+                    child: kM3SettingRows[item.id]!(),
                   ),
               ],
             ),
