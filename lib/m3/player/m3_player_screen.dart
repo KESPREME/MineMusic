@@ -571,18 +571,18 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                   if (layout.toggles case final rect?)
                     at(
                       rect,
-                      M3PlayerToggles(
+                      _clearOfControls(M3PlayerToggles(
                         provider: _provider!,
                         shuffle: shown.shuffle,
                         repeat: shown.repeat,
                         sleep: shown.sleep,
                         lofi: shown.lofi,
                         canvas: shown.canvas,
-                      ),
+                      )),
                       key: const ValueKey('toggles'),
                     ),
                   if (layout.volume case final rect?)
-                    at(rect, const M3PlayerVolume(),
+                    at(rect, _clearOfControls(const M3PlayerVolume()),
                         key: const ValueKey('volume')),
                 ],
               ),
@@ -708,6 +708,17 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
             ),
           ),
         ],
+      );
+
+  /// What the transport passes over on its way: gone as it leaves its place,
+  /// back as it lands.
+  Widget _clearOfControls(Widget child) => AnimatedBuilder(
+        animation: _travel,
+        child: child,
+        builder: (context, child) => Opacity(
+          opacity: (1 - _travel.value.abs() * 4).clamp(0.0, 1.0),
+          child: child,
+        ),
       );
 
   /// A control that is on the song and, [small], in the deck under the words:
