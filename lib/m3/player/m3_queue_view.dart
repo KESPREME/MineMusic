@@ -584,7 +584,9 @@ class _M3QueueViewState extends State<M3QueueView> {
                 .replaceAll('tracks', 'songs');
     return M3QueueBox(
       'transition',
-      height: sizes.transition(detail != null),
+      // The line's own padding is 20 and 16.
+      height: sizes.transition(
+          detail, MediaQuery.sizeOf(context).width - 36),
       child: M3QueueTransition(
         label: TransitionChip.label(settings),
         on: settings.enabled,

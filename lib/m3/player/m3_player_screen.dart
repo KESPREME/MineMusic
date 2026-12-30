@@ -373,7 +373,12 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         track: track,
         playing: p.isPlaying,
         loading: !p.isPlaying && p.isLoadingTrack,
-        duration: p.duration,
+        // A song still loading has the length it came with.
+        duration: p.duration > Duration.zero
+            ? p.duration
+            : Duration(
+                milliseconds:
+                    track.durationMs ?? track.duration?.inMilliseconds ?? 0),
         shuffle: p.shuffleEnabled,
         repeat: p.repeatMode,
         liked: p.isSongLiked(track.id),

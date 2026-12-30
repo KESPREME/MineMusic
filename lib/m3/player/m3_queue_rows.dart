@@ -47,8 +47,20 @@ class M3QueueSizes {
     return 8 + (text < 64 ? 64 : text);
   }
 
-  double transition(bool detail) =>
-      52 + (detail ? _line(_type.baseline.bodySmall!) * 2 + 4 : 0);
+  /// With [detail] as many lines as it takes in [width], up to two.
+  double transition(String? detail, double width) {
+    if (detail == null) return 52;
+    final style = _type.baseline.bodySmall!;
+    final text = TextPainter(
+      text: TextSpan(text: detail, style: style),
+      textScaler: _scaler,
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+    )..layout(maxWidth: width < 0 ? 0 : width);
+    final height = 52 + text.height.ceilToDouble() + 4;
+    text.dispose();
+    return height;
+  }
 }
 
 /// The picture of a song in a row, or null for the plain note.

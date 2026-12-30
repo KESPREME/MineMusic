@@ -308,7 +308,7 @@ void main() {
     await _sing(tester, clock, 4);
     expect(_top(tester, 4), moreOrLessEquals(held, epsilon: 1));
 
-    await tester.tap(find.text('Go to current line'));
+    await tester.tap(find.text('Current line'));
     await tester.pumpAndSettle();
     expect(_top(tester, 4), moreOrLessEquals(_anchor, epsilon: 1));
   });

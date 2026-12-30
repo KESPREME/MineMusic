@@ -69,7 +69,7 @@ const double _fadeHeight = 32;
 
 /// What the tools over the end of the list take from it, so that no line has
 /// them on top.
-const double _toolsHeight = 56;
+const double _toolsHeight = 68;
 
 /// How far the list slides in after a jump to a line it had not built.
 const double _slide = 96;
@@ -573,16 +573,20 @@ class _M3LyricsViewState extends State<M3LyricsView>
           start: 16,
           end: 16,
           bottom: widget.padding.bottom + 12,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
+          // Side by side, so that neither lies on the words.
+          child: Row(
             children: [
-              M3LyricsResume(
-                visible: words && _synced && (!_following || _reader),
-                label: _reader ? 'Go to current line' : 'Resume',
-                onPressed: _resume,
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: M3LyricsResume(
+                    visible: words && _synced && (!_following || _reader),
+                    label: _reader ? 'Current line' : 'Resume',
+                    onPressed: _resume,
+                  ),
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(width: 8),
               ValueListenableBuilder<double>(
                 valueListenable: widget.awayFade,
                 builder: (context, away, child) => IgnorePointer(
