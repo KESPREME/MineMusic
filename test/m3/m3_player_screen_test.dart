@@ -7,6 +7,7 @@ import 'package:music_streaming_app/m3/components/m3_connected_group.dart';
 import 'package:music_streaming_app/m3/components/m3_play_pause.dart';
 import 'package:music_streaming_app/m3/components/m3_volume_slider.dart';
 import 'package:music_streaming_app/m3/components/m3_wavy_seek_bar.dart';
+import 'package:music_streaming_app/m3/player/m3_album_scope.dart';
 import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_view.dart';
 import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
@@ -115,7 +116,7 @@ Future<_Player> _open(
         child: Navigator(
           onGenerateRoute: (_) => PageRouteBuilder<void>(
             pageBuilder: (_, __, ___) =>
-                M3PlayerScreen(track: provider.track),
+                M3AlbumScope(child: M3PlayerScreen(track: provider.track)),
           ),
         ),
       ),
@@ -202,10 +203,9 @@ void main() {
       await _open(tester, size: size, textScale: 1.3);
       await frames(tester);
       expect(tester.takeException(), isNull);
-      for (final part in M3FlightPart.values) {
-        final rect = M3Flight.instance.rect(M3FlightEnd.player, part)!;
-        expect((Offset.zero & size).overlaps(rect), isTrue, reason: '$part');
-      }
+      final rect =
+          M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!;
+      expect((Offset.zero & size).overlaps(rect), isTrue);
     });
   }
 
@@ -359,22 +359,17 @@ void main() {
     await _open(tester, player: player);
     await tester.tap(find.text('Lyrics'));
     await frames(tester);
-    Rect play() =>
-        M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.play) ??
-        Rect.zero;
     final shown = tester.getRect(find.byType(M3PlayPause));
 
     await tester.pump(const Duration(seconds: 5));
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         greaterThan(shown.top + 50));
-    expect(play(), Rect.zero);
 
     await tester.tapAt(const Offset(180, 300));
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         moreOrLessEquals(shown.top, epsilon: 1));
-    expect(play(), isNot(Rect.zero));
 
     // Never while paused.
     player

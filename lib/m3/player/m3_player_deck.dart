@@ -20,7 +20,6 @@ import '../components/m3_wavy_seek_bar.dart';
 import '../sheets/m3_song_sheets.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_type.dart';
-import 'm3_flight.dart';
 import 'm3_player_layout.dart';
 import 'm3_player_screen.dart';
 import 'm3_player_swap.dart';
@@ -248,8 +247,6 @@ class M3PlayerTransport extends StatelessWidget {
     required this.playing,
     required this.loading,
     required this.compact,
-    required this.anchored,
-    required this.playKey,
     required this.onPrevious,
     required this.onPlayPause,
     required this.onNext,
@@ -263,12 +260,6 @@ class M3PlayerTransport extends StatelessWidget {
 
   /// The small form under the words and the queue.
   final bool compact;
-
-  /// This is the play button on screen now, which flies to the mini player.
-  final bool anchored;
-
-  /// Keeps the button when [anchored] changes.
-  final GlobalKey playKey;
 
   final VoidCallback onPrevious;
   final VoidCallback onPlayPause;
@@ -297,16 +288,6 @@ class M3PlayerTransport extends StatelessWidget {
             ],
           );
 
-    final button = KeyedSubtree(
-      key: playKey,
-      child: M3PlayPause(
-        playing: playing,
-        loading: loading,
-        onPressed: onPlayPause,
-        size: height,
-      ),
-    );
-
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Row(
@@ -314,13 +295,12 @@ class M3PlayerTransport extends StatelessWidget {
         children: [
           side(Icons.skip_previous_rounded, 'Previous', onPrevious),
           SizedBox(width: compact ? 24 : 16),
-          anchored
-              ? M3FlightAnchor(
-                  end: M3FlightEnd.player,
-                  part: M3FlightPart.play,
-                  child: button,
-                )
-              : button,
+          M3PlayPause(
+            playing: playing,
+            loading: loading,
+            onPressed: onPlayPause,
+            size: height,
+          ),
           SizedBox(width: compact ? 24 : 16),
           side(Icons.skip_next_rounded, 'Next', onNext),
         ],

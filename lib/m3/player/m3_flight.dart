@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 /// What the mini player and the open player have in common. Each travels
 /// between its two places while the player opens and closes. The strip is the
 /// mini player as a whole, which grows into the page.
-enum M3FlightPart { strip, cover, names, play }
+enum M3FlightPart { strip, cover }
 
 enum M3FlightEnd { mini, player }
 
@@ -104,12 +104,7 @@ class _M3FlightAnchorState extends State<M3FlightAnchor> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (widget.part) {
-        M3FlightPart.strip || M3FlightPart.cover => _FlightGate(
-            child: widget.child),
-        // These fade with the page they are on.
-        M3FlightPart.names || M3FlightPart.play => widget.child,
-      };
+  Widget build(BuildContext context) => _FlightGate(child: widget.child);
 }
 
 /// Keeps its place but paints nothing while the copies travel.

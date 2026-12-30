@@ -4,7 +4,6 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart' hide RepeatMode;
-import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/navigation/root_navigator.dart';
@@ -22,8 +21,6 @@ import '../components/m3_buttons.dart';
 import '../components/m3_spring_value.dart';
 import '../motion/m3_spring.dart';
 import '../sheets/m3_song_sheets.dart';
-import '../theme/m3_theme.dart';
-import '../tokens/m3_color.dart';
 import '../tokens/m3_motion.dart';
 import 'm3_lyrics_view.dart';
 import 'm3_player_cover.dart';
@@ -49,11 +46,11 @@ typedef _Shown = ({
   bool expanded,
   int? sleep,
   String source,
-  PaletteGenerator? palette,
   List<LyricsEntry>? lyrics,
 });
 
-/// The open player. Lives in the player's own navigator.
+/// The open player. Lives in the player's own navigator, in the colours of the
+/// `M3AlbumScope` around it.
 ///
 /// The song, its words and what plays next are three views of this one page:
 /// the cover, the names and the like button travel between their two places.
@@ -128,13 +125,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   int? _intent;
 
   Object? _handover;
-
-  PaletteGenerator? _palette;
-  Brightness? _brightness;
-  ColorScheme? _scheme;
-
-  final GlobalKey _songPlay = GlobalKey();
-  final GlobalKey _smallPlay = GlobalKey();
 
   @override
   void didChangeDependencies() {
@@ -379,21 +369,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
   // --- Build -----------------------------------------------------------------
 
-  /// The cover's colours, worked out once per cover. Without one the app's.
-  ColorScheme _schemeFor(PaletteGenerator? palette, ThemeData ambient) {
-    if (palette == null || palette.paletteColors.isEmpty) {
-      return ambient.colorScheme;
-    }
-    if (!identical(palette, _palette) || ambient.brightness != _brightness) {
-      _palette = palette;
-      _brightness = ambient.brightness;
-      final cover = seedFromPalette(palette.paletteColors);
-      _scheme = schemeFromSeed(cover.seed, ambient.brightness,
-          monochrome: cover.monochrome);
-    }
-    return _scheme!;
-  }
-
   @override
   Widget build(BuildContext context) {
     final shown = context.select<MusicProvider, _Shown>((p) {
@@ -411,7 +386,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         expanded: p.isPlayerExpanded,
         sleep: p.sleepTimerChoice,
         source: p.queueSourceLabel,
-        palette: p.paletteGenerator,
         lyrics: p.lyricsTrackId == track.id && p.hasSyncedLyrics
             ? p.currentLyrics
             : null,
@@ -424,20 +398,21 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
       _handover = handover.serial;
     }
 
-    return M3AlbumTheme(
-      scheme: _schemeFor(shown.palette, Theme.of(context)),
-      child: _Surface(
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, box) => _page(
-              context,
-              shown,
-              M3PlayerLayout(
-                size: box.biggest,
-                scaler: MediaQuery.textScalerOf(context),
-                hasStrip: shown.lyrics != null,
-                hasVolume: hasVolume,
-              ),
+    // Its own scaffold, so that short notices show on the player and not under
+    // it.
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, box) => _page(
+            context,
+            shown,
+            M3PlayerLayout(
+              size: box.biggest,
+              scaler: MediaQuery.textScalerOf(context),
+              hasStrip: shown.lyrics != null,
+              hasVolume: hasVolume,
             ),
           ),
         ),
@@ -563,8 +538,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                         playing: sounding,
                         loading: shown.loading,
                         compact: false,
-                        anchored: song,
-                        playKey: _songPlay,
                         onPrevious: _previous,
                         onPlayPause: _playPause,
                         onNext: _next,
@@ -694,9 +667,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               playing: shown.playing || shown.loading,
               loading: shown.loading,
               compact: true,
-              // Not while it has stepped away.
-              anchored: _view != M3PlayerView.song && !_isAway,
-              playKey: _smallPlay,
               onPrevious: _previous,
               onPlayPause: _playPause,
               onNext: _next,
@@ -834,19 +804,6 @@ class _Faded extends StatelessWidget {
             ),
           );
         },
-      );
-}
-
-/// The page itself, in the cover's surface colour.
-class _Surface extends StatelessWidget {
-  const _Surface({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Material(
-        color: Theme.of(context).colorScheme.surface,
-        child: child,
       );
 }
 

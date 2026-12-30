@@ -131,6 +131,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   late final MusicProvider _provider;
   late final StreamSubscription<String> _notices;
 
+  /// Shows the notices of the open Material You player on the player itself.
+  final GlobalKey _playerMessenger = GlobalKey();
+
   late final _PlayerNavigatorObserver _playerNavObserver =
       _PlayerNavigatorObserver(onRoutesChanged: _onRoutesChanged);
 
@@ -146,7 +149,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     _notices = provider.notices.listen((message) {
       if (!mounted) return;
       if (context.read<ThemeProvider>().isMaterialYou) {
-        showM3Snack(context, message: message);
+        // On the open player, not under it.
+        final onPlayer = _playerMessenger.currentContext;
+        showM3Snack(
+            _toldProviderExpanded && onPlayer != null ? onPlayer : context,
+            message: message);
         return;
       }
       showGlassSnackBar(context, message,
@@ -494,7 +501,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                             opacity: frame?.playerAlpha ?? 1.0,
                             child: Transform.translate(
                               offset: Offset(0, cardOffset),
-                              child: RepaintBoundary(child: playerChild),
+                              child: RepaintBoundary(
+                                child: isGlassTheme
+                                    ? playerChild
+                                    : M3AlbumScope(child: playerChild!),
+                              ),
                             ),
                           ),
                         ),
@@ -656,7 +667,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       child: NotificationListener<NavigationNotification>(
         onNotification: (_) => true,
         child: HeroControllerScope.none(
-        child: Navigator(
+        child: _ownNotices(
+          child: Navigator(
           key: musicProvider.playerNavigatorKey,
           observers: [_playerNavObserver],
           onGenerateRoute: (settings) => MaterialPageRoute(
@@ -672,8 +684,17 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         ),
       ),
       ),
+      ),
     );
   }
+
+  /// Notices of the Material You player stay on it; the glass player's go to the
+  /// app's messenger.
+  Widget _ownNotices({required Widget child}) =>
+      context.read<ThemeProvider>().isMaterialYou
+          ? ScaffoldMessenger(
+              child: KeyedSubtree(key: _playerMessenger, child: child))
+          : child;
 
   Widget _buildMiniPlayer(bool isGlassTheme) {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);

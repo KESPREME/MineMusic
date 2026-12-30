@@ -5,7 +5,6 @@ import '../components/m3_buttons.dart';
 import '../components/m3_press.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_type.dart';
-import 'm3_flight.dart';
 import 'm3_player_swap.dart';
 
 /// The song view's top row: put the player away, where the songs come from,
@@ -71,8 +70,7 @@ class M3PlayerTopBar extends StatelessWidget {
   }
 }
 
-/// Title over artist. The box holds two rows to tap; what flies to the mini
-/// player is just the two lines in it.
+/// Title over artist, in a box that holds two rows to tap.
 class M3PlayerNames extends StatelessWidget {
   const M3PlayerNames({
     super.key,
@@ -123,40 +121,36 @@ class M3PlayerNames extends StatelessWidget {
           end: 0,
           top: titleHeight - titleLine,
           height: titleLine + artistLine,
-          child: M3FlightAnchor(
-            end: M3FlightEnd.player,
-            part: M3FlightPart.names,
-            child: ExcludeSemantics(
-              child: M3Swap(
-                identity: track.id,
-                from: const Offset(0, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      height: titleLine,
-                      child: Text(
-                        track.trackName,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: soft,
-                        style: type.emphasized.headlineSmall!
-                            .copyWith(color: scheme.onSurface),
-                      ),
+          child: ExcludeSemantics(
+            child: M3Swap(
+              identity: track.id,
+              from: const Offset(0, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: titleLine,
+                    child: Text(
+                      track.trackName,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: soft,
+                      style: type.emphasized.headlineSmall!
+                          .copyWith(color: scheme.onSurface),
                     ),
-                    SizedBox(
-                      height: artistLine,
-                      child: Text(
-                        track.artistName,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: soft,
-                        style: type.baseline.titleMedium!
-                            .copyWith(color: scheme.onSurfaceVariant),
-                      ),
+                  ),
+                  SizedBox(
+                    height: artistLine,
+                    child: Text(
+                      track.artistName,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: soft,
+                      style: type.baseline.titleMedium!
+                          .copyWith(color: scheme.onSurfaceVariant),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
