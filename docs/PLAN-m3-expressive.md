@@ -115,11 +115,28 @@ separate album page (it reuses the playlist page).
 Solo writer on shared files (`main.dart`, `global_music_overlay.dart`, `theme_provider.dart`): the lead.
 Others work in their own folders and worktrees; merges in batches of at most three. H/M = Sonnet 5.6 high/medium.
 
+### Who does what
+
+T3 lists GPT-6.3 Astra (`codex`) as ready to delegate to, but shows no remaining quota for any provider. So Astra gets a fixed
+ceiling: **four tasks**, no bulk code, and none is retried without the lead's decision.
+
+| Model | Work |
+|---|---|
+| Opus 5.6 medium (lead) | briefs, shared files, merges, every diff read, emulator checks |
+| Sonnet 5.6 high / medium | all implementation, as marked H / M below |
+| Astra high, 1 | A3: shape and morph maths, choice of port, paint-cost test |
+| Astra high, 2 | B1: push-pull geometry of the button group at paint time, retargeting mid-flight |
+| Astra high, 3 | C1: independent review of the container transform (gesture, velocity, reversal) |
+| Astra medium, 4 | E: final review of the whole diff for bugs |
+| Gemini 4 Neon | picture and motion critic at every gate; design critique of the gallery in B |
+
+If Astra runs out, its task goes to Sonnet high with a second Sonnet as reviewer; the plan does not wait for it.
+
 | Phase | Parallel work | Gate |
 |---|---|---|
-| **A Foundations** | A1 colour + wallpaper channel (H). A2 motion + haptics + press (H). A3 shapes + morph (H). A4 type + `M3Theme.build` (M) | contrast tests on 200 random seeds, light and dark; spring values equal the closed-form curve; morph under 1 ms raster p90 |
-| **B Components** | B1 play/pause, groups (H). B2 wave, sliders (H). B3 loader, carousel (H). B4 nav, rows, sheets, chips (M) + a debug gallery page | gallery screenshots light/dark/black; frame strips of each morph; **stop: owner looks at the gallery** |
-| **C Player** | C1 container transform (H, lead reviews line by line). C2 Now Playing (H). C3 lyrics (H). C4 queue (H) | release mid-drag, reverse mid-flight, song change mid-flight, AutoMix handover; **stop: owner tries the APK** |
+| **A Foundations** | A1 colour + wallpaper channel (H). A2 motion + haptics + press (H). A3 shapes + morph (Astra). A4 type + `M3Theme.build` (M) | contrast tests on 200 random seeds, light and dark; spring values equal the closed-form curve; morph under 1 ms raster p90 |
+| **B Components** | B1 play/pause, groups (H, geometry by Astra). B2 wave, sliders (H). B3 loader, carousel (H). B4 nav, rows, sheets, chips (M) + a debug gallery page | gallery screenshots light/dark/black; frame strips of each morph; **stop: owner looks at the gallery** |
+| **C Player** | C1 container transform (H, reviewed by lead and Astra). C2 Now Playing (H). C3 lyrics (H). C4 queue (H) | release mid-drag, reverse mid-flight, song change mid-flight, AutoMix handover; **stop: owner tries the APK** |
 | **D Screens** | D1 home + explore (H). D2 album, artist, playlist (M). D3 library, search, downloads (M). D4 settings, equalizer, rest (M) | feature parity list ticked against glass, item by item |
 | **E Polish** | page transitions, predictive back, reduced motion, TalkBack, large text; delete `material_you_*` | full pass below |
 
