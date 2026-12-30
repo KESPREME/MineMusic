@@ -320,7 +320,8 @@ class _M3SongMenuState extends State<M3SongMenu> {
           liked: p.isSongLiked(track.id),
           current: current,
           playing: current && p.isPlaying,
-          inUpNext: p.upNext.any((t) => t.id == track.id),
+          inUpNext: p.upNext.any((t) => t.id == track.id) ||
+              p.upcomingCollection.any((t) => t.id == track.id),
           download: _downloadOf(p, track.id),
           playlists: p.playlistsContaining(track.id).length,
         );

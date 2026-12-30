@@ -478,7 +478,17 @@ class TransitionEngine {
 
   /// "End of Track" was chosen with a mix already planned or under way. Given up
   /// like a bail, so the pair is not blocked and comes back if the choice does.
-  void _dropMixForSleep() {
+  void _dropMixForSleep() => _dropMix();
+
+  /// Another song comes next. A mix still being got ready is given up; one that
+  /// can be heard goes on. Whether the next song may be taken away.
+  bool nextChanged() {
+    if (_disposed) return true;
+    if (_phase == TransitionPhase.arming) _dropMix();
+    return _phase == TransitionPhase.idle;
+  }
+
+  void _dropMix() {
     final wasNative = _nativeRun;
     bail();
     // No transport follows here to put the real next song back.

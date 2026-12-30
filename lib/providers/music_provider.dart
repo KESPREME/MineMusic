@@ -1735,11 +1735,26 @@ for (final track in releases)
   List<Track> get upcomingCollection {
     final list = _getActivePlaylist();
     if (!_isRealCuratedPlaylist || list.isEmpty) return const [];
-    final i = _currentTrack == null
-        ? -1
-        : list.indexWhere((t) => t.id == _currentTrack!.id);
+    final i = _placeInContext(_currentTrack?.id);
     if (i < 0 || (i + 1) >= list.length) return const [];
     return List.unmodifiable(list.sublist(i + 1));
+  }
+
+  /// The last song of the collection that played, so that one from outside it
+  /// (a song put in between) leaves the collection where it was.
+  String? _lastFromContext;
+
+  /// Where [id] is in the collection, or where the collection was left. -1
+  /// before it has been anywhere.
+  int _placeInContext(String? id) {
+    final list = _getActivePlaylist();
+    final i = id == null ? -1 : list.indexWhere((t) => t.id == id);
+    if (i >= 0) {
+      if (id == _currentTrack?.id) _lastFromContext = id;
+      return i;
+    }
+    final last = _lastFromContext;
+    return last == null ? -1 : list.indexWhere((t) => t.id == last);
   }
   bool get isLoggedIn => AuthService().isLoggedIn;
   int get currentIndex => _currentIndex;
@@ -2707,7 +2722,6 @@ for (final track in releases)
       // The player is the one that has to know, so push the restored modes
       // onto it rather than waiting for the user to toggle.
       unawaited(_audioService.applyRepeatMode(repeatOne: _repeatMode == RepeatMode.one));
-      unawaited(_audioService.setShuffleOn(_shuffleEnabled));
       try {
         _localTracksSortCriteria = SortCriteria.values[
             p.getInt('localSortCriteria') ?? SortCriteria.nameAsc.index];
@@ -2761,12 +2775,11 @@ for (final track in releases)
     } else {
       _updateCurrentIndex();
     }
-    // Hand the ordering to the player too, so the window it holds is walked in
-    // the order the UI is showing. Dart keeps _shuffledPlaylist for what the
-    // queue means; the player keeps the window consistent with it.
-    unawaited(_audioService.setShuffleOn(_shuffleEnabled));
+    // The order is [_shuffledPlaylist]'s, and the window is laid out in it. The
+    // player is not told: a shuffle of its own would play the window in yet
+    // another order than the one the queue shows.
     _saveSettings();
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Shuffle and play a list of tracks immediately
@@ -2902,6 +2915,7 @@ for (final track in releases)
           "Setting playback context. ID: $playlistId, Tracks: ${tracks?.length ?? 0}, ClearQueue: $clearQueue");
       _currentPlayingTracks = tracks != null ? List.from(tracks) : null;
       _currentPlaylistId = playlistId;
+      _lastFromContext = null;
       if (clearQueue && _queue.isNotEmpty) {
         _queue.clear();
         debugPrint("Playback context changed, queue cleared.");
@@ -4056,6 +4070,7 @@ for (final track in releases)
   Future<void> _extendWindowFrom(Track current) => _windowFiller.extend(
         owner: current.id,
         currentOwner: () => _currentTrack?.id,
+        prepare: () => _reorderWindow(current),
         upcoming: () => _upcomingTracks(current, _windowUpcoming),
         idOf: (t) => t.id,
         // From the playing song on. One BEHIND it (the song it came from) is not
@@ -4110,25 +4125,59 @@ for (final track in releases)
     final list = _getActivePlaylist();
     if (_isRealCuratedPlaylist && list.isNotEmpty) {
       final nextId = fromId ?? _currentTrack?.id;
-      final i = nextId == null ? -1 : list.indexWhere((t) => t.id == nextId);
+      final i = _placeInContext(nextId);
       if (i >= 0 && (i + 1) < list.length) return list[i + 1];
     }
 
     return _autoplayQueue.isEmpty ? null : _autoplayQueue.first;
   }
 
-  /// The tracks to place after [current] in the window.
+  /// The tracks to place after [current] in the window, in the order of
+  /// [_peekNextAfter]. One of the station is enough: it is still being worked
+  /// out while its first song plays.
   List<Track> _upcomingTracks(Track current, int count) {
-    final out = <Track>[];
+    final list = _getActivePlaylist();
+    final at = _isRealCuratedPlaylist ? _placeInContext(current.id) : -1;
     final seen = {current.id};
-    var cursor = current;
-    for (var i = 0; i < count; i++) {
-      final next = _peekNextAfter(cursor.id);
-      if (next == null || !seen.add(next.id)) break;
-      out.add(next);
-      cursor = next;
+    return [
+      ..._queue,
+      if (at >= 0) ...list.skip(at + 1),
+      ..._autoplayQueue.take(1),
+    ].where((t) => seen.add(t.id)).take(count).toList();
+  }
+
+  /// Set when what comes next is no longer what the player was handed.
+  bool _windowOutOfOrder = false;
+
+  /// The listener changed what comes next: the player's window follows.
+  void _queueEdited() {
+    _windowOutOfOrder = true;
+    final current = _currentTrack;
+    if (current != null) unawaited(_extendWindowFrom(current));
+    notifyListeners();
+  }
+
+  /// Takes the songs that no longer come next out of the window; the fill that
+  /// runs this puts the right ones in. A mix that can be heard keeps its song,
+  /// and the next fill comes back to it.
+  Future<void> _reorderWindow(Track current) async {
+    if (!_windowOutOfOrder || _windowIsStale) return;
+    final ids = _audioService.windowTrackIds;
+    final at = _audioService.windowIndex;
+    if (at < 0 || at >= ids.length || ids[at] != current.id) return;
+    final want = _upcomingTracks(current, _windowUpcoming);
+    var same = 0;
+    while (at + same + 1 < ids.length &&
+        same < want.length &&
+        ids[at + same + 1] == want[same].id) {
+      same++;
     }
-    return out;
+    final wrong = at + same + 1 < ids.length;
+    if (wrong && same == 0 && !transitions.nextChanged()) return;
+    _windowOutOfOrder = false;
+    if (wrong) {
+      await _audioService.dropWindowAfter(ids[at + same]!);
+    }
   }
 
   /// The track to place before [current], so prev/next are real rather than
@@ -5099,6 +5148,7 @@ for (final track in releases)
       _autoplayQueue.clear();
       _autoplayTrackIds.clear();
       _rearmAutoplay();
+      _queueEdited();
     } else if (_currentTrack != null) {
       unawaited(_autoFillQueue(_currentTrack!, generation: _playbackGeneration));
     }
@@ -5398,19 +5448,19 @@ for (final track in releases)
   void addToQueue(Track track) {
     _queue.add(track);
     debugPrint("Added to queue: ${track.trackName}. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void addListToQueue(List<Track> tracks) {
     _queue.addAll(tracks);
     debugPrint("Added ${tracks.length} to queue. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void playNext(Track track) {
     _queue.insert(0, track);
     debugPrint("Play next: ${track.trackName}. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void reorderQueueItem(int oldIndex, int newIndex) {
@@ -5418,7 +5468,7 @@ for (final track in releases)
     final int iIdx = newIndex > oldIndex ? newIndex - 1 : newIndex;
     final tr = _queue.removeAt(oldIndex);
     _queue.insert(iIdx.clamp(0, _queue.length), tr);
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Reorders the station within itself. A drag never leaves its section, and
@@ -5433,7 +5483,7 @@ for (final track in releases)
     final int iIdx = newIndex > oldIndex ? newIndex - 1 : newIndex;
     final tr = _autoplayQueue.removeAt(oldIndex);
     _autoplayQueue.insert(iIdx.clamp(0, _autoplayQueue.length), tr);
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Reorders the collection (context) section within itself.
@@ -5452,7 +5502,7 @@ for (final track in releases)
     if (current == null || list.isEmpty || !_isRealCuratedPlaylist) return;
 
     // Same anchor the getter uses, so row N here is row N there.
-    final base = list.indexWhere((t) => t.id == current.id);
+    final base = _placeInContext(current.id);
     if (base < 0) return;
     final start = base + 1;
     final windowLength = list.length - start;
@@ -5484,7 +5534,57 @@ for (final track in releases)
     // _currentIndex still points at the current track: nothing before `start`
     // moved. Only the id -> position map is now stale.
     _rebuildTrackIndex();
-    notifyListeners();
+    _queueEdited();
+  }
+
+  /// Takes the song at [index] of [upcomingCollection] out of what is played.
+  /// The album or playlist it is from stays as it is. Returns what puts it
+  /// back, or null when there was nothing to take.
+  VoidCallback? removeCollectionItem(int index) {
+    final context = _currentPlayingTracks;
+    final active = _getActivePlaylist();
+    final base = _placeInContext(_currentTrack?.id);
+    final i = base + 1 + index;
+    if (context == null || !_isRealCuratedPlaylist) return null;
+    if (base < 0 || index < 0 || i >= active.length) return null;
+
+    final track = active[i];
+    final backs = [_takeOut(active, i)];
+    if (!identical(active, context)) {
+      final j = context.indexWhere((t) => t.id == track.id);
+      if (j >= 0) backs.add(_takeOut(context, j));
+    }
+    _rebuildTrackIndex();
+    _updateCurrentIndex();
+    _queueEdited();
+    return () {
+      // Something else is played from by now.
+      if (!identical(_currentPlayingTracks, context)) return;
+      for (final back in backs) {
+        back();
+      }
+      // Shuffled in the meantime: its place is as good as any.
+      final now = _getActivePlaylist();
+      if (!now.contains(track)) now.add(track);
+      _rebuildTrackIndex();
+      _updateCurrentIndex();
+      _queueEdited();
+    };
+  }
+
+  /// Removes [list]'s song at [i] and returns what puts it back behind the one
+  /// it followed, but never among what has been played.
+  VoidCallback _takeOut(List<Track> list, int i) {
+    final before = i > 0 ? list[i - 1] : null;
+    final track = list.removeAt(i);
+    return () {
+      final after = before == null ? -1 : list.indexOf(before);
+      var at = after < 0 ? i : after + 1;
+      if (identical(list, _getActivePlaylist())) {
+        at = max(at, _placeInContext(_currentTrack?.id) + 1);
+      }
+      list.insert(at.clamp(0, list.length), track);
+    };
   }
 
   // Updated to accept Track object or index
@@ -5511,6 +5611,9 @@ for (final track in releases)
         if (_autoplayQueue.length < stationLength) {
           debugPrint("Removed station track: ${item.trackName}.");
           removed = true;
+        } else {
+          removeCollectionItem(
+              upcomingCollection.indexWhere((t) => t.id == item.id));
         }
       }
     } else if (item is String) {
@@ -5531,10 +5634,7 @@ for (final track in releases)
       }
     }
 
-    if (removed) {
-      notifyListeners();
-      // Also call after removing from queue
-    }
+    if (removed) _queueEdited();
   }
 
   void clearQueue() {
@@ -5561,7 +5661,7 @@ for (final track in releases)
     }
     debugPrint(
         "Queue cleared (autoqueue upcoming ${_isAutoQueueContext ? 'kept' : 'emptied'}).");
-    notifyListeners();
+    _queueEdited();
   }
 
   /// v5.2: clear affordance enabled only while something is actually

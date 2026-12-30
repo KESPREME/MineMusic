@@ -81,6 +81,16 @@ class _Fake extends MusicProvider {
   }
 
   @override
+  VoidCallback? removeCollectionItem(int index) {
+    final track = collection.removeAt(index);
+    notifyListeners();
+    return () {
+      collection.insert(index, track);
+      notifyListeners();
+    };
+  }
+
+  @override
   void reorderAutoplayItem(int oldIndex, int newIndex) {
     _reorder(station, oldIndex, newIndex);
     notifyListeners();
@@ -281,9 +291,16 @@ void main() {
     expect(_names(music.station), ['A2', 'A3']);
   });
 
-  testWidgets('a collection song has no remove', (tester) async {
-    await _show(tester, full());
-    expect(tester.widget<M3TrackRow>(_row('C1')).endAction, isNull);
+  testWidgets('an album song is removed, and undone to where it was',
+      (tester) async {
+    final music = full();
+    await _show(tester, music);
+    await _swipeAway(tester, 'C2');
+    expect(_names(music.collection), ['C1', 'C3']);
+    expect(find.text('Removed C2'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await _settle(tester);
+    expect(_shown(tester).sublist(3, 6), ['C1', 'C2', 'C3']);
   });
 
   testWidgets('swiping the other way plays next', (tester) async {
@@ -522,7 +539,7 @@ void main() {
     expect(actions('Q2'),
         containsAll(['Remove', 'Play next', 'Move up', 'Move down']));
     expect(actions('Q1'), isNot(contains('Move up')));
-    expect(actions('C2'), isNot(contains('Remove')));
+    expect(actions('C2'), contains('Remove'));
 
     await act('Q2', 'Move up');
     expect(_names(music.queue), ['Q2', 'Q1', 'Q3']);

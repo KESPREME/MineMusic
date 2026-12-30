@@ -1284,14 +1284,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     await _audioPlayer.setLoopMode(repeatOne ? LoopMode.one : LoopMode.off);
   }
 
-  Future<void> setShuffleOn(bool enabled) async {
-    if (enabled) {
-      if (!_audioPlayer.shuffleModeEnabled) await _audioPlayer.setShuffleModeEnabled(true);
-    } else if (_audioPlayer.shuffleModeEnabled) {
-      await _audioPlayer.setShuffleModeEnabled(false);
-    }
-  }
-
   @override
   Future<void> seekTo(Duration position) async {
     beforeTransport?.call();

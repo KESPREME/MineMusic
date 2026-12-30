@@ -245,7 +245,13 @@ class _M3QueueViewState extends State<M3QueueView> {
         _head = null;
         _removals.add(_Removal(track));
       case _Section.collection:
-        return;
+        final i = _indexIn(section, music.upcomingCollection, entry);
+        if (i < 0) return;
+        tracker.drop(entry);
+        _head = null;
+        final restore = music.removeCollectionItem(i);
+        if (restore == null) return;
+        _removals.add(_Removal(track, restore: restore));
     }
     setState(() {});
     // With nowhere to offer the undo there is nothing to wait for.
@@ -528,14 +534,13 @@ class _M3QueueViewState extends State<M3QueueView> {
       _Section section, List<_Entry> entries, M3QueueSizes sizes) {
     Widget row(int i, Widget? handle, {M3RowPosition? position}) {
       final entry = entries[i];
-      final removable = section != _Section.collection;
       return M3QueueRow(
         track: entry.track,
         position: position,
         dragHandle: handle,
         onTap: () => _play(entry.track),
         onMore: () => _more(entry.track),
-        onRemove: removable ? () => _remove(section, entry) : null,
+        onRemove: () => _remove(section, entry),
         // Already next.
         onPlayNext: section == _Section.queue && i == 0
             ? null

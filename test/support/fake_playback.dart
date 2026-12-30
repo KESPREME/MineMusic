@@ -312,8 +312,6 @@ class FakeAudio extends Fake implements AudioService {
   void setDeckGains({required double active, required double standby}) =>
       gain = active;
   @override
-  Future<void> setShuffleOn(bool enabled) async {}
-  @override
   Future<String?> cachedAudioFile(String id) async =>
       cached.contains(id) ? '/cache/$id.m4a' : null;
   @override

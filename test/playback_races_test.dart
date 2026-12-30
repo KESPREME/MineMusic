@@ -440,4 +440,95 @@ void main() {
 
     expect(audio.audible, isNull);
   });
+
+  group('what comes next is changed while the player already holds songs', () {
+    final d = song('D');
+    final x = song('X');
+
+    List<String> after() => audio.window.sublist(audio.index + 1);
+
+    Future<void> album() async {
+      await start();
+      for (final t in [a, b, c, d, e, x]) {
+        resolver.finish(t.id);
+      }
+      await provider.playTrackList([a, b, c, d], playlistId: 'album');
+      await waitUntil(() => audio.window.length == 4, 'the window');
+    }
+
+    test('a song played next is next', () async {
+      await album();
+      provider.playNext(x);
+      await waitUntil(() => after().length == 4, 'the new order');
+      expect(after(), [x.id, b.id, c.id, d.id]);
+      expect(audio.audible, a.id);
+    });
+
+    test('and the album goes on after it', () async {
+      await album();
+      provider.playNext(x);
+      await waitUntil(() => after().firstOrNull == x.id, 'the new order');
+      await audio.endSong();
+      await waitUntil(() => provider.currentTrack?.id == x.id, 'X');
+      expect(provider.queue, isEmpty);
+      expect([for (final t in provider.upcomingCollection) t.id],
+          [b.id, c.id, d.id]);
+      expect(after(), [b.id, c.id, d.id]);
+    });
+
+    test('a song taken out of the album is not played, and undo puts it back',
+        () async {
+      await album();
+      final mine = [a, b, c, d];
+      final undo = provider.removeCollectionItem(0)!;
+      await waitUntil(() => after().length == 2, 'the window without B');
+      expect(after(), [c.id, d.id]);
+      expect([for (final t in provider.upcomingCollection) t.id],
+          [c.id, d.id]);
+      expect(mine, hasLength(4), reason: 'the album itself is as it was');
+
+      undo();
+      await waitUntil(() => after().length == 3, 'the window with B');
+      expect(after(), [b.id, c.id, d.id]);
+    });
+
+    test('undone after the next song started, it still comes', () async {
+      await album();
+      final undo = provider.removeCollectionItem(0)!;
+      await waitUntil(() => after().length == 2, 'the window without B');
+      await audio.endSong();
+      await waitUntil(() => provider.currentTrack?.id == c.id, 'C');
+      undo();
+      expect([for (final t in provider.upcomingCollection) t.id],
+          [b.id, d.id]);
+    });
+
+    test('shuffled, it is gone from the album order too', () async {
+      await album();
+      provider.toggleShuffle();
+      final next = provider.upcomingCollection.first;
+      final undo = provider.removeCollectionItem(0)!;
+      provider.toggleShuffle();
+      expect(provider.currentPlayingTracks, isNot(contains(next)));
+      undo();
+      expect([for (final t in provider.currentPlayingTracks!) t.id],
+          [a.id, b.id, c.id, d.id]);
+    });
+
+    test('with something else playing, undo leaves it alone', () async {
+      await album();
+      final undo = provider.removeCollectionItem(0)!;
+      await provider.playTrackList([e, x], playlistId: 'other');
+      undo();
+      expect([for (final t in provider.currentPlayingTracks!) t.id],
+          [e.id, x.id]);
+    });
+
+    test('shuffling lays the window out again', () async {
+      await album();
+      provider.toggleShuffle();
+      await settle(100);
+      expect(after(), [for (final t in provider.upcomingCollection) t.id]);
+    });
+  });
 }
