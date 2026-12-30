@@ -13,7 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// them anyway, and the baseline is lowered in the same commit.
 ///
 /// Counted over `lib/**/*.dart`, text occurrences (comments included), outside:
-/// `lib/design/` (the tokens themselves), the lyric engine
+/// `lib/design/` and `lib/m3/tokens/` (the tokens themselves), `lib/m3/gallery/`
+/// (a separate entry point, not in the app), the lyric engine
 /// (`lib/services/lyrics/`, `lib/widgets/lyric_line/`) and Material You files.
 const int _durationLiteralBaseline = 248;
 const int _curvesLiteralBaseline = 109;
@@ -27,6 +28,8 @@ final RegExp _curvesLiteral = RegExp(r'\bCurves\.');
 bool isGuarded(String path) {
   if (!path.endsWith('.dart')) return false;
   if (path.startsWith('lib/design/')) return false;
+  if (path.startsWith('lib/m3/tokens/')) return false;
+  if (path.startsWith('lib/m3/gallery/')) return false;
   if (path.startsWith('lib/services/lyrics/')) return false;
   if (path.startsWith('lib/widgets/lyric_line/')) return false;
   if (path.contains('material_you')) return false;

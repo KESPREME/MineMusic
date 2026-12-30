@@ -165,8 +165,10 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
                     angle: turned * math.pi / 2,
                     child: Icon(
                       tint > 0.5 ? Icons.close_rounded : widget.icon,
-                      color: Color.lerp(
-                          colors.onPrimaryContainer, colors.onPrimary, tint),
+                      // Switched, not mixed: halfway it would match the button.
+                      color: tint > 0.5
+                          ? colors.onPrimary
+                          : colors.onPrimaryContainer,
                     ),
                   ),
                 ),

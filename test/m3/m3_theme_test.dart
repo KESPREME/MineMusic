@@ -48,7 +48,7 @@ void main() {
       expect(radiusOf(t.chipTheme.shape), M3Corners.small);
       expect(radiusOf(t.bottomSheetTheme.shape), M3Corners.extraLarge);
       expect(radiusOf(t.dialogTheme.shape), M3Corners.extraLarge);
-      expect(radiusOf(t.snackBarTheme.shape), M3Corners.extraSmall);
+      expect(radiusOf(t.snackBarTheme.shape), M3Corners.large);
       expect(t.snackBarTheme.behavior, SnackBarBehavior.floating);
       expect(
           (t.inputDecorationTheme.border! as OutlineInputBorder)

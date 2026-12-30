@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../tokens/m3_haptics.dart';
+import '../tokens/m3_loading.dart';
 import 'group_layout.dart';
 import 'm3_loading_indicator.dart';
 import 'm3_press.dart';
@@ -220,7 +221,7 @@ class _Glyph extends CustomPainter {
       color != old.color || progress != old.progress;
 }
 
-/// Turns [loading] on only after it has lasted [delay], so that a wait nobody
+/// Turns [loading] on only after it has lasted [M3Loading.delay], so that a wait nobody
 /// would notice shows nothing. Turns it off at once.
 class M3LoadingDelay extends StatefulWidget {
   const M3LoadingDelay({
@@ -228,8 +229,6 @@ class M3LoadingDelay extends StatefulWidget {
     required this.loading,
     required this.builder,
   });
-
-  static const Duration delay = Duration(milliseconds: 200);
 
   final bool loading;
   final Widget Function(BuildContext context, bool waiting) builder;
@@ -244,7 +243,7 @@ class _M3LoadingDelayState extends State<M3LoadingDelay> {
 
   void _sync() {
     if (widget.loading) {
-      _timer ??= Timer(M3LoadingDelay.delay, () {
+      _timer ??= Timer(M3Loading.delay, () {
         setState(() => _waiting = true);
       });
     } else {

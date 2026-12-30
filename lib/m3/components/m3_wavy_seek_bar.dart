@@ -363,7 +363,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     final f = (x - _inset) / (width - _inset * 2);
     if (f <= 0) return Duration.zero;
     if (f >= 1) return widget.duration;
-    return Duration(milliseconds: (widget.duration.inMilliseconds * f).round());
+    return widget.duration * f;
   }
 
   void _touch(bool down) {
