@@ -1,6 +1,8 @@
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../utils/artwork_palette_resolver.dart';
 import 'artwork_seam_fade.dart';
 
 /// Ambient backdrop matching NowPlayingScreen and BitChord ArtworkMeshBackdrop.
@@ -41,7 +43,24 @@ class ArtworkWash extends StatelessWidget {
     this.imageUrl,
     this.seamOverhang = kSeamOverhang,
     this.meshInset = 0.0,
-  });
+  }) : palette = null;
+
+  /// Takes its colours from [palette] and repaints as it moves, without any
+  /// widget being rebuilt.
+  const ArtworkWash.following({
+    super.key,
+    required ValueListenable<ArtworkPalette> this.palette,
+    this.washFraction = 0.62,
+    this.seamOverhang = kSeamOverhang,
+    this.meshInset = 0.0,
+  })  : backgroundColor = Colors.transparent,
+        washColor = Colors.transparent,
+        accentColor = Colors.transparent,
+        elevatedColor = Colors.transparent,
+        imageUrl = null;
+
+  /// When set, the four colours above are not used.
+  final ValueListenable<ArtworkPalette>? palette;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +74,7 @@ class ArtworkWash extends StatelessWidget {
         washFraction: washFraction,
         seamOverhang: seamOverhang,
         meshInset: meshInset,
+        palette: palette,
       ),
     );
   }
@@ -73,6 +93,7 @@ class _ArtworkWashPainter extends CustomPainter {
   final double washFraction;
   final double seamOverhang;
   final double meshInset;
+  final ValueListenable<ArtworkPalette>? palette;
 
   _ArtworkWashPainter({
     required this.backgroundColor,
@@ -82,12 +103,18 @@ class _ArtworkWashPainter extends CustomPainter {
     required this.washFraction,
     required this.seamOverhang,
     this.meshInset = 0.0,
-  });
+    this.palette,
+  }) : super(repaint: palette);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.height <= 0 || size.width <= 0) return;
     final rect = Offset.zero & size;
+    final now = palette?.value;
+    final washColor = now?.wash ?? this.washColor;
+    final backgroundColor = now?.background ?? this.backgroundColor;
+    final accentColor = now?.accent ?? this.accentColor;
+    final elevatedColor = now?.elevated ?? this.elevatedColor;
 
     // Flat wash through the seam + overhang, then smoothstep ramp to background.
     final seam = washFraction.clamp(0.0, 1.0);
@@ -166,6 +193,7 @@ class _ArtworkWashPainter extends CustomPainter {
         oldDelegate.elevatedColor != elevatedColor ||
         oldDelegate.washFraction != washFraction ||
         oldDelegate.seamOverhang != seamOverhang ||
-        oldDelegate.meshInset != meshInset;
+        oldDelegate.meshInset != meshInset ||
+        oldDelegate.palette != palette;
   }
 }

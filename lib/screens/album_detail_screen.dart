@@ -1,23 +1,25 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import '../widgets/jelly_icon_button.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:video_player/video_player.dart';
 
 import '../theme/app_font.dart';
 import '../models/track.dart';
+import '../presentation/detail/album_page.dart';
+import '../presentation/detail/detail_canvas.dart';
+import '../presentation/detail/detail_hero_photo.dart';
+import '../presentation/detail/detail_load_error.dart';
+import '../presentation/detail/detail_motion.dart';
+import '../presentation/detail/detail_page_loader.dart';
+import '../presentation/detail/detail_palette.dart';
+import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
-import '../services/canvas_resolution_service.dart';
-import '../services/innertube/innertube_service.dart';
 import '../models/bitchord_page_models.dart';
-import '../utils/app_image_cache.dart';
 import '../utils/artwork_palette_resolver.dart';
 import '../widgets/covered_gate.dart';
 import '../widgets/animated_equalizer_icon.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
-import '../widgets/fallback_network_image.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/themed_artist_detail_screen.dart';
@@ -51,10 +53,12 @@ class AlbumDetailScreen extends StatefulWidget {
   State<AlbumDetailScreen> createState() => _AlbumDetailScreenState();
 }
 
-class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
+class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProviderStateMixin {
   bool _isLoading = true;
   List<Track> _tracks = [];
-  String? _error;
+
+  /// Why there is no list: null while there is one, or one is on its way.
+  Object? _failure;
   String? _resolvedArtist;
   String? _resolvedArtistId;
   String? _resolvedYear;
@@ -72,9 +76,6 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   /// How the list is ordered. Playing, the queue and Play all follow it.
   AlbumSort _sort = AlbumSort.albumOrder;
 
-  // Video canvas controller (BitChord album canvas parity)
-  VideoPlayerController? _albumVideoController;
-
   // In-album search
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
@@ -82,7 +83,26 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   // Scroll tracking for MergeBand & Canvas
   final ScrollController _scrollController = ScrollController();
-  ArtworkPalette? _artworkPalette;
+
+  /// The height of the header, for telling when it is scrolled off.
+  double _headerHeight = 0;
+
+  final RouteEntrance _entrance = RouteEntrance();
+  late final DetailPalette _palette = DetailPalette(_entrance);
+
+  /// The colours as painted, easing towards those of [_palette].
+  late final DetailPaletteFade _colours;
+  late final DetailPageLoader<AlbumPage> _loader = DetailPageLoader<AlbumPage>(
+    entrance: _entrance,
+    request: _request,
+    apply: _apply,
+    fail: _fail,
+  );
+  final DetailCanvas _canvas = DetailCanvas();
+  late final ReconnectListener _reconnect;
+
+  /// Play or Shuffle pressed while the songs were on their way.
+  final PendingPlay _pending = PendingPlay();
 
   @override
   void initState() {
@@ -90,126 +110,121 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     _resolvedArtist = widget.artistName;
     _resolvedImageUrl = widget.albumImage;
 
-    final initialImg = widget.albumImage ?? (widget.cachedTracks != null && widget.cachedTracks!.isNotEmpty ? widget.cachedTracks!.first.albumArtUrl : null);
-    _artworkPalette = ArtworkPaletteResolver.getCached(initialImg);
-    if (_artworkPalette == null && initialImg != null && initialImg.isNotEmpty) {
-      _resolvePalette(initialImg);
+    final cached = widget.cachedTracks;
+    _palette.show(widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null));
+    _colours = DetailPaletteFade(_palette, this);
+    _palette.addListener(_onPalette);
+    _scrollController.addListener(_onScroll);
+    _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
+
+    if (cached != null && cached.isNotEmpty) {
+      // Songs handed over are on the page from its first frame.
+      _tracks = cached;
+      _isLoading = false;
+      _adoptTrackMetadata();
+      _startCanvas();
+    } else {
+      _loader.load();
     }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (widget.cachedTracks != null && widget.cachedTracks!.isNotEmpty) {
-        setState(() {
-          _tracks = widget.cachedTracks!;
-          _isLoading = false;
-        });
-        _extractMetadata();
-        _loadAlbumCanvas();
-      } else {
-        _loadAlbumDetails();
-      }
-    });
   }
-
-  /// The open player is covering this page. The looping canvas keeps no decoder
-  /// running for a header nobody can see.
-  bool _playerCovers = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final covered = CoveredScope.of(context);
-    if (covered == _playerCovers) return;
-    _playerCovers = covered;
-    final c = _albumVideoController;
-    if (c == null || !c.value.isInitialized) return;
-    (covered ? c.pause() : c.play()).ignore();
+    _entrance.attach(context);
+    _colours.still = MediaQuery.disableAnimationsOf(context);
+    _canvas.playerCovers = CoveredScope.of(context);
+    _canvas.watchPage(context);
   }
 
   @override
   void dispose() {
-    _albumVideoController?.dispose();
+    _loader.dispose();
+    _reconnect.dispose();
+    _colours.dispose();
+    _palette.dispose();
+    _canvas.dispose();
+    _entrance.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _resolvePalette(String imageUrl) {
-    ArtworkPaletteResolver.resolve(imageUrl).then((p) {
-      if (mounted) {
-        setState(() {
-          _artworkPalette = p;
-        });
-      }
+  void _onPalette() {
+    if (mounted) setState(() {});
+  }
+
+  void _onScroll() {
+    if (_headerHeight <= 0 || !_scrollController.hasClients) return;
+    // Off once only the strip under the bar is left of it.
+    _canvas.scrolledAway = _scrollController.offset > _headerHeight - MediaQuery.paddingOf(context).top - 56;
+  }
+
+  /// The moving cover, once the page has arrived. Asking twice starts it once.
+  void _startCanvas() {
+    _entrance.done.then((_) => _canvas.start(widget.albumName, _resolvedArtist ?? widget.artistName ?? ''));
+  }
+
+  Future<AlbumPage> _request() => loadAlbumPage(
+        context.read<MusicProvider>(),
+        albumId: widget.albumId,
+        albumName: widget.albumName,
+        artistName: widget.artistName,
+      );
+
+  void _apply(AlbumPage page) {
+    if (!mounted) return;
+    setState(() {
+      _tracks = page.tracks;
+      if (page.artist != null) _resolvedArtist = page.artist;
+      if (page.artistId != null) _resolvedArtistId = page.artistId;
+      if (page.year != null) _resolvedYear = page.year;
+      if (page.coverUrl != null) _resolvedImageUrl = page.coverUrl;
+      if (page.description?.isNotEmpty ?? false) _resolvedDescription = page.description;
+      _resolvedTitle = page.title ?? _resolvedTitle;
+      _resolvedKind = page.kind ?? _resolvedKind;
+      _shelves = page.shelves;
+      _isLoading = false;
+      _failure = null;
+      _adoptTrackMetadata();
+    });
+    _startCanvas();
+    final asked = _pending.take(context.read<MusicProvider>());
+    if (asked != null) _play(asked);
+  }
+
+  void _fail(Object error) {
+    if (!mounted) return;
+    _pending.drop();
+    setState(() {
+      _failure = error;
+      _isLoading = false;
     });
   }
 
-  Future<void> _loadAlbumCanvas() async {
-    if (widget.albumName.isEmpty) return;
-    final album = widget.albumName;
-    final artist = _resolvedArtist ?? widget.artistName ?? '';
-    try {
-      final videoUrl = await CanvasResolutionService.instance.resolveAlbumCanvas(
-        album,
-        artist,
-      );
-      if (!mounted || videoUrl == null || videoUrl.isEmpty) return;
-
-      final isLocal = videoUrl.startsWith('/') ||
-          videoUrl.startsWith('file://') ||
-          (videoUrl.length > 2 && videoUrl[1] == ':');
-      final VideoPlayerController c;
-      if (isLocal) {
-        final filePath = videoUrl.replaceFirst('file://', '');
-        c = VideoPlayerController.file(
-          File(filePath),
-          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-        );
-      } else {
-        final uri = Uri.tryParse(videoUrl);
-        if (uri == null) return;
-        final ua = InnerTubeService.userAgentForStreamUrl(videoUrl);
-        c = VideoPlayerController.networkUrl(
-          uri,
-          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-          httpHeaders: ua != null ? {'User-Agent': ua} : const {},
-        );
-      }
-
-      await c.initialize();
-      if (!mounted) {
-        await c.dispose();
-        return;
-      }
-      await c.setVolume(0.0);
-      await c.setLooping(true);
-      if (!_playerCovers) await c.play();
-
-      final old = _albumVideoController;
-      if (mounted) {
-        setState(() {
-          _albumVideoController = c;
-        });
-      } else {
-        await c.dispose();
-      }
-      if (old != null) {
-        await old.dispose();
-      }
-    } catch (e) {
-      debugPrint('AlbumDetailScreen: album canvas initialization failed: $e');
-    }
+  void _retry() {
+    setState(() {
+      _failure = null;
+      _isLoading = true;
+    });
+    _loader.load();
   }
 
-  void _extractMetadata() {
+  void _onReconnect() {
+    if (mounted && _failure != null) _retry();
+  }
+
+  /// What the songs say about the release, where the page did not.
+  void _adoptTrackMetadata() {
     if (_tracks.isEmpty) return;
+    final firstTrack = _tracks.first;
     if (_resolvedArtist == null || _resolvedArtist!.isEmpty) {
       // A page whose header names no artist must not be shown as though it did.
       // "Unknown Artist" is what a row falls back to when it says nothing, not a
       // name - adopting it here would print that literal in the header and offer
       // it as a tap target. The constructor argument is the last honest source:
       // it came from a search result that knew the artist.
-      final fromTrack = _tracks.first.artistName;
+      final fromTrack = firstTrack.artistName;
       final passed = (widget.artistName ?? '').trim();
       if (isUsableArtistName(fromTrack)) {
         _resolvedArtist = fromTrack;
@@ -218,99 +233,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       }
     }
     if (_resolvedImageUrl == null || _resolvedImageUrl!.isEmpty) {
-      _resolvedImageUrl = _tracks.first.albumArtUrl;
+      _resolvedImageUrl = firstTrack.albumArtUrl;
     }
-    final artUrl = _resolvedImageUrl ?? (_tracks.isNotEmpty ? _tracks.first.albumArtUrl : null);
-    if (artUrl != null && artUrl.isNotEmpty) {
-      if (_artworkPalette == null || _artworkPalette == ArtworkPalette.defaultDark) {
-        _resolvePalette(artUrl);
-      }
-    }
-    final firstTrack = _tracks.first;
+    _palette.show(_resolvedImageUrl);
     if (firstTrack.albumName.isNotEmpty && _resolvedYear == null) {
       final match = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(firstTrack.albumName);
       if (match != null) _resolvedYear = match.group(0);
-    }
-    _loadAlbumCanvas();
-  }
-
-  Future<void> _loadAlbumDetails() async {
-    try {
-      final provider = Provider.of<MusicProvider>(context, listen: false);
-
-      if (widget.albumId.isNotEmpty &&
-          (widget.albumId.startsWith('MPREb_') || widget.albumId.startsWith('OLAK'))) {
-        // 1. Fetch rich BitChord AlbumPageData (title, artist, year, cover, description, tracks)
-        final pageData = await provider.fetchAlbumPageData(widget.albumId);
-        // The header's own metadata is kept even when the page came back with no
-        // tracks. It used to be applied only inside the `tracks.isNotEmpty`
-        // branch below, so falling through to fetchAlbumTracks threw away an
-        // artist name we already had and then re-derived it from the first
-        // track - which, on an album page, reads "Unknown Artist".
-        final pageArtist = pageData.artistName.trim();
-        final headerArtist =
-            pageArtist.isEmpty ? null : pageArtist;
-        if (pageData.tracks.isNotEmpty && mounted) {
-          setState(() {
-            _tracks = pageData.tracks;
-            if (pageData.artistName.isNotEmpty) _resolvedArtist = pageData.artistName;
-            if (pageData.artistBrowseId != null) _resolvedArtistId = pageData.artistBrowseId;
-            if (pageData.year != null) _resolvedYear = pageData.year;
-            if (pageData.coverUrl.isNotEmpty) {
-              _resolvedImageUrl = pageData.coverUrl;
-              _resolvePalette(pageData.coverUrl);
-            }
-            if (pageData.description != null && pageData.description!.isNotEmpty) {
-              _resolvedDescription = pageData.description;
-            }
-            if (pageData.title.trim().isNotEmpty) _resolvedTitle = pageData.title.trim();
-            _resolvedKind = pageData.kind;
-            _shelves = pageData.shelves;
-            _isLoading = false;
-            _extractMetadata();
-          });
-          return;
-        }
-
-        // Fallback to fetchAlbumTracks
-        final loadedTracks = await provider.fetchAlbumTracks(widget.albumId);
-        if (mounted) {
-          setState(() {
-            _tracks = loadedTracks;
-            // Survives _extractMetadata's own fallback below, which would
-            // otherwise reach for the first track's artist - and that reads
-            // "Unknown Artist" on exactly the pages that land here.
-            if (_resolvedArtist == null || _resolvedArtist!.isEmpty) {
-              _resolvedArtist = headerArtist;
-            }
-            _isLoading = false;
-            _extractMetadata();
-          });
-        }
-      } else if (widget.albumName.isNotEmpty) {
-        await provider.navigateToAlbum(widget.albumName, widget.artistName ?? '');
-        if (mounted) {
-          setState(() {
-            _tracks = provider.currentAlbumDetails?.tracks ?? [];
-            _isLoading = false;
-            _extractMetadata();
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _error = 'Album not found';
-            _isLoading = false;
-          });
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Failed to load album';
-          _isLoading = false;
-        });
-      }
     }
   }
 
@@ -469,6 +397,20 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     SharePlus.instance.share(ShareParams(text: '$title$who$link'));
   }
 
+  /// Play and Shuffle: at once when the songs are here, else when they land.
+  void _play(DetailPlay play) {
+    final provider = context.read<MusicProvider>();
+    if (_isLoading) {
+      setState(() => _pending.remember(play, provider));
+    } else if (_tracks.isEmpty) {
+      _toast('Nothing to play yet');
+    } else if (play == DetailPlay.shuffled) {
+      _playFrom(List<Track>.from(_tracks)..shuffle(), 0);
+    } else {
+      _playFrom(_sortedTracks(), 0);
+    }
+  }
+
   void _playFrom(List<Track> order, int index) {
     if (order.isEmpty) return;
     context.read<MusicProvider>().playTrackList(order, initialIndex: index.clamp(0, order.length - 1));
@@ -522,29 +464,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _cover(Color wash) {
-    final url = _resolvedImageUrl ?? widget.albumImage ?? '';
-    if (url.isEmpty) return ColoredBox(color: wash);
-    return FallbackNetworkImage.forUrl(
-      url,
-      fit: BoxFit.cover,
+  Widget _cover() {
+    final cached = widget.cachedTracks;
+    final tapped = widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null);
+    return DetailHeroPhoto(
+      tapped: tapped,
+      url: _resolvedImageUrl ?? tapped,
       alignment: Alignment.topCenter,
-      memCacheWidth: AppImageCache.heroMemCache,
-      placeholder: ColoredBox(color: wash),
-    );
-  }
-
-  Widget? _motionCover() {
-    final c = _albumVideoController;
-    if (c == null || !c.value.isInitialized) return null;
-    return FittedBox(
-      fit: BoxFit.cover,
-      clipBehavior: Clip.hardEdge,
-      child: SizedBox(
-        width: c.value.size.width,
-        height: c.value.size.height,
-        child: VideoPlayer(c),
-      ),
     );
   }
 
@@ -578,19 +504,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
               ),
             ),
           ),
-          if (_resolvedArtist != null && _resolvedArtist!.isNotEmpty)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _openArtist(musicProvider),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
-                child: Text(
-                  _resolvedArtist!,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _openArtist(musicProvider),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
+              // Text only, so it can ease with the colours without the page
+              // being rebuilt.
+              child: ListenableBuilder(
+                listenable: _colours,
+                builder: (context, _) => DetailLateLine(
+                  text: _resolvedArtist,
                   style: AppFont.style(
-                    color: Color.lerp(accent, Colors.white, 0.35),
+                    color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.2,
@@ -598,33 +524,37 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                 ),
               ),
             ),
-          if (metadataLine.isNotEmpty && !_isLoading)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
-              child: Text(
-                metadataLine,
-                key: const ValueKey('album_meta'),
-                textAlign: TextAlign.center,
-                style: AppFont.style(
-                  color: Colors.white.withValues(alpha: 0.66),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
+            child: DetailLateLine(
+              text: _isLoading ? null : metadataLine,
+              textKey: const ValueKey('album_meta'),
+              style: AppFont.style(
+                color: Colors.white.withValues(alpha: 0.66),
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
               ),
             ),
+          ),
           const SizedBox(height: 14),
           DetailActionRow(
             accent: accent,
-            onPlay: () => _playFrom(_sortedTracks(), 0),
+            playLabel: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
+            onPlay: () => _play(DetailPlay.inOrder),
             leading: DetailGlassCircle(
               icon: Icons.shuffle_rounded,
               label: 'Shuffle',
               size: DetailGlass.actionSize,
               accent: accent,
-              onTap: () {
-                if (_tracks.isEmpty) return;
-                _playFrom(List<Track>.from(_tracks)..shuffle(), 0);
-              },
+              onTap: () => _play(DetailPlay.shuffled),
+              child: _pending.asked == DetailPlay.shuffled
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                    )
+                  : null,
             ),
             trailing: Selector<MusicProvider, ReleaseDownloadState>(
               selector: (_, mp) => _downloadState(mp),
@@ -768,16 +698,33 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     );
   }
 
+  Widget _errorView(MusicProvider musicProvider, Color accent) {
+    final offline = musicProvider.isOfflineMode;
+    final empty = _failure is AlbumEmpty;
+    return DetailLoadError(
+      icon: offline
+          ? Icons.wifi_off_rounded
+          : (empty ? Icons.music_off_rounded : Icons.error_outline_rounded),
+      title: offline ? "You're offline." : (empty ? 'No songs here' : "Couldn't load this album"),
+      message: offline
+          ? 'This page loads when you are back online.'
+          : (empty ? 'The album came back empty.' : 'Check your connection and try again.'),
+      accent: accent,
+      onRetry: _retry,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
-    final pal = _artworkPalette ?? ArtworkPalette.defaultDark;
+    final pal = _palette.value;
 
     final media = MediaQuery.of(context);
     // FULL BLEED: the cover is the page's header, edge to edge, and dissolves
     // into the page colour (see ImmersiveHeader). Tall enough that the title
     // block always sits over the fade and never over the picture's subject.
     final heroH = (media.size.width / 0.92).clamp(media.padding.top + 56 + 262, 560.0);
+    _headerHeight = heroH;
     final displayedTracks = _getFilteredTracks();
     final order = _sortedTracks();
     final title = _resolvedTitle ?? widget.albumName;
@@ -804,15 +751,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ArtworkWash(
-                backgroundColor: pal.background,
-                washColor: pal.wash,
-                accentColor: pal.accent,
-                elevatedColor: pal.elevated,
+              child: ArtworkWash.following(
+                palette: _colours,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
-                imageUrl: _resolvedImageUrl ?? widget.albumImage,
               ),
             ),
           ),
@@ -825,9 +768,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                 child: ImmersiveHeader(
                   height: heroH,
                   washColor: pal.wash,
+                  palette: _colours,
                   scrollController: _scrollController,
-                  photo: _cover(pal.wash),
-                  overlay: _motionCover(),
+                  photo: _cover(),
+                  overlay: DetailCanvasLayer(canvas: _canvas),
                   child: _titleBlock(
                     title: title,
                     metadataLine: metadataLine,
@@ -856,33 +800,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
               if (_isLoading)
                 SliverToBoxAdapter(
                   child: BitchordTracklistSkeleton(
-                    baseColor: pal.accent,
+                    palette: _colours,
                     itemCount: 8,
                     hasLeadingThumb: false,
                   ),
                 )
-              else if (_error != null && _tracks.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32),
-                    child: Column(
-                      children: [
-                        Text(_error!, style: AppFont.style(color: Colors.white70, fontSize: 16)),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _isLoading = true;
-                              _error = null;
-                            });
-                            _loadAlbumDetails();
-                          },
-                          child: const Text('Try Again'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
+              else if (_failure != null && _tracks.isEmpty)
+                SliverToBoxAdapter(child: _errorView(musicProvider, pal.accent))
               else ...[
                 if (_resolvedDescription != null && _resolvedDescription!.isNotEmpty)
                   SliverToBoxAdapter(

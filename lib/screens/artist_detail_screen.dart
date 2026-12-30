@@ -1,24 +1,26 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
-import '../utils/app_image_cache.dart';
 import '../theme/app_font.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/bitchord_page_models.dart';
 import '../models/track.dart';
+import '../presentation/detail/artist_page.dart';
+import '../presentation/detail/detail_hero_photo.dart';
+import '../presentation/detail/detail_load_error.dart';
+import '../presentation/detail/detail_motion.dart';
+import '../presentation/detail/detail_page_loader.dart';
+import '../presentation/detail/detail_palette.dart';
+import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../core/navigation/root_navigator.dart';
 import '../services/auth_service.dart';
 import '../widgets/account_button.dart';
 import '../widgets/themed_settings_screen.dart';
 import 'account_switcher_sheet.dart';
-import '../services/innertube/innertube_service.dart';
 import '../utils/artwork_palette_resolver.dart';
-import '../utils/image_quality_utils.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
-import '../widgets/fallback_network_image.dart';
 import '../widgets/baked_shadow.dart';
 
 /// Aspect ratio for artist hero photography matching BitChord ARTIST_PHOTO_RATIO in DetailScreen.kt
@@ -50,9 +52,11 @@ class ArtistDetailScreen extends StatefulWidget {
   State<ArtistDetailScreen> createState() => _ArtistDetailScreenState();
 }
 
-class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
+class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProviderStateMixin {
   bool _isLoading = true;
-  String? _error;
+
+  /// Why there is no page: null while there is one, or one is on its way.
+  ArtistFailure? _failure;
 
   String _resolvedArtistName = '';
   String? _resolvedArtistImage;
@@ -100,198 +104,113 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
 
   // Isolated scroll controller for 120 FPS sliver interpolation
   final ScrollController _scrollController = ScrollController();
-  ArtworkPalette? _artworkPalette;
+
+  final RouteEntrance _entrance = RouteEntrance();
+  late final DetailPalette _palette = DetailPalette(_entrance);
+
+  /// The colours as painted, easing towards those of [_palette].
+  late final DetailPaletteFade _colours;
+  late final DetailPageLoader<ArtistPage> _loader = DetailPageLoader<ArtistPage>(
+    entrance: _entrance,
+    request: _request,
+    apply: _apply,
+    fail: _fail,
+  );
+  late final ReconnectListener _reconnect;
+
+  /// Play or Shuffle pressed while the songs were on their way.
+  final PendingPlay _pending = PendingPlay();
 
   @override
   void initState() {
     super.initState();
     _resolvedArtistName = widget.artistName;
     _resolvedArtistImage = widget.artistImage;
+    _palette.show(widget.artistImage);
+    _colours = DetailPaletteFade(_palette, this);
+    _palette.addListener(_onPalette);
+    _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
+    _loader.load();
+  }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        final initialImg = widget.artistImage;
-        _artworkPalette = ArtworkPaletteResolver.getCached(initialImg);
-        if (_artworkPalette == null && initialImg != null && initialImg.isNotEmpty) {
-          _resolvePalette(initialImg);
-        }
-        _fetchDetails();
-      }
-    });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance.attach(context);
+    _colours.still = MediaQuery.disableAnimationsOf(context);
   }
 
   @override
   void dispose() {
+    _loader.dispose();
+    _reconnect.dispose();
+    _colours.dispose();
+    _palette.dispose();
+    _entrance.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _resolvePalette(String imageUrl) {
-    ArtworkPaletteResolver.resolve(imageUrl).then((p) {
-      if (mounted) {
-        setState(() {
-          _artworkPalette = p;
-        });
-      }
-    });
+  void _onPalette() {
+    if (mounted) setState(() {});
   }
 
-  Future<void> _fetchDetails() async {
+  Future<ArtistPage> _request() => loadArtistPage(
+        context.read<MusicProvider>(),
+        artistId: widget.artistId,
+        artistName: widget.artistName,
+        artistImage: widget.artistImage,
+        searchByName: widget.searchByName,
+      );
+
+  void _apply(ArtistPage page) {
     if (!mounted) return;
-    try {
-      final provider = Provider.of<MusicProvider>(context, listen: false);
-      String artistIdToFetch = widget.artistId;
+    var image = page.image;
+    // No photo of the artist was found: the song's cover rather than a blank
+    // header, and the page takes its colours.
+    if (image == null || image.isEmpty) image = widget.fallbackImage;
+    setState(() {
+      _resolvedArtistName = page.name ?? _resolvedArtistName;
+      if (image != null && image.isNotEmpty) _resolvedArtistImage = image;
+      _channelId = page.channelId;
+      _subscriberCountText = page.subscriberCountText;
+      _monthlyListenerCount = page.monthlyListenerCount;
+      _description = page.description;
+      _topSongs = page.topSongs;
+      _shelves = page.shelves;
+      _failure = page.failure;
+      _isLoading = false;
+    });
+    _palette.show(_resolvedArtistImage);
+    final asked = _pending.take(context.read<MusicProvider>());
+    if (asked != null && _topSongs.isNotEmpty) _play(asked);
+  }
 
-      if (widget.searchByName ||
-          widget.artistId.isEmpty ||
-          widget.artistId.startsWith('artist_') ||
-          !widget.artistId.contains('UC')) {
-        final results = await InnerTubeService()
-            .searchArtists(widget.artistName, limit: 5)
-            .timeout(const Duration(seconds: 10));
-
-        if (results.isNotEmpty) {
-          final exactMatch = results.firstWhere(
-            (track) => track.artistName.toLowerCase() == widget.artistName.toLowerCase() ||
-                track.trackName.toLowerCase() == widget.artistName.toLowerCase(),
-            orElse: () => results.first,
-          );
-          artistIdToFetch = exactMatch.id;
-          if (_resolvedArtistImage == null || _resolvedArtistImage!.isEmpty) {
-            final found = exactMatch.albumArtUrl;
-            if (found.isNotEmpty && mounted) {
-              // Inside setState: assigned outside it, the photo sat unpainted until
-              // some unrelated rebuild.
-              setState(() => _resolvedArtistImage = found);
-              _resolvePalette(found);
-            }
-          }
-        } else {
-          if (mounted) {
-            setState(() {
-              _error = 'Could not find artist: ${widget.artistName}';
-              _isLoading = false;
-            });
-          }
-          return;
-        }
-      }
-
-      if (artistIdToFetch.isEmpty) {
-        if (mounted) {
-          setState(() {
-            _error = 'Could not find artist: ${widget.artistName}';
-            _isLoading = false;
-          });
-        }
-        return;
-      }
-
-      // 1. Fetch rich BitChord ArtistPageData (hero image, subscribers, monthly listeners, bio, shelves)
-      _channelId = artistIdToFetch.startsWith('UC') ? artistIdToFetch : null;
-      final pageData = await provider
-          .fetchArtistPageData(artistIdToFetch)
-          .timeout(const Duration(seconds: 12));
-
-      if (pageData.topSongs.isNotEmpty || pageData.shelves.isNotEmpty) {
-        if (mounted) {
-          String? newHero = pageData.heroImageUrl.isNotEmpty
-              ? pageData.heroImageUrl
-              : (_resolvedArtistImage ?? pageData.topSongs.firstOrNull?.albumArtUrl ?? widget.artistImage);
-          if (newHero != null && newHero.isNotEmpty) {
-            if (_artworkPalette == null || _artworkPalette == ArtworkPalette.defaultDark || newHero != widget.artistImage) {
-              _resolvePalette(newHero);
-            }
-          }
-          setState(() {
-            if (pageData.name.isNotEmpty && pageData.name != 'Artist') {
-              _resolvedArtistName = pageData.name;
-            }
-            if (newHero != null && newHero.isNotEmpty) {
-              _resolvedArtistImage = newHero;
-            }
-            _subscriberCountText = pageData.subscriberCountText;
-            _monthlyListenerCount = pageData.monthlyListenerCount;
-            _description = pageData.description;
-            _topSongs = pageData.topSongs;
-            _shelves = pageData.shelves;
-            _isLoading = false;
-          });
-          return;
-        }
-      }
-
-      // 2. Fallback to fetchArtistDetails if needed
-      final details = await provider
-          .fetchArtistDetails(artistIdToFetch)
-          .timeout(const Duration(seconds: 10));
-
-      final tracks = details['tracks'] as List<Track>? ?? [];
-      final albums = details['albums'] as List? ?? [];
-      final singles = details['singles'] as List? ?? [];
-
-      final fallbackShelves = <DetailShelf>[];
-      if (albums.isNotEmpty) {
-        fallbackShelves.add(DetailShelf(
-          title: 'Albums',
-          items: albums.map((a) => DetailShelfItem(
-            title: a.name,
-            subtitle: a.artistName,
-            browseId: a.id,
-            imageUrl: a.imageUrl,
-            type: 'album',
-          )).toList(),
-        ));
-      }
-      if (singles.isNotEmpty) {
-        fallbackShelves.add(DetailShelf(
-          title: 'Singles & EPs',
-          items: singles.map((s) => DetailShelfItem(
-            title: s.name,
-            subtitle: s.artistName,
-            browseId: s.id,
-            imageUrl: s.imageUrl,
-            type: 'single',
-          )).toList(),
-        ));
-      }
-
-      if (mounted) {
-        String? fallbackImg = _resolvedArtistImage ?? tracks.firstOrNull?.albumArtUrl ?? fallbackShelves.firstOrNull?.items.firstOrNull?.imageUrl;
-        if (fallbackImg != null && fallbackImg.isNotEmpty) {
-          _resolvePalette(fallbackImg);
-        }
-        setState(() {
-          if (fallbackImg != null && fallbackImg.isNotEmpty) {
-            _resolvedArtistImage = fallbackImg;
-          }
-          _topSongs = tracks;
-          _shelves = fallbackShelves;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Failed to load artist details';
-          _isLoading = false;
-        });
-      }
-    } finally {
-      _adoptFallbackImage();
+  /// Play and Shuffle: at once when the songs are here, else when they land.
+  void _play(DetailPlay play) {
+    final provider = context.read<MusicProvider>();
+    if (_isLoading) {
+      setState(() => _pending.remember(play, provider));
+    } else if (_topSongs.isEmpty) {
+      _toast('Nothing to play yet');
+    } else {
+      final songs = play == DetailPlay.shuffled ? (List<Track>.from(_topSongs)..shuffle()) : _topSongs;
+      provider.playTrackList(songs, initialIndex: 0);
     }
   }
 
-  /// When the lookup ended (found, empty, timed out or failed) with no photo of the
-  /// artist, show the song's cover rather than a blank header, and tint the page
-  /// from it.
-  void _adoptFallbackImage() {
-    final fallback = widget.fallbackImage;
-    if (!mounted || fallback == null || fallback.isEmpty) return;
-    final have = _resolvedArtistImage;
-    if (have != null && have.isNotEmpty) return;
-    setState(() => _resolvedArtistImage = fallback);
-    _resolvePalette(fallback);
+  void _fail(Object error) => _apply(const ArtistPage(failure: ArtistFailure.failed));
+
+  void _retry() {
+    setState(() {
+      _failure = null;
+      _isLoading = true;
+    });
+    _loader.load();
+  }
+
+  void _onReconnect() {
+    if (mounted && _failure != null) _retry();
   }
 
   // ── Actions ────────────────────────────────────────────────────────────────
@@ -394,24 +313,15 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _photo(Color wash) {
-    final url = _resolvedArtistImage ?? '';
-    if (url.isEmpty) return ColoredBox(color: wash);
-    // The upgraded link, then the one the source gave, then - only if the page
-    // has nothing else - the song's cover, then the plain colour.
-    final fallback = widget.fallbackImage ?? '';
-    return FallbackNetworkImage(
-      urls: [
-        ...ImageQualityUtils.candidates(url),
-        if (fallback.isNotEmpty && fallback != url) ...ImageQualityUtils.candidates(fallback),
-      ],
-      fit: BoxFit.cover,
-      // Faces sit in the upper third of a portrait: crop the foot, not the head.
-      alignment: const Alignment(0, -0.6),
-      memCacheWidth: AppImageCache.heroMemCache,
-      placeholder: ColoredBox(color: wash),
-    );
-  }
+  Widget _photo() => DetailHeroPhoto(
+        tapped: widget.artistImage,
+        url: _resolvedArtistImage,
+        // The upgraded link, then the one the source gave, then - only if the
+        // page has nothing else - the song's cover, then the plain colour.
+        fallbackUrl: widget.fallbackImage,
+        // Faces sit in the upper third of a portrait: crop the foot, not the head.
+        alignment: const Alignment(0, -0.6),
+      );
 
   /// "239M monthly listeners" from YouTube's "239M monthly audience".
   String? get _listenersCaption {
@@ -449,23 +359,27 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               ),
             ),
           ),
-          if (caption != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Text(
-                caption,
-                key: const ValueKey('artist_listeners'),
-                textAlign: TextAlign.center,
-                style: AppFont.style(
-                  color: Colors.white.withValues(alpha: 0.72),
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w500,
-                ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: DetailLateLine(
+              text: caption,
+              textKey: const ValueKey('artist_listeners'),
+              style: AppFont.style(
+                color: Colors.white.withValues(alpha: 0.72),
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
               ),
             ),
-          if (_topSongs.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            DetailGlassScope(
+          ),
+          const SizedBox(height: 14),
+          // There from the first frame, so the name never moves. A page that
+          // turns out to have no songs keeps the room and hides the buttons.
+          Visibility(
+            visible: _isLoading || _failure != null || _topSongs.isNotEmpty,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: DetailGlassScope(
               accent: accent,
               child: Padding(
                 // Room for the press to inflate without being clipped.
@@ -478,14 +392,23 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                       label: 'Shuffle',
                       size: DetailGlass.actionSize,
                       accent: accent,
-                      onTap: () {
-                        final shuffled = List<Track>.from(_topSongs)..shuffle();
-                        musicProvider.playTrackList(shuffled, initialIndex: 0);
-                      },
+                      onTap: () => _play(DetailPlay.shuffled),
+                      child: _pending.asked == DetailPlay.shuffled
+                          ? SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                            )
+                          : null,
                     ),
                     const SizedBox(width: 26),
-                    DetailGlassPill.disc(
-                      onTap: () => musicProvider.playTrackList(_topSongs, initialIndex: 0),
+                    DetailBusyRing(
+                      busy: _pending.asked == DetailPlay.inOrder,
+                      color: accent,
+                      child: DetailGlassPill.disc(
+                        label: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
+                        onTap: () => _play(DetailPlay.inOrder),
+                      ),
                     ),
                     const SizedBox(width: 26),
                     Selector<MusicProvider, ReleaseDownloadState>(
@@ -514,16 +437,37 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 ),
               ),
             ),
-          ],
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _errorView(MusicProvider musicProvider, Color accent) {
+    final offline = musicProvider.isOfflineMode;
+    final (icon, title, message) = switch (_failure) {
+      _ when offline => (Icons.wifi_off_rounded, "You're offline.", 'This page loads when you are back online.'),
+      ArtistFailure.notFound => (
+          Icons.person_off_rounded,
+          'Could not find artist: ${widget.artistName}',
+          'No page matches that name.'
+        ),
+      ArtistFailure.empty => (Icons.music_off_rounded, 'Nothing here yet', 'The artist page came back empty.'),
+      _ => (Icons.error_outline_rounded, "Couldn't load this artist", 'Check your connection and try again.'),
+    };
+    return DetailLoadError(
+      icon: icon,
+      title: title,
+      message: message,
+      accent: accent,
+      onRetry: _retry,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
-    final artPalette = _artworkPalette ?? ArtworkPalette.defaultDark;
+    final artPalette = _palette.value;
     final accentColor = artPalette.accent;
 
     // The signed-in picture for the capsule. Absent in isolated tests.
@@ -547,15 +491,11 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ArtworkWash(
-                backgroundColor: artPalette.background,
-                washColor: artPalette.wash,
-                accentColor: accentColor,
-                elevatedColor: artPalette.elevated,
+              child: ArtworkWash.following(
+                palette: _colours,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
-                imageUrl: _resolvedArtistImage ?? widget.artistImage,
               ),
             ),
           ),
@@ -568,8 +508,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 child: ImmersiveHeader(
                   height: heroH,
                   washColor: artPalette.wash,
+                  palette: _colours,
                   scrollController: _scrollController,
-                  photo: _photo(artPalette.wash),
+                  photo: _photo(),
                   child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
                 ),
               ),
@@ -577,35 +518,13 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               if (_isLoading)
                 SliverToBoxAdapter(
                   child: BitchordTracklistSkeleton(
-                    baseColor: accentColor,
+                    palette: _colours,
                     itemCount: 8,
                     hasLeadingThumb: true,
                   ),
                 )
-              else if (_error != null && _topSongs.isEmpty && _shelves.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32),
-                    child: Column(
-                      children: [
-                        Icon(Icons.person_off_rounded, size: 48, color: Colors.white.withValues(alpha: 0.4)),
-                        const SizedBox(height: 12),
-                        Text(_error!, style: AppFont.style(color: Colors.white70, fontSize: 16)),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _isLoading = true;
-                              _error = null;
-                            });
-                            _fetchDetails();
-                          },
-                          child: const Text('Try Again'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
+              else if (_failure != null && _topSongs.isEmpty && _shelves.isEmpty)
+                SliverToBoxAdapter(child: _errorView(musicProvider, accentColor))
               else ...[
                 // Latest release
                 if (_latestRelease case final latest?)

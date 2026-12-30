@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../utils/artwork_palette_resolver.dart';
 
 /// Shimmer skeleton loader for BitChord tracklists across Album, Artist & Playlist screens.
 class BitchordTracklistSkeleton extends StatefulWidget {
@@ -6,11 +9,15 @@ class BitchordTracklistSkeleton extends StatefulWidget {
   final bool hasLeadingThumb;
   final Color? baseColor;
 
+  /// When set, the accent of the moment wins over [baseColor].
+  final ValueListenable<ArtworkPalette>? palette;
+
   const BitchordTracklistSkeleton({
     super.key,
     this.itemCount = 6,
     this.hasLeadingThumb = false,
     this.baseColor,
+    this.palette,
   });
 
   @override
@@ -42,11 +49,12 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.baseColor ?? Colors.white;
+    final palette = widget.palette;
 
     return AnimatedBuilder(
-      animation: _opacityAnim,
+      animation: palette == null ? _opacityAnim : Listenable.merge([_opacityAnim, palette]),
       builder: (context, _) {
+        final color = palette?.value.accent ?? widget.baseColor ?? Colors.white;
         final shimmerColor = color.withValues(alpha: _opacityAnim.value);
         return Column(
           children: List.generate(widget.itemCount, (index) {

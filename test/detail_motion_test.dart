@@ -1,0 +1,167 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/design/tokens/motion.dart';
+import 'package:music_streaming_app/models/bitchord_page_models.dart';
+import 'package:music_streaming_app/presentation/detail/detail_hero_photo.dart';
+import 'package:music_streaming_app/presentation/detail/detail_page_loader.dart';
+import 'package:music_streaming_app/presentation/detail/detail_palette.dart';
+import 'package:music_streaming_app/screens/album_detail_screen.dart';
+import 'package:music_streaming_app/screens/artist_detail_screen.dart';
+import 'package:music_streaming_app/utils/app_image_cache.dart';
+import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
+import 'package:music_streaming_app/widgets/fallback_network_image.dart';
+
+import 'detail_fakes.dart';
+
+/// Arrival: nothing jumps, and what is pressed early is not lost.
+
+ArtistDetailData _artist() => ArtistDetailData(
+      name: 'Artist',
+      heroImageUrl: '',
+      monthlyListenerCount: '12M monthly audience',
+      topSongs: [for (var i = 0; i < 8; i++) detailTrack('s$i')],
+    );
+
+void main() {
+  late DetailProvider p;
+
+  setUpAll(() async => p = await startDetailProvider());
+  setUp(() => p.reset());
+
+  const artistPage = ArtistDetailScreen(artistId: 'UCx', artistName: 'Artist');
+  const albumPage = AlbumDetailScreen(albumId: 'MPREb_x', albumName: 'Record');
+
+  testWidgets('the artist\'s name is where it will be, from the first frame', (tester) async {
+    await pumpDetailApp(tester, p, artistPage);
+    await tester.pump(const Duration(milliseconds: 100));
+    final name = find.byKey(const ValueKey('artist_name'));
+    final before = tester.getRect(name);
+    expect(find.bySemanticsLabel('Shuffle'), findsOneWidget);
+    expect(find.bySemanticsLabel('Play'), findsOneWidget);
+    p.artists.single.complete(_artist());
+    await arrive(tester);
+    expect(find.byKey(const ValueKey('artist_listeners')), findsOneWidget);
+    expect(tester.getRect(name), before);
+  });
+
+  testWidgets('the album title is where it will be, artist known or not', (tester) async {
+    await pumpDetailApp(tester, p, albumPage);
+    await tester.pump(const Duration(milliseconds: 100));
+    final title = find.text('Record').first;
+    final before = tester.getRect(title);
+    final play = tester.getRect(find.bySemanticsLabel('Play'));
+    p.albums['MPREb_x']!.complete(albumData([detailTrack('a'), detailTrack('b')]));
+    await arrive(tester);
+    expect(find.byKey(const ValueKey('album_meta')), findsOneWidget);
+    expect(tester.getRect(title), before);
+    expect(tester.getRect(find.bySemanticsLabel('Play')), play);
+  });
+
+  testWidgets('album: Play pressed early starts the songs when they land', (tester) async {
+    await pumpDetailApp(tester, p, albumPage);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.bySemanticsLabel('Play'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Starting…'), findsOneWidget);
+    expect(p.played, isEmpty);
+    p.albums['MPREb_x']!.complete(albumData([detailTrack('a'), detailTrack('b')]));
+    await arrive(tester);
+    expect(p.played, [['a', 'b']]);
+    expect(find.bySemanticsLabel('Play'), findsOneWidget);
+  });
+
+  testWidgets('artist: Shuffle pressed early starts the songs when they land', (tester) async {
+    await pumpDetailApp(tester, p, artistPage);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.bySemanticsLabel('Shuffle'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    p.artists.single.complete(_artist());
+    await arrive(tester);
+    expect(p.played.single, hasLength(8));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('the colours ease from those on screen to the new ones', (tester) async {
+    final entrance = RouteEntrance();
+    final palette = DetailPalette(entrance);
+    final next = ArtworkPaletteResolver.fromColors(Colors.green);
+    ArtworkPaletteResolver.putCached('https://img.test/next.jpg', next);
+    final fade = DetailPaletteFade(palette, tester);
+    final first = fade.value;
+    palette.show('https://img.test/next.jpg');
+    expect(fade.value.wash, first.wash, reason: 'nothing jumps');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    await tester.pump(Motion.colour ~/ 3);
+    expect(fade.value.wash, isNot(anyOf(first.wash, next.wash)), reason: 'on its way');
+    await tester.pump(Motion.colour);
+    expect(fade.value.wash, next.wash);
+
+    // Reduced motion: at once.
+    final third = ArtworkPaletteResolver.fromColors(Colors.red);
+    ArtworkPaletteResolver.putCached('https://img.test/third.jpg', third);
+    fade.still = true;
+    palette.show('https://img.test/third.jpg');
+    expect(fade.value.wash, third.wash);
+    fade.dispose();
+    palette.dispose();
+    entrance.dispose();
+  });
+
+  testWidgets('the tapped picture stands until the large one is decoded', (tester) async {
+    const small = 'https://img.test/card.jpg';
+    const large = 'https://img.test/page.jpg';
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => '.',
+    );
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      if (details.library == 'image resource service') return;
+      previous?.call(details);
+    };
+    addTearDown(() => FlutterError.onError = previous);
+    Widget page(String url) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: DetailHeroPhoto(tapped: small, url: url),
+        );
+    bool under() => tester
+        .widgetList<Image>(find.byType(Image))
+        .any((i) => i.image is CachedNetworkImageProvider && (i.image as CachedNetworkImageProvider).url == small);
+
+    // The large one is already decoded: what stands under it goes after the fade.
+    final provider = FallbackNetworkImage.providerFor(large, memCacheWidth: AppImageCache.heroMemCache);
+    final image = (await tester.runAsync(() => createTestImage(width: 4, height: 4)))!;
+    final key = await provider.obtainKey(ImageConfiguration.empty);
+    await tester.pumpWidget(page('https://img.test/slow.jpg'));
+    expect(under(), isTrue, reason: 'the large one has not arrived');
+    imageCache.putIfAbsent(
+      key,
+      () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: image))),
+    );
+    await tester.pumpWidget(page(large));
+    expect(under(), isTrue, reason: 'still under the fade');
+    await tester.pump(Motion.emphasized * 2);
+    await tester.pump();
+    expect(under(), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 15));
+    imageCache.clear();
+  });
+
+  testWidgets('another song started meanwhile wins over the early press', (tester) async {
+    await pumpDetailApp(tester, p, artistPage);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.bySemanticsLabel('Play'));
+    await tester.pump();
+    p.setPlayback(detailTrack('elsewhere'), isPlaying: true);
+    p.artists.single.complete(_artist());
+    await arrive(tester);
+    expect(p.played, isEmpty);
+  });
+}
