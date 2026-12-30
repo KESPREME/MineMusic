@@ -60,6 +60,10 @@ const double _fadeHeight = 32;
 /// How far the list slides in after a jump to a line it had not built.
 const double _slide = 96;
 
+/// How long before a line is sung the list sets off for it, so that it has
+/// arrived when the singing starts.
+const int _leadMs = 300;
+
 /// Seconds of its speed a following row hangs behind, per row.
 const double _trailShare = .008;
 
@@ -83,6 +87,9 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   // ── The line ──
   int _active = -1;
+
+  /// The line the list goes to: [_active], or the next one just before it.
+  int _ahead = -1;
 
   /// The row the list is built around.
   int _anchor = 0;
@@ -251,6 +258,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
     _active = _synced && lyrics != null
         ? activeLineIndex(lyrics, widget.clock.positionMs)
         : -1;
+    _ahead = _active;
     _anchor = _target = math.max(0, _active);
     _settleAt(0);
   }
@@ -277,7 +285,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
     _listening = want;
     if (want) {
       widget.clock.addListener(_onClock);
-      _active = activeLineIndex(_lyrics!, widget.clock.positionMs);
+      _ahead = _active = activeLineIndex(_lyrics!, widget.clock.positionMs);
     } else {
       widget.clock.removeListener(_onClock);
     }
@@ -286,10 +294,13 @@ class _M3LyricsViewState extends State<M3LyricsView>
   void _onClock() {
     final lyrics = _lyrics;
     if (!mounted || lyrics == null) return;
-    final active = activeLineIndex(lyrics, widget.clock.positionMs);
-    if (active == _active) return;
-    setState(() => _active = active);
-    if (_followsSong) _travelSoon();
+    final now = widget.clock.positionMs;
+    final ahead = activeLineIndex(lyrics, now + _leadMs);
+    final setOff = ahead != _ahead;
+    _ahead = ahead;
+    final active = activeLineIndex(lyrics, now);
+    if (active != _active) setState(() => _active = active);
+    if (setOff && _followsSong) _travelSoon();
   }
 
   // ── Travel ──
@@ -318,7 +329,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
     if (lyrics == null || lyrics.isEmpty || !_scroll.hasClients) return;
     // A finger has the list.
     if (_pointers > 0) return;
-    final index = math.max(0, _active);
+    final index = math.max(0, _ahead);
     final forward = index > _target;
     final motion = M3Motion.of(context);
     final still = !animate || motion.reduced;
@@ -443,7 +454,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
     _resumeTimer?.cancel();
     setState(() {
       _following = true;
-      _active = index;
+      _ahead = _active = index;
     });
     _travelSoon();
   }
