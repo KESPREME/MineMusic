@@ -892,6 +892,24 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
 - Log lines: `AUTOMIX arm|pair|mix`; `MixSink ... corr=` near 1.0 and `underruns=0` is a
   clean splice.
 
+- The app's position is EXTRAPOLATED in Dart from the last event. ExoPlayer's clock steps at
+  the splice without any player event, so `AudioPlayer.java` compares the two (`PositionClock`,
+  40 ms) and tells Dart. A correction reaches the lyrics as an announced jump. Do not
+  send an event with a position that was not just read.
+- `minBufferDuration` is 60 s on purpose. At 1 s, a seek inside a loaded song meant the next song
+  was opened in the last second of this one: silence after a mix that ends early.
+
+## SHEETS, MENUS AND TOASTS (2026-12-30)
+
+- A sheet's bottom inset is the system's: use `SheetSafeArea` (or `showCollectionSheet`), never
+  `SafeArea`. Inside the shell `padding.bottom` is the nav bar's height and `viewPadding.bottom`
+  is 0. With `SafeArea` the last rows were painted outside their box and ignored taps
+  ("Delete playlist does nothing").
+- A SnackBar with an action needs `persist: false`: Flutter keeps it for ever otherwise, over the
+  rows. Use `showCollectionToast`; its action must not use the page's context.
+- `GlassMenu` stays on screen only with `autoAdjustToScreen: true` (see `_BackClosingMenu`).
+- Stored lists are read entry by entry: a bad entry costs itself, never the list.
+
 ## WITHOUT A CONNECTION (2026-12-28)
 
 - A dropped connection never pauses or stops a song: it is nearly always whole in the
