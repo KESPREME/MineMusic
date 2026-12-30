@@ -62,9 +62,9 @@ class M3WavySeekBar extends StatefulWidget {
   /// Where AutoMix will leave this song.
   final Duration? markAt;
 
-  /// Change it, in the same frame as [duration], when a transition moves on to
-  /// the next song: the old fill then drains away instead of running back.
-  /// Leave it alone for a skip.
+  /// Give it a new value, in the same frame as [duration], when a transition
+  /// moves on to the next song: the old fill then drains away instead of
+  /// running back. Leave it alone for a skip; null never drains.
   final Object? handover;
 
   final String semanticLabel;
@@ -216,7 +216,9 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
       oldWidget.buffered?.removeListener(_repaint.poke);
       widget.buffered?.addListener(_repaint.poke);
     }
-    if (widget.handover != oldWidget.handover) _startPass();
+    if (widget.handover != null && widget.handover != oldWidget.handover) {
+      _startPass();
+    }
     if (!_enabled) {
       _scrub = null;
       _touched = false;
@@ -351,7 +353,8 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     });
   }
 
-  double get _trackWidth => (context.findRenderObject()! as RenderBox).size.width;
+  double get _trackWidth =>
+      (context.findRenderObject()! as RenderBox).size.width;
 
   Duration _timeAt(double dx) {
     final width = _trackWidth;
@@ -360,8 +363,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     final f = (x - _inset) / (width - _inset * 2);
     if (f <= 0) return Duration.zero;
     if (f >= 1) return widget.duration;
-    return Duration(
-        milliseconds: (widget.duration.inMilliseconds * f).round());
+    return Duration(milliseconds: (widget.duration.inMilliseconds * f).round());
   }
 
   void _touch(bool down) {
@@ -556,8 +558,8 @@ class _SeekPainter extends CustomPainter {
       ..reset()
       ..moveTo(x, 0);
     while (x < length) {
-      _path.cubicTo(x + half * _handleX, up, x + half * (1 - _handleX), up,
-          x + half, 0);
+      _path.cubicTo(
+          x + half * _handleX, up, x + half * (1 - _handleX), up, x + half, 0);
       x += half;
       up = -up;
     }

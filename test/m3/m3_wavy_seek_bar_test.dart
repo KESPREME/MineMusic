@@ -223,10 +223,8 @@ void main() {
     expect(_state(tester).debugFraction - start,
         closeTo(500 / _length.inMilliseconds, 1e-4));
     await _frames(tester, 80);
-    expect(
-        _state(tester).debugFraction,
-        closeTo(
-            (_mid.inMilliseconds + 1000) / _length.inMilliseconds, 1e-4));
+    expect(_state(tester).debugFraction,
+        closeTo((_mid.inMilliseconds + 1000) / _length.inMilliseconds, 1e-4));
   });
 
   testWidgets('drag seeks exactly to both ends, flat and off the clock',
@@ -384,8 +382,8 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     expect(seek.ends, [const Duration(minutes: 1, seconds: 11)]);
-    await tester.pumpWidget(
-        _app(seek, playing: false, direction: TextDirection.rtl));
+    await tester
+        .pumpWidget(_app(seek, playing: false, direction: TextDirection.rtl));
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     expect(seek.ends.last, _mid);
   });
@@ -405,6 +403,9 @@ void main() {
     await _frames(tester, 80);
     expect(_state(tester).debugPass, 1);
     expect(tester.takeException(), isNull);
+    // Clearing the token is not another handover.
+    await tester.pumpWidget(_app(seek, duration: const Duration(seconds: 200)));
+    expect(_state(tester).debugPass, 1);
   });
 
   testWidgets('no handover with reduced motion', (tester) async {

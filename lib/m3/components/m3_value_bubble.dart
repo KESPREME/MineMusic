@@ -30,8 +30,7 @@ class M3ValueBubble {
       _key = key;
       _text
         ..text = TextSpan(
-            text: label,
-            style: style.copyWith(color: colors.onInverseSurface))
+            text: label, style: style.copyWith(color: colors.onInverseSurface))
         ..textScaler = textScaler
         ..layout();
     }
