@@ -209,7 +209,6 @@ class M3TransportGroup extends StatefulWidget {
     this.height = 96,
     this.sideTone = M3Tone.secondaryContainer,
     this.playTone = M3Tone.primary,
-    this.loadingBuilder,
   });
 
   final bool playing;
@@ -223,7 +222,6 @@ class M3TransportGroup extends StatefulWidget {
   final double height;
   final M3Tone sideTone;
   final M3Tone playTone;
-  final M3LoadingBuilder? loadingBuilder;
 
   @override
   State<M3TransportGroup> createState() => _M3TransportGroupState();
@@ -286,7 +284,6 @@ class _M3TransportGroupState extends State<M3TransportGroup>
                 waiting: waiting,
                 color: content,
                 size: height,
-                loadingBuilder: widget.loadingBuilder,
               ),
               semanticLabel:
                   waiting ? 'Loading' : (widget.playing ? 'Pause' : 'Play'),

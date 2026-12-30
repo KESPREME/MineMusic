@@ -4,15 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../design/motion/ambient_loop.dart';
 import '../tokens/m3_haptics.dart';
 import 'group_layout.dart';
+import 'm3_loading_indicator.dart';
 import 'm3_press.dart';
 import 'm3_spring_value.dart';
 import 'm3_tone.dart';
-
-/// Draws what stands in for the glyph while the song loads.
-typedef M3LoadingBuilder = Widget Function(BuildContext context, Color color);
 
 /// The play button: a circle when paused, a rounded square while playing, with
 /// a glyph that morphs between the two marks.
@@ -24,7 +21,6 @@ class M3PlayPause extends StatelessWidget {
     required this.onPressed,
     this.size = 96,
     this.tone = M3Tone.primary,
-    this.loadingBuilder,
   });
 
   final bool playing;
@@ -35,9 +31,6 @@ class M3PlayPause extends StatelessWidget {
   final VoidCallback? onPressed;
   final double size;
   final M3Tone tone;
-
-  /// Replaces the plain ring.
-  final M3LoadingBuilder? loadingBuilder;
 
   RRect _shape(double playing, double pressed) {
     final full = size / 2;
@@ -66,7 +59,6 @@ class M3PlayPause extends StatelessWidget {
                 waiting: waiting,
                 color: content,
                 size: size,
-                loadingBuilder: loadingBuilder,
               ),
             );
             return M3Press(
@@ -124,22 +116,19 @@ class M3PlayFace extends StatelessWidget {
     required this.waiting,
     required this.color,
     required this.size,
-    this.loadingBuilder,
   });
 
   final ValueListenable<double> progress;
   final bool waiting;
   final Color color;
   final double size;
-  final M3LoadingBuilder? loadingBuilder;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
         dimension: size * 0.5,
         child: Center(
           child: waiting
-              ? loadingBuilder?.call(context, color) ??
-                  M3LoadingRing(color: color, size: size * 0.4)
+              ? M3LoadingIndicator(color: color, size: size * 0.5)
               : M3PlayPauseGlyph(
                   progress: progress,
                   color: color,
@@ -285,61 +274,4 @@ class _M3LoadingDelayState extends State<M3LoadingDelay> {
 
   @override
   Widget build(BuildContext context) => widget.builder(context, _waiting);
-}
-
-/// A turning arc on the ambient clock: the plain loader.
-class M3LoadingRing extends StatefulWidget {
-  const M3LoadingRing({super.key, required this.color, required this.size});
-
-  final Color color;
-  final double size;
-
-  @override
-  State<M3LoadingRing> createState() => _M3LoadingRingState();
-}
-
-class _M3LoadingRingState extends State<M3LoadingRing>
-    with AmbientLoopStateMixin {
-  static const Duration _turn = Duration(milliseconds: 1400);
-
-  @override
-  final AmbientLoop ambientLoop = AmbientLoop(period: _turn);
-
-  @override
-  bool get ambientWanted => true;
-
-  @override
-  Widget build(BuildContext context) => RepaintBoundary(
-        child: CustomPaint(
-          size: Size.square(widget.size),
-          painter: _Ring(ambientLoop, widget.color),
-        ),
-      );
-}
-
-class _Ring extends CustomPainter {
-  _Ring(this.turn, this.color) : super(repaint: turn);
-
-  final Animation<double> turn;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final width = size.width * 0.11;
-    final t = turn.value * 2 * math.pi;
-    canvas.drawArc(
-      (Offset.zero & size).deflate(width / 2),
-      t - math.pi / 2,
-      math.pi * (0.9 - 0.5 * math.cos(t)),
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = width
-        ..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_Ring old) => color != old.color || turn != old.turn;
 }

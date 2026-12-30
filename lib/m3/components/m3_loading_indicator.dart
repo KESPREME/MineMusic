@@ -24,6 +24,7 @@ class M3LoadingIndicator extends StatefulWidget {
     this.progress,
     this.contained = false,
     this.size = 48,
+    this.color,
     this.semanticLabel = 'Loading',
   });
 
@@ -35,6 +36,9 @@ class M3LoadingIndicator extends StatefulWidget {
 
   /// Of the whole indicator. The shape takes 38 of every 48.
   final double size;
+
+  /// Of the shape, for a loader on a coloured control. From the scheme if null.
+  final Color? color;
 
   final String semanticLabel;
 
@@ -188,8 +192,8 @@ class _M3LoadingIndicatorState extends State<M3LoadingIndicator>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color =
-        widget.contained ? scheme.onPrimaryContainer : scheme.primary;
+    final color = widget.color ??
+        (widget.contained ? scheme.onPrimaryContainer : scheme.primary);
     final disc = widget.contained ? scheme.primaryContainer : null;
     final progress = widget.progress?.clamp(0.0, 1.0);
     final size = Size.square(widget.size);

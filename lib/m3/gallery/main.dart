@@ -9,6 +9,10 @@ import 'sections/carousel_section.dart';
 import 'sections/chip_section.dart';
 import 'sections/empty_section.dart';
 import 'sections/loading_indicator_section.dart';
+import 'sections/m3_button_group_section.dart';
+import 'sections/m3_buttons_section.dart';
+import 'sections/m3_connected_group_section.dart';
+import 'sections/m3_play_pause_section.dart';
 import 'sections/m3_slider_section.dart';
 import 'sections/m3_volume_slider_section.dart';
 import 'sections/m3_wavy_seek_bar_section.dart';
@@ -31,6 +35,10 @@ typedef GalleryPage = (String title, Widget section);
 
 const List<GalleryPage> galleryPages = [
   ('Shapes', ShapesSection()),
+  ('Play button', M3PlayPauseSection()),
+  ('Button groups', M3ButtonGroupSection()),
+  ('Connected groups', M3ConnectedGroupSection()),
+  ('Buttons', M3ButtonsSection()),
   ('Seek bar', M3WavySeekBarSection()),
   ('Sliders', M3SliderSection()),
   ('Volume', M3VolumeSliderSection()),

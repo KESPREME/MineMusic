@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/m3/components/group_layout.dart';
 import 'package:music_streaming_app/m3/components/m3_button_group.dart';
+import 'package:music_streaming_app/m3/components/m3_loading_indicator.dart';
 import 'package:music_streaming_app/m3/components/m3_play_pause.dart';
 
 import 'b1_harness.dart';
@@ -313,7 +314,7 @@ void main() {
       expect(find.bySemanticsLabel('Next'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.bySemanticsLabel('Loading'), findsOneWidget);
-      expect(find.byType(M3LoadingRing), findsOneWidget);
+      expect(find.byType(M3LoadingIndicator), findsOneWidget);
       await tester.pumpWidget(app(transport(playing: true)));
       expect(find.bySemanticsLabel('Pause'), findsOneWidget);
       semantics.dispose();

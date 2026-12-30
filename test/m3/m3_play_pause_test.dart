@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
+import 'package:music_streaming_app/m3/components/m3_loading_indicator.dart';
 import 'package:music_streaming_app/m3/components/m3_play_pause.dart';
 import 'package:music_streaming_app/m3/components/m3_press.dart';
 import 'package:music_streaming_app/m3/tokens/m3_haptics.dart';
@@ -11,13 +12,11 @@ Widget _button({
   bool playing = false,
   bool loading = false,
   VoidCallback? onPressed = _noop,
-  M3LoadingBuilder? loadingBuilder,
 }) =>
     M3PlayPause(
       playing: playing,
       loading: loading,
       onPressed: onPressed,
-      loadingBuilder: loadingBuilder,
     );
 
 void _noop() {}
@@ -113,55 +112,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpWidget(app(_button()));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byType(M3LoadingRing), findsNothing);
+    expect(find.byType(M3LoadingIndicator), findsNothing);
     expect(_glyph, findsOneWidget);
   });
 
-  testWidgets('a long wait swaps the glyph for a ring at the same size', (
+  testWidgets('a long wait swaps the glyph for the loader at the same size', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(app(_button(playing: true, loading: true)));
     await tester.pump(const Duration(milliseconds: 199));
-    expect(find.byType(M3LoadingRing), findsNothing);
+    expect(find.byType(M3LoadingIndicator), findsNothing);
     await tester.pump(const Duration(milliseconds: 2));
-    expect(find.byType(M3LoadingRing), findsOneWidget);
+    expect(find.byType(M3LoadingIndicator), findsOneWidget);
     expect(_glyph, findsNothing);
     expect(tester.getSize(_all), const Size(96, 96));
     expect(tester.getSemantics(_node), isSemantics(label: 'Loading'));
-    expect(AmbientClock.instance.holders, 1);
+    expect(
+      tester.widget<M3LoadingIndicator>(find.byType(M3LoadingIndicator)).color,
+      scheme.onPrimary,
+    );
 
     await tester.pumpWidget(app(_button(playing: true)));
     await tester.pump();
-    expect(find.byType(M3LoadingRing), findsNothing);
+    expect(find.byType(M3LoadingIndicator), findsNothing);
     expect(AmbientClock.instance.holders, 0);
     semantics.dispose();
-  });
-
-  testWidgets('the ring stands still with reduced motion', (tester) async {
-    await tester.pumpWidget(app(_button(loading: true), reduced: true));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(M3LoadingRing), findsOneWidget);
-    expect(AmbientClock.instance.holders, 0);
-  });
-
-  testWidgets('another loader can be handed in', (tester) async {
-    Color? given;
-    await tester.pumpWidget(
-      app(
-        _button(
-          loading: true,
-          loadingBuilder: (context, color) {
-            given = color;
-            return const Text('wait');
-          },
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('wait'), findsOneWidget);
-    expect(find.byType(M3LoadingRing), findsNothing);
-    expect(given, scheme.onPrimary);
   });
 
   testWidgets('named Play or Pause, calls back and feels like a switch', (
