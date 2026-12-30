@@ -116,6 +116,8 @@ Future<void> showM3YouTubeMenu(
       child: M3Art(y.thumbnailUrl, icon: Icons.queue_music_rounded),
     ),
     loadTracks: () => loadCollectionTracks(music, y.browseId),
+    play: (mp, tracks) => mp.playTrack(tracks.first,
+        playlistTracks: tracks, playlistId: y.browseId),
     extraRows: [
       M3CollectionRow(
         icon: Icons.library_add_rounded,
