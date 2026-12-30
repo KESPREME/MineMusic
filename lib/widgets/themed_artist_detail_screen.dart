@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/artist_detail_screen.dart';
-import '../screens/material_you_artist_detail_screen.dart';
+import '../m3/pages/detail/m3_artist_page.dart';
 
 class ThemedArtistDetailScreen extends StatelessWidget {
   final String artistId;
@@ -27,11 +27,12 @@ class ThemedArtistDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     return themeProvider.isMaterialYou
-        ? MaterialYouArtistDetailScreen(
+        ? M3ArtistPage(
             artistId: artistId,
             artistName: artistName,
             artistImage: artistImage,
             searchByName: searchByName,
+            fallbackImage: fallbackImage,
           )
         : ArtistDetailScreen(
             artistId: artistId,

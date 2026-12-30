@@ -3,7 +3,10 @@ import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../models/track.dart';
 import '../screens/playlist_detail_screen.dart';
-import '../screens/material_you_playlist_detail_screen.dart';
+import '../m3/pages/detail/m3_album_page.dart';
+import '../m3/pages/detail/m3_own_playlist_page.dart';
+import '../m3/pages/detail/m3_playlist_page.dart';
+import '../providers/music_provider.dart';
 
 import '../screens/album_detail_screen.dart';
 
@@ -33,13 +36,25 @@ class ThemedPlaylistDetailScreen extends StatelessWidget {
         playlistId.startsWith('OLAK');
 
     if (themeProvider.isMaterialYou) {
-      return MaterialYouPlaylistDetailScreen(
+      if (isAlbum) {
+        return M3AlbumPage(
+          albumId: playlistId,
+          albumName: playlistName,
+          artistName: artistNameHint,
+          albumImage: playlistImage,
+          cachedTracks: cachedTracks,
+        );
+      }
+      // One of the listener's own is read live, so that edits show.
+      if (context.read<MusicProvider>().playlistById(playlistId) != null) {
+        return M3OwnPlaylistPage(playlistId: playlistId);
+      }
+      return M3PlaylistPage(
         playlistId: playlistId,
         playlistName: playlistName,
         playlistImage: playlistImage,
         cachedTracks: cachedTracks,
-        searchAlbumByName: searchAlbumByName,
-        artistNameHint: artistNameHint,
+        curatorHint: artistNameHint,
       );
     }
 
