@@ -5320,7 +5320,11 @@ for (final track in releases)
       return;
     }
 
+    // A pause while it loaded holds: nothing else is started over it.
+    final paused = _audioService.isLoading && !_audioService.loadWanted;
+
     if (!chosen &&
+        !paused &&
         !_isOfflineTrack &&
         !_isOfflineMode &&
         _networkService.isConnected) {

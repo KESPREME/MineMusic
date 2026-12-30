@@ -133,4 +133,25 @@ void main() {
     expect(provider.isPlaying, isFalse);
     expect(audio.window.where((id) => id == b.id), hasLength(1));
   });
+
+  test('paused, then the song turns out unplayable: nothing else starts',
+      () async {
+    resolver.finish(a.id);
+    await tapA();
+    await settle(400);
+    final c = song('C'), d = song('D');
+    provider.addToQueue(d);
+    resolver.finish(d.id);
+
+    // The queue moving on by itself, to a song still being looked for.
+    provider.playTrack(c, setContext: false, byListener: false).ignore();
+    await settle();
+    await provider.pauseTrack();
+    resolver.fail(c.id);
+    await settle(1800);
+
+    expect(audio.audible, isNull);
+    expect(provider.currentTrack?.id, c.id);
+    expect(provider.isPlaying, isFalse);
+  });
 }
