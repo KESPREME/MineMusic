@@ -45,6 +45,7 @@ class DetailProvider extends MusicProvider {
   void reset() {
     albums.clear();
     byName.clear();
+    ids.clear();
     artists.clear();
     played.clear();
     albumAsks = 0;
@@ -67,6 +68,12 @@ class DetailProvider extends MusicProvider {
 
   @override
   Future<List<Track>> fetchAlbumTracks(String albumBrowseId) async => [];
+
+  /// The catalogue's albums, by name.
+  final ids = <String, String>{};
+
+  @override
+  Future<String?> findAlbumId(String albumName, String artistName) async => ids[albumName];
 
   @override
   Future<Album?> loadAlbumByName(String albumName, String artistName) =>

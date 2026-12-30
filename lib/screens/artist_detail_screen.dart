@@ -675,7 +675,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                 icon: Icons.more_horiz_rounded,
                 label: 'More',
                 menuItems: _moreItems(dl),
-                menuWidth: 244,
+                menuWidth: 300,
               ),
               DetailGlassSlot(
                 label: auth != null && auth.isLoggedIn ? 'Account' : 'Sign in',

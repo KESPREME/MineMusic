@@ -43,6 +43,8 @@ String? _given(String? value) {
   return v.isEmpty ? null : v;
 }
 
+bool _isBrowseId(String id) => id.startsWith('MPREb_') || id.startsWith('OLAK');
+
 /// The album behind [albumId], or behind its name when the id is not a browse
 /// id. Throws [AlbumEmpty] when there are no songs to show, and whatever the
 /// request threw otherwise.
@@ -52,7 +54,16 @@ Future<AlbumPage> loadAlbumPage(
   required String albumName,
   String? artistName,
 }) async {
-  if (albumId.startsWith('MPREb_') || albumId.startsWith('OLAK')) {
+  if (!_isBrowseId(albumId) && albumName.isNotEmpty) {
+    // A song says which album it is from by name only.
+    try {
+      final found = await provider.findAlbumId(albumName, artistName ?? '').timeout(_fallbackTimeout);
+      if (found != null) albumId = found;
+    } catch (_) {
+      // The song search below is asked instead, and answers for the failure.
+    }
+  }
+  if (_isBrowseId(albumId)) {
     final data = await provider.fetchAlbumPageData(albumId).timeout(_pageTimeout);
     if (data.tracks.isNotEmpty) {
       return AlbumPage(

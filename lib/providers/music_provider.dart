@@ -21,6 +21,7 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:collection/collection.dart'; // For firstWhereOrNull
 
 // Your Project Model Imports
+import '../presentation/detail/album_match.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
 import '../models/artist.dart'; // Import new model
@@ -5408,8 +5409,11 @@ for (final track in releases)
 
     try {
       // 2. Fetch Logic (Legacy implementation for valid tracks)
-      final tracks = await _innerTubeService
-          .searchSongs('$albumName $artistName', limit: 30);
+      final tracks = songsFromAlbum(
+          await _innerTubeService
+              .searchSongs('$albumName $artistName', limit: 30),
+          albumName,
+          artistName);
 
       if (tracks.isNotEmpty) {
         final first = tracks.first;
@@ -5435,6 +5439,15 @@ for (final track in releases)
       return null;
     }
   }
+
+  /// The browse id of the album called [albumName] by [artistName], or null if
+  /// the catalogue has no such album.
+  Future<String?> findAlbumId(String albumName, String artistName) async =>
+      albumIdNamed(
+          await _innerTubeService
+              .searchAlbums('$albumName $artistName'.trim(), limit: 10),
+          albumName,
+          artistName);
 
   /// The album behind a name, returned to the caller. Unlike [navigateToAlbum]
   /// nothing is left on the provider, so two pages loading at once cannot show
