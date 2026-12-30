@@ -22,6 +22,9 @@ import 'core/navigation/shell_back.dart';
 import 'core/perf_trace.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
+import 'm3/theme/m3_theme.dart';
+import 'package:palette_generator/palette_generator.dart';
+import 'theme/amoled_theme.dart';
 import 'presentation/home/home_view_mode.dart';
 import 'services/audio_output_service.dart';
 import 'providers/accent_controller.dart';
@@ -228,6 +231,27 @@ void main() async {
   );
 }
 
+/// The app theme while Material You is on. Shared widgets (sheets, the bottom
+/// buttons, the backdrop) still read the two glass-era extensions.
+ThemeData materialYouTheme(
+  ThemeProvider themes, {
+  required Brightness platform,
+  required Color accent,
+  required GlassRendering glassRendering,
+  PaletteGenerator? palette,
+}) {
+  final theme = M3Theme.build(
+    scheme: themes.m3Scheme(
+        platform: platform, accent: accent, palette: palette),
+    black: themes.m3Black,
+  );
+  return theme.copyWith(extensions: [
+    ...theme.extensions.values,
+    AmoledTheme(enabled: themes.m3Black),
+    ChromeGlassTheme(rendering: glassRendering),
+  ]);
+}
+
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -336,8 +360,9 @@ class _MyAppState extends State<MyApp> {
     // Selected, not watched: only this one flag rebuilds the app's theme, not
     // every unrelated ThemeProvider change.
     final amoled = context.select<ThemeProvider, bool>((t) => t.isAmoled);
-    // Material You shares this ThemeData; it keeps the framework's page transition.
-    final glassPages = !context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
+    // Material You builds its own ThemeData below.
+    final materialYou =
+        context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
     final glassRendering =
         context.select<ThemeProvider, GlassRendering>((t) => t.glassRendering);
     // The font setting (Settings > Appearance): watched so a change rebuilds
@@ -357,15 +382,34 @@ class _MyAppState extends State<MyApp> {
       labelLarge: baseTextTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
     ));
 
+    final ThemeData theme;
+    if (!materialYou) {
+      theme = GlassTheme.build(accent,
+          textTheme: textTheme,
+          amoled: amoled,
+          glassRendering: glassRendering);
+    } else {
+      // Rebuild when what the Material You colours come from changes.
+      final source = context.select<ThemeProvider,
+          (M3ColorSource, M3Appearance, Object?)>((t) =>
+          (t.m3EffectiveSource, t.m3Appearance, t.systemPalette));
+      theme = materialYouTheme(
+        context.read<ThemeProvider>(),
+        platform: MediaQuery.platformBrightnessOf(context),
+        accent: accent,
+        glassRendering: glassRendering,
+        palette: source.$1 == M3ColorSource.albumArt
+            ? context.select<MusicProvider, PaletteGenerator?>(
+                (p) => p.paletteGenerator)
+            : null,
+      );
+    }
+
     return MaterialApp(
       navigatorKey: rootNavigatorKey, // Assigned Key
       navigatorObservers: [AppRouteObserver.instance],
       debugShowCheckedModeBanner: false,
-      theme: GlassTheme.build(accent,
-          textTheme: textTheme,
-          amoled: amoled,
-          glassPageTransitions: glassPages,
-          glassRendering: glassRendering),
+      theme: theme,
       // Integrate Global Music Overlay here.
       //
       // The transparency Material is required, not cosmetic: liquid_glass_widgets
