@@ -2350,11 +2350,23 @@ class _MoodTracksScreen extends StatelessWidget {
             isPlaying: false,
             onTap: () {
               HapticFeedback.lightImpact();
-              context
-                  .read<MusicProvider>()
-                  .playTrack(track, playlistTracks: tracks);
+              if (track.id.length != 11) {
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => ThemedPlaylistDetailScreen(
+                    playlistId: track.id,
+                    playlistName: track.trackName,
+                    playlistImage: track.albumArtUrl,
+                  ),
+                ));
+                return;
+              }
+              context.read<MusicProvider>().playTrack(track,
+                  playlistTracks:
+                      tracks.where((t) => t.id.length == 11).toList());
             },
-            onLongPress: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
+            onLongPress: track.id.length != 11
+                ? null
+                : () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
           );
         },
       ),

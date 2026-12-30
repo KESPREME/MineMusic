@@ -17,6 +17,7 @@ import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_cards.dart';
+import 'm3_home_items.dart' show m3CollectionPage;
 import 'm3_home_page.dart' show M3MoodsLoader, m3LoadMoods;
 import 'm3_home_parts.dart';
 
@@ -217,7 +218,6 @@ class _M3MoodSongsPageState extends State<M3MoodSongsPage> {
   @override
   Widget build(BuildContext context) {
     final tracks = _tracks;
-    final music = context.read<MusicProvider>();
     return M3Page(
       title: widget.title,
       onRefresh: _load,
@@ -229,22 +229,69 @@ class _M3MoodSongsPageState extends State<M3MoodSongsPage> {
             hasScrollBody: false,
             child: M3Empty(
               icon: Icons.music_off_rounded,
-              title: 'No songs for ${widget.title}',
+              title: 'Nothing for ${widget.title}',
               message: 'Check your connection and try again.',
               actionLabel: 'Try again',
               onAction: _load,
             ),
           )
         else
-          M3FadeIn.sliver(
-            child: M3SongRows(
-              tracks: tracks,
-              onPlay: (i) =>
-                  music.playTrack(tracks[i], playlistTracks: tracks),
-            ),
-          ),
+          M3FadeIn.sliver(child: M3MoodResults(tracks: tracks)),
       ],
     );
+  }
+}
+
+/// What a mood holds: its playlists as cards, then any songs.
+class M3MoodResults extends StatelessWidget {
+  const M3MoodResults({super.key, required this.tracks});
+
+  final List<Track> tracks;
+
+  @override
+  Widget build(BuildContext context) {
+    final songs = [for (final t in tracks) if (t.id.length == 11) t];
+    final lists = [for (final t in tracks) if (t.id.length != 11) t];
+    final music = context.read<MusicProvider>();
+    return SliverMainAxisGroup(slivers: [
+      if (lists.isNotEmpty)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(kM3PageSide, 8, kM3PageSide, 16),
+          sliver: SliverLayoutBuilder(builder: (context, constraints) {
+            final columns =
+                (constraints.crossAxisExtent / 180).floor().clamp(2, 5);
+            final width =
+                (constraints.crossAxisExtent - 12 * (columns - 1)) / columns;
+            return SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 16,
+                mainAxisExtent: width + m3CaptionHeight(context),
+              ),
+              itemCount: lists.length,
+              itemBuilder: (context, i) {
+                final t = lists[i];
+                return M3Card(
+                  url: t.albumArtUrl,
+                  icon: Icons.queue_music_rounded,
+                  title: t.trackName,
+                  subtitle: t.artistName,
+                  width: width,
+                  corner: M3Corners.large,
+                  page: (_) => m3CollectionPage(t.id,
+                      title: t.trackName, image: t.albumArtUrl),
+                );
+              },
+            );
+          }),
+        ),
+      if (songs.isNotEmpty)
+        M3SongRows(
+          tracks: songs,
+          onPlay: (i) => music.playTrack(songs[i], playlistTracks: songs),
+        ),
+    ]);
   }
 }
 

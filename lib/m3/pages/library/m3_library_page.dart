@@ -557,14 +557,6 @@ class _Pinned extends StatelessWidget {
                 variant: M3ButtonVariant.tonal,
                 onPressed: () => m3Push<void>(context, const M3ReplayPage()),
               ),
-              M3Button(
-                label: 'Import',
-                icon: Icons.ios_share_rounded,
-                variant: M3ButtonVariant.tonal,
-                onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                        builder: (_) => const ThemedPlaylistImportScreen())),
-              ),
             ],
           ),
         ],

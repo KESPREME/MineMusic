@@ -1751,9 +1751,10 @@ class InnerTubeService {
         if (node is Map<String, dynamic>) {
           final button = node['musicNavigationButtonRenderer'];
           if (button != null) {
-            final title = button['title']?['simpleText'] ??
-                (button['title']?['runs'] as List?)?.firstOrNull?['text'];
-            final params = button['clickPayload'];
+            final title =
+                (button['buttonText']?['runs'] as List?)?.firstOrNull?['text'];
+            final params =
+                button['clickCommand']?['browseEndpoint']?['params'];
             if (title is String && params is String && params.isNotEmpty) {
               moods.add(DiscoverMood(title: title, params: params));
             }
@@ -1771,6 +1772,8 @@ class InnerTubeService {
   }
 
   /// Tracks/playlists for a Moods & Genres category chip.
+  /// What a mood holds. These are mostly playlists, which keep their browse id:
+  /// only an 11-character id is a song.
   Future<List<Track>> getMoodTracks(String params, {int limit = 30}) {
     return _cachedBrowse('mood_tracks:$params:$limit', () async {
       final response = await _httpClient.post(
@@ -1778,7 +1781,7 @@ class InnerTubeService {
         headers: _buildHeaders(),
         body: jsonEncode({
           'context': _buildContext(),
-          'browseId': 'FEmusic_moods_and_genres',
+          'browseId': 'FEmusic_moods_and_genres_category',
           'params': params,
         }),
       );
@@ -3270,13 +3273,22 @@ class InnerTubeService {
         throw Exception('Charts browse failed: ${response.statusCode}');
       }
 
-      final tracks = _parseHomeResults(jsonDecode(response.body), limit);
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tracks = _parseHomeResults(data, limit);
       if (tracks.isNotEmpty) return tracks;
       // Charts sometimes serve music-video/playlist shelves first (all
       // VL/UC ids → skipped by _parseHomeResults). Walk every shelf and
       // keep real songs (11-char videoId) from anywhere in the payload
       // before giving up — "Trending" must not silently be empty.
-      return _songsFromAllShelves(jsonDecode(response.body), limit);
+      final loose = _songsFromAllShelves(data, limit);
+      if (loose.isNotEmpty) return loose;
+      // Or it lists no song at all, only its charts as playlists. The first
+      // is the country's own.
+      final chart = _parseHomeResults(data, 1, allowBrowseIds: true)
+          .where((t) => t.id.startsWith('VL'))
+          .firstOrNull;
+      if (chart == null) return const [];
+      return (await getPlaylistDetails(chart.id)).take(limit).toList();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Trending error: $e');

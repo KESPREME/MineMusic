@@ -2,6 +2,7 @@
 // says nothing, fails, or answers with nothing in it.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -60,6 +61,114 @@ void main() {
     expect(await tube.getNewReleases(), isEmpty);
 
     expect(calls, 2);
+  });
+
+  Map<String, dynamic> page(List<Object> shelves) => {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {'contents': shelves}
+                  }
+                }
+              }
+            ]
+          }
+        }
+      };
+  Map<String, dynamic> card(String id, String title) => {
+        'musicTwoRowItemRenderer': {
+          'title': {
+            'runs': [
+              {'text': title}
+            ]
+          },
+          'subtitle': {
+            'runs': [
+              {'text': 'Playlist'},
+              {'text': ' • '},
+              {'text': 'YouTube Music'}
+            ]
+          },
+          'navigationEndpoint': {
+            'browseEndpoint': {'browseId': id}
+          },
+        }
+      };
+
+  test('charts that list only playlists open the first one', () async {
+    final asked = <String>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final id = (jsonDecode(request.body) as Map)['browseId'] as String;
+      asked.add(id);
+      return http.Response(
+          jsonEncode(id == 'FEmusic_charts'
+              ? page([
+                  {
+                    'musicCarouselShelfRenderer': {
+                      'contents': [card('VLone', 'Trending 20'), card('VLtwo', 'Top')]
+                    }
+                  }
+                ])
+              : {}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    await tube.getTrendingTracks();
+
+    expect(asked, ['FEmusic_charts', 'VLone']);
+  });
+
+  test('moods are read, and one is asked for by its own page', () async {
+    final asked = <Map<String, dynamic>>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      asked.add(body);
+      return http.Response(
+          jsonEncode(body['params'] == null
+              ? page([
+                  {
+                    'gridRenderer': {
+                      'items': [
+                        {
+                          'musicNavigationButtonRenderer': {
+                            'buttonText': {
+                              'runs': [
+                                {'text': 'Chill'}
+                              ]
+                            },
+                            'clickCommand': {
+                              'browseEndpoint': {
+                                'browseId': 'FEmusic_moods_and_genres_category',
+                                'params': 'abc'
+                              }
+                            },
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ])
+              : page([
+                  {
+                    'musicCarouselShelfRenderer': {
+                      'contents': [card('VLcalm', 'Calm')]
+                    }
+                  }
+                ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    final mood = (await tube.getMoodsAndGenres()).single;
+    expect((mood.title, mood.params), ('Chill', 'abc'));
+
+    final held = await tube.getMoodTracks(mood.params);
+    expect(asked.last['browseId'], 'FEmusic_moods_and_genres_category');
+    expect(held.single.id, 'VLcalm');
   });
 
   // The lyric race asks for a transcript in widget tests, on their fake clock.

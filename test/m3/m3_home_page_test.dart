@@ -92,7 +92,7 @@ void main() {
     await _pump(tester, music);
     await tester.tap(find.widgetWithText(M3Chip, 'Focus'));
     await tester.pumpAndSettle();
-    expect(find.text('No songs for Focus'), findsOneWidget);
+    expect(find.text('Nothing for Focus'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
   });
 

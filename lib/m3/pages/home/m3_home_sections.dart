@@ -31,6 +31,12 @@ import 'm3_home_items.dart';
 import 'm3_quick_picks.dart';
 import '../m3_art.dart';
 
+/// YouTube shouts some of its section lines; those are said normally.
+String? m3Calm(String? line) =>
+    line == null || !line.contains(' ') || line != line.toUpperCase()
+        ? line
+        : line[0] + line.substring(1).toLowerCase();
+
 /// Plays [track] with [list] after it, as every Home shelf does.
 void m3PlayInList(BuildContext context, Track track, List<Track> list,
         {String? playlistId}) =>
@@ -467,7 +473,7 @@ class M3FeedSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        M3SectionHeading(section.title, subtitle: section.sourceSubtitle),
+        M3SectionHeading(section.title, subtitle: m3Calm(section.sourceSubtitle)),
         body,
       ],
     );
@@ -489,7 +495,7 @@ class _History extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _SwapHeading(section.title,
-            subtitle: section.sourceSubtitle,
+            subtitle: m3Calm(section.sourceSubtitle),
             cards: cards,
             onSwap: () => modes.toggle(HomeViewSection.listenAgain)),
         M3FadeIn(

@@ -14,6 +14,7 @@ import '../../widgets/settings/settings_rows.dart';
 import '../../widgets/settings/settings_scaffold.dart';
 import '../../widgets/settings/storage_card.dart';
 import 'about_header.dart';
+import '../../widgets/themed_settings_screen.dart';
 import 'settings_registry.dart';
 
 class SettingsSubPage extends StatelessWidget {
@@ -32,7 +33,9 @@ class SettingsSubPage extends StatelessWidget {
       Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => SettingsSubPage(page: page, highlight: highlight),
+          // Appearance can change the theme under this very page.
+          builder: (_) =>
+              ThemedSettingsSubPage(page: page, highlight: highlight),
         ),
       );
 

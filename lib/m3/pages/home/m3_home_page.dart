@@ -21,9 +21,9 @@ import '../../sheets/m3_artist_sheet.dart' show m3PrimaryArtist;
 import '../m3_fade_in.dart';
 import '../m3_page.dart';
 import '../more/m3_sign_in_page.dart';
-import '../m3_song_rows.dart';
 import 'm3_account_button.dart';
 import 'm3_cards.dart';
+import 'm3_genres_page.dart' show M3MoodResults;
 import 'm3_home_parts.dart';
 import 'm3_home_sections.dart';
 
@@ -326,7 +326,7 @@ class _M3HomePageState extends State<M3HomePage> {
           hasScrollBody: false,
           child: M3Empty(
             icon: Icons.music_off_rounded,
-            title: 'No songs for ${mood.title}',
+            title: 'Nothing for ${mood.title}',
             message: 'Check your connection, or pick another mood.',
             actionLabel: 'Try again',
             onAction: () => _fetchMood(mood),
@@ -334,16 +334,11 @@ class _M3HomePageState extends State<M3HomePage> {
         ),
       ];
     }
-    final music = context.read<MusicProvider>();
     return [
       SliverToBoxAdapter(child: M3SectionHeading(mood.title)),
       M3FadeIn.sliver(
         key: ValueKey('mood_${mood.params}'),
-        child: M3SongRows(
-          tracks: tracks,
-          onPlay: (i) =>
-              music.playTrack(tracks[i], playlistTracks: tracks),
-        ),
+        child: M3MoodResults(tracks: tracks),
       ),
     ];
   }
