@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.media3.common.C;
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -43,6 +44,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource; // Deprecated
 import androidx.media3.exoplayer.source.ShuffleOrder;
 import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder;
 import com.ryanheise.just_audio.mix.MixControl;
+import com.ryanheise.just_audio.mix.MixEvent;
+import com.ryanheise.just_audio.mix.PositionClock;
 import com.ryanheise.just_audio.mix.MixRenderersFactory;
 import androidx.media3.exoplayer.source.SilenceMediaSource; // Deprecated
 import androidx.media3.common.TrackGroup;
@@ -87,6 +90,10 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     private ProcessingState processingState;
     private long updatePosition;
     private long updateTime;
+    // updatePosition and updateTime as the last event carried them: what Dart is counting from. Not the
+    // same pair after play(), which moves the fields without sending anything.
+    private long toldPosition;
+    private long toldTime;
     private long bufferedPosition;
     private Long seekPos;
     private Result prepareResult;
@@ -121,8 +128,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             }
 
             long newBufferedPosition = player.getBufferedPosition();
-            if (newBufferedPosition != bufferedPosition) {
-                // This method updates bufferedPosition.
+            if (newBufferedPosition != bufferedPosition || isClockStale()) {
+                // This method updates bufferedPosition, and the position if it is stale.
                 broadcastImmediatePlaybackEvent();
             }
             switch (player.getPlaybackState()) {
@@ -141,6 +148,56 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             }
         }
     };
+
+    // A mix's splice moves the player's clock without any player event (see PositionClock). The watcher
+    // above would notice within half a second; around a song change and a mix's end this looks closer.
+    private long clockBurstUntil;
+    private final Runnable clockBurst = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null) {
+                return;
+            }
+            if (isClockStale()) {
+                broadcastImmediatePlaybackEvent();
+            }
+            if (SystemClock.uptimeMillis() < clockBurstUntil) {
+                handler.postDelayed(this, PositionClock.BURST_PERIOD_MS);
+            }
+        }
+    };
+
+    // Raised by the sink on the playback thread; the player is only touched on the main one.
+    private final MixEvent.Listener mixListener = event -> {
+        if (!MixEvent.DONE.equals(event.type) && !MixEvent.ABORTED.equals(event.type)) return;
+        handler.post(() -> {
+            if (player != null && audioSessionId != null && audioSessionId == event.sessionId) {
+                startClockBurst();
+            }
+        });
+    };
+
+    private void startClockBurst() {
+        clockBurstUntil = SystemClock.uptimeMillis() + PositionClock.BURST_MS;
+        handler.removeCallbacks(clockBurst);
+        handler.postDelayed(clockBurst, PositionClock.BURST_PERIOD_MS);
+    }
+
+    /** Whether what Dart extrapolates from the last event no longer is where the player is. */
+    private boolean isClockStale() {
+        if (player == null || processingState != ProcessingState.ready) return false;
+        return PositionClock.needsCorrection(
+            player.getPlaybackState() == Player.STATE_READY,
+            seekPos != null,
+            player.getPlayWhenReady(),
+            player.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            currentIndex != null && currentIndex == player.getCurrentMediaItemIndex(),
+            toldPosition,
+            System.currentTimeMillis() - toldTime,
+            player.getPlaybackParameters().speed,
+            player.getDuration() == C.TIME_UNSET ? -1 : player.getDuration(),
+            player.getCurrentPosition());
+    }
 
     public AudioPlayer(
         final Context applicationContext,
@@ -300,6 +357,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             break;
         }
         broadcastImmediatePlaybackEvent();
+        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+            startClockBurst();
+        }
     }
 
     @Override
@@ -804,6 +864,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             );
             setAudioSessionId(player.getAudioSessionId());
             player.addListener(this);
+            MixControl.addObserver(mixListener);
         }
     }
 
@@ -859,6 +920,12 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
 
     /// Creates an event based on the current state.
     private Map<String, Object> createPlaybackEvent() {
+        // No event leaves with a stale position: Dart would count on from it.
+        if (isClockStale()) {
+            updatePosition();
+        }
+        toldPosition = updatePosition;
+        toldTime = updateTime;
         final Map<String, Object> event = new HashMap<String, Object>();
         Long duration = getDuration() == C.TIME_UNSET ? null : (1000 * getDuration());
         bufferedPosition = player != null ? player.getBufferedPosition() : 0L;
@@ -1060,6 +1127,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         }
         mediaSources.clear();
         clearAudioEffects();
+        MixControl.removeObserver(mixListener);
+        handler.removeCallbacks(clockBurst);
+        handler.removeCallbacks(bufferWatcher);
         if (player != null) {
             player.release();
             player = null;

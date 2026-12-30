@@ -2,6 +2,7 @@ package com.ryanheise.just_audio.mix;
 
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Process-wide AutoMix switches and the registry of live {@link MixAudioSink}s.
@@ -58,8 +59,26 @@ public final class MixControl {
         eventListener = listener;
     }
 
+    /** The players' own ears on the same events, beside the app's: see {@link PositionClock}. */
+    private static final CopyOnWriteArrayList<MixEvent.Listener> observers = new CopyOnWriteArrayList<>();
+
+    /** Called on the playback thread: hand off quickly. */
+    public static void addObserver(MixEvent.Listener observer) {
+        observers.add(observer);
+    }
+
+    public static void removeObserver(MixEvent.Listener observer) {
+        observers.remove(observer);
+    }
+
     static void emit(MixEvent event) {
-        MixEvent.Listener l = eventListener;
+        deliver(eventListener, event);
+        for (MixEvent.Listener observer : observers) {
+            deliver(observer, event);
+        }
+    }
+
+    private static void deliver(MixEvent.Listener l, MixEvent event) {
         if (l == null) return;
         try {
             l.onMixEvent(event);
