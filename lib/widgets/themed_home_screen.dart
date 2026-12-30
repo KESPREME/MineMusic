@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/home_screen.dart';
-import '../screens/material_you_home_screen.dart';
+import '../m3/pages/home/m3_home_page.dart';
 
 /// Theme-aware wrapper for Home Screen
-/// Switches between HomeScreen (Glassmorphism) and MaterialYouHomeScreen (Material You)
+/// Switches between HomeScreen (Glassmorphism) and M3HomePage (Material You)
 class ThemedHomeScreen extends StatelessWidget {
   const ThemedHomeScreen({super.key});
 
@@ -14,7 +14,7 @@ class ThemedHomeScreen extends StatelessWidget {
     final themeProvider = Provider.of<ThemeProvider>(context);
     
     return themeProvider.isMaterialYou
-        ? const MaterialYouHomeScreen()
+        ? const M3HomePage()
         : const HomeScreen();
   }
 }

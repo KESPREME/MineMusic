@@ -52,13 +52,16 @@ class M3SongRows extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
         sliver: M3RowGroup.sliver(
           itemCount: tracks.length,
-          itemBuilder: (context, i) => _SongRow(this, tracks[i], i),
+          // Keyed where rows can leave, so that the next one does not take
+          // on the swipe of the one gone.
+          itemBuilder: (context, i) => _SongRow(this, tracks[i], i,
+              key: endAction == null ? null : ValueKey(tracks[i].id)),
         ),
       );
 }
 
 class _SongRow extends StatelessWidget {
-  const _SongRow(this.list, this.track, this.index);
+  const _SongRow(this.list, this.track, this.index, {super.key});
 
   final M3SongRows list;
   final Track track;

@@ -1,0 +1,328 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../../models/discover_models.dart';
+import '../../../models/track.dart';
+import '../../../presentation/home/home_collections.dart';
+import '../../../providers/music_provider.dart';
+import '../../../utils/image_quality_utils.dart';
+import '../../../utils/read_signature.dart';
+import '../../../widgets/themed_all_artists_screen.dart';
+import '../../../widgets/themed_all_genres_screen.dart';
+import '../../../widgets/themed_trending_now_screen.dart';
+import '../../components/m3_buttons.dart';
+import '../../components/m3_carousel.dart';
+import '../../components/m3_empty.dart';
+import '../../sheets/m3_artist_sheet.dart' show m3PrimaryArtist;
+import '../../tokens/m3_corners.dart';
+import '../../tokens/m3_type.dart';
+import '../m3_open.dart';
+import '../m3_page.dart';
+import '../m3_song_rows.dart';
+import 'm3_cards.dart';
+import 'm3_collection_sheet.dart';
+import 'm3_genres_page.dart';
+import 'm3_home_items.dart';
+import 'm3_home_page.dart' show M3MoodsLoader, m3LoadMoods;
+import 'm3_home_parts.dart';
+import 'm3_home_sections.dart';
+
+/// The Explore tab: what is new, what is charting, moods and artists.
+class M3ExplorePage extends StatefulWidget {
+  const M3ExplorePage(
+      {super.key, this.isActive = true, this.loadMoods = m3LoadMoods});
+
+  /// Nothing is asked of the network until the tab is first looked at.
+  final bool isActive;
+  final M3MoodsLoader loadMoods;
+
+  @override
+  State<M3ExplorePage> createState() => _M3ExplorePageState();
+}
+
+class _M3ExplorePageState extends State<M3ExplorePage> {
+  static const int _chartRows = 5;
+  static const int _moodTiles = 12;
+
+  List<DiscoverMood> _moods = const [];
+  bool _started = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) _start();
+  }
+
+  @override
+  void didUpdateWidget(M3ExplorePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !_started) _start();
+  }
+
+  void _start() {
+    _started = true;
+    // After the frame: cached songs are announced at once.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _fetchMoods() async {
+    try {
+      final moods = await widget.loadMoods();
+      if (mounted) setState(() => _moods = moods);
+    } catch (_) {
+      // The section stays away.
+    }
+  }
+
+  Future<void> _load({bool force = false}) async {
+    if (!mounted) return;
+    final music = context.read<MusicProvider>();
+    setState(() => _loading = true);
+    await Future.wait<void>([
+      music.fetchNewReleases(forceRefresh: force),
+      if (force || music.fullTrendingTracks.isEmpty)
+        music.fetchTrendingTracks(forceRefresh: force),
+      if (force || _moods.isEmpty) _fetchMoods(),
+    ]);
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Widget _releases(List<Track> releases) =>
+      _Releases(key: const ValueKey('releases'), releases: releases);
+
+  @override
+  Widget build(BuildContext context) {
+    context.select<MusicProvider, ReadSignature>((p) => ReadSignature([
+          List.of(p.newReleases),
+          List.of(p.fullTrendingTracks),
+          List.of(p.trendingTracks),
+          p.isOfflineMode,
+        ]));
+    final music = context.read<MusicProvider>();
+    final releases = music.newReleases;
+    final trending = music.fullTrendingTracks.isNotEmpty
+        ? music.fullTrendingTracks
+        : music.trendingTracks;
+    final empty = releases.isEmpty && trending.isEmpty && _moods.isEmpty;
+
+    final slivers = <Widget>[];
+    if (empty) {
+      if (_loading) {
+        slivers.add(const M3Wait());
+      } else if (music.isOfflineMode) {
+        slivers.add(SliverFillRemaining(
+          hasScrollBody: false,
+          child: M3Empty(
+            icon: Icons.wifi_off_rounded,
+            title: 'You\'re offline',
+            message: 'Explore needs a connection.',
+            actionLabel: 'Go to Library',
+            onAction: () => music.requestTab(2),
+          ),
+        ));
+      } else {
+        slivers.add(SliverFillRemaining(
+          hasScrollBody: false,
+          child: M3Empty.error(
+            icon: Icons.cloud_off_rounded,
+            title: 'Couldn\'t load Explore',
+            message: 'Check your connection and try again.',
+            actionLabel: 'Try again',
+            onAction: () => _load(force: true),
+          ),
+        ));
+      }
+    } else {
+      if (music.isOfflineMode) {
+        slivers.add(SliverToBoxAdapter(
+          child: M3NoticeCard(
+            icon: Icons.wifi_off_rounded,
+            title: 'You\'re offline',
+            message: 'Showing what was loaded before.',
+            action: M3Button(
+              label: 'Go to Library',
+              variant: M3ButtonVariant.tonal,
+              onPressed: () => music.requestTab(2),
+            ),
+          ),
+        ));
+      }
+      if (releases.isNotEmpty) {
+        slivers.add(SliverToBoxAdapter(child: _releases(releases)));
+      }
+      if (trending.isNotEmpty) {
+        slivers.addAll([
+          SliverToBoxAdapter(
+            child: M3SectionHeading(
+              'Charts',
+              subtitle: 'Trending now',
+              onAction: () => m3OpenOnce(() => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                      builder: (_) => const ThemedTrendingNowScreen()))),
+            ),
+          ),
+          M3FadeIn.sliver(
+            child: M3SongRows(
+              tracks: trending.take(_chartRows).toList(),
+              onPlay: (i) =>
+                  music.playTrack(trending[i], playlistTracks: trending),
+            ),
+          ),
+        ]);
+      }
+      if (_moods.isNotEmpty) {
+        slivers.addAll([
+          SliverToBoxAdapter(
+            child: M3SectionHeading(
+              'Moods',
+              onAction: () => m3OpenOnce(() => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                      builder: (_) => const ThemedAllGenresScreen()))),
+            ),
+          ),
+          SliverToBoxAdapter(
+              child: M3MoodTiles(moods: _moods.take(_moodTiles).toList())),
+        ]);
+      }
+      final artists = m3ShelfArtists(trending.map(
+          (t) => t.copyWith(artistName: m3PrimaryArtist(t.artistName))));
+      if (artists.isNotEmpty) {
+        slivers.add(SliverToBoxAdapter(
+          child: M3ShelfArtists(
+            title: 'Top artists',
+            artists: artists,
+            onShowAll: () => m3OpenOnce(() => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => const ThemedAllArtistsScreen()))),
+          ),
+        ));
+      }
+    }
+
+    return M3Page(
+      title: 'Explore',
+      onRefresh: () => _load(force: true),
+      slivers: slivers,
+    );
+  }
+}
+
+/// New albums and singles, large and small side by side.
+class _Releases extends StatefulWidget {
+  const _Releases({super.key, required this.releases});
+
+  final List<Track> releases;
+
+  @override
+  State<_Releases> createState() => _ReleasesState();
+}
+
+class _ReleasesState extends State<_Releases> {
+  final Map<String, GlobalKey<M3OpenState>> _keys = {};
+
+  /// A video id is a song; anything else is an album or playlist.
+  static bool _isSong(Track t) =>
+      t.id.length == 11 && !homeCollectionIdIsAlbum(t.id);
+
+  void _open(Track t) {
+    if (_isSong(t)) {
+      m3PlayInList(context, t, widget.releases.where(_isSong).toList());
+      return;
+    }
+    final open = _keys[t.id]?.currentState;
+    if (open != null) m3OpenOnce(open.open);
+  }
+
+  void _hold(Track t) {
+    if (_isSong(t)) {
+      m3SongOptions(context, t);
+      return;
+    }
+    final music = context.read<MusicProvider>();
+    showM3CollectionSheet(
+      context,
+      title: t.trackName,
+      subtitle: t.artistName,
+      artworkUrl: t.albumArtUrl,
+      collectionId: t.id,
+      artistName: t.artistName,
+      load: () => loadCollectionTracks(music, t.id),
+    );
+  }
+
+  Widget _art(Track t) => M3Art(
+      ImageQualityUtils.getHighResArtwork(t.albumArtUrl),
+      icon: Icons.album_rounded,
+      width: 600);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final type = M3Type.of(context);
+    final releases = widget.releases;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const M3SectionHeading('New releases'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
+          child: M3Carousel(
+            height: 220,
+            itemCount: releases.length,
+            semanticLabel: (i) =>
+                '${releases[i].trackName}, ${releases[i].artistName}',
+            onTap: (i) => _open(releases[i]),
+            itemBuilder: (context, i) {
+              final t = releases[i];
+              final art = GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPress: () => _hold(t),
+                child: _art(t),
+              );
+              if (_isSong(t)) return art;
+              return M3Open(
+                key: _keys.putIfAbsent(t.id, GlobalKey<M3OpenState>.new),
+                page: (_) => m3CollectionPage(t.id,
+                    title: t.trackName,
+                    image: t.albumArtUrl,
+                    artist: t.artistName),
+                picture: (_) => _art(t),
+                corner: M3Corners.extraLarge,
+                builder: (context, open) => art,
+              );
+            },
+            labelBuilder: (context, i) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(M3Corners.medium),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(releases[i].trackName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.emphasized.titleSmall!
+                            .copyWith(color: scheme.onSurface)),
+                    Text(releases[i].artistName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.baseline.bodySmall!
+                            .copyWith(color: scheme.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
