@@ -5,6 +5,9 @@ import '../theme/m3_theme.dart';
 import '../tokens/m3_color.dart';
 import '../tokens/m3_type.dart';
 import 'gallery_tape.dart';
+import 'sections/m3_slider_section.dart';
+import 'sections/m3_volume_slider_section.dart';
+import 'sections/m3_wavy_seek_bar_section.dart';
 
 /// The component gallery, an entry point of its own and never part of the app:
 /// `flutter build apk --profile -t lib/m3/gallery/main.dart`.
@@ -16,7 +19,11 @@ void main() => runApp(const M3Gallery());
 /// One page of the gallery.
 typedef GalleryPage = (String title, Widget section);
 
-const List<GalleryPage> galleryPages = [];
+const List<GalleryPage> galleryPages = [
+  ('Seek bar', M3WavySeekBarSection()),
+  ('Sliders', M3SliderSection()),
+  ('Volume', M3VolumeSliderSection()),
+];
 
 enum GalleryMode { light, dark, black }
 
