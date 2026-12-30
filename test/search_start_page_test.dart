@@ -4,14 +4,13 @@ import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/screens/search_screen.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
-import 'package:music_streaming_app/widgets/search_browse_grid.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'muzo_enhancements_test.dart' show MockMusicProvider;
 
-/// Before anything is typed Search offers places to go instead of one grey line:
-/// recent searches when there are some, then browse tiles.
+/// Before anything is typed Search shows the recent searches, or one quiet line.
+/// No browse tiles: the owner does not want them (PRINCIPLES P7).
 class _Recording extends MockMusicProvider {
   _Recording() : super(loggedIn: true);
 
@@ -59,26 +58,51 @@ Future<_Recording> _pump(WidgetTester tester, {List<String>? history}) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('with no history there is somewhere to go', (tester) async {
+  const hint = 'Search songs, artists and albums';
+
+  testWidgets('with no history, one quiet line and nothing to browse',
+      (tester) async {
     await _pump(tester);
-    expect(find.text('Browse'), findsOneWidget);
-    expect(find.text('Trending now'), findsOneWidget);
-    expect(find.text('Top artists'), findsOneWidget);
+    expect(find.text(hint), findsOneWidget);
+    expect(find.text('Browse'), findsNothing);
+    expect(find.text('Trending now'), findsNothing);
     expect(find.text('Recent Searches'), findsNothing);
+    expect(tester.getBottomLeft(find.text(hint)).dy, lessThan(780 - _chrome));
+    expect(tester.getCenter(find.text(hint)).dx, 180);
   });
 
-  testWidgets('recent searches sit above the tiles', (tester) async {
+  testWidgets('the line stays above the keyboard, at large text too',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _pump(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getBottomLeft(find.text(hint)).dy, lessThan(780 - 320));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('with history, just the recent searches', (tester) async {
     await _pump(tester, history: ['hozier']);
-    expect(tester.getTopLeft(find.text('Recent Searches')).dy,
-        lessThan(tester.getTopLeft(find.text('Browse')).dy));
+    expect(find.text('Recent Searches'), findsOneWidget);
     expect(find.text('hozier'), findsOneWidget);
+    expect(find.text(hint), findsNothing);
+    expect(find.text('Browse'), findsNothing);
   });
 
-  testWidgets('a genre tile runs that search', (tester) async {
-    final provider = await _pump(tester);
-    await tester.tap(find.text('Pop'));
+  testWidgets('clearing the history leaves the quiet line', (tester) async {
+    await _pump(tester, history: ['hozier']);
+    await tester.tap(find.text('Clear All'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recent Searches'), findsNothing);
+    expect(find.text(hint), findsOneWidget);
+  });
+
+  testWidgets('a recent search runs again', (tester) async {
+    final provider = await _pump(tester, history: ['hozier']);
+    await tester.tap(find.text('hozier'));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(provider.committed, contains('songs:${SearchBrowseGrid.queryFor('Pop')}'));
+    expect(provider.committed, contains('songs:hozier'));
   });
 
   testWidgets('every tab starts on the same page', (tester) async {
@@ -86,19 +110,15 @@ void main() {
     await tester.tap(find.text('Albums'));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Trending now'), findsOneWidget);
+    expect(find.text(hint), findsOneWidget);
   });
 
-  testWidgets('the last tile scrolls clear of the chrome', (tester) async {
-    await _pump(tester);
-    await tester.scrollUntilVisible(find.text('Reggae'), 300,
-        scrollable: find
-            .descendant(
-                of: find.byType(ListView), matching: find.byType(Scrollable))
-            .first);
+  testWidgets('the last recent search scrolls clear of the chrome',
+      (tester) async {
+    await _pump(tester, history: [for (var i = 0; i < 10; i++) 'search $i']);
     await tester.drag(find.byType(ListView).first, const Offset(0, -2000));
     await tester.pumpAndSettle();
-    expect(tester.getBottomLeft(find.text('Reggae')).dy,
+    expect(tester.getBottomLeft(find.text('search 9')).dy,
         lessThan(780 - _chrome));
   });
 }
