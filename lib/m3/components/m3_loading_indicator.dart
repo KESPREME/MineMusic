@@ -91,7 +91,7 @@ class _M3LoadingIndicatorState extends State<M3LoadingIndicator>
   /// drives it never makes the shape jump.
   final ValueNotifier<Duration> _time = ValueNotifier(Duration.zero);
 
-  late final Ticker _ticker = createTicker(_onTick);
+  late final Ticker _ticker;
   AmbientClockHandle? _handle;
   _Drive _drive = _Drive.none;
 
@@ -105,6 +105,7 @@ class _M3LoadingIndicatorState extends State<M3LoadingIndicator>
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_onTick);
     WidgetsBinding.instance.addObserver(this);
     _visible = _shows(WidgetsBinding.instance.lifecycleState);
   }

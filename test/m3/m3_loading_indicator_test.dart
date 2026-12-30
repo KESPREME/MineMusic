@@ -171,6 +171,12 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('one that never moved goes away cleanly', (tester) async {
+    await tester.pumpWidget(_app(const M3LoadingIndicator(progress: 0.5)));
+    await tester.pumpWidget(_app(const SizedBox()));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('contained sits on a primary container disc', (tester) async {
     await tester
         .pumpWidget(_app(const M3LoadingIndicator(contained: true)));
