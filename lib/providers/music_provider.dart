@@ -1695,15 +1695,26 @@ for (final track in releases)
   String? _upNextKey;
   List<Track>? _upNextCache;
 
+  static const _from = 'from:';
+
+  /// The context of a collection known by [name], for [playTrackList]. The name
+  /// is in the id, so it is still known after a restart.
+  static String contextNamed(String name) => '$_from$name';
+
   /// Where the current queue comes from, for the sheet's provenance line
-  /// ("Playing from X"). Falls back to generic but truthful labels: tracks
-  /// carry no playlist title, so an unnamed curated context is just Playlist.
+  /// ("Playing from X"): the collection's own name when it is known, else a
+  /// generic but truthful label.
   String get queueSourceLabel {
     final id = _currentPlaylistId;
     if (_isAutoQueueContext || id == 'auto_queue') return 'Autoplay';
     if (id == 'jump_back_in') return 'Jump Back In';
     if (id == 'recently_played') return 'Recently Played';
     if (id == kOnDeviceContextId) return 'This phone';
+    if (id == 'liked_songs') return 'Liked songs';
+    if (id != null && id.startsWith(_from)) return id.substring(_from.length);
+    for (final p in _userPlaylists) {
+      if (p.id == id) return p.name;
+    }
     if (_isRealCuratedPlaylist) return 'Playlist';
     return 'My Music';
   }

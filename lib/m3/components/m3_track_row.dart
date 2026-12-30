@@ -586,7 +586,8 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
                         if (widget.explicit) const _Explicit(),
                       ],
                     ),
-                    if (widget.subtitle case final subtitle?)
+                    if (widget.subtitle case final subtitle?
+                        when subtitle.isNotEmpty)
                       Text(
                         subtitle,
                         maxLines: 1,

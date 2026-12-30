@@ -28,6 +28,7 @@ Future<void> m3PlayCollection(
   if (play != null) {
     await play(music, tracks);
   } else {
-    await music.playTrackList(tracks, initialIndex: 0);
+    await music.playTrackList(tracks,
+        initialIndex: 0, playlistId: MusicProvider.contextNamed(title));
   }
 }

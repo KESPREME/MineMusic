@@ -161,7 +161,8 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           play == DetailPlay.shuffled
               ? (List<Track>.of(_tracks)..shuffle())
               : _tracks,
-          initialIndex: 0);
+          initialIndex: 0,
+          playlistId: MusicProvider.contextNamed(widget.playlistName));
     }
   }
 
@@ -381,7 +382,8 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
             // The whole playlist is the queue, whatever is searched for.
             onPlay: (i) => context.read<MusicProvider>().playTrackList(
                 _tracks,
-                initialIndex: _tracks.indexOf(shown[i])),
+                initialIndex: _tracks.indexOf(shown[i]),
+                playlistId: MusicProvider.contextNamed(widget.playlistName)),
             selected: _selected.isEmpty ? null : _selected,
             // Only while picking: a hold otherwise opens the song's sheet.
             onSelect: _selected.isEmpty

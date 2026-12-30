@@ -2426,7 +2426,10 @@ class InnerTubeService {
       final track = _parseTrackFromRenderer(renderer,
           fallbackArtist: artistName);
       if (track != null && seenIds.add(track.id)) {
-        tracks.add(track);
+        // A row on an album page has no picture of its own: it is the album's.
+        tracks.add(track.albumArtUrl.isEmpty
+            ? track.copyWith(albumArtUrl: coverUrl)
+            : track);
       }
     }
 

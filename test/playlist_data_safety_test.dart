@@ -237,6 +237,7 @@ void main() {
       ..finish(a.id)
       ..finish(c.id);
     await p.playTrackList([a, c], playlistId: pl!.id);
+    expect(p.queueSourceLabel, pl.name);
     await settle();
     expect(audio.audible, a.id);
 

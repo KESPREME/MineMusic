@@ -221,7 +221,8 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
           play == DetailPlay.shuffled
               ? (List<Track>.of(_tracks)..shuffle())
               : _ordered,
-          initialIndex: 0);
+          initialIndex: 0,
+          playlistId: MusicProvider.contextNamed(_title));
     }
   }
 
@@ -458,7 +459,9 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
             // The queue is the whole album in the order shown.
             onPlay: (i) => context
                 .read<MusicProvider>()
-                .playTrackList(ordered, initialIndex: shown[i]),
+                .playTrackList(ordered,
+                    initialIndex: shown[i],
+                    playlistId: MusicProvider.contextNamed(_title)),
             // The number is the album's, whatever the order.
             leading: (context, track, i) => _Number(positions[shown[i]] + 1),
             // A name only where it says something: a feature, a compilation.

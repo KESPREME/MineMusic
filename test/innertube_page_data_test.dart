@@ -48,11 +48,13 @@ Map<String, dynamic> _row(
   List<Map<String, dynamic>>? credits,
   String duration = '3:45',
   bool explicit = false,
+  bool picture = true,
 }) =>
     {
       'musicResponsiveListItemRenderer': {
         'playlistItemData': {'videoId': id},
-        'thumbnail': _thumb('https://lh3.googleusercontent.com/$id=w60-h60-l90'),
+        if (picture)
+          'thumbnail': _thumb('https://lh3.googleusercontent.com/$id=w60-h60-l90'),
         'flexColumns': [
           _column([
             {'text': title}
@@ -351,6 +353,14 @@ void main() {
     test('album page', () async {
       final data = await _tube([]).getAlbumPageData('MPREb_self');
       expect(_describeAlbum(data), _expectAlbum);
+    });
+
+    test('a song without a picture of its own has the album\'s', () async {
+      final json = jsonDecode(jsonEncode(_albumJson)) as Map<String, dynamic>;
+      json['more'] = [_row('fffffffffff', 'Bare', picture: false)];
+      final data =
+          await _tube([], answer: (_) => _ok(json)).getAlbumPageData('MPREb_bare');
+      expect(data.tracks.last.albumArtUrl, data.coverUrl);
     });
 
     test('album page with the older header', () async {

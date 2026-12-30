@@ -140,7 +140,8 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
           play == DetailPlay.shuffled
               ? (List<Track>.of(_songs)..shuffle())
               : _songs,
-          initialIndex: 0);
+          initialIndex: 0,
+          playlistId: MusicProvider.contextNamed(_name));
     }
   }
 
@@ -255,11 +256,6 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
             ],
           ),
         M3IconButton(
-          icon: Icons.ios_share_rounded,
-          semanticLabel: 'Share',
-          onPressed: _share,
-        ),
-        M3IconButton(
           icon: Icons.more_vert_rounded,
           semanticLabel: 'More',
           onPressed: () => _more(context),
@@ -349,7 +345,9 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
             // The queue is every top song, shown or not.
             onPlay: (i) => context
                 .read<MusicProvider>()
-                .playTrackList(_songs, initialIndex: i),
+                .playTrackList(_songs,
+                    initialIndex: i,
+                    playlistId: MusicProvider.contextNamed(_name)),
           ),
         ),
       ],

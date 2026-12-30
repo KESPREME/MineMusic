@@ -187,7 +187,9 @@ class _BodyState extends State<_Body> {
     final list = shuffle ? (List<Track>.of(tracks)..shuffle()) : tracks;
     final custom = widget.play;
     if (custom != null) return custom(widget.music, list);
-    await widget.music.playTrackList(list, initialIndex: 0);
+    await widget.music.playTrackList(list,
+        initialIndex: 0,
+        playlistId: MusicProvider.contextNamed(widget.title));
   }
 
   Future<void> _playNext(List<Track> tracks) async {
