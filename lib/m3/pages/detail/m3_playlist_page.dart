@@ -21,6 +21,7 @@ import '../m3_song_rows.dart';
 import 'm3_detail_art.dart';
 import 'm3_detail_frame.dart';
 import 'm3_detail_parts.dart';
+import 'm3_selection.dart';
 
 /// Someone else's playlist, read from the service.
 class M3PlaylistPage extends StatefulWidget {
@@ -56,6 +57,7 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
   bool _searching = false;
   final _search = TextEditingController();
   String _query = '';
+  final Set<String> _selected = {};
   late final ReconnectListener _reconnect;
   final PendingPlay _pending = PendingPlay();
 
@@ -188,6 +190,9 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           () => _save(context)),
       M3Choice(Icons.download_rounded, 'Download playlist',
           () => m3Download(context, _tracks)),
+      if (_tracks.isNotEmpty)
+        M3Choice(Icons.checklist_rounded, 'Select songs',
+            () => setState(() => _selected.add(_tracks.first.id))),
     ]);
   }
 
@@ -201,9 +206,14 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
   Widget build(BuildContext context) => M3CoverScope(
         url: _cover,
         child: PopScope(
-          canPop: !_searching,
+          canPop: !_searching && _selected.isEmpty,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && _searching) _closeSearch();
+            if (didPop) return;
+            if (_selected.isNotEmpty) {
+              setState(_selected.clear);
+            } else if (_searching) {
+              _closeSearch();
+            }
           },
           child: Builder(builder: _body),
         ),
@@ -228,6 +238,17 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
     final curator = _curator ?? widget.curatorHint ?? 'YouTube Music';
     final views = _views;
     final mosaic = _mosaic;
+    final picking = _selected.isNotEmpty;
+    final all = _tracks.every((t) => _selected.contains(t.id));
+    void done(void Function(List<Track>) act) {
+      final list = [
+        for (final t in _tracks)
+          if (_selected.contains(t.id)) t
+      ];
+      setState(_selected.clear);
+      act(list);
+    }
+
     return M3DetailFrame(
       title: widget.playlistName,
       cover: mosaic.isEmpty
@@ -263,6 +284,26 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           ),
         ],
       ),
+      bar: picking
+          ? M3SelectionBar(
+              count: _selected.length,
+              all: all,
+              onClose: () => setState(_selected.clear),
+              onAll: () => setState(() => all
+                  ? _selected.clear()
+                  : _selected.addAll(_tracks.map((t) => t.id))),
+            )
+          : null,
+      floating: picking
+          ? m3SelectionToolbar(
+              onPlay: () => done((l) =>
+                  context.read<MusicProvider>().playTrackList(l)),
+              onQueue: () => done((l) => m3Queue(context, l)),
+              onDownload: () => done((l) => m3Download(context, l)),
+              onAddTo: () =>
+                  done((l) => showM3AddToPlaylistSheet(context, l)),
+            )
+          : null,
       slivers: _loading
           ? const [M3WaitSliver()]
           : _tracks.isEmpty
@@ -340,6 +381,13 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
             onPlay: (i) => context.read<MusicProvider>().playTrackList(
                 _tracks,
                 initialIndex: _tracks.indexOf(shown[i])),
+            selected: _selected.isEmpty ? null : _selected,
+            // Only while picking: a hold otherwise opens the song's sheet.
+            onSelect: _selected.isEmpty
+                ? null
+                : (t) => setState(() => _selected.contains(t.id)
+                    ? _selected.remove(t.id)
+                    : _selected.add(t.id)),
           ),
         ),
       if (_suggested.isNotEmpty) ...[

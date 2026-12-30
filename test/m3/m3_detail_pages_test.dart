@@ -317,6 +317,28 @@ void main() {
     expect(find.text('Suggested'), findsOneWidget);
   });
 
+  testWidgets('a remote playlist can pick songs', (tester) async {
+    final music = _Music();
+    await _showWithSheets(
+        tester,
+        music,
+        M3PlaylistPage(
+          playlistId: 'PL1',
+          playlistName: 'Theirs',
+          cachedTracks: [_song('One'), _song('Two')],
+        ));
+
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await _settle(tester);
+    await tester.tap(find.text('Select songs'));
+    await _settle(tester);
+    await tester.tap(_row('Two'));
+    await _settle(tester);
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Play').last);
+    expect(music.played.single.$1, ['One', 'Two']);
+  });
+
   testWidgets('an artist shows five top songs until asked', (tester) async {
     final music = _Music()
       ..artist = ArtistDetailData(

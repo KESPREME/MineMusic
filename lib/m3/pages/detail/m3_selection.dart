@@ -70,7 +70,7 @@ Widget m3SelectionToolbar({
   required VoidCallback onQueue,
   required VoidCallback onDownload,
   required VoidCallback onAddTo,
-  required VoidCallback onRemove,
+  VoidCallback? onRemove,
 }) =>
     M3Toolbar.floating(actions: [
       M3ToolbarAction(
@@ -87,7 +87,8 @@ Widget m3SelectionToolbar({
           icon: Icons.playlist_add_rounded,
           label: 'Add to a playlist',
           onTap: onAddTo),
-      M3ToolbarAction(
+      if (onRemove != null)
+        M3ToolbarAction(
           icon: Icons.delete_outline_rounded,
           label: 'Remove',
           onTap: onRemove),
