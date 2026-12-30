@@ -337,11 +337,6 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
         onPlay: empty ? null : play,
         onShuffle: empty ? null : () => _shuffle(visible),
         rest: [
-          M3IconButton(
-            icon: Icons.edit_rounded,
-            semanticLabel: 'Edit details',
-            onPressed: () => showM3PlaylistEditSheet(context, existing: p),
-          ),
           M3DownloadButton(p.tracks),
           M3IconButton(
             icon: Icons.more_vert_rounded,

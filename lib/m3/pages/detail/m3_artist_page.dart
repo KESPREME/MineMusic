@@ -247,11 +247,6 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
             onPlay: play,
             onShuffle: () => _play(DetailPlay.shuffled),
             rest: [
-              M3IconButton(
-                icon: Icons.library_add_rounded,
-                semanticLabel: 'Save top songs as playlist',
-                onPressed: _songs.isEmpty ? null : () => _save(context),
-              ),
               M3DownloadButton(_songs),
             ],
           ),

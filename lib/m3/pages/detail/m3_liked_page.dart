@@ -248,11 +248,6 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
               onPlay: none ? null : play,
               onShuffle: none ? null : () => _shuffle(visible),
               rest: [
-                M3IconButton(
-                  icon: Icons.library_add_rounded,
-                  semanticLabel: 'Save as playlist',
-                  onPressed: none ? null : () => _save(context, visible),
-                ),
                 M3DownloadButton(liked),
                 M3IconButton(
                   icon: Icons.more_vert_rounded,

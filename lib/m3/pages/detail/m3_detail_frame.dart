@@ -203,6 +203,29 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                 const M3PageEnd(),
               ],
             ),
+            // The clock stays readable over any cover.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: top * 1.6,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        scheme.surface.withValues(alpha: .8),
+                        scheme.surface.withValues(alpha: .6),
+                        scheme.surface.withValues(alpha: 0),
+                      ],
+                      stops: const [0, .5, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
             Positioned(
               top: 0,
               left: 0,
