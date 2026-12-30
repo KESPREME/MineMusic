@@ -175,11 +175,9 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     final expanded = provider.isPlayerExpanded;
     if (expanded != _expanded) {
       _expanded = expanded;
-      // A closed player opens on the song again.
-      if (!expanded) {
-        _show(M3PlayerView.song, animate: false);
-        CanvasVideoManager.instance.pause();
-      }
+      // The view stays: this may be turned round yet. Closed for good, the page
+      // goes, and the next one starts with the song.
+      if (!expanded) CanvasVideoManager.instance.pause();
     }
   }
 

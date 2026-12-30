@@ -346,7 +346,11 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  /// The system took the finger away, which the drag reports as its end.
+  bool _lost = false;
+
   void _dragStart(DragStartDetails details) {
+    _lost = false;
     if (_leaving != null) return;
     if (_drag == null) {
       setState(() {
@@ -383,7 +387,8 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
     final velocity = details.velocity.pixelsPerSecond.dx;
     final action = _actionFor(drag.value, _sign);
     final outward = velocity * drag.value.sign;
-    final commit = action != null &&
+    final commit = !_lost &&
+        action != null &&
         drag.value != 0 &&
         (outward > _fling || (_armed && outward > -_fling));
     if (commit && !_armed) M3Haptics.commit();
@@ -493,13 +498,16 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
     );
 
     if (start == null && end == null) return row;
-    return GestureDetector(
-      excludeFromSemantics: true,
-      onHorizontalDragStart: _dragStart,
-      onHorizontalDragUpdate: _dragUpdate,
-      onHorizontalDragEnd: _dragEnd,
-      onHorizontalDragCancel: _settle,
-      child: row,
+    return Listener(
+      onPointerCancel: (_) => _lost = true,
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        onHorizontalDragStart: _dragStart,
+        onHorizontalDragUpdate: _dragUpdate,
+        onHorizontalDragEnd: _dragEnd,
+        onHorizontalDragCancel: _settle,
+        child: row,
+      ),
     );
   }
 

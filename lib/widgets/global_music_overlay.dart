@@ -118,13 +118,13 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// callback cannot clear [_desiredTarget] out from under its replacement.
   int _flight = 0;
 
-  /// Latches whether the provider has been told the panel is open, so the
-  /// controller's listener only crosses the threshold once per change.
+  /// Latches which half the panel is in, so the controller's listener only
+  /// crosses the threshold once per change.
   ///
   /// Instance state, deliberately: as a `static` this leaked across provider
   /// instances and could leave a freshly built provider permanently believing
   /// the panel was already open, never receiving the update at all.
-  bool _toldProviderExpanded = false;
+  bool _pastHalf = false;
 
   /// Captured in [initState] so [dispose] can detach the intent listener without
   /// reaching for an inherited widget during teardown.
@@ -152,7 +152,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         // On the open player, not under it.
         final onPlayer = _playerMessenger.currentContext;
         showM3Snack(
-            _toldProviderExpanded && onPlayer != null ? onPlayer : context,
+            provider.isPlayerExpanded && onPlayer != null ? onPlayer : context,
             message: message);
         return;
       }
@@ -161,11 +161,15 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     });
 
     _panelController.addListener(() {
-      final isExpanded = _panelController.value > 0.5;
-      if (_toldProviderExpanded == isExpanded) return;
-      _toldProviderExpanded = isExpanded;
-      provider.setPlayerExpanded(isExpanded);
-      if (isExpanded) return;
+      final pastHalf = _panelController.value > 0.5;
+      if (_pastHalf == pastHalf) return;
+      _pastHalf = pastHalf;
+      // Under a finger nothing is decided yet, and a flight has already told
+      // where it is going (see [_animatePanelTo]).
+      if (!_dragging && _desiredTarget == null) {
+        provider.setPlayerExpanded(pastHalf);
+      }
+      if (pastHalf) return;
       // Collapsing pops the player's own subroutes, so a queue or lyrics page
       // left open above the player is not still there when it comes back.
       final playerNav = provider.playerNavigatorKey.currentState;
@@ -289,19 +293,33 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// How far the finger goes to open the player: from the bottom of the page, or
   /// from the strip that grows in Material You.
   double _travel(double pageHeight) {
-    if (!_isMaterialYou) return pageHeight;
+    if (!_isMaterialYou || MediaQuery.disableAnimationsOf(context)) {
+      return pageHeight;
+    }
     final strip = M3Flight.instance.rect(M3FlightEnd.mini, M3FlightPart.strip);
     return strip == null || strip.top < pageHeight / 2 ? pageHeight : strip.top;
   }
 
-  void _handleVerticalDragUpdate(DragUpdateDetails details, double pageHeight) {
+  /// A finger takes hold of the panel, wherever it is on its way.
+  void _grab() {
     if (_playerNavHasSubroute) return;
     _dragging = true;
+    _desiredTarget = null;
+    _flight++;
+    _panelController.stop();
+  }
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details, double pageHeight) {
+    if (_playerNavHasSubroute) return;
+    if (!_dragging) _grab();
     // Clamped: an unclamped flick could drive the controller past either end,
     // putting the card at a position it has no frame for. Assigning `value`
     // stops any running simulation, so a drag always wins over a flight.
     final delta = (details.primaryDelta ?? 0.0) / _travel(pageHeight);
-    _panelController.value = (_panelController.value - delta).clamp(0.0, 1.0);
+    //
+    // Never quite closed under the finger: a closed player leaves the tree, and
+    // the detector that has the finger with it.
+    _panelController.value = (_panelController.value - delta).clamp(0.001, 1.0);
   }
 
   void _handleVerticalDragEnd(DragEndDetails details, double pageHeight) {
@@ -339,6 +357,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   void _animatePanelTo(double target, {double velocity = 0.0}) {
     if (MorphFreeze.enabled) return;
     if (!_panelController.isAnimating && _panelController.value == target) {
+      _desiredTarget = null;
+      _provider.setPlayerExpanded(target > 0.5);
       return;
     }
     final label = target > 0.5 ? 'pill-to-player' : 'player-to-pill';
@@ -346,17 +366,19 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
     final generation = ++_flight;
     _desiredTarget = target;
+    _provider.setPlayerExpanded(target > 0.5);
 
     _panelController
         .animateWith(
-          SpringSimulation(
-            _isMaterialYou
-                ? M3Motion.of(context).spatialSlow
-                : Motion.panelSpring,
-            _panelController.value,
-            target,
-            velocity,
-          ),
+          _isMaterialYou
+              ? _Landing(M3Motion.of(context).spatialSlow,
+                  _panelController.value, target, velocity)
+              : SpringSimulation(
+                  Motion.panelSpring,
+                  _panelController.value,
+                  target,
+                  velocity,
+                ),
         )
         .then((_) {
           // A superseded flight lands here too, so anything below belongs only
@@ -393,7 +415,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
     _precacheHeroArtwork(gate.track);
     // No player to stand over the page: nothing of it is covered.
-    if (gate.track == null) _pageTop.value = null;
+    if (gate.track == null) {
+      _pageTop.value = null;
+      // Nor a finger on it: its detector has gone, and will not say so.
+      _dragging = false;
+    }
 
     // Page metrics resolved once per build, outside the animation, so a tick
     // costs a matrix and a multiply rather than a layout pass.
@@ -624,15 +650,14 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     if (!mounted || _playerNavHasSubroute) return;
     final h = screenHeight;
     if (_panelController.value <= 0 && dy >= 0) return; // only upward starts one
-    _dragging = true;
+    if (!_dragging) _grab();
     _panelController.value =
         (_panelController.value - dy / _travel(h)).clamp(0.0, 1.0);
     _cover.sync();
   }
 
   void _onDockPullEnd(double velocity) {
-    if (!mounted) return;
-    if (_panelController.value <= 0 && !_panelController.isAnimating) return;
+    if (!mounted || !_dragging) return;
     _dragging = false;
     // As generous as the old fling-to-open on the pill (200 dp/s up opens);
     // otherwise the same flick-or-halfway rule as the player.
@@ -658,6 +683,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     return GestureDetector(
       // Dragging anywhere on the open player brings it down; while a subroute
       // (queue, lyrics) is open the drag belongs to that subroute instead.
+      onVerticalDragStart: (_) => _grab(),
       onVerticalDragUpdate: (d) => _handleVerticalDragUpdate(d, screenHeight),
       onVerticalDragEnd: (d) => _handleVerticalDragEnd(d, screenHeight),
       // The player's own pages are not the app's: this navigator stands beside the
@@ -885,4 +911,30 @@ class _PlayerNavigatorObserver extends NavigatorObserver {
     super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
     onRoutesChanged();
   }
+}
+
+/// A spring that is over when it first gets there. The panel cannot go past its
+/// ends, so what a lively spring does beyond them would only be seen as a second
+/// arrival, and at the closed end as the player coming back.
+class _Landing extends Simulation {
+  _Landing(SpringDescription spring, this._from, this._target, double velocity)
+      : _spring = SpringSimulation(spring, _from, _target, velocity);
+
+  final SpringSimulation _spring;
+  final double _from;
+  final double _target;
+
+  bool _there(double x) => (x - _target) * (_from - _target) <= 0;
+
+  @override
+  double x(double time) {
+    final x = _spring.x(time);
+    return _there(x) ? _target : x;
+  }
+
+  @override
+  double dx(double time) => _there(_spring.x(time)) ? 0 : _spring.dx(time);
+
+  @override
+  bool isDone(double time) => _there(_spring.x(time)) || _spring.isDone(time);
 }

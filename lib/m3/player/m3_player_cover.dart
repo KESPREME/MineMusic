@@ -78,11 +78,13 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
   static const double _flickDistance = 16;
   static const double _flickVelocity = 700;
 
-  late final M3Spring _drag =
-      M3Spring(vsync: this, tolerance: M3Spring.pixels);
+  late final M3Spring _drag = M3Spring(vsync: this, tolerance: M3Spring.pixels);
 
   /// How far the finger has gone, before resistance.
   double _pull = 0;
+
+  /// The system took the finger away, which the drag reports as its end.
+  bool _lost = false;
 
   /// Embedded covers of files on the phone, read once.
   final Map<String, Uint8List?> _local = {};
@@ -103,6 +105,7 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
       pull.sign * widget.side * (1 - 1 / (pull.abs() * 0.9 / widget.side + 1));
 
   void _dragStart(DragStartDetails details) {
+    _lost = false;
     // Picks up a cover still on its way home where it is.
     final at = _drag.value;
     final share = (at.abs() / widget.side).clamp(0.0, 0.9);
@@ -119,10 +122,11 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
     final velocity = details.primaryVelocity ?? 0;
     final pull = _pull;
     _pull = 0;
-    final commit = pull.abs() >= _commitDistance ||
-        (pull.abs() >= _flickDistance &&
-            velocity.abs() >= _flickVelocity &&
-            velocity.sign == pull.sign);
+    final commit = !_lost &&
+        (pull.abs() >= _commitDistance ||
+            (pull.abs() >= _flickDistance &&
+                velocity.abs() >= _flickVelocity &&
+                velocity.sign == pull.sign));
     if (commit) {
       M3Haptics.commit();
       _isNext(pull) ? widget.onNext() : widget.onPrevious();
@@ -139,11 +143,16 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
     }
   }
 
-  static File? _file(Track track) {
+  /// Covers kept on the phone, looked for once: the flight asks every frame.
+  final Map<String, File?> _files = {};
+
+  File? _file(Track track) {
     final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
     if (art.isEmpty || art.contains('://')) return null;
-    final file = File(art);
-    return file.existsSync() ? file : null;
+    return _files.putIfAbsent(art, () {
+      final file = File(art);
+      return file.existsSync() ? file : null;
+    });
   }
 
   /// The embedded cover, if this file has no other; asks for it once.
@@ -152,9 +161,8 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
     final path = track.previewUrl.isNotEmpty ? track.previewUrl : track.id;
     if (_local.containsKey(path)) return _local[path];
     _local[path] = null;
-    widget.provider
-        .localArtwork(path, size: AppImageCache.heroMemCache)
-        .then((bytes) {
+    widget.provider.localArtwork(path, size: AppImageCache.heroMemCache).then(
+        (bytes) {
       if (mounted && bytes != null && bytes.isNotEmpty) {
         setState(() => _local[path] = bytes);
       }
@@ -268,35 +276,38 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
         const CustomSemanticsAction(label: 'Next'): widget.onNext,
         const CustomSemanticsAction(label: 'Previous'): widget.onPrevious,
       },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: widget.onTap,
-        onHorizontalDragStart: swipes ? _dragStart : null,
-        onHorizontalDragUpdate: swipes ? _dragUpdate : null,
-        onHorizontalDragEnd: swipes ? _dragEnd : null,
-        onHorizontalDragCancel: swipes
-            ? () {
-                _pull = 0;
-                _home();
-              }
-            : null,
-        child: AnimatedBuilder(
-          animation: _drag,
-          builder: (context, child) => Transform.translate(
-              offset: Offset(_drag.value, 0), child: child),
+      child: Listener(
+        onPointerCancel: (_) => _lost = true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: widget.onTap,
+          onHorizontalDragStart: swipes ? _dragStart : null,
+          onHorizontalDragUpdate: swipes ? _dragUpdate : null,
+          onHorizontalDragEnd: swipes ? _dragEnd : null,
+          onHorizontalDragCancel: swipes
+              ? () {
+                  _pull = 0;
+                  _home();
+                }
+              : null,
           child: AnimatedBuilder(
-            animation: widget.shaping,
-            child: art,
-            builder: (context, child) => M3FlightAnchor(
-              end: M3FlightEnd.player,
-              part: M3FlightPart.cover,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(
-                    math.max(0, widget.corner() * widget.scale())),
+            animation: _drag,
+            builder: (context, child) => Transform.translate(
+                offset: Offset(_drag.value, 0), child: child),
+            child: AnimatedBuilder(
+              animation: widget.shaping,
+              child: art,
+              builder: (context, child) => M3FlightAnchor(
+                end: M3FlightEnd.player,
+                part: M3FlightPart.cover,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                      math.max(0, widget.corner() * widget.scale())),
+                ),
+                copy: (context) => _image(_shown),
+                child: child!,
               ),
-              copy: (context) => _image(_shown),
-              child: child!,
             ),
           ),
         ),

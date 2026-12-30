@@ -87,6 +87,7 @@ class _M3MiniBarState extends State<M3MiniBar> {
 
     return GestureDetector(
       excludeFromSemantics: true,
+      onVerticalDragStart: (_) => PlayerDock.instance.onPull?.call(0),
       onVerticalDragUpdate: (d) =>
           PlayerDock.instance.onPull?.call(d.primaryDelta ?? 0),
       onVerticalDragEnd: (d) =>

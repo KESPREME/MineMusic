@@ -97,6 +97,9 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
   /// How far the finger has gone, before resistance.
   double _pull = 0;
 
+  /// The system took the finger away, which the drag reports as its end.
+  bool _lost = false;
+
   @override
   void dispose() {
     _offset.dispose();
@@ -118,6 +121,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
       pull.sign * _width * (1 - 1 / (pull.abs() * _give(pull) / _width + 1));
 
   void _onDragStart(DragStartDetails details) {
+    _lost = false;
     // Picks up content still on its way home where it is.
     final at = _offset.value;
     final share = (at.abs() / _width).clamp(0.0, 0.9);
@@ -132,10 +136,11 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
   void _onDragEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
-    final commit = _pull.abs() >= _commitDistance ||
-        (_pull.abs() >= _flickDistance &&
-            velocity.abs() >= _flickVelocity &&
-            velocity.sign == _pull.sign);
+    final commit = !_lost &&
+        (_pull.abs() >= _commitDistance ||
+            (_pull.abs() >= _flickDistance &&
+                velocity.abs() >= _flickVelocity &&
+                velocity.sign == _pull.sign));
     final action = _action(_pull);
     final slope = _give(_pull);
     final pull = _pull;
@@ -265,23 +270,26 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
     return Padding(
       padding: M3MiniPlayer.margin,
-      child: GestureDetector(
-        excludeFromSemantics: true,
-        onHorizontalDragStart: swipes ? _onDragStart : null,
-        onHorizontalDragUpdate: swipes ? _onDragUpdate : null,
-        onHorizontalDragEnd: swipes ? _onDragEnd : null,
-        onHorizontalDragCancel: swipes
-            ? () {
-                _pull = 0;
-                _home();
-              }
-            : null,
-        child: M3Press(
-          onTap: widget.onTap,
-          stateLayerColor: colors.onPrimaryContainer,
-          stateLayerShape: (_) => shape,
-          builder: (context, pressed, _) =>
-              Transform.scale(scale: 1 - 0.02 * pressed, child: content),
+      child: Listener(
+        onPointerCancel: (_) => _lost = true,
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          onHorizontalDragStart: swipes ? _onDragStart : null,
+          onHorizontalDragUpdate: swipes ? _onDragUpdate : null,
+          onHorizontalDragEnd: swipes ? _onDragEnd : null,
+          onHorizontalDragCancel: swipes
+              ? () {
+                  _pull = 0;
+                  _home();
+                }
+              : null,
+          child: M3Press(
+            onTap: widget.onTap,
+            stateLayerColor: colors.onPrimaryContainer,
+            stateLayerShape: (_) => shape,
+            builder: (context, pressed, _) =>
+                Transform.scale(scale: 1 - 0.02 * pressed, child: content),
+          ),
         ),
       ),
     );

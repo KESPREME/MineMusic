@@ -305,7 +305,8 @@ void main() {
         rectMoreOrLessEquals(big, epsilon: 1));
   });
 
-  testWidgets('closing the player goes back to the song', (tester) async {
+  testWidgets('on its way closed it keeps its view, in case it is turned round',
+      (tester) async {
     final player = await _open(tester);
     await tester.tap(find.text('Up next'));
     await frames(tester);
@@ -314,9 +315,9 @@ void main() {
       ..change();
     await tester.pump();
     await tester.pump();
-    expect(_navigator(tester).canPop(), isFalse);
+    expect(_navigator(tester).canPop(), isTrue);
     expect(M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!.width,
-        greaterThan(150));
+        closeTo(56, 1));
   });
 
   testWidgets('a new song brings its names and colours', (tester) async {

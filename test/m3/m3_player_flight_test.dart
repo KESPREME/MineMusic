@@ -186,6 +186,87 @@ void main() {
       expect(find.byType(M3PlayerFlight), findsNothing);
     });
 
+    Future<void> run(WidgetTester tester, [void Function()? each]) async {
+      for (var i = 0; i < 90; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        each?.call();
+      }
+    }
+
+    testWidgets('a pull taken all the way back leaves it ready for a tap',
+        (tester) async {
+      final music = await mount(tester);
+      final finger = await tester
+          .startGesture(tester.getCenter(find.text('Northern Lights')));
+      await finger.moveBy(const Offset(0, -20));
+      await finger.moveBy(const Offset(0, -100));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      await finger.up();
+      await run(tester);
+      expect(find.byType(M3PlayerFlight), findsNothing);
+      await tester.tap(find.text('Northern Lights'));
+      await run(tester);
+      expect(music.isPlayerExpanded, isTrue);
+      expect(_progress(tester), 1);
+    });
+
+    testWidgets('pulled right down and held, it still answers the finger',
+        (tester) async {
+      final music = await mount(tester);
+      music.setPlayerExpanded(true);
+      await run(tester);
+      final finger = await tester.startGesture(const Offset(180, 40));
+      await finger.moveBy(const Offset(0, 30));
+      await finger.moveBy(const Offset(0, 800));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(M3PlayerFlight), findsOneWidget);
+      // The provider hears nothing until the finger is gone.
+      expect(music.isPlayerExpanded, isTrue);
+      await finger.moveBy(const Offset(0, 1));
+      await tester.pump(const Duration(milliseconds: 300));
+      await finger.up();
+      await run(tester);
+      expect(music.isPlayerExpanded, isFalse);
+      expect(find.byType(M3PlayerFlight), findsNothing);
+      music.setPlayerExpanded(true);
+      await run(tester);
+      expect(_progress(tester), 1);
+    });
+
+    testWidgets('a fling is not turned back by unrelated news', (tester) async {
+      final music = await mount(tester);
+      final finger = await tester
+          .startGesture(tester.getCenter(find.text('Northern Lights')));
+      for (var i = 1; i <= 6; i++) {
+        await finger.moveBy(const Offset(0, -20),
+            timeStamp: Duration(milliseconds: 8 * i));
+      }
+      await finger.up(timeStamp: const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(_progress(tester), lessThan(0.5));
+      music.setPlayerExpanded(music.isPlayerExpanded);
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      music.notifyListeners();
+      await run(tester);
+      expect(_progress(tester), 1);
+    });
+
+    testWidgets('it closes once', (tester) async {
+      final music = await mount(tester);
+      music.setPlayerExpanded(true);
+      await run(tester);
+      music.setPlayerExpanded(false);
+      var gone = false, back = false;
+      await run(tester, () {
+        final there = find.byType(M3PlayerFlight).evaluate().isNotEmpty;
+        if (!there) gone = true;
+        if (gone && there) back = true;
+      });
+      expect((gone, back), (true, false));
+    });
+
     testWidgets('turned round midway it goes on from where it is',
         (tester) async {
       final music = await mount(tester);

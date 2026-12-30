@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import '../components/m3_mini_player.dart';
+import '../shapes/m3_shapes.dart';
 import '../tokens/m3_corners.dart';
 import 'm3_flight.dart';
 
@@ -107,6 +108,7 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
     final waiting = t < 1 && strip != null && openCover == null && _waited < 2;
     if (waiting) _waited++;
     openCover = openCover?.translate(0, -_drop);
+    _openSide = openCover?.width ?? 0;
 
     // With no mini player to grow from, it comes up from below the screen.
     final from = strip != null
@@ -151,8 +153,8 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
                   ),
                   if (frame.veil > 0)
                     IgnorePointer(
-                      child:
-                          ColoredBox(color: ground.withValues(alpha: frame.veil)),
+                      child: ColoredBox(
+                          color: ground.withValues(alpha: frame.veil)),
                     ),
                   if (frame.strip > 0 && strip != null && stripCopy != null)
                     Positioned.fromRect(
@@ -187,6 +189,29 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
     );
   }
 
+  /// The open cover's side at rest.
+  double _openSide = 0;
+  int? _openCut;
+  M3ShapeBorder? _openAs;
+
+  /// The open cover's outline in a form the mini player's can turn into: a plain
+  /// rounded rectangle and a cookie do not blend, they swap halfway.
+  ShapeBorder? _openShape(ShapeBorder? mini, ShapeBorder? open) {
+    if (mini is RoundedRectangleBorder ||
+        open is! RoundedRectangleBorder ||
+        _openSide <= 0) {
+      return open;
+    }
+    final corner = open.borderRadius.resolve(TextDirection.ltr).topLeft.x;
+    // In steps too small to see, so that the pair is matched up once.
+    final cut = (corner / _openSide * 256).round();
+    if (cut != _openCut) {
+      _openCut = cut;
+      _openAs = M3ShapeBorder(M3Polygon.roundedSquare(cut / 256));
+    }
+    return _openAs;
+  }
+
   Widget _cover(BuildContext context, M3FlightFrame frame) {
     final flight = M3Flight.instance;
     final mini = flight.anchor(M3FlightEnd.mini, M3FlightPart.cover);
@@ -194,7 +219,8 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
     // The large picture: it is on the page already, and scales down cleanly.
     final copy = open?.copy ?? mini?.copy;
     if (copy == null) return const SizedBox.shrink();
-    final shape = ShapeBorder.lerp(mini?.shape, open?.shape, frame.toCover);
+    final shape = ShapeBorder.lerp(
+        mini?.shape, _openShape(mini?.shape, open?.shape), frame.toCover);
     final picture = Builder(builder: copy);
     if (shape == null) return picture;
     return ClipPath(
