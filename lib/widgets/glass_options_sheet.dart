@@ -1302,7 +1302,7 @@ class SongInfoDialog extends StatelessWidget {
                 'Album',
                 track.albumName.isNotEmpty ? track.albumName : 'Single',
               ),
-              _buildInfoRow('Duration', _formatDuration(track.duration ?? (track.durationMs != null ? Duration(milliseconds: track.durationMs!) : null))),
+              _buildInfoRow('Duration', _formatDuration(track.length)),
               FutureBuilder<AudioFacts?>(
                 future: facts,
                 builder: (context, known) => known.data == null
