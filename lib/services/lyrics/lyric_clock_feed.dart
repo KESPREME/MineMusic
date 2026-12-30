@@ -81,6 +81,9 @@ class LyricClockFeed with WidgetsBindingObserver {
       },
     );
     _seeks = provider.seekEvents.listen((position) {
+      // The rate measured up to here may span what made the jump (a mix's bent tempo, the step of
+      // its splice): start again from the app's own.
+      clock.setSpeed(provider.playbackSpeed);
       clock.jump(position.inMilliseconds);
     });
     provider.addListener(_onProvider);

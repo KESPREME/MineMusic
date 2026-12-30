@@ -1649,7 +1649,14 @@ for (final track in releases)
   // the clipped incoming item when the outgoing one ends. From the handoff (TransitionEngine.handoffAt)
   // the title, times and scrubber show the incoming song and its real position instead of an
   // outgoing item that runs into -0:00. See native_handoff.dart.
-  final NativeHandoffView _nativeView = NativeHandoffView();
+  late final NativeHandoffView _nativeView = NativeHandoffView(
+    nowMs: () => debugNowMs?.call() ?? _viewTime.elapsedMilliseconds,
+    // Told the way a seek is: only an announced jump may move the words at once.
+    onCorrection: (position) {
+      if (!_seekEvents.isClosed) _seekEvents.add(position);
+    },
+  );
+  final Stopwatch _viewTime = Stopwatch()..start();
 
   // The transition moving the session on, as the pictures are told of it.
   final ValueNotifier<SessionHandover?> _sessionHandover = ValueNotifier<SessionHandover?>(null);
@@ -1666,7 +1673,11 @@ for (final track in releases)
       ? debugPlayerWindowId!()
       : _audioService.currentWindowId;
 
-  Duration _presentPosition(Duration raw) => _nativeView.position(raw, _playerWindowId());
+  /// The handoff view's time source; tests stand in for it.
+  @visibleForTesting
+  int Function()? debugNowMs;
+  Duration _presentPosition(Duration raw) =>
+      _nativeView.position(raw, _playerWindowId(), playing: _isPlaying);
 
   /// The player reported [raw] as its position (the audio service's clock, mapped through the handoff).
   void _onPlayerPosition(Duration raw) {
@@ -1718,9 +1729,8 @@ for (final track in releases)
   /// the handoff is in force the player is still on the outgoing item.
   /// True when the player was moved.
   Future<bool> _landNativeHandoff() async {
-    final h = _nativeView.handoff;
-    if (h == null) return false;
-    final onOutgoing = _nativeView.active(_playerWindowId());
+    final onOutgoing = _nativeView.handoff != null && _nativeView.active(_playerWindowId());
+    // Also with the player already over: whatever moves it now must be shown as it is.
     _nativeView.clear();
     if (!onOutgoing) return false;
     _position = Duration.zero;
@@ -1735,7 +1745,8 @@ for (final track in releases)
   final Stopwatch _sinceHandoff = Stopwatch();
 
   /// Every seek the APP makes (a scrub, a line tap, skip-to-start), as the
-  /// position it landed on.
+  /// position it landed on. Also a clock correction after a native mix (see
+  /// [NativeHandoffView.onCorrection]).
   ///
   /// The lyric clock needs to be told a jump is on purpose: the player's own
   /// readings cannot distinguish a seek from a glitch, and only an announced

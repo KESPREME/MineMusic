@@ -6,6 +6,8 @@
 // engine swaps the session at its handoff; the native path now shows [NativeHandoff]'s clock until
 // the player really is on the incoming item.
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import 'mix_plan.dart';
@@ -81,55 +83,133 @@ class NativeHandoff {
 
 /// Holds the handoff in force and maps the player's readings through it.
 ///
-/// "In force" lasts while the player is still on the outgoing item. Once it reports the incoming
-/// item (the splice), or anything that is not the outgoing item (a new window, a skip), the real
-/// clock is right again and the handoff is dropped. One exception: a mix that outlasts the outgoing
-/// song's file ([NativeHandoff.overhangMs]) goes on while the player is already on the incoming item, and
-/// its clock runs ahead of the sound until the splice; it is taken back by that much until then.
+/// "In force" lasts while the player is still on the outgoing item. It then moves to the clipped
+/// incoming item, but its clock is not on the sound yet: the sink splices about a second later, and
+/// until then the reading is off by what the outgoing file had left after the mix (behind, 0.3 s to
+/// over 1 s), or, for a mix that outlasts the file ([NativeHandoff.overhangMs]), ahead by that much.
+/// The view holds the reading on the sound until it sees the player's clock step there, for
+/// [settleMs] of song at most; then, or on anything that is not one of the two items (a new window, a
+/// skip), the handoff is dropped and readings pass as they are.
+///
+/// Whatever moves the shown position by more than the song itself did in that time is told to
+/// [onCorrection]: the lyric clock may only take it as a jump.
 class NativeHandoffView {
-  /// A mix that outlasts the outgoing file by less than this is not worth correcting for.
-  static const int minOverhangMs = 150;
+  NativeHandoffView({int Function()? nowMs, this.onCorrection}) : _nowMs = nowMs ?? _monotonic();
+
+  /// The sink tells the delegate about a step over this (MixAudioSink.JUMP_US); a smaller one never
+  /// reaches the player's clock, so there is nothing to wait for.
+  static const int minStepMs = 100;
+
+  /// A shown position that moved this far from where time alone put it is a correction.
+  static const int announceMs = 60;
+
+  /// How much song the splice is waited for past the point it is due from.
+  static const int settleMs = 2000;
+
+  /// Readings further apart than this had something in between (a pause): time says nothing then.
+  static const int _maxGapMs = 1500;
+
+  static int Function() _monotonic() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsedMilliseconds;
+  }
+
+  final int Function() _nowMs;
+
+  /// Called with the shown position when it jumped.
+  final void Function(Duration position)? onCorrection;
 
   NativeHandoff? _handoff;
-  Duration? _shown;
 
-  NativeHandoff? get handoff => _handoff;
+  /// The player is on the incoming item.
+  bool _left = false;
+
+  /// The reading is still being mapped onto the sound.
+  bool _holding = false;
+
+  /// The reading at which the wait for the splice ends.
+  int? _endRawMs;
+
+  // The last reading seen and what was shown for it.
+  int? _rawMs;
+  int _shownMs = 0;
+  int _atMs = 0;
+
+  /// The handoff whose mapping is in force, or null once readings pass as they are.
+  NativeHandoff? get handoff => !_left || _holding ? _handoff : null;
 
   void begin(NativeHandoff handoff) {
+    clear();
     _handoff = handoff;
-    _shown = null;
   }
 
   void clear() {
     _handoff = null;
-    _shown = null;
+    _left = false;
+    _holding = false;
+    _endRawMs = null;
+    _rawMs = null;
   }
 
-  bool _overhanging(NativeHandoff h, String? playerId) =>
-      playerId == h.incomingId && _shown != null && h.overhangMs >= minOverhangMs;
-
-  /// Whether the incoming song's clock is shown now, [playerId] being the window item the player is on.
+  /// Whether the incoming song's clock is shown for the OUTGOING item, [playerId] being the window
+  /// item the player is on.
   bool active(String? playerId) {
     final h = _handoff;
     if (h == null) return false;
-    if (playerId != null && playerId != h.outgoingId) {
-      if (!_overhanging(h, playerId)) clear();
-      return false;
+    if (playerId == null) return !_left;
+    if (playerId == h.outgoingId && !_left) return true;
+    // Nothing was ever shown, another item, or back to the outgoing one: all real changes.
+    if (playerId != h.incomingId || _rawMs == null) {
+      clear();
+    } else if (!_left) {
+      _left = true;
+      _holding = true;
+      // The player's next reading is the new item's, whatever its number.
+      _rawMs = -1;
     }
-    return true;
+    return false;
   }
 
-  Duration position(Duration raw, String? playerId) {
-    if (active(playerId)) return _shown = _handoff!.incomingPosition(raw);
+  /// What to show for [raw]. Every listener of the position maps the same reading through here, so
+  /// asking again for it changes nothing.
+  Duration position(Duration raw, String? playerId, {bool playing = true}) {
+    final outgoing = active(playerId);
     final h = _handoff;
-    final shown = _shown;
-    if (h == null || shown == null) return raw;
-    // The splice steps the player's clock back onto the sound: from then on the reading as it is
-    // carries on from what was shown, and the corrected one does not.
-    final corrected = h.incomingPosition(h.outgoingPosition(raw));
-    if ((corrected - shown).abs() <= (raw - shown).abs()) return _shown = corrected;
-    clear();
-    return raw;
+    if (h == null) return raw;
+    final rawMs = raw.inMilliseconds;
+    if (rawMs == _rawMs) return _songTime(_shownMs);
+    final now = _nowMs();
+    if (outgoing || !_left) return _keep(rawMs, h.incomingPosition(raw).inMilliseconds, now);
+
+    // On the incoming item. Where time alone puts the song since the last reading:
+    final gap = now - _atMs;
+    final expected = _shownMs + (playing && gap <= _maxGapMs ? gap : 0);
+    final first = _endRawMs == null;
+    final end = _endRawMs ??= math.max(rawMs, h.resumeMs + h.overhangMs) + settleMs;
+    var shown = rawMs;
+    if (_holding) {
+      final corrected = h.incomingPosition(h.outgoingPosition(raw)).inMilliseconds;
+      // Over when there is nothing to correct, when the reading itself is where the song is due
+      // (the clock has stepped), or when the splice has had its time.
+      _holding = h.outgoingDurationMs > 0 &&
+          (corrected - rawMs).abs() >= minStepMs &&
+          (corrected - expected).abs() < (rawMs - expected).abs() &&
+          rawMs < end;
+      if (_holding) shown = corrected;
+    }
+    _keep(rawMs, shown, now);
+    if (rawMs >= end) clear();
+    // (With the outgoing length unknown there is no telling what the first reading is off by: it
+    // is not announced, only the step that follows it.)
+    final blind = first && h.outgoingDurationMs <= 0;
+    if (!blind && (shown - expected).abs() > announceMs) onCorrection?.call(_songTime(shown));
+    return _songTime(shown);
+  }
+
+  Duration _keep(int rawMs, int shownMs, int now) {
+    _rawMs = rawMs;
+    _atMs = now;
+    return _songTime(_shownMs = shownMs);
   }
 }
 

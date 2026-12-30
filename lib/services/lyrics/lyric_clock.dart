@@ -461,6 +461,10 @@ class LyricClock extends ChangeNotifier {
   double _sampledAtMs = double.nan;
   int _discontinuity = 0;
 
+  /// The position is still the one [reset] was given: whatever the app held at
+  /// the track change, which can be a reading's interval old.
+  bool _unread = false;
+
   // ── Time ───────────────────────────────────────────────────────────────────
   //
   // ONE timeline for frames AND for readings. While the ticker runs it is
@@ -539,6 +543,13 @@ class LyricClock extends ChangeNotifier {
   /// Feed a reading from the player. Dated now: the stream delivers it within a
   /// frame of being taken, which is as close as this layer can get.
   void report(int positionMs) {
+    // The first real reading of a new song is where it is, not a step from the
+    // guess before it: taken for one, the guess's age was learned as tempo and
+    // the words ran fast for seconds.
+    if (_unread && _playing && positionMs != _reportedMs) {
+      _unread = false;
+      _discontinuity++;
+    }
     _reportedMs = positionMs;
     _sampledAtMs = _nowMs();
     if (!_playing) {
@@ -554,6 +565,7 @@ class LyricClock extends ChangeNotifier {
   /// The app moved the playhead on purpose - a seek, a line tap, a scrub end.
   /// Only this may roll the words backwards.
   void jump(int positionMs) {
+    _unread = false;
     _discontinuity++;
     _reportedMs = positionMs;
     _sampledAtMs = _nowMs();
@@ -565,6 +577,7 @@ class LyricClock extends ChangeNotifier {
 
   /// A new track: forget everything and sit at [positionMs].
   void reset([int positionMs = 0]) {
+    _unread = true;
     _discontinuity++;
     _reportedMs = positionMs;
     _sampledAtMs = _nowMs();
