@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../models/track.dart';
 import '../screens/album_detail_screen.dart';
-import '../screens/material_you_playlist_detail_screen.dart';
+import '../m3/pages/detail/m3_album_page.dart';
 
 class ThemedAlbumDetailScreen extends StatelessWidget {
   final String albumId;
@@ -27,13 +27,12 @@ class ThemedAlbumDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     return themeProvider.isMaterialYou
-        ? MaterialYouPlaylistDetailScreen(
-            playlistId: albumId,
-            playlistName: albumName,
-            playlistImage: albumImage,
+        ? M3AlbumPage(
+            albumId: albumId,
+            albumName: albumName,
+            artistName: artistName,
+            albumImage: albumImage,
             cachedTracks: cachedTracks,
-            searchAlbumByName: searchByName,
-            artistNameHint: artistName,
           )
         : AlbumDetailScreen(
             albumId: albumId,
