@@ -111,12 +111,25 @@ class InnerTubeService {
   final Map<String, _CachedBrowseEntry> _browseCache = {};
   final Map<String, Future<Object?>> _browseInFlight = {};
 
+  /// Album and artist pages, apart so that their number can be capped.
+  final Map<String, _CachedBrowseEntry> _pageCache = {};
+  static const Duration _pageTtl = Duration(minutes: 10);
+  static const int _maxPages = 24;
+
+  /// Moves on when the session changes: an answer asked for before that is not
+  /// kept.
+  int _browseGeneration = 0;
+
   Future<T> _cachedBrowse<T>(
     String key,
     Future<T> Function() fetch, {
     Duration ttl = _cacheDuration,
+    Map<String, _CachedBrowseEntry>? cache,
+    int? maxEntries,
+    bool Function(T value)? keep,
   }) async {
-    final cached = _browseCache[key];
+    final store = cache ?? _browseCache;
+    final cached = store[key];
     if (cached != null && !cached.isExpired(ttl)) {
       return cached.value as T;
     }
@@ -124,14 +137,21 @@ class InnerTubeService {
     if (inFlight != null) {
       return inFlight as Future<T>;
     }
+    final generation = _browseGeneration;
     final future = fetch().then((value) {
       // An empty list is as often a bad answer as a true one: ask again.
-      if (value is! List || value.isNotEmpty) {
-        _browseCache[key] = _CachedBrowseEntry(value);
+      final wanted = keep?.call(value) ?? (value is! List || value.isNotEmpty);
+      if (wanted && generation == _browseGeneration) {
+        store.remove(key);
+        store[key] = _CachedBrowseEntry(value);
+        if (maxEntries != null && store.length > maxEntries) {
+          store.remove(store.keys.first);
+        }
       }
       return value;
     }).whenComplete(() {
-      _browseInFlight.remove(key); // block body: must not return a Future
+      // block body: must not return a Future
+      if (generation == _browseGeneration) _browseInFlight.remove(key);
     });
     // Store before awaiting so concurrent callers coalesce onto this future.
     _browseInFlight[key] = future;
@@ -561,7 +581,7 @@ class InnerTubeService {
           {bool allowBrowseIds = false}) =>
       _parseTrackFromRenderer(renderer, allowBrowseIds: allowBrowseIds);
 
-  Track? _parseTrackFromRenderer(Map<String, dynamic> renderer,
+  static Track? _parseTrackFromRenderer(Map<String, dynamic> renderer,
       {bool allowBrowseIds = false, String? fallbackArtist}) {
     try {
       // Get video ID or Browse ID (for playlists/artists)
@@ -719,7 +739,7 @@ class InnerTubeService {
   }
 
   /// Parse duration string (e.g., "3:45") to milliseconds
-  int? _parseDuration(String duration) {
+  static int? _parseDuration(String duration) {
     try {
       final parts = duration.split(':');
       if (parts.length == 2) {
@@ -867,6 +887,10 @@ class InnerTubeService {
   /// session. Frozen player logic untouched — this only clears the cache.
   void resetSession() {
     visitorData = null;
+    _browseGeneration++;
+    _browseCache.clear();
+    _pageCache.clear();
+    _browseInFlight.clear();
     if (kDebugMode) {
       debugPrint('InnerTubeService: session reset (auth flip)');
     }
@@ -1744,206 +1768,62 @@ class InnerTubeService {
     }
   }
 
-  /// Get full BitChord Artist Page Data with hero portrait, stats, bio, and carousels
-  Future<ArtistDetailData> getArtistPageData(String browseId) async {
+  /// What a page's answer depends on besides its id: who is asking. The request
+  /// context fixes the region and the language.
+  String _pageKey(String kind, String browseId) {
+    var who = 'anon';
     try {
-      if (kDebugMode) {
-        debugPrint('InnerTubeService: Getting full artist page data for $browseId');
-      }
+      final auth = AuthService();
+      who = '${auth.identityKey}:${auth.isLoggedIn}';
+    } catch (_) {
+      // Auth not initialized yet - anonymous is the correct answer.
+    }
+    return '$kind:$who:${cookie?.hashCode}:$browseId';
+  }
 
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': browseId,
-      });
-
-      final response = await _httpClient.post(
+  Future<http.Response> _postBrowse(String browseId) => _httpClient.post(
         Uri.parse('$_apiUrl/browse?prettyPrint=false'),
         headers: _buildHeaders(),
-        body: body,
+        body: jsonEncode({
+          'context': _buildContext(),
+          'browseId': browseId,
+        }),
       );
 
-      if (response.statusCode != 200) {
-        throw Exception('Artist browse failed: ${response.statusCode}');
-      }
+  /// The JSON of an answer, decoded as `response.body` would have it. For the
+  /// background isolate: a page is several hundred KB, and the UI isolate is
+  /// also the audio thread.
+  static dynamic _decodeAnswer(Uint8List bytes, String? contentType) =>
+      jsonDecode(http.Response.bytes(bytes, 200, headers: {
+        if (contentType != null) 'content-type': contentType,
+      }).body);
 
-      final data = jsonDecode(response.body);
-
-      // 1. Header parsing (musicImmersiveHeaderRenderer or musicVisualHeaderRenderer)
-      final header = data['header'];
-      String artistName = 'Artist';
-      String heroImageUrl = '';
-      String? subscriberCountText;
-      String? monthlyListenerCount;
-
-      if (header != null) {
-        final immersive = header['musicImmersiveHeaderRenderer'];
-        final visual = header['musicVisualHeaderRenderer'];
-        final activeHeader = immersive ?? visual;
-
-        if (activeHeader != null) {
-          final titleRuns = activeHeader['title']?['runs'] as List?;
-          if (titleRuns != null && titleRuns.isNotEmpty) {
-            artistName = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-          }
-
-          // Hero Image
-          final thumbMap = immersive?['thumbnail'] ?? visual?['foregroundThumbnail'] ?? visual?['thumbnail'];
-          final thumbs = thumbMap?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
-          if (thumbs != null && thumbs.isNotEmpty) {
-            heroImageUrl = thumbs.last['url']?.toString() ?? '';
-            if (heroImageUrl.contains('lh3.googleusercontent.com')) {
-              heroImageUrl = heroImageUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w1200-h800');
-            }
-          }
-
-          // Subscriber Count
-          final subBtn2 = immersive?['subscriptionButton2']?['subscribeButtonRenderer'];
-          final subBtn1 = immersive?['subscriptionButton']?['subscribeButtonRenderer'];
-          final subRuns = (subBtn2?['subscriberCountWithSubscribeText']?['runs'] ??
-              subBtn1?['longSubscriberCountText']?['runs'] ??
-              subBtn1?['shortSubscriberCountText']?['runs']) as List?;
-          if (subRuns != null && subRuns.isNotEmpty) {
-            final raw = subRuns.first['text']?.toString() ?? '';
-            subscriberCountText = raw.contains('subscribers') ? raw : '$raw subscribers';
-          }
-
-          // Monthly Listeners
-          final listenerRuns = immersive?['monthlyListenerCount']?['runs'] as List?;
-          if (listenerRuns != null && listenerRuns.isNotEmpty) {
-            final raw = listenerRuns.first['text']?.toString() ?? '';
-            monthlyListenerCount = raw.contains('listeners') ? raw : '$raw monthly listeners';
-          }
-        }
-      }
-
-      // 2. Editorial Description ("About the artist")
-      String? description;
-      final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
-      if (descShelves.isNotEmpty) {
-        final descRuns = descShelves.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-      if (description == null && header != null) {
-        final hdrDesc = header['musicImmersiveHeaderRenderer']?['description']?['runs'] as List?;
-        if (hdrDesc != null && hdrDesc.isNotEmpty) {
-          description = hdrDesc.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-
-      // 3. Top Songs
-      final topSongs = <Track>[];
-      String? moreSongsBrowseId;
-      final shelfRenderers = _collectRenderers(data, 'musicShelfRenderer');
-      if (shelfRenderers.isNotEmpty) {
-        final firstShelf = shelfRenderers.first;
-        final contents = firstShelf['contents'] as List?;
-        if (contents != null) {
-          for (final item in contents) {
-            final renderer = item['musicResponsiveListItemRenderer'];
-            if (renderer != null) {
-              final track = _parseTrackFromRenderer(renderer);
-              if (track != null) topSongs.add(track);
-            }
-          }
-        }
-
-        // BitChord YtMusicRepository.artistPage parity:
-        // Landing page only lists ~5 songs, so linked "Top songs" playlist is fetched
-        final titleRuns = firstShelf['title']?['runs'] as List?;
-        if (titleRuns != null && titleRuns.isNotEmpty) {
-          moreSongsBrowseId = titleRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-        }
-        moreSongsBrowseId ??= firstShelf['bottomEndpoint']?['browseEndpoint']?['browseId']?.toString();
-      }
-
-      if (moreSongsBrowseId != null && moreSongsBrowseId.isNotEmpty) {
-        try {
-          final fullSongs = await getPlaylistDetails(moreSongsBrowseId);
-          if (fullSongs.isNotEmpty) {
-            topSongs.clear();
-            topSongs.addAll(fullSongs);
-          }
-        } catch (e) {
-          if (kDebugMode) debugPrint('InnerTubeService: getArtistPageData moreSongs fetch error: $e');
-        }
-      }
-
-      // 4. Horizontal Shelves & Carousels
-      final shelves = <DetailShelf>[];
-      final carouselRenderers = _collectRenderers(data, 'musicCarouselShelfRenderer');
-      for (final carousel in carouselRenderers) {
-        final carouselHeader = carousel['header']?['musicCarouselShelfBasicHeaderRenderer'];
-        final titleRuns = carouselHeader?['title']?['runs'] as List?;
-        final shelfTitle = titleRuns?.map((r) => r['text']?.toString() ?? '').join('').trim() ?? '';
-        if (shelfTitle.isEmpty || RegExp(r'\bvideos?\b', caseSensitive: false).hasMatch(shelfTitle)) {
-          continue;
-        }
-
-        final contents = carousel['contents'] as List?;
-        if (contents == null || contents.isEmpty) continue;
-
-        final shelfItems = <DetailShelfItem>[];
-        for (final item in contents) {
-          final renderer = item['musicTwoRowItemRenderer'];
-          if (renderer == null) continue;
-
-          final browseId = renderer['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-          if (browseId == null || browseId.isEmpty) continue;
-
-          final itemTitle = (renderer['title']?['runs'] as List?)
-                  ?.map((r) => r['text']?.toString() ?? '')
-                  .join('')
-                  .trim() ??
-              '';
-          final subRuns = renderer['subtitle']?['runs'] as List?;
-          final itemSubtitle = subRuns
-                  ?.map((r) => r['text']?.toString() ?? '')
-                  .where((s) => s.trim().isNotEmpty && s.trim() != '•')
-                  .join(' • ') ??
-              '';
-
-          final thumbs = renderer['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
-          String itemImage = thumbs?.last['url']?.toString() ?? '';
-          if (itemImage.contains('lh3.googleusercontent.com')) {
-            itemImage = itemImage.replaceAll(RegExp(r'=w\d+-h\d+'), '=w500-h500');
-          }
-
-          String itemType = 'album';
-          final lowerShelf = shelfTitle.toLowerCase();
-          if (lowerShelf.contains('album')) {
-            itemType = 'album';
-          } else if (lowerShelf.contains('single') || lowerShelf.contains('ep')) {
-            itemType = 'single';
-          } else if (lowerShelf.contains('feature') || lowerShelf.contains('playlist')) {
-            itemType = 'playlist';
-          } else if (lowerShelf.contains('fan') || lowerShelf.contains('like') || lowerShelf.contains('artist')) {
-            itemType = 'artist';
-          }
-
-          shelfItems.add(DetailShelfItem(
-            title: itemTitle,
-            subtitle: itemSubtitle,
-            browseId: browseId,
-            imageUrl: itemImage,
-            type: itemType,
-          ));
-        }
-
-        if (shelfItems.isNotEmpty) {
-          shelves.add(DetailShelf(title: shelfTitle, items: shelfItems));
-        }
-      }
-
+  /// Get full BitChord Artist Page Data with hero portrait, stats, bio, and carousels.
+  ///
+  /// Kept for ten minutes. A failure answers an empty page and is not kept, nor
+  /// is a page whose full song list did not arrive.
+  Future<ArtistDetailData> getArtistPageData(String browseId) async {
+    try {
+      final key = _pageKey('artist', browseId);
+      final page = await _cachedBrowse<({ArtistDetailData data, bool whole})>(
+        key,
+        () => _fetchArtistPage(browseId),
+        ttl: _pageTtl,
+        cache: _pageCache,
+        maxEntries: _maxPages,
+        // Not under a key that no longer says who was asking.
+        keep: (page) => page.whole && key == _pageKey('artist', browseId),
+      );
+      final data = page.data;
+      // The lists are the caller's own: the kept page stays as it was.
       return ArtistDetailData(
-        name: artistName,
-        heroImageUrl: heroImageUrl,
-        subscriberCountText: subscriberCountText,
-        monthlyListenerCount: monthlyListenerCount,
-        description: description,
-        topSongs: topSongs,
-        shelves: shelves,
+        name: data.name,
+        heroImageUrl: data.heroImageUrl,
+        subscriberCountText: data.subscriberCountText,
+        monthlyListenerCount: data.monthlyListenerCount,
+        description: data.description,
+        topSongs: List.of(data.topSongs),
+        shelves: List.of(data.shelves),
       );
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: getArtistPageData error: $e');
@@ -1952,6 +1832,217 @@ class InnerTubeService {
         heroImageUrl: '',
       );
     }
+  }
+
+  Future<({ArtistDetailData data, bool whole})> _fetchArtistPage(
+      String browseId) async {
+    if (kDebugMode) {
+      debugPrint('InnerTubeService: Getting full artist page data for $browseId');
+    }
+    final response = await _postBrowse(browseId);
+    if (response.statusCode != 200) {
+      throw Exception('Artist browse failed: ${response.statusCode}');
+    }
+    final (page, moreSongsBrowseId) = await compute(
+        _parseArtistPage, (response.bodyBytes, response.headers['content-type']));
+
+    var topSongs = page.topSongs;
+    var whole = true;
+    if (moreSongsBrowseId != null && moreSongsBrowseId.isNotEmpty) {
+      final fullSongs = await getPlaylistDetails(moreSongsBrowseId);
+      if (fullSongs.isNotEmpty) {
+        topSongs = fullSongs;
+      } else {
+        whole = false;
+      }
+    }
+
+    return (
+      data: ArtistDetailData(
+        name: page.name,
+        heroImageUrl: page.heroImageUrl,
+        subscriberCountText: page.subscriberCountText,
+        monthlyListenerCount: page.monthlyListenerCount,
+        description: page.description,
+        topSongs: topSongs,
+        shelves: page.shelves,
+      ),
+      whole: whole && (topSongs.isNotEmpty || page.shelves.isNotEmpty),
+    );
+  }
+
+  /// The page, with the songs it lists itself, and where the rest of them are.
+  static (ArtistDetailData, String?) _parseArtistPage((Uint8List, String?) answer) {
+    final data = _decodeAnswer(answer.$1, answer.$2);
+
+    // 1. Header parsing (musicImmersiveHeaderRenderer or musicVisualHeaderRenderer)
+    final header = data['header'];
+    String artistName = 'Artist';
+    String heroImageUrl = '';
+    String? subscriberCountText;
+    String? monthlyListenerCount;
+
+    if (header != null) {
+      final immersive = header['musicImmersiveHeaderRenderer'];
+      final visual = header['musicVisualHeaderRenderer'];
+      final activeHeader = immersive ?? visual;
+
+      if (activeHeader != null) {
+        final titleRuns = activeHeader['title']?['runs'] as List?;
+        if (titleRuns != null && titleRuns.isNotEmpty) {
+          artistName = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+        }
+
+        // Hero Image
+        final thumbMap = immersive?['thumbnail'] ?? visual?['foregroundThumbnail'] ?? visual?['thumbnail'];
+        final thumbs = thumbMap?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
+        if (thumbs != null && thumbs.isNotEmpty) {
+          heroImageUrl = thumbs.last['url']?.toString() ?? '';
+          if (heroImageUrl.contains('lh3.googleusercontent.com')) {
+            heroImageUrl = heroImageUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w1200-h800');
+          }
+        }
+
+        // Subscriber Count
+        final subBtn2 = immersive?['subscriptionButton2']?['subscribeButtonRenderer'];
+        final subBtn1 = immersive?['subscriptionButton']?['subscribeButtonRenderer'];
+        final subRuns = (subBtn2?['subscriberCountWithSubscribeText']?['runs'] ??
+            subBtn1?['longSubscriberCountText']?['runs'] ??
+            subBtn1?['shortSubscriberCountText']?['runs']) as List?;
+        if (subRuns != null && subRuns.isNotEmpty) {
+          final raw = subRuns.first['text']?.toString() ?? '';
+          subscriberCountText = raw.contains('subscribers') ? raw : '$raw subscribers';
+        }
+
+        // Monthly Listeners
+        final listenerRuns = immersive?['monthlyListenerCount']?['runs'] as List?;
+        if (listenerRuns != null && listenerRuns.isNotEmpty) {
+          final raw = listenerRuns.first['text']?.toString() ?? '';
+          monthlyListenerCount = raw.contains('listeners') ? raw : '$raw monthly listeners';
+        }
+      }
+    }
+
+    // 2. Editorial Description ("About the artist")
+    String? description;
+    final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
+    if (descShelves.isNotEmpty) {
+      final descRuns = descShelves.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+    if (description == null && header != null) {
+      final hdrDesc = header['musicImmersiveHeaderRenderer']?['description']?['runs'] as List?;
+      if (hdrDesc != null && hdrDesc.isNotEmpty) {
+        description = hdrDesc.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+
+    // 3. Top Songs
+    final topSongs = <Track>[];
+    String? moreSongsBrowseId;
+    final shelfRenderers = _collectRenderers(data, 'musicShelfRenderer');
+    if (shelfRenderers.isNotEmpty) {
+      final firstShelf = shelfRenderers.first;
+      final contents = firstShelf['contents'] as List?;
+      if (contents != null) {
+        for (final item in contents) {
+          final renderer = item['musicResponsiveListItemRenderer'];
+          if (renderer != null) {
+            final track = _parseTrackFromRenderer(renderer);
+            if (track != null) topSongs.add(track);
+          }
+        }
+      }
+
+      // BitChord YtMusicRepository.artistPage parity:
+      // Landing page only lists ~5 songs, so linked "Top songs" playlist is fetched
+      final titleRuns = firstShelf['title']?['runs'] as List?;
+      if (titleRuns != null && titleRuns.isNotEmpty) {
+        moreSongsBrowseId = titleRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+      }
+      moreSongsBrowseId ??= firstShelf['bottomEndpoint']?['browseEndpoint']?['browseId']?.toString();
+    }
+
+    // 4. Horizontal Shelves & Carousels
+    final shelves = <DetailShelf>[];
+    final carouselRenderers = _collectRenderers(data, 'musicCarouselShelfRenderer');
+    for (final carousel in carouselRenderers) {
+      final carouselHeader = carousel['header']?['musicCarouselShelfBasicHeaderRenderer'];
+      final titleRuns = carouselHeader?['title']?['runs'] as List?;
+      final shelfTitle = titleRuns?.map((r) => r['text']?.toString() ?? '').join('').trim() ?? '';
+      if (shelfTitle.isEmpty || RegExp(r'\bvideos?\b', caseSensitive: false).hasMatch(shelfTitle)) {
+        continue;
+      }
+
+      final contents = carousel['contents'] as List?;
+      if (contents == null || contents.isEmpty) continue;
+
+      final shelfItems = <DetailShelfItem>[];
+      for (final item in contents) {
+        final renderer = item['musicTwoRowItemRenderer'];
+        if (renderer == null) continue;
+
+        final browseId = renderer['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+        if (browseId == null || browseId.isEmpty) continue;
+
+        final itemTitle = (renderer['title']?['runs'] as List?)
+                ?.map((r) => r['text']?.toString() ?? '')
+                .join('')
+                .trim() ??
+            '';
+        final subRuns = renderer['subtitle']?['runs'] as List?;
+        final itemSubtitle = subRuns
+                ?.map((r) => r['text']?.toString() ?? '')
+                .where((s) => s.trim().isNotEmpty && s.trim() != '•')
+                .join(' • ') ??
+            '';
+
+        final thumbs = renderer['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
+        String itemImage = thumbs?.last['url']?.toString() ?? '';
+        if (itemImage.contains('lh3.googleusercontent.com')) {
+          itemImage = itemImage.replaceAll(RegExp(r'=w\d+-h\d+'), '=w500-h500');
+        }
+
+        String itemType = 'album';
+        final lowerShelf = shelfTitle.toLowerCase();
+        if (lowerShelf.contains('album')) {
+          itemType = 'album';
+        } else if (lowerShelf.contains('single') || lowerShelf.contains('ep')) {
+          itemType = 'single';
+        } else if (lowerShelf.contains('feature') || lowerShelf.contains('playlist')) {
+          itemType = 'playlist';
+        } else if (lowerShelf.contains('fan') || lowerShelf.contains('like') || lowerShelf.contains('artist')) {
+          itemType = 'artist';
+        }
+
+        shelfItems.add(DetailShelfItem(
+          title: itemTitle,
+          subtitle: itemSubtitle,
+          browseId: browseId,
+          imageUrl: itemImage,
+          type: itemType,
+        ));
+      }
+
+      if (shelfItems.isNotEmpty) {
+        shelves.add(DetailShelf(title: shelfTitle, items: shelfItems));
+      }
+    }
+
+    return (
+      ArtistDetailData(
+        name: artistName,
+        heroImageUrl: heroImageUrl,
+        subscriberCountText: subscriberCountText,
+        monthlyListenerCount: monthlyListenerCount,
+        description: description,
+        topSongs: topSongs,
+        shelves: shelves,
+      ),
+      moreSongsBrowseId,
+    );
   }
 
   /// Get full BitChord Album Page Data with title, artist, year, track count, cover, and editorial blurb
@@ -2001,143 +2092,31 @@ class InnerTubeService {
     return ('', null);
   }
 
+  /// Kept for ten minutes. A failure answers an empty page and is not kept, nor
+  /// is a page without songs.
   Future<AlbumDetailData> getAlbumPageData(String browseId) async {
     try {
-      if (kDebugMode) {
-        debugPrint('InnerTubeService: Getting full album page data for $browseId');
-      }
-
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': browseId,
-      });
-
-      final response = await _httpClient.post(
-        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
-        headers: _buildHeaders(),
-        body: body,
+      final key = _pageKey('album', browseId);
+      final data = await _cachedBrowse<AlbumDetailData>(
+        key,
+        () => _fetchAlbumPage(browseId),
+        ttl: _pageTtl,
+        cache: _pageCache,
+        maxEntries: _maxPages,
+        keep: (page) =>
+            page.tracks.isNotEmpty && key == _pageKey('album', browseId),
       );
-
-      if (response.statusCode != 200) {
-        throw Exception('Album browse failed: ${response.statusCode}');
-      }
-
-      final data = jsonDecode(response.body);
-
-      // 1. Header parsing (musicResponsiveHeaderRenderer or musicDetailHeaderRenderer)
-      final headerRenderers = [
-        ..._collectRenderers(data, 'musicResponsiveHeaderRenderer'),
-        ..._collectRenderers(data, 'musicDetailHeaderRenderer'),
-      ];
-
-      String title = 'Album';
-      String artistName = '';
-      String? artistBrowseId;
-      String? year;
-      String? kind;
-      int? trackCount;
-      String coverUrl = '';
-
-      if (headerRenderers.isNotEmpty) {
-        final header = headerRenderers.first;
-        final titleRuns = header['title']?['runs'] as List?;
-        if (titleRuns != null && titleRuns.isNotEmpty) {
-          title = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-
-        final straplineRuns = header['straplineTextOne']?['runs'] as List?;
-        if (straplineRuns != null && straplineRuns.isNotEmpty) {
-          artistName = straplineRuns.first['text']?.toString() ?? '';
-          artistBrowseId = straplineRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-        }
-
-        final subtitleRuns = header['subtitle']?['runs'] as List?;
-        if (artistName.isEmpty && subtitleRuns != null && subtitleRuns.isNotEmpty) {
-          for (final run in subtitleRuns) {
-            final text = run['text']?.toString() ?? '';
-            final bId = run['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-            if (bId != null && bId.startsWith('UC')) {
-              artistName = text;
-              artistBrowseId = bId;
-              break;
-            }
-          }
-          if (artistName.isEmpty) artistName = subtitleRuns.first['text']?.toString() ?? '';
-        }
-
-        final allRuns = [
-          if (subtitleRuns != null) ...subtitleRuns,
-          if (header['secondSubtitle']?['runs'] != null) ...header['secondSubtitle']['runs'] as List,
-        ];
-        for (final run in allRuns) {
-          final text = run['text']?.toString() ?? '';
-          final match = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(text);
-          if (match != null) {
-            year = match.group(1);
-            break;
-          }
-        }
-        for (final run in allRuns) {
-          kind = releaseKindFrom(run['text']?.toString());
-          if (kind != null) break;
-        }
-
-        final thumbs = _collectRenderers(header, 'musicThumbnailRenderer').firstOrNull?['thumbnail']?['thumbnails'] as List?;
-        if (thumbs != null && thumbs.isNotEmpty) {
-          coverUrl = thumbs.last['url']?.toString() ?? '';
-          if (coverUrl.contains('lh3.googleusercontent.com')) {
-            coverUrl = coverUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w800-h800');
-          }
-        }
-      }
-
-      // 2. Editorial Description ("About the album")
-      String? description;
-      final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
-      if (descShelves.isNotEmpty) {
-        final descRuns = descShelves.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-      if (description == null && headerRenderers.isNotEmpty) {
-        final descRuns = headerRenderers.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-
-      // 3. Tracks
-      //
-      // Each row is handed the header's artist as a last-resort credit: a
-      // release's tracks do not name the artist individually, so without this
-      // every row below the header read "Unknown Artist". Parsed after the
-      // header on purpose - the credit has to exist before it can be passed.
-      final tracks = <Track>[];
-      final itemRenderers = _collectRenderers(data, 'musicResponsiveListItemRenderer');
-      final seenIds = <String>{};
-      for (final renderer in itemRenderers) {
-        final track = _parseTrackFromRenderer(renderer,
-            fallbackArtist: artistName);
-        if (track != null && seenIds.add(track.id)) {
-          tracks.add(track);
-        }
-      }
-
-      trackCount = tracks.length;
-
       return AlbumDetailData(
-        title: title,
-        artistName: artistName,
-        artistBrowseId: artistBrowseId,
-        year: year,
-        kind: kind,
-        trackCount: trackCount,
-        coverUrl: coverUrl,
-        description: description,
-        tracks: tracks,
-        // More by the artist / You might also like / Other versions.
-        shelves: parseDetailShelves(data, selfBrowseId: browseId, selfTitle: title),
+        title: data.title,
+        artistName: data.artistName,
+        artistBrowseId: data.artistBrowseId,
+        year: data.year,
+        kind: data.kind,
+        trackCount: data.trackCount,
+        coverUrl: data.coverUrl,
+        description: data.description,
+        tracks: List.of(data.tracks),
+        shelves: List.of(data.shelves),
       );
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: getAlbumPageData error: $e');
@@ -2147,6 +2126,139 @@ class InnerTubeService {
         coverUrl: '',
       );
     }
+  }
+
+  Future<AlbumDetailData> _fetchAlbumPage(String browseId) async {
+    if (kDebugMode) {
+      debugPrint('InnerTubeService: Getting full album page data for $browseId');
+    }
+    final response = await _postBrowse(browseId);
+    if (response.statusCode != 200) {
+      throw Exception('Album browse failed: ${response.statusCode}');
+    }
+    return compute(_parseAlbumPage,
+        (response.bodyBytes, response.headers['content-type'], browseId));
+  }
+
+  static AlbumDetailData _parseAlbumPage((Uint8List, String?, String) answer) {
+    final (bytes, contentType, browseId) = answer;
+    final data = _decodeAnswer(bytes, contentType);
+
+    // 1. Header parsing (musicResponsiveHeaderRenderer or musicDetailHeaderRenderer)
+    final headerRenderers = [
+      ..._collectRenderers(data, 'musicResponsiveHeaderRenderer'),
+      ..._collectRenderers(data, 'musicDetailHeaderRenderer'),
+    ];
+
+    String title = 'Album';
+    String artistName = '';
+    String? artistBrowseId;
+    String? year;
+    String? kind;
+    int? trackCount;
+    String coverUrl = '';
+
+    if (headerRenderers.isNotEmpty) {
+      final header = headerRenderers.first;
+      final titleRuns = header['title']?['runs'] as List?;
+      if (titleRuns != null && titleRuns.isNotEmpty) {
+        title = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+
+      final straplineRuns = header['straplineTextOne']?['runs'] as List?;
+      if (straplineRuns != null && straplineRuns.isNotEmpty) {
+        artistName = straplineRuns.first['text']?.toString() ?? '';
+        artistBrowseId = straplineRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+      }
+
+      final subtitleRuns = header['subtitle']?['runs'] as List?;
+      if (artistName.isEmpty && subtitleRuns != null && subtitleRuns.isNotEmpty) {
+        for (final run in subtitleRuns) {
+          final text = run['text']?.toString() ?? '';
+          final bId = run['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+          if (bId != null && bId.startsWith('UC')) {
+            artistName = text;
+            artistBrowseId = bId;
+            break;
+          }
+        }
+        if (artistName.isEmpty) artistName = subtitleRuns.first['text']?.toString() ?? '';
+      }
+
+      final allRuns = [
+        if (subtitleRuns != null) ...subtitleRuns,
+        if (header['secondSubtitle']?['runs'] != null) ...header['secondSubtitle']['runs'] as List,
+      ];
+      for (final run in allRuns) {
+        final text = run['text']?.toString() ?? '';
+        final match = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(text);
+        if (match != null) {
+          year = match.group(1);
+          break;
+        }
+      }
+      for (final run in allRuns) {
+        kind = releaseKindFrom(run['text']?.toString());
+        if (kind != null) break;
+      }
+
+      final thumbs = _collectRenderers(header, 'musicThumbnailRenderer').firstOrNull?['thumbnail']?['thumbnails'] as List?;
+      if (thumbs != null && thumbs.isNotEmpty) {
+        coverUrl = thumbs.last['url']?.toString() ?? '';
+        if (coverUrl.contains('lh3.googleusercontent.com')) {
+          coverUrl = coverUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w800-h800');
+        }
+      }
+    }
+
+    // 2. Editorial Description ("About the album")
+    String? description;
+    final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
+    if (descShelves.isNotEmpty) {
+      final descRuns = descShelves.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+    if (description == null && headerRenderers.isNotEmpty) {
+      final descRuns = headerRenderers.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+
+    // 3. Tracks
+    //
+    // Each row is handed the header's artist as a last-resort credit: a
+    // release's tracks do not name the artist individually, so without this
+    // every row below the header read "Unknown Artist". Parsed after the
+    // header on purpose - the credit has to exist before it can be passed.
+    final tracks = <Track>[];
+    final itemRenderers = _collectRenderers(data, 'musicResponsiveListItemRenderer');
+    final seenIds = <String>{};
+    for (final renderer in itemRenderers) {
+      final track = _parseTrackFromRenderer(renderer,
+          fallbackArtist: artistName);
+      if (track != null && seenIds.add(track.id)) {
+        tracks.add(track);
+      }
+    }
+
+    trackCount = tracks.length;
+
+    return AlbumDetailData(
+      title: title,
+      artistName: artistName,
+      artistBrowseId: artistBrowseId,
+      year: year,
+      kind: kind,
+      trackCount: trackCount,
+      coverUrl: coverUrl,
+      description: description,
+      tracks: tracks,
+      // More by the artist / You might also like / Other versions.
+      shelves: parseDetailShelves(data, selfBrowseId: browseId, selfTitle: title),
+    );
   }
 
   /// Get full BitChord Playlist Page Data with title, curator, views, collage/cover, and tracks
@@ -2320,62 +2432,58 @@ class InnerTubeService {
         resolvedBrowseId = browseId;
       }
 
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': resolvedBrowseId,
-      });
-
-      final response = await _httpClient.post(
-        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
-        headers: _buildHeaders(),
-        body: body,
-      );
+      final response = await _postBrowse(resolvedBrowseId);
 
       if (response.statusCode != 200) {
         throw Exception('Playlist browse failed: ${response.statusCode}');
       }
 
-      final data = jsonDecode(response.body);
-      final tracks = <Track>[];
-
-      // Playlist structure:
-      // contents -> twoColumnBrowseResultsRenderer -> secondaryContents -> sectionListRenderer -> contents -> musicPlaylistShelfRenderer
-      // OR singleColumn...
-
-      final secondaryContents = data['contents']
-              ?['twoColumnBrowseResultsRenderer']?['secondaryContents']
-          ?['sectionListRenderer']?['contents'];
-
-      if (secondaryContents != null) {
-        for (final section in secondaryContents) {
-          final shelf = section['musicPlaylistShelfRenderer'];
-          if (shelf != null) {
-            final contents = shelf['contents'] as List?;
-            if (contents != null) {
-              for (final item in contents) {
-                final renderer = item['musicResponsiveListItemRenderer'];
-                if (renderer != null) {
-                  final track = _parseTrackFromRenderer(renderer);
-                  if (track != null) tracks.add(track);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Fallback for SingleColumn (official YouTube chart playlists, user playlists)
-      if (tracks.isEmpty) {
-        return _songsFromAllShelves(data, 100);
-      }
-
-      return tracks;
+      return await compute(_parsePlaylistSongs,
+          (response.bodyBytes, response.headers['content-type']));
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Playlist details error: $e');
       }
       return [];
     }
+  }
+
+  static List<Track> _parsePlaylistSongs((Uint8List, String?) answer) {
+    final data = _decodeAnswer(answer.$1, answer.$2);
+    final tracks = <Track>[];
+
+    // Playlist structure:
+    // contents -> twoColumnBrowseResultsRenderer -> secondaryContents -> sectionListRenderer -> contents -> musicPlaylistShelfRenderer
+    // OR singleColumn...
+
+    final secondaryContents = data['contents']
+            ?['twoColumnBrowseResultsRenderer']?['secondaryContents']
+        ?['sectionListRenderer']?['contents'];
+
+    if (secondaryContents != null) {
+      for (final section in secondaryContents) {
+        final shelf = section['musicPlaylistShelfRenderer'];
+        if (shelf != null) {
+          final contents = shelf['contents'] as List?;
+          if (contents != null) {
+            for (final item in contents) {
+              final renderer = item['musicResponsiveListItemRenderer'];
+              if (renderer != null) {
+                final track = _parseTrackFromRenderer(renderer);
+                if (track != null) tracks.add(track);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Fallback for SingleColumn (official YouTube chart playlists, user playlists)
+    if (tracks.isEmpty) {
+      return _songsFromAllShelves(data, 100);
+    }
+
+    return tracks;
   }
 
   /// Get Album Tracks (for browsing from artist detail screen)
@@ -2804,7 +2912,7 @@ class InnerTubeService {
   }
 
   /// Recursively walks [root] collecting all maps matching [rendererName].
-  List<Map<String, dynamic>> _collectRenderers(dynamic root, String rendererName) {
+  static List<Map<String, dynamic>> _collectRenderers(dynamic root, String rendererName) {
     final out = <Map<String, dynamic>>[];
     void walk(dynamic node) {
       if (node is Map<String, dynamic>) {
@@ -2826,7 +2934,7 @@ class InnerTubeService {
   /// Extracts clean artist and album strings from run elements using
   /// browseEndpoints (when present) or delimiter separation, avoiding
   /// concatenating albums/song names into artist credits.
-  ({String artist, String album}) _extractCreditsFromRuns(
+  static ({String artist, String album}) _extractCreditsFromRuns(
     List runs, {
     String? trackTitle,
   }) {
@@ -3013,7 +3121,7 @@ class InnerTubeService {
   /// videoId, no browse-prefix ids) from every shelf, in source order.
   /// Used when the standard first-shelf parse yields nothing (charts that
   /// lead with music-video/playlist shelves).
-  List<Track> _songsFromAllShelves(Map<String, dynamic> data, int limit) {
+  static List<Track> _songsFromAllShelves(Map<String, dynamic> data, int limit) {
     final tracks = <Track>[];
     final seen = <String>{};
     void walk(dynamic node) {
