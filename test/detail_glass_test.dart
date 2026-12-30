@@ -296,4 +296,101 @@ void main() {
       expect(find.bySemanticsLabel('Back'), findsOneWidget);
     });
   });
+
+  // Device bug: Back with the Sort or More menu open popped the whole page.
+  group('system back and the capsule menu', () {
+    final shell = GlobalKey<NavigatorState>();
+
+    /// The app's shape: a root route that never pops and forwards system back
+    /// to the navigator the pages are on.
+    Future<void> openPage(WidgetTester tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) => shell.currentState!.maybePop(),
+          child: Navigator(
+            key: shell,
+            onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('home'))),
+          ),
+        ),
+      ));
+      shell.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          body: Align(
+            alignment: Alignment.topRight,
+            child: DetailGlassCapsule(slots: [
+              DetailGlassSlot(icon: Icons.sort_rounded, label: 'Sort', menuItems: [
+                lgw.GlassMenuItem(title: 'By title', onTap: () {}),
+              ]),
+              DetailGlassSlot(icon: Icons.more_horiz_rounded, label: 'More', menuItems: [
+                lgw.GlassMenuItem(title: 'Play next', onTap: () {}),
+              ]),
+            ]),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder page() => find.byType(DetailGlassCapsule);
+    ModalRoute<Object?> route(WidgetTester tester) => ModalRoute.of(tester.element(page()))!;
+
+    Future<void> open(WidgetTester tester, String slot, String item) async {
+      await tester.tap(find.bySemanticsLabel(slot));
+      await tester.pumpAndSettle();
+      expect(find.text(item), findsOneWidget);
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('closes the menu and keeps the page; the next one leaves', (tester) async {
+      await openPage(tester);
+      for (final (slot, item) in [('Sort', 'By title'), ('More', 'Play next'), ('Sort', 'By title')]) {
+        await open(tester, slot, item);
+        await back(tester);
+        expect(find.text(item), findsNothing, reason: '$slot closed');
+        expect(page(), findsOneWidget, reason: 'the page stayed');
+      }
+      await back(tester);
+      expect(page(), findsNothing);
+      expect(find.text('home'), findsOneWidget);
+    });
+
+    testWidgets('is not held back by a menu closed another way', (tester) async {
+      await openPage(tester);
+      await open(tester, 'More', 'Play next');
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+      expect(route(tester).popDisposition, RoutePopDisposition.pop, reason: 'an item ran');
+
+      await open(tester, 'Sort', 'By title');
+      await tester.tapAt(const Offset(20, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('By title'), findsNothing);
+      await back(tester);
+      expect(page(), findsNothing);
+    });
+
+    testWidgets('offers no predictive back while open', (tester) async {
+      await openPage(tester);
+      expect(route(tester).popGestureEnabled, isTrue);
+      await open(tester, 'Sort', 'By title');
+      expect(route(tester).popGestureEnabled, isFalse);
+      await back(tester);
+      expect(route(tester).popGestureEnabled, isTrue);
+    });
+
+    testWidgets('leaves a pop the app makes itself alone', (tester) async {
+      await openPage(tester);
+      await open(tester, 'More', 'Play next');
+      shell.currentState!.popUntil((r) => r.isFirst);
+      await tester.pumpAndSettle();
+      expect(page(), findsNothing);
+      expect(find.text('Play next'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
