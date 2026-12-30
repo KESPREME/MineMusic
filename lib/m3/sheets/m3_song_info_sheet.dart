@@ -9,11 +9,15 @@ import 'm3_sheet_parts.dart';
 
 /// What is known about a song.
 Future<void> openM3SongInfo(BuildContext context, Track track) {
+  final music = context.read<MusicProvider>();
+  // Search results come without a length; the player knows its own song's.
   final length = track.duration ??
-      (track.durationMs == null
-          ? null
-          : Duration(seconds: track.durationMs! ~/ 1000));
-  final quality = context.read<MusicProvider>().audioFactsFor(track);
+      (track.durationMs != null
+          ? Duration(milliseconds: track.durationMs!)
+          : music.currentTrack?.id == track.id
+              ? music.duration
+              : null);
+  final quality = music.audioFactsFor(track);
   final facts = [
     ('Album', track.albumName.isNotEmpty ? track.albumName : 'Single'),
     ('Duration', _clock(length)),
