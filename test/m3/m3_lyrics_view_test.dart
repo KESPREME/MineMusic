@@ -267,6 +267,34 @@ void main() {
     expect(find.text('Resume'), findsNothing);
   });
 
+  testWidgets('stays exact after many lines, far browsing and new heights',
+      (tester) async {
+    final provider = _Provider(_lines(150));
+    await _start(tester, provider, clock);
+    for (var i = 0; i < 25; i++) {
+      await _sing(tester, clock, i);
+    }
+    await tester.tap(find.bySemanticsLabel('Translate'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(_top(tester, 24), moreOrLessEquals(_anchor, epsilon: 1));
+
+    for (var i = 0; i < 4; i++) {
+      await tester.fling(
+          find.byType(CustomScrollView), const Offset(0, -500), 8000);
+      await tester.pumpAndSettle();
+    }
+    expect(_row(24), findsNothing);
+    await tester.tap(find.text('Resume'));
+    await tester.pumpAndSettle();
+    expect(_top(tester, 24), moreOrLessEquals(_anchor, epsilon: 1));
+
+    await _sing(tester, clock, 25);
+    expect(_top(tester, 25), moreOrLessEquals(_anchor, epsilon: 1));
+    await _sing(tester, clock, 1);
+    expect(_top(tester, 1), moreOrLessEquals(_anchor, epsilon: 1));
+  });
+
   testWidgets('with a screen reader the list never moves by itself',
       (tester) async {
     final provider = _Provider(_lines(40));

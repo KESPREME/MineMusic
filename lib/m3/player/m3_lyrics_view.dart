@@ -87,6 +87,10 @@ class _M3LyricsViewState extends State<M3LyricsView>
   /// The row the list is built around.
   int _anchor = 0;
 
+  /// New slivers after the anchor moves: the old ones remember where their
+  /// rows were, counted from the old anchor.
+  int _layouts = 0;
+
   /// The row the list is heading for.
   int _target = 0;
 
@@ -253,6 +257,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   /// The list is rebuilt around [_anchor], standing at [pixels].
   void _settleAt(double pixels) {
+    _layouts++;
     // Set first: the spring speaks as it jumps, and the rows are not there yet.
     _relaying = _scroll.hasClients;
     _travel.jumpTo(pixels);
@@ -622,10 +627,11 @@ class _M3LyricsViewState extends State<M3LyricsView>
           controller: _scroll,
           physics: const ClampingScrollPhysics(),
           anchor: height > 0 ? _anchorPx / height : 0,
-          center: const ValueKey('center'),
+          center: ValueKey(_layouts),
           slivers: [
             // Grows upwards from the anchor.
             SliverPadding(
+              key: ValueKey(-1 - _layouts),
               // So that the first line can come down to the anchor too.
               padding: sides + EdgeInsets.only(top: _anchorPx),
               sliver: SliverList.builder(
@@ -634,7 +640,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
               ),
             ),
             SliverPadding(
-              key: const ValueKey('center'),
+              key: ValueKey(_layouts),
               padding: sides +
                   EdgeInsets.only(
                     // Room for the last line to reach the anchor.

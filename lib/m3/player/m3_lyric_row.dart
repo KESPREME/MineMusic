@@ -16,7 +16,7 @@ import '../tokens/m3_type.dart';
 
 /// How strong a line is, by how many lines from the sung one. The faintest
 /// still reads at 3:1 on `surface`, light and dark.
-const List<double> _ladder = [1, .86, .74, .64];
+const List<double> _ladder = [1, .76, .68, .62];
 
 /// Every line alike while the reader looks around.
 const double _browsing = .86;
@@ -25,7 +25,7 @@ const double _browsing = .86;
 const double _small = .96;
 
 /// Alpha of the part not yet sung.
-const double _unsung = .5;
+const double _unsung = .55;
 
 /// One line of the lyric, or the dots of a break.
 class M3LyricRow extends StatefulWidget {
