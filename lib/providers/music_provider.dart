@@ -886,6 +886,54 @@ for (final track in releases)
   /// The song that could not be loaded: trying it again starts from nothing.
   String? _failedSongId;
 
+  /// [_playbackGeneration] of the load the audio service is holding a wish for.
+  int _loadingGeneration = -1;
+
+  bool get _loadingCurrent =>
+      _loadingGeneration == _playbackGeneration && _audioService.isLoading;
+
+  /// A song is on its way and will play: the play button shows it is loading.
+  bool get isLoadingTrack => _loadingCurrent && _audioService.loadWanted;
+
+  void _beginLoad(Track track) {
+    _loadingGeneration = _playbackGeneration;
+    _audioService.beginLoad(
+      id: track.id,
+      title: track.trackName,
+      artist: track.artistName,
+      artUri: track.albumArtUrl,
+      duration: track.durationMs == null
+          ? null
+          : Duration(milliseconds: track.durationMs!),
+    );
+  }
+
+  /// The loading song is in the player. Callers announce it with whatever else
+  /// changed.
+  void _endLoad() => _audioService.endLoad();
+
+  /// A load that was overtaken by something that started no load of its own
+  /// must not leave the song "loading" for ever.
+  void _dropLoad(int gen) {
+    if (_disposed) return;
+    if (gen != _playbackGeneration && _loadingGeneration == gen) {
+      _endLoad();
+      notifyListeners();
+    }
+  }
+
+  /// The media session stays on the current song, paused.
+  void _holdCurrentSong() {
+    final track = _currentTrack;
+    if (track == null) return;
+    _audioService.holdSong(
+      id: track.id,
+      title: track.trackName,
+      artist: track.artistName,
+      artUri: track.albumArtUrl,
+    );
+  }
+
   /// How many songs in a row the queue may skip by itself.
   static const int _maxAutoSkips = 3;
 
@@ -2421,6 +2469,9 @@ for (final track in releases)
     _audioService.freshSource = _freshSourceFor;
     _audioService.onRecoveryStopped = _onRecoveryStopped;
     _audioService.onIncomingDeckError = () => transitions.incomingFailed();
+    _audioService.onLoadWishChanged = () {
+      if (!_disposed) notifyListeners();
+    };
   }
 
   /// The song at the head of the player, as it was resolved. For a Spotify
@@ -2484,6 +2535,7 @@ for (final track in releases)
 
   /// [track] is due and nothing else is left to play.
   Future<void> _waitForNetwork(Track track) async {
+    _holdCurrentSong();
     if (_audioService.hasLoadedSource) await _audioService.stop();
     _isPlaying = false;
     _awaitingNetwork = (track: track, generation: _playbackGeneration);
@@ -3852,6 +3904,7 @@ for (final track in releases)
       // from its original slot, then again from the duplicate. So check first
       // and move the cursor onto the copy that is already there.
       if (_audioService.windowTrackIds.contains(next.id)) {
+        if (!_audioService.activePlaying) return;
         _dryRepairFor = null;
         if (kDebugMode) {
           debugPrint('MusicProvider: next "${next.trackName}" is already in '
@@ -3867,22 +3920,24 @@ for (final track in releases)
         // Could not resolve the one thing we meant to play. Try once more via
         // the queue decision so a single bad resolve does not end the session.
         _dryRepairFor = null;
-        await _onTrackComplete();
+        if (_audioService.activePlaying) await _onTrackComplete();
         return;
       }
 
-      await _audioService.appendWindow([source]);
+      // The window fill may have added it while it was being resolved here.
+      if (!_audioService.windowTrackIds.contains(next.id)) {
+        await _audioService.appendWindow([source]);
+      }
       if (kDebugMode) {
         debugPrint('MusicProvider: appended "${next.trackName}" '
             '- the player will move on by itself');
       }
 
-      // Appending to a finished sequence does not restart it. The repair only
-      // runs when the track genuinely finished while playing - a paused player
-      // never reaches `completed` - so moving on here cannot override a pause
-      // the listener asked for. Stepping the cursor rather than resuming is
-      // what keeps the finished track from being replayed from zero.
-      if (superseded()) return;
+      // Appending to a finished sequence does not restart it. Stepping the
+      // cursor rather than resuming is what keeps the finished track from being
+      // replayed from zero. Paused (or interrupted) while the next song was
+      // looked for, it stays quiet, and Play carries on from here.
+      if (superseded() || !_audioService.activePlaying) return;
       try {
         final advanced = await _audioService.advanceIntoWindow();
         if (!advanced && kDebugMode) {
@@ -4099,6 +4154,17 @@ for (final track in releases)
 
   Future<void> skipToPrevious() async {
     debugPrint('SkipPrevious requested.');
+    // With nothing before a song still on its way, "previous" is its start,
+    // which is where it will begin: the load is not thrown away.
+    final list = _getActivePlaylist();
+    final isRealCuratedPlaylist = _isRealCuratedPlaylist && list.isNotEmpty;
+    if (_loadingCurrent &&
+        _playbackHistory.isEmpty &&
+        !(isRealCuratedPlaylist &&
+            (_currentIndex > 0 || _repeatMode != RepeatMode.off))) {
+      await resumeTrack();
+      return;
+    }
     _playbackGeneration++;
     _audioService.abandonRecovery();
     if (_currentTrack == null) return;
@@ -4108,9 +4174,6 @@ for (final track in releases)
       if (!_isPlaying) await resumeTrack();
       return;
     }
-
-    final list = _getActivePlaylist();
-    final isRealCuratedPlaylist = _isRealCuratedPlaylist && list.isNotEmpty;
 
     _updateCurrentIndex();
 
@@ -4257,6 +4320,8 @@ for (final track in releases)
 
     // Only a song that can play supersedes the one loading.
     final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // From here a pause is a pause of THIS song, whatever is still to be done.
+    _beginLoad(track);
     // The old song is being left: its recovery must not skip over this request.
     _audioService.abandonRecovery();
     // "Once": clearing an autoplay context stops THAT session at its end. A new context the
@@ -4537,6 +4602,7 @@ for (final track in releases)
       }
 
       if (gen != _playbackGeneration) return;
+      _endLoad();
 
       // Update state - Note: _isPlaying will be updated by the stream listener
       // Don't set _isPlaying = true here to avoid race condition
@@ -4621,6 +4687,8 @@ for (final track in releases)
       await _handlePlaybackError(message, chosen: byListener);
       // A queue row the listener tapped stays in the queue.
       if (isQueueRowPlayback && byListener) rethrow;
+    } finally {
+      _dropLoad(gen);
     }
   }
 
@@ -4697,6 +4765,7 @@ for (final track in releases)
     _currentChosen = byListener;
     _listenerStepped = false;
     _windowIsStale = true;
+    _beginLoad(track);
     _announceOnce(() {
       _paletteService.clear();
       _isOfflineTrack = true;
@@ -4818,6 +4887,7 @@ for (final track in releases)
       );
       if (gen != _playbackGeneration) return;
       _windowIsStale = false;
+      _endLoad();
 
       _updateRecentlyPlayed(track);
       notifyListeners();
@@ -4842,6 +4912,8 @@ for (final track in releases)
       await _handlePlaybackError(
           'Failed to play offline track: ${e.toString()}',
           chosen: byListener);
+    } finally {
+      _dropLoad(gen);
     }
   }
 
@@ -4864,6 +4936,15 @@ for (final track in releases)
       _isPlaying = true;
       notifyListeners();
       return;
+    }
+    // A song still on its way starts when it arrives; loading it again would
+    // only start over.
+    if (_audioService.isLoading) {
+      await _audioService.resume();
+      if (_loadingCurrent) {
+        notifyListeners();
+        return;
+      }
     }
     // Stopped-but-loaded (error-stop or natural stop with autoplay off):
     // resume means replay from the top through the full pipeline — the
@@ -5041,6 +5122,7 @@ for (final track in releases)
     if (_isStopping) return;
     _isStopping = true;
     _nativeView.clear();
+    _audioService.endLoad();
     if (_isCasting) {
       await _castService.stop();
       _isPlaying = false;
@@ -5220,6 +5302,7 @@ for (final track in releases)
     _failedSongId = _currentTrack?.id;
     // Whatever the player holds is not this song.
     _windowIsStale = true;
+    _holdCurrentSong();
     if (_audioService.hasLoadedSource) await _audioService.stop();
     if (gen != _playbackGeneration) return; // something else was picked
     _isPlaying = false;

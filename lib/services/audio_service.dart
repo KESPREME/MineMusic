@@ -389,6 +389,78 @@ class AudioService {
   late final bool Function() _isConnected;
   late final Stream<bool> _connectivity;
 
+  // ── A song on its way ─────────────────────────────────────────────────────
+  //
+  // Between the tap and the first sample the player holds nothing of the new
+  // song, so what the listener wants of it (to hear it, or not) is kept here,
+  // where the buttons, the headset and audio focus all arrive. The media
+  // session shows that song meanwhile.
+
+  MediaItem? _coming;
+  bool _comingWanted = false;
+
+  /// [_coming] could not be loaded: it is shown, paused, and nothing loads.
+  bool _comingFailed = false;
+
+  bool get isLoading => _coming != null && !_comingFailed;
+
+  /// Whether the loading song starts when it arrives.
+  bool get loadWanted => _comingWanted;
+
+  /// The system (audio focus, headphones) changed [loadWanted].
+  VoidCallback? onLoadWishChanged;
+
+  /// A song has been asked for. It starts when it arrives unless it is paused
+  /// meanwhile. Asked again for the song already coming, the pause stays.
+  void beginLoad({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+    Duration? duration,
+  }) {
+    if (isLoading && _coming!.id == id) return;
+    _coming = MediaItem(
+        id: id,
+        title: title,
+        artist: artist,
+        artUri: _artUri(artUri),
+        duration: duration);
+    _comingWanted = true;
+    _comingFailed = false;
+    _publishSession();
+  }
+
+  /// The player has the song, or nothing is to be loaded after all.
+  void endLoad() {
+    if (_coming == null) return;
+    _coming = null;
+    _comingFailed = false;
+    _publishMedia();
+    _publishSession();
+  }
+
+  /// The song could not be loaded: the session stays on it, paused, so that its
+  /// Play button tries again.
+  void holdSong({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+  }) {
+    _coming = MediaItem(
+        id: id, title: title, artist: artist, artUri: _artUri(artUri));
+    _comingWanted = false;
+    _comingFailed = true;
+    _publishSession();
+  }
+
+  void _setLoadWish(bool wanted) {
+    if (!isLoading || _comingWanted == wanted) return;
+    _comingWanted = wanted;
+    _publishSession();
+  }
+
   /// [_sourceEpoch] of the window that loaded. Errors before that belong to
   /// whoever is loading it: [playSources] throws them.
   int _loadedEpoch = -1;
@@ -760,44 +832,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       ));
 
       // BATTERY FIX: Handle audio interruptions (calls, other apps, etc.)
-      bool _wasPlayingBeforeInterruption = false;
-      _subscriptions.add(
-        session.interruptionEventStream.listen((event) {
-          if (event.begin) {
-            // Interruption started
-            switch (event.type) {
-              case AudioInterruptionType.duck:
-                // Lower volume temporarily (handled by system)
-                break;
-              case AudioInterruptionType.pause:
-              case AudioInterruptionType.unknown:
-                // Pause playback; remember whether WE were playing so we only
-                // resume what was actually playing before the interruption.
-                _wasPlayingBeforeInterruption = _audioPlayer.playing;
-                _pauseAllDecks();
-                break;
-            }
-          } else {
-            // Interruption ended - resume ONLY if it was playing before
-            if (_wasPlayingBeforeInterruption) {
-              if (_recovery.holding) {
-                unawaited(resume());
-              } else if (_audioPlayer.processingState != ProcessingState.idle) {
-                _audioPlayer.play();
-              }
-            }
-            _wasPlayingBeforeInterruption = false;
-          }
-        }),
-      );
+      _subscriptions
+          .add(session.interruptionEventStream.listen(onInterruption));
 
       // BATTERY FIX: Handle becoming noisy (headphones unplugged)
-      _subscriptions.add(
-        session.becomingNoisyEventStream.listen((_) {
-          // Pause when headphones unplugged (standard behavior)
-          _pauseAllDecks();
-        }),
-      );
+      _subscriptions.add(session.becomingNoisyEventStream
+          .listen((_) => onBecomingNoisy()));
 
       _isInitialized = true;
     } catch (e) {
@@ -807,6 +847,47 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _isInitialized = false;
     }
   }
+
+  bool _wasPlayingBeforeInterruption = false;
+
+  /// Audio focus taken and given back. A song still loading counts as playing
+  /// when it was going to.
+  @visibleForTesting
+  void onInterruption(AudioInterruptionEvent event) {
+    if (event.begin) {
+      // Interruption started
+      switch (event.type) {
+        case AudioInterruptionType.duck:
+          // Lower volume temporarily (handled by system)
+          break;
+        case AudioInterruptionType.pause:
+        case AudioInterruptionType.unknown:
+          // Pause playback; remember whether WE were playing so we only
+          // resume what was actually playing before the interruption.
+          _wasPlayingBeforeInterruption =
+              isLoading ? _comingWanted : _audioPlayer.playing;
+          _pauseAllDecks();
+          break;
+      }
+      return;
+    }
+    // Interruption ended - resume ONLY if it was playing before
+    if (_wasPlayingBeforeInterruption) {
+      if (isLoading) {
+        _setLoadWish(true);
+        onLoadWishChanged?.call();
+      } else if (_recovery.holding) {
+        unawaited(resume());
+      } else if (_audioPlayer.processingState != ProcessingState.idle) {
+        _audioPlayer.play();
+      }
+    }
+    _wasPlayingBeforeInterruption = false;
+  }
+
+  /// Headphones unplugged (standard behavior: pause).
+  @visibleForTesting
+  void onBecomingNoisy() => _pauseAllDecks();
 
   Future<void> play(String? url, {
     bool isLocal = false,
@@ -1093,6 +1174,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       if (epoch != _sourceEpoch) return;
       if (!passed) throw const LinkRefused();
     }
+    // Stopped or replaced while it loaded: it must not start now.
+    if (epoch != _sourceEpoch) return;
+    // Paused while it loaded: it is here, at its start, and stays quiet.
+    if (isLoading && !_comingWanted) return;
     // `play()` must not be awaited bare. Its future resolves when the player
     // reports playing, and that report can already have happened - or arrive
     // via a path the request is not listening on - while audio is genuinely
@@ -1252,6 +1337,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     // taps to pause.
     _playRequestSeq++;
     _resumeWanted = false;
+    _setLoadWish(false);
     _recovery.onPaused();
     try {
       await _audioPlayer.pause();
@@ -1325,6 +1411,11 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   }
 
   Future<void> resume() async {
+    // A song on its way starts when it arrives.
+    if (isLoading) {
+      _setLoadWish(true);
+      return;
+    }
     // A held song is loaded again before it is played.
     _resumeWanted = true;
     _recovery.onResume();
@@ -1427,6 +1518,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   void _pauseAllDecks() {
     _resumeWanted = false;
+    if (isLoading && _comingWanted) {
+      _setLoadWish(false);
+      onLoadWishChanged?.call();
+    }
     _recovery.onPaused();
     _audioPlayer.pause();
     _decks.standbyIfAny?.pause();
@@ -1541,6 +1636,20 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final handler = MineAudioHandler.shared;
     if (handler == null) return;
     final p = _audioPlayer;
+    final coming = _coming;
+    if (coming != null) {
+      handler.publishMedia(coming);
+      handler.publish(
+        playing: _comingWanted,
+        processing:
+            _comingFailed ? ProcessingState.ready : ProcessingState.loading,
+        position: Duration.zero,
+        buffered: Duration.zero,
+        speed: _speed,
+        queueIndex: null,
+      );
+      return;
+    }
     // A held song is buffering, not idle: idle ends the foreground service,
     // and with it the wait for the network.
     final held = _recovery.heldPosition;
@@ -1558,7 +1667,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   void _publishMedia() {
     final handler = MineAudioHandler.shared;
-    if (handler == null) return;
+    if (handler == null || _coming != null) return;
     final p = _audioPlayer;
     final i = p.currentIndex;
     final seq = p.sequence;

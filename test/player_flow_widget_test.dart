@@ -60,7 +60,7 @@ class FakeMusicProvider extends MusicProvider {
   Future<void> skipToPrevious() async {}
 
   @override
-  Future<void> skipToNext() async {}
+  Future<void> skipToNext({bool byListener = true}) async {}
 
   @override
   List<Track> get queue => List.unmodifiable(queueTracks);
@@ -107,6 +107,7 @@ class FakeMusicProvider extends MusicProvider {
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+    bool byListener = true,
   }) async {
     if (failQueuePlay) throw StateError('Queue playback failed');
     lastPlayed = track;

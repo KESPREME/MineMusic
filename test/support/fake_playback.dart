@@ -117,7 +117,7 @@ class FakeAudio extends Fake implements AudioService {
       ..addAll(sources.map(_idOf));
     index = initialIndex;
     loaded = true;
-    _setPlaying(true);
+    if (!isLoading || loadWanted) _setPlaying(true);
     _window.add(window[index]);
   }
 
@@ -136,7 +136,7 @@ class FakeAudio extends Fake implements AudioService {
       ..add(id ?? filePath);
     index = 0;
     loaded = true;
-    _setPlaying(true);
+    if (!isLoading || loadWanted) _setPlaying(true);
   }
 
   @override
@@ -204,12 +204,66 @@ class FakeAudio extends Fake implements AudioService {
   }
 
   @override
-  Future<void> pause() async => _setPlaying(false);
+  Future<void> pause() async {
+    if (isLoading) loadWanted = false;
+    _setPlaying(false);
+  }
 
   @override
   Future<void> resume() async {
-    if (loaded) _setPlaying(true);
+    if (isLoading) {
+      loadWanted = true;
+    } else if (loaded) {
+      _setPlaying(true);
+    }
   }
+
+  /// The song on its way, as the service holds it.
+  String? coming;
+
+  /// The song the session is held on after it could not be loaded.
+  String? held;
+
+  @override
+  bool get isLoading => coming != null;
+  @override
+  bool loadWanted = false;
+  @override
+  VoidCallback? onLoadWishChanged;
+
+  @override
+  void beginLoad({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+    Duration? duration,
+  }) {
+    held = null;
+    if (coming == id) return;
+    coming = id;
+    loadWanted = true;
+  }
+
+  @override
+  void endLoad() {
+    coming = null;
+    held = null;
+  }
+
+  @override
+  void holdSong({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+  }) {
+    coming = null;
+    held = id;
+  }
+
+  @override
+  bool get activePlaying => playing;
 
   @override
   Future<void> seekTo(Duration position) async {}
