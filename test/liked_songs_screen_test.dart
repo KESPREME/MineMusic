@@ -60,7 +60,7 @@ class _Fake extends ChangeNotifier implements MusicProvider {
       bool setContext = true,
       bool clearQueue = true,
       bool prefetchMetadata = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true, bool byListener = true}) async {
     played.add((track.id, [for (final t in playlistTracks ?? const <Track>[]) t.id], playlistId));
   }
 

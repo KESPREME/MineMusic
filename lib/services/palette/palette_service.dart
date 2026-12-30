@@ -42,14 +42,21 @@ class PaletteService extends ChangeNotifier {
   PaletteGenerator? _paletteGenerator;
   PaletteGenerator? get palette => _paletteGenerator;
 
+  /// The song [palette] belongs to. A change of song keeps the colours until
+  /// the next song's are ready, so that they change once.
+  String? get trackId => _trackId;
+  String? _trackId;
+
   final Map<String, PaletteGenerator> _cache = {};
 
   void clear() {
+    _trackId = null;
     _paletteGenerator = null;
     notifyListeners();
   }
 
   void clearForEmptyArt() {
+    _trackId = null;
     _paletteGenerator = null;
     clearAlbumAccentOnEmptyArt?.call();
     notifyListeners();
@@ -60,6 +67,7 @@ class PaletteService extends ChangeNotifier {
 
   Future<void> updateForTrack(Track track) async {
     if (track.albumArtUrl.isEmpty) {
+      _trackId = track.id;
       _paletteGenerator = null;
       clearAlbumAccentOnEmptyArt?.call();
       notifyListeners();
@@ -78,6 +86,7 @@ class PaletteService extends ChangeNotifier {
     final cached = _cache[trackId];
     if (cached != null) {
       if (kDebugMode) debugPrint('PaletteService: Using cached palette for ${track.trackName}');
+      _trackId = trackId;
       _paletteGenerator = cached;
       feedAlbumAccent(cached);
       notifyListeners();
@@ -104,6 +113,7 @@ class PaletteService extends ChangeNotifier {
 
       // Strict check: only apply if the same track is still current.
       if (isCurrentTrack(trackId)) {
+        _trackId = trackId;
         _paletteGenerator = gen;
         feedAlbumAccent(gen);
 
@@ -124,6 +134,13 @@ class PaletteService extends ChangeNotifier {
       }
     } catch (e) {
       if (kDebugMode) debugPrint('PaletteService: Error generating palette for ${track.trackName}: $e');
+      // No colours of its own: the default ones, not the song before's.
+      if (isCurrentTrack(trackId)) {
+        _trackId = trackId;
+        _paletteGenerator = null;
+        clearAlbumAccentOnEmptyArt?.call();
+        notifyListeners();
+      }
     }
   }
 

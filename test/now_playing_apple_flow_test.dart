@@ -123,6 +123,7 @@ class TestMusicProvider extends MusicProvider {
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+    bool byListener = true,
   }) async {
     _lastPlayedTrack = track;
     initialTrack = track;

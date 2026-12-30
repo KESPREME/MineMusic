@@ -937,6 +937,24 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   (`GlobalMusicOverlay` shows it). `errorMessage` alone is silent there.
 - `FallbackNetworkImage.retryFailed()` reloads covers that failed.
 
+## STARTING A SONG (2026-12-30)
+
+- Links (`StreamResolutionService`): visionOS first (no token), its link handed over at once
+  and checked beside the load (a few KB just past 1 MiB); Android VR after 1.2 s, Saavn after
+  2.5 s, web + PO token only when all have failed. Saavn only ever answers with the same
+  title, version and artist. A refused anonymous id is replaced (`visitor_id`), not reused.
+- A song already whole in the audio cache plays from its file: no link, no connection.
+- A tapped song is never swapped for another: it stays, paused, with a notice. Only the
+  queue moving on by itself may skip, three in a row at most.
+- While a song loads, `AudioService` holds what the listener wants of it (`beginLoad` /
+  `loadWanted` / `endLoad`): every pause and play, focus loss and unplugging go there, and
+  the media session shows that song as loading. `playSources` starts it only if wanted.
+- A new song `silence()`s the old one (pause). `stop()` gives the ExoPlayer up and the next
+  song pays for building another: use it only when nothing follows.
+- The first result of a settled song search is looked up once (Wi-Fi, not low-data).
+- A change of song keeps the old cover (`ArtHold`, 4 s) and the old colours until the new
+  ones are ready. Do not clear the palette on a track change.
+
 ## SHELL FACTS THAT COST A BUG EACH (2026-12-28)
 
 - The player's navigator stands beside the app's. Its `NavigationNotification`s are
@@ -1144,7 +1162,7 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
   browseContinuationJson) REMOVED 2026-09-03 per user (dead tap: composer
   budget re-trimmed appended shelves). Re-add only with a plan.
 - Auth flips reset the InnerTube session (AuthSessionReset owned by
-  MusicProvider): visitorData=null + stream cache clear + feed refresh.
+  MusicProvider): visitorData and the playback id dropped + stream cache clear + feed refresh.
   Without this, /player got login cookies + stale anon visitorData and
   rejected playback while browse worked (2026-09-03 login playback fix).
 - Unbounded POSTs now timed: _ensureVisitorData 12s, playerJs 8s, /player

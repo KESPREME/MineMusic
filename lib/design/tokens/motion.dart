@@ -34,6 +34,14 @@ abstract final class Motion {
   /// that left drains away and the new one's fill comes in, in one movement.
   static const Duration baton = Duration(milliseconds: 640);
 
+  /// How long a song may take to load before its play button says so: shorter
+  /// loads pass without a spinner flashing up.
+  static const Duration loadingDelay = Duration(milliseconds: 200);
+
+  /// How long the old cover waits for the new one to be ready before a
+  /// placeholder takes its place.
+  static const Duration artPatience = Duration(seconds: 4);
+
   /// Route pop. Shorter than [page]: a page leaves the way it came, and faster
   /// than it arrived.
   static const Duration pageExit = Duration(milliseconds: 300);

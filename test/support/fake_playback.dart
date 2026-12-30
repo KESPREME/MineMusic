@@ -73,6 +73,12 @@ class FakeAudio extends Fake implements AudioService {
   /// Songs whose source cannot be built (a full disk, a bad path).
   final Set<String> unbuildable = <String>{};
 
+  /// Songs whole in the stream cache.
+  final Set<String> cached = <String>{};
+
+  /// Songs whose source was built from a file, not a link.
+  final Set<String> fromFile = <String>{};
+
   @override
   Future<IndexedAudioSource?> buildSource({
     String? url,
@@ -85,6 +91,8 @@ class FakeAudio extends Fake implements AudioService {
     bool cacheWrites = true,
   }) async {
     if (unbuildable.contains(id)) throw const FileSystemException('no space');
+    if (isLocal) fromFile.add(id!);
+    if (!isLocal) fromFile.remove(id);
     return AudioSource.uri(Uri.parse('http://fake/$id'),
         tag: MediaItem(id: id!, title: title ?? ''));
   }
@@ -101,13 +109,15 @@ class FakeAudio extends Fake implements AudioService {
     String? artist,
     String? artUri,
     String? id,
+    Future<bool>? confirm,
   }) async {
+    if (confirm != null && !await confirm) throw const LinkRefused();
     window
       ..clear()
       ..addAll(sources.map(_idOf));
     index = initialIndex;
     loaded = true;
-    _setPlaying(true);
+    if (!isLoading || loadWanted) _setPlaying(true);
     _window.add(window[index]);
   }
 
@@ -126,7 +136,7 @@ class FakeAudio extends Fake implements AudioService {
       ..add(id ?? filePath);
     index = 0;
     loaded = true;
-    _setPlaying(true);
+    if (!isLoading || loadWanted) _setPlaying(true);
   }
 
   @override
@@ -186,6 +196,7 @@ class FakeAudio extends Fake implements AudioService {
 
   @override
   Future<void> stop() async {
+    released++;
     loaded = false; // the queue and index stay, as in just_audio
     _setPlaying(false);
     final gate = stopGate;
@@ -193,13 +204,79 @@ class FakeAudio extends Fake implements AudioService {
     if (gate != null) await gate.future;
   }
 
+  /// How often the sound was cut with the player kept, and given up.
+  int silenced = 0, released = 0;
+
   @override
-  Future<void> pause() async => _setPlaying(false);
+  Future<void> silence() async {
+    silenced++;
+    _setPlaying(false); // still loaded, as a paused player is
+    final gate = stopGate;
+    stopGate = null;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<void> pause() async {
+    if (isLoading) loadWanted = false;
+    _setPlaying(false);
+  }
 
   @override
   Future<void> resume() async {
-    if (loaded) _setPlaying(true);
+    if (isLoading) {
+      loadWanted = true;
+    } else if (loaded) {
+      _setPlaying(true);
+    }
   }
+
+  /// The song on its way, as the service holds it.
+  String? coming;
+
+  /// The song the session is held on after it could not be loaded.
+  String? held;
+
+  @override
+  bool get isLoading => coming != null;
+  @override
+  bool loadWanted = false;
+  @override
+  VoidCallback? onLoadWishChanged;
+
+  @override
+  void beginLoad({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+    Duration? duration,
+  }) {
+    held = null;
+    if (coming == id) return;
+    coming = id;
+    loadWanted = true;
+  }
+
+  @override
+  void endLoad() {
+    coming = null;
+    held = null;
+  }
+
+  @override
+  void holdSong({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+  }) {
+    coming = null;
+    held = id;
+  }
+
+  @override
+  bool get activePlaying => playing;
 
   @override
   Future<void> seekTo(Duration position) async {}
@@ -240,7 +317,10 @@ class FakeAudio extends Fake implements AudioService {
   @override
   Future<void> setShuffleOn(bool enabled) async {}
   @override
-  Future<String?> cachedAudioFile(String id) async => null;
+  Future<String?> cachedAudioFile(String id) async =>
+      cached.contains(id) ? '/cache/$id.m4a' : null;
+  @override
+  Future<void> dropCachedAudio(String id) async => cached.remove(id);
   @override
   void dispose() {}
 
@@ -274,12 +354,16 @@ class FakeAudio extends Fake implements AudioService {
 /// A stream resolver the test answers by hand: nothing resolves until [finish].
 class FakeResolver {
   final Map<String, Completer<LegResult?>> _pending = {};
+
+  /// Every song a link was asked for, in order.
+  final List<String> asked = <String>[];
   final Set<String> ready = <String>{};
   final Set<String> failed = <String>{};
 
   late final StreamResolutionService service = StreamResolutionService(
     legs: [
       (r) {
+        asked.add(r.videoId);
         if (ready.contains(r.videoId)) return Future.value(_result(r.videoId));
         if (failed.contains(r.videoId)) return Future.value();
         return (_pending[r.videoId] ??= Completer<LegResult?>()).future;
@@ -309,6 +393,8 @@ class FakeResolver {
 class QuietInnerTube extends Fake implements InnerTubeService {
   @override
   Future<void> warmUp() async {}
+  @override
+  void forgetPlaybackSession() {}
   @override
   Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) async =>
       <Track>[];

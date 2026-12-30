@@ -49,7 +49,7 @@ class _Local extends MusicProvider {
   Future<void> loadLocalMusicFiles({bool forceRescan = false}) async => scans++;
   @override
   Future<void> playOfflineTrack(Track track,
-      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true}) async {
+      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true, bool byListener = true}) async {
     playedOffline.add((track.id, [for (final t in contextList ?? const <Track>[]) t.id]));
   }
 }

@@ -40,13 +40,13 @@ class _Rec extends MusicProvider {
       bool setContext = true,
       bool clearQueue = true,
       bool prefetchMetadata = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true, bool byListener = true}) async {
     played.add((track.id, [for (final t in playlistTracks ?? const <Track>[]) t.id], playlistId));
   }
 
   @override
   Future<void> playOfflineTrack(Track track,
-      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true}) async {
+      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true, bool byListener = true}) async {
     playedOffline.add((track.id, [for (final t in contextList ?? const <Track>[]) t.id]));
   }
 

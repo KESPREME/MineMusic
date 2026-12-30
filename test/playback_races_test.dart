@@ -105,21 +105,29 @@ void main() {
       expect((await source)?.tag, isNotNull);
     });
 
-    test('a song given up is skipped, and the listener is told', () async {
+    test('a song the queue reached by itself and gave up is skipped, and the '
+        'listener is told', () async {
       await start();
-      await playingA();
+      resolver
+        ..finish(a.id)
+        ..finish(c.id)
+        ..finish(e.id);
+      await provider.playTrackList([a, c, e], playlistId: 'first');
+      await settle(200);
+      await audio.seekToNextInWindow(); // A ran out into C
+      await settle();
       final messages = <String>[];
       provider.addListener(() {
         final m = provider.errorMessage;
         if (m != null) messages.add(m);
       });
 
-      audio.onRecoveryStopped!(a.id, RecoveryStop.unplayable);
+      audio.onRecoveryStopped!(c.id, RecoveryStop.unplayable);
       await settle();
 
-      expect(audio.audible, c.id);
-      expect(provider.currentTrack?.id, c.id);
-      expect(messages, contains("Couldn't play Song A. Skipping."));
+      expect(audio.audible, e.id);
+      expect(provider.currentTrack?.id, e.id);
+      expect(messages, contains("Couldn't play Song C. Skipping."));
     });
 
     test('a pause for repeated failures does not skip', () async {
@@ -176,7 +184,7 @@ void main() {
     expect(provider.currentTrack?.id, e.id);
   });
 
-  test('a song that fails to load skips to the next one, not into silence',
+  test('a tapped song that fails to load is not replaced by the next one',
       () async {
     await start();
     await playingA();
@@ -188,8 +196,8 @@ void main() {
     resolver.fail(b.id);
     await settle(1500); // two retry backoffs
 
-    expect(audio.audible, e.id);
-    expect(provider.currentTrack?.id, e.id);
+    expect(audio.audible, isNull);
+    expect(provider.currentTrack?.id, b.id);
   });
 
   test('previous while the tapped song loads goes back, not into silence',

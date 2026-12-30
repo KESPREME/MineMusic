@@ -74,7 +74,7 @@ class FakeExploreProvider extends MusicProvider {
       bool setContext = true,
       bool clearQueue = true,
       bool prefetchMetadata = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true, bool byListener = true}) async {
     playedTracks.add(track);
   }
 

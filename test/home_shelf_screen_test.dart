@@ -66,6 +66,7 @@ class RecordingProvider extends MockMusicProvider {
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+  bool byListener = true,
   }) async {
     played.add(track.id);
     lastContext = playlistTracks;

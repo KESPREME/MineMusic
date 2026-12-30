@@ -219,7 +219,8 @@ class LyricsMiniScrubber extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isPlaying = provider.isPlaying;
+    // A song on its way counts as playing: a tap pauses it.
+    final isPlaying = provider.isPlaying || provider.isLoadingTrack;
 
     return StreamBuilder<Duration>(
       stream: provider.positionStream,

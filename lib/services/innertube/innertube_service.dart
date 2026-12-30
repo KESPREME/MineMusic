@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'detail_shelves_parser.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
 import '../auth_service.dart';
 import '../auth_models.dart';
 import '../../models/track.dart';
 import '../../models/discover_models.dart';
 import '../potoken/po_token_webview.dart';
+import '../resolve_failure.dart';
 import '../../models/album.dart';
 import '../metadata/track_metadata_enricher.dart';
 import '../../models/bitchord_page_models.dart';
@@ -85,6 +88,8 @@ class InnerTubeService {
   static const String _tvClientId = '7';
   static const String _tvUserAgent =
       'Mozilla/5.0 (ChromiumStyle) Sony/BDP/1.0 CE-HTML; smartTV';
+  static const String _visionUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
   /// Pick the stream User-Agent matching the client that signed [url].
   /// googlevideo enforces UA/client consistency on full playback.
@@ -96,6 +101,7 @@ class InnerTubeService {
     }
     if (url.contains('c=WEB_REMIX')) return _webRemixUserAgent;
     if (url.contains('c=TVHTML5')) return _tvUserAgent;
+    if (url.contains('c=VISIONOS')) return _visionUserAgent;
     return null;
   }
 
@@ -228,15 +234,15 @@ class InnerTubeService {
 
   /// Build headers for InnerTube requests
   Map<String, String> _buildHeaders(
-      {YouTubeClientType clientType = YouTubeClientType.webRemix}) {
+      {YouTubeClientType clientType = YouTubeClientType.webRemix,
+      String? visitor}) {
     String userAgent;
     String clientId;
     String clientVersion;
 
     switch (clientType) {
       case YouTubeClientType.visionos:
-        userAgent =
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+        userAgent = _visionUserAgent;
         clientId = '101';
         clientVersion = '0.1';
         break;
@@ -275,8 +281,9 @@ class InnerTubeService {
       'User-Agent': userAgent,
     };
 
-    if (visitorData != null) {
-      headers['X-Goog-Visitor-Id'] = visitorData!;
+    final id = visitor ?? visitorData;
+    if (id != null) {
+      headers['X-Goog-Visitor-Id'] = id;
     }
 
     // Muzo parity: anonymous requests carry a consent cookie; without it
@@ -801,7 +808,9 @@ class InnerTubeService {
   /// Get player response with specific client type
   Future<Map<String, dynamic>> _getPlayerWithClient(
       String videoId, YouTubeClientType clientType,
-      {String? poToken}) async {
+      {String? poToken,
+      String? visitor,
+      Duration timeout = const Duration(seconds: 15)}) async {
     final context = _buildContext(clientType: clientType);
     if (poToken != null && visitorData != null) {
       (context['client'] as Map<String, dynamic>)['visitorData'] = visitorData;
@@ -828,13 +837,25 @@ class InnerTubeService {
     final response = await _httpClient
         .post(
           Uri.parse('$_apiUrl/player?prettyPrint=false'),
-          headers: _buildHeaders(clientType: clientType),
+          headers: _buildHeaders(clientType: clientType, visitor: visitor),
           body: body,
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(timeout);
 
     if (response.statusCode != 200) {
-      throw Exception('Player request failed: ${response.statusCode}');
+      var reason = 'request refused';
+      try {
+        final message = jsonDecode(response.body)['error']['message'];
+        if (message is String) reason = _shortReason(message);
+      } catch (_) {}
+      throw ResolveFailure(
+        clientType.name,
+        status: response.statusCode,
+        reason: reason,
+        // 400 "Precondition check failed." is about the id sent, for every song.
+        refusedSession:
+            response.statusCode == 400 || reason.contains('Precondition'),
+      );
     }
 
     return jsonDecode(response.body);
@@ -887,6 +908,11 @@ class InnerTubeService {
   /// session. Frozen player logic untouched — this only clears the cache.
   void resetSession() {
     visitorData = null;
+    _session++;
+    _playbackVisitor = null;
+    _visitorFlight = null;
+    _refusedVisitors.clear();
+    unawaited(_removeSavedVisitor());
     _browseGeneration++;
     _browseCache.clear();
     _pageCache.clear();
@@ -933,116 +959,230 @@ class InnerTubeService {
     }
   }
 
-  /// Warms the InnerTube session so the first tap does not pay for it.
-  ///
-  /// Every playable request needs `visitorData` and a signature timestamp, and
-  /// neither is cheap: the browse that hands out visitorData plus the player JS
-  /// round trip together cost seconds on a cold start. Left lazy, that whole
-  /// cost landed on the listener's first tap — the tap appeared to do nothing
-  /// for several seconds, and a second press felt instant only because the
-  /// session was already warm by then.
-  ///
-  /// Fire-and-forget by design: it must never delay app start, and every step
-  /// already tolerates failure, so a hostile network just leaves the lazy path
-  /// to do its job later.
+  // ── The id a player request carries ─────────────────────────────────────
+  //
+  // About one anonymous visitorData in ten is refused by the player for every
+  // song, for as long as it is used; a new one works. So the player keeps its
+  // own id, replaces it when it is refused, and remembers the one that worked,
+  // so that a fresh start needs no request for one.
+
+  static const String playbackVisitorPref = 'playback_visitor_id';
+
+  String? _playbackVisitor;
+  String? _savedVisitor;
+  final Set<String> _refusedVisitors = <String>{};
+  Future<String?>? _visitorFlight;
+
+  /// Moves on at sign-in and sign-out: what was found before is not kept.
+  int _session = 0;
+
+  /// Gets ready what the first tap needs. Never awaited by app start.
   Future<void> warmUp() async {
     try {
-      await _ensureVisitorData();
-      await _getSignatureTimestamp();
+      await _playbackVisitorId();
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: warmUp failed: $e');
     }
   }
 
-  /// Fast path used by [StreamResolutionService].
-  /// [preferredBitrate] is an upper bound in kbps; the closest stream at or
-  /// under it wins, else the highest available.
-  Future<String?> getDirectAudioStreamUrl(
-    String videoId, {
-    int preferredBitrate = 256,
-  }) async {
-    // PRIMARY: WEB_REMIX + BotGuard PO token (the only reliable path since
-    // YouTube bot-gated every token-less client in Aug 2026 — mirrors
-    // Metrolist's MAIN_CLIENT strategy).
+  /// The listener is trying again after a failure: do not reuse the id.
+  void forgetPlaybackSession() {
+    final id = _playbackVisitor;
+    if (id != null) _refuseVisitor(id);
+  }
+
+  Future<String?> _playbackVisitorId() {
+    final have = _playbackVisitor;
+    if (have != null) return Future<String?>.value(have);
+    final running = _visitorFlight;
+    if (running != null) return running;
+    late final Future<String?> flight;
+    flight = _findVisitorId().whenComplete(() {
+      if (identical(_visitorFlight, flight)) _visitorFlight = null;
+    });
+    return _visitorFlight = flight;
+  }
+
+  bool _usable(String? id) =>
+      id != null && id.isNotEmpty && !_refusedVisitors.contains(id);
+
+  Future<String?> _findVisitorId() async {
+    final session = _session;
+    String? id;
     try {
-      await _ensureVisitorData();
+      final prefs = await SharedPreferences.getInstance();
+      id = prefs.getString(playbackVisitorPref);
+      if (session == _session) _savedVisitor = id;
+    } catch (_) {}
+    if (!_usable(id)) id = visitorData; // the session's own saves a request
+    if (!_usable(id)) id = await _freshVisitorId();
+    if (session == _session) _playbackVisitor = id;
+    return id;
+  }
+
+  /// A new anonymous id: the small endpoint for it, else the Home browse that
+  /// used to hand one out. Asked with neither the old id nor any login.
+  Future<String?> _freshVisitorId() async {
+    const headers = <String, String>{
+      'Content-Type': 'application/json',
+      'User-Agent': _webRemixUserAgent,
+      'X-YouTube-Client-Name': _webRemixClientId,
+      'X-YouTube-Client-Version': _webRemixClientVersion,
+      'Origin': _origin,
+      'Referer': _referer,
+      'Cookie': 'CONSENT=YES+1',
+    };
+    Future<String?> ask(String endpoint, Map<String, Object?> body,
+        Duration limit) async {
+      try {
+        final response = await _httpClient
+            .post(Uri.parse('$_apiUrl/$endpoint?prettyPrint=false'),
+                headers: headers, body: jsonEncode(body))
+            .timeout(limit);
+        if (response.statusCode != 200) return null;
+        final data = jsonDecode(response.body);
+        final id = data['responseContext']?['visitorData'];
+        return id is String && _usable(id) ? id : null;
+      } catch (e) {
+        if (kDebugMode) debugPrint('InnerTubeService: $endpoint failed: $e');
+        return null;
+      }
+    }
+
+    return await ask('visitor_id', {'context': _buildContext()},
+            const Duration(seconds: 5)) ??
+        await ask(
+            'browse',
+            {'context': _buildContext(), 'browseId': 'FEmusic_home'},
+            const Duration(seconds: 12));
+  }
+
+  void _refuseVisitor(String id) {
+    _refusedVisitors.add(id);
+    while (_refusedVisitors.length > 20) {
+      _refusedVisitors.remove(_refusedVisitors.first);
+    }
+    if (_playbackVisitor == id) _playbackVisitor = null;
+    if (visitorData == id) visitorData = null;
+    if (_savedVisitor == id) unawaited(_removeSavedVisitor());
+  }
+
+  void _keepVisitor(String id) {
+    if (_savedVisitor == id) return;
+    _savedVisitor = id;
+    final session = _session;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (session == _session) {
+          await prefs.setString(playbackVisitorPref, id);
+        }
+      } catch (_) {}
+    }());
+  }
+
+  Future<void> _removeSavedVisitor() async {
+    _savedVisitor = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(playbackVisitorPref);
+    } catch (_) {}
+  }
+
+  // ── Audio links ─────────────────────────────────────────────────────────
+
+  static const Duration _playerTimeout = Duration(seconds: 8);
+
+  /// A direct audio link from [client] (visionOS or Android VR): no token, no
+  /// login. [preferredBitrate] is an upper bound in kbps. Throws
+  /// [ResolveFailure].
+  Future<String> clientAudioUrl(String videoId, YouTubeClientType client,
+      {int preferredBitrate = 256}) async {
+    // Only visionOS's word is taken about the id: Android VR is bot-gated now
+    // and then whatever it is sent.
+    final judgesId = client == YouTubeClientType.visionos;
+    for (var attempt = 0;; attempt++) {
+      final id = await _playbackVisitorId();
+      try {
+        final answer = await _getPlayerWithClient(videoId, client,
+            visitor: id, timeout: _playerTimeout);
+        final url =
+            await _audioUrlIn(answer, videoId, client, preferredBitrate);
+        if (judgesId && id != null) _keepVisitor(id);
+        return url;
+      } on ResolveFailure catch (failure) {
+        if (!judgesId || !failure.refusedSession) rethrow;
+        if (id != null) _refuseVisitor(id);
+        if (attempt > 0) rethrow;
+      }
+    }
+  }
+
+  /// The audio link in a /player answer, or a [ResolveFailure] saying why the
+  /// answer has none.
+  Future<String> _audioUrlIn(Map<String, dynamic> answer, String videoId,
+      YouTubeClientType client, int preferredBitrate) async {
+    final playability = answer['playabilityStatus'];
+    final status = playability?['status']?.toString() ?? 'none';
+    if (status != 'OK') {
+      final reason = playability?['reason']?.toString() ?? '';
+      final lower = reason.toLowerCase();
+      final refused = lower.contains('not a bot') ||
+          lower.contains('needs to be reloaded');
+      throw ResolveFailure(client.name,
+          reason: _shortReason('$status $reason'),
+          aboutTheSong: !refused,
+          refusedSession: refused);
+    }
+    // Never another song than the one asked for.
+    final answered = answer['videoDetails']?['videoId'];
+    if (answered is String && answered != videoId) {
+      throw ResolveFailure(client.name, reason: 'answered with another video');
+    }
+    final streamingData = answer['streamingData'];
+    final url = streamingData is Map<String, dynamic>
+        ? await _extractBestStream(streamingData, preferredBitrate)
+        : null;
+    if (url == null) {
+      throw ResolveFailure(client.name, reason: 'no plain audio url');
+    }
+    return url;
+  }
+
+  /// The last resort: WEB_REMIX with a BotGuard PO token (which needs the
+  /// player JS and a hidden WebView), then the TV client. Nothing on the way to
+  /// a normal song comes here.
+  Future<String> webAudioUrl(String videoId,
+      {int preferredBitrate = 256}) async {
+    try {
+      if (visitorData == null) await _ensureVisitorData();
       await _getSignatureTimestamp();
       final pots = await PoTokenWebGenerator.instance.generateForVideo(videoId);
-      final playerResponse = await _getPlayerWithClient(
+      final answer = await _getPlayerWithClient(
         videoId,
         YouTubeClientType.webRemix,
         poToken: pots.playerRequest,
       );
-      final status = playerResponse['playabilityStatus'];
-      if (status?['status'] == 'OK') {
-        final streamingData = playerResponse['streamingData'];
-        if (streamingData != null) {
-          final url = await _extractBestStream(streamingData, preferredBitrate);
-          if (url != null) {
-            final sep = url.contains('?') ? '&' : '?';
-            if (kDebugMode) {
-              debugPrint('InnerTubeService: stream via webRemix+poToken');
-            }
-            return '$url${sep}pot=${Uri.encodeComponent(pots.streaming)}';
-          }
-          // Visible fallthrough: OK status but cipher-only formats (no
-          // plain url) — the ladder is next, not a silent mystery.
-          if (kDebugMode) {
-            debugPrint('InnerTubeService: webRemix+poToken OK but no plain '
-                'stream url (cipher-only?) for $videoId');
-          }
-        } else {
-          if (kDebugMode) {
-            debugPrint('InnerTubeService: webRemix+poToken OK but no '
-                'streamingData for $videoId');
-          }
-        }
-      } else {
-        if (kDebugMode) {
-          debugPrint(
-              'InnerTubeService: webRemix+poToken not OK: ${status?['status']} ${status?['reason']}');
-        }
-      }
+      final url = await _audioUrlIn(
+          answer, videoId, YouTubeClientType.webRemix, preferredBitrate);
+      final sep = url.contains('?') ? '&' : '?';
+      return '$url${sep}pot=${Uri.encodeComponent(pots.streaming)}';
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: webRemix+poToken failed: $e');
       }
     }
+    final answer =
+        await _getPlayerWithClient(videoId, YouTubeClientType.tvEmbedded);
+    return _audioUrlIn(
+        answer, videoId, YouTubeClientType.tvEmbedded, preferredBitrate);
+  }
 
-    // FALLBACK ladder (token-less; usually bot-gated, kept for rotation waves
-    // where a client briefly opens up).
-    const ladder = <YouTubeClientType>[
-      YouTubeClientType.visionos,
-      YouTubeClientType.androidVr,
-      YouTubeClientType.tvEmbedded,
-    ];
-    for (final client in ladder) {
-      try {
-        final playerResponse = await _getPlayerWithClient(videoId, client);
-        final status = playerResponse['playabilityStatus'];
-        if (status?['status'] != 'OK') {
-          if (kDebugMode) {
-            debugPrint(
-                'InnerTubeService: $client not OK for $videoId: ${status?['status']} ${status?['reason']}');
-          }
-          continue;
-        }
-        final streamingData = playerResponse['streamingData'];
-        if (streamingData == null) continue;
-        final url = await _extractBestStream(streamingData, preferredBitrate);
-        if (url != null) {
-          if (kDebugMode) {
-            debugPrint('InnerTubeService: stream via $client');
-          }
-          return url;
-        }
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('InnerTubeService: $client stream failed: $e');
-        }
-      }
-    }
-    return null;
+  /// [reason] as it may go to the log.
+  static String _shortReason(String reason) {
+    final plain =
+        reason.replaceAll(RegExp(r'https?://\S+'), '').trim();
+    return plain.length > 80 ? plain.substring(0, 80) : plain;
   }
 
   /// Resolves a direct, playable video stream URL for [videoId] using InnerTube client ladder
@@ -1051,7 +1191,7 @@ class InnerTubeService {
     String videoId, {
     int preferredHeight = 480,
   }) async {
-    // 1. Primary: webRemix with PoToken (consistent with getDirectAudioStreamUrl)
+    // 1. Primary: webRemix with PoToken
     try {
       await _ensureVisitorData();
       await _getSignatureTimestamp();
