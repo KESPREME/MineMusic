@@ -5,9 +5,14 @@ import '../theme/m3_theme.dart';
 import '../tokens/m3_color.dart';
 import '../tokens/m3_type.dart';
 import 'gallery_tape.dart';
+import 'sections/chip_section.dart';
+import 'sections/empty_section.dart';
 import 'sections/m3_slider_section.dart';
 import 'sections/m3_volume_slider_section.dart';
 import 'sections/m3_wavy_seek_bar_section.dart';
+import 'sections/search_field_section.dart';
+import 'sections/switch_section.dart';
+import 'sections/track_row_section.dart';
 
 /// The component gallery, an entry point of its own and never part of the app:
 /// `flutter build apk --profile -t lib/m3/gallery/main.dart`.
@@ -23,6 +28,11 @@ const List<GalleryPage> galleryPages = [
   ('Seek bar', M3WavySeekBarSection()),
   ('Sliders', M3SliderSection()),
   ('Volume', M3VolumeSliderSection()),
+  ('Rows', TrackRowSection()),
+  ('Chips', ChipSection()),
+  ('Switch', SwitchSection()),
+  ('Search field', SearchFieldSection()),
+  ('Empty', EmptySection()),
 ];
 
 enum GalleryMode { light, dark, black }
