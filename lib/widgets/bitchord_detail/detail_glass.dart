@@ -443,13 +443,71 @@ class _CapsuleSlotState extends State<_CapsuleSlot> {
 
     final items = slot.menuItems;
     if (items != null) {
-      return lgw.GlassMenu(
+      return _BackClosingMenu(
         menuWidth: slot.menuWidth,
-        triggerBuilder: (context, toggle) => tappable(toggle),
+        triggerBuilder: tappable,
         items: items,
       );
     }
     return tappable(slot.onTap!);
+  }
+}
+
+/// A [lgw.GlassMenu] that system Back closes.
+///
+/// The package draws its menu in an overlay and tells the navigator nothing, so
+/// Back popped the whole page from under an open menu. While it is open the
+/// route refuses a requested pop (Back, the back button, the predictive
+/// gesture) and closes the menu instead. A pop the app makes itself still goes
+/// through, and the package drops the menu with the page.
+class _BackClosingMenu extends StatefulWidget {
+  const _BackClosingMenu({required this.menuWidth, required this.items, required this.triggerBuilder});
+
+  final double menuWidth;
+  final List<Widget> items;
+  final Widget Function(VoidCallback toggle) triggerBuilder;
+
+  @override
+  State<_BackClosingMenu> createState() => _BackClosingMenuState();
+}
+
+class _BackClosingMenuState extends State<_BackClosingMenu> {
+  final _menu = lgw.GlassMenuController();
+  bool _open = false;
+  int _closes = 0;
+
+  /// The package says when a menu closes but not when it opens: a toggle that
+  /// closed nothing and left one showing has opened it.
+  void _toggle(VoidCallback toggle) {
+    final closes = _closes;
+    toggle();
+    if (closes == _closes && _menu.isOpen) _set(true);
+  }
+
+  void _closed() {
+    _closes++;
+    _set(false);
+  }
+
+  void _set(bool open) {
+    if (mounted && _open != open) setState(() => _open = open);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      canPop: !_open,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _open) _menu.close();
+      },
+      child: lgw.GlassMenu(
+        controller: _menu,
+        onClose: _closed,
+        menuWidth: widget.menuWidth,
+        triggerBuilder: (context, toggle) => widget.triggerBuilder(() => _toggle(toggle)),
+        items: widget.items,
+      ),
+    );
   }
 }
 

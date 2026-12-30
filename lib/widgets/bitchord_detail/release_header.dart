@@ -9,7 +9,6 @@
 //     trailing circle;
 //   * the artist page's latest-release card.
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
@@ -19,7 +18,7 @@ import '../../providers/music_provider.dart';
 
 export '../../models/bitchord_page_models.dart' show releaseKindFrom;
 import '../../utils/artwork_palette_resolver.dart';
-import '../art_placeholder.dart';
+import 'shelf_carousel.dart' show ShelfCover;
 
 /// "Album · 2008 · 14 tracks · 59 min". Unknown parts are left out rather
 /// than guessed; [totalSeconds] of 0 means the durations are unknown.
@@ -131,21 +130,9 @@ class LatestReleaseCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 100,
-                  height: 100,
-                  child: imageUrl.isEmpty
-                      ? const ArtPlaceholder()
-                      : CachedNetworkImage(
-                          imageUrl: imageUrl,
-                          fit: BoxFit.cover,
-                          memCacheWidth: 300,
-                          errorWidget: (_, __, ___) => const ArtPlaceholder(),
-                        ),
-                ),
-              ),
+              // The first card of the Albums shelf is usually this release: one
+              // picture, loaded once for both.
+              ShelfCover(imageUrl: imageUrl, side: 100),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(

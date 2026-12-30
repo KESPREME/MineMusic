@@ -1,5 +1,6 @@
 // The artist page's two sideways lists: top songs (rows that follow the player
-// for themselves, columns that snap) and the shelves of covers.
+// for themselves, columns that snap) and the shelves of covers, with the
+// latest-release card that shares their cover.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,7 +9,9 @@ import 'package:music_streaming_app/models/bitchord_page_models.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart' show MusicProvider;
 import 'package:music_streaming_app/utils/app_image_cache.dart';
+import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
 import 'package:music_streaming_app/widgets/animated_equalizer_icon.dart';
+import 'package:music_streaming_app/widgets/bitchord_detail/release_header.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/shelf_carousel.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/top_songs_pager_grid.dart';
 import 'package:music_streaming_app/widgets/fallback_network_image.dart';
@@ -80,6 +83,15 @@ Future<List<String>> _rebuiltRows(WidgetTester tester, VoidCallback change) asyn
   await tester.pump();
   debugOnRebuildDirtyWidget = null;
   return rebuilt..sort();
+}
+
+/// Puts a picture for [url] in memory, under the key the shelf cards read.
+Future<void> _warm(WidgetTester tester, String url) async {
+  final key = await FallbackNetworkImage.providerFor(url, memCacheWidth: AppImageCache.cardMemCache)
+      .obtainKey(ImageConfiguration.empty);
+  final image = (await tester.runAsync(() => createTestImage(width: 4, height: 4)))!;
+  imageCache.putIfAbsent(key, () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: image))));
+  addTearDown(imageCache.clear);
 }
 
 Color _titleColor(WidgetTester tester, String title) => tester.widget<Text>(find.text(title)).style!.color!;
@@ -217,11 +229,7 @@ void main() {
     testWidgets('a picture in memory is simply there; a late one fades in', (tester) async {
       _phone(tester);
       const warm = 'https://example.com/warm.jpg';
-      final key = await FallbackNetworkImage.providerFor(warm, memCacheWidth: AppImageCache.cardMemCache)
-          .obtainKey(ImageConfiguration.empty);
-      final image = (await tester.runAsync(() => createTestImage(width: 4, height: 4)))!;
-      imageCache.putIfAbsent(key, () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: image))));
-      addTearDown(imageCache.clear);
+      await _warm(tester, warm);
 
       await tester.pumpWidget(host(shelf(warm)));
       expect(find.byType(RawImage), findsWidgets);
@@ -229,6 +237,54 @@ void main() {
 
       await tester.pumpWidget(host(shelf('https://example.com/cold.jpg')));
       expect(find.byType(AnimatedOpacity), findsWidgets);
+    });
+  });
+
+  group('the latest release', () {
+    Widget card(String url) => LatestReleaseCard(
+          title: 'Newest',
+          imageUrl: url,
+          eyebrow: 'Single',
+          caption: 'Latest release',
+          palette: ArtworkPalette.defaultDark,
+          onTap: () {},
+        );
+
+    testWidgets('its cover is there at once when the shelf has loaded it', (tester) async {
+      _phone(tester);
+      const url = 'https://example.com/release.jpg';
+      await _warm(tester, url);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: card(url))));
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+      expect(find.byType(AnimatedOpacity), findsNothing);
+    });
+
+    testWidgets('it rests in the shelf cards\' box and shares their picture', (tester) async {
+      _phone(tester);
+      const url = 'https://example.com/shared.jpg';
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Column(children: [
+            card(url),
+            const ShelfCarousel(shelf: DetailShelf(title: 'Albums', items: [
+              DetailShelfItem(title: 'Newest', subtitle: 'Single', browseId: 'MPREb_n', imageUrl: url),
+            ])),
+          ]),
+        ),
+      ));
+
+      final box = find.descendant(of: find.byType(LatestReleaseCard), matching: find.byType(ShelfCover));
+      expect(tester.getSize(box), const Size(100, 100));
+      final fill = find.descendant(of: box, matching: find.byType(ColoredBox));
+      expect(tester.widget<ColoredBox>(fill).color, Colors.white.withValues(alpha: 0.08));
+
+      final keys = <Object>[
+        for (final image in tester.widgetList<Image>(find.byType(Image)))
+          await image.image.obtainKey(ImageConfiguration.empty),
+      ];
+      expect(keys, hasLength(2));
+      expect(keys.first, keys.last, reason: 'one request, one decode');
     });
   });
 }
