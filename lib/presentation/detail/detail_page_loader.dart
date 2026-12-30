@@ -17,6 +17,8 @@ class RouteEntrance {
   /// Never completes if the page is closed before it arrived.
   Future<void> get done => _done.future;
 
+  bool get arrived => _done.isCompleted;
+
   /// Call from `didChangeDependencies`. Only the first call does anything.
   void attach(BuildContext context) {
     if (_attached) return;

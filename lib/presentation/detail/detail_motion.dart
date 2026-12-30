@@ -73,3 +73,43 @@ class DetailBusyRing extends StatelessWidget {
     );
   }
 }
+
+/// The hand-over from skeleton to content: the first screenful fades in and
+/// rises a little, one item after the other, over one [Motion.entrance].
+///
+/// [animation] rests at 1, so whatever is built later (rows scrolled to, the
+/// page come back to) is simply there.
+class DetailReveal extends StatelessWidget {
+  const DetailReveal({super.key, required this.animation, required this.index, required this.child});
+
+  /// Items past the first screenful do not move.
+  static const int count = 10;
+  static const double _rise = 12;
+  static const double _share = 0.55;
+
+  final Animation<double> animation;
+
+  /// Place of the item among those arriving, from the top.
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (index >= count) return child;
+    final start = index * (1 - _share) / (count - 1);
+    final mine = animation.drive(
+      CurveTween(curve: Interval(start, start + _share, curve: Motion.enter)),
+    );
+    return FadeTransition(
+      opacity: mine,
+      child: AnimatedBuilder(
+        animation: mine,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, _rise * (1 - mine.value)),
+          child: child,
+        ),
+        child: child,
+      ),
+    );
+  }
+}

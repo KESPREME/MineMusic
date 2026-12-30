@@ -15,6 +15,7 @@ import '../presentation/detail/detail_palette.dart';
 import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../core/navigation/root_navigator.dart';
+import '../design/tokens/motion.dart';
 import '../services/auth_service.dart';
 import '../widgets/account_button.dart';
 import '../widgets/themed_settings_screen.dart';
@@ -121,6 +122,11 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
   /// Play or Shuffle pressed while the songs were on their way.
   final PendingPlay _pending = PendingPlay();
 
+  /// The skeleton's hand-over to the content, once for the page.
+  late final AnimationController _reveal =
+      AnimationController(vsync: this, duration: Motion.entrance, value: 1);
+  bool _revealed = false;
+
   @override
   void initState() {
     super.initState();
@@ -147,6 +153,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     _colours.dispose();
     _palette.dispose();
     _entrance.dispose();
+    _reveal.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -182,6 +189,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
       _isLoading = false;
     });
     _palette.show(_resolvedArtistImage);
+    if (page.failure == null) {
+      // Only over a skeleton that was seen: an answer that beat the page in
+      // needs no entrance of its own.
+      if (!_revealed && _entrance.arrived && !MediaQuery.disableAnimationsOf(context)) {
+        _reveal.forward(from: 0);
+      }
+      _revealed = true;
+    }
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null && _topSongs.isNotEmpty) _play(asked);
   }
@@ -529,19 +544,23 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                 // Latest release
                 if (_latestRelease case final latest?)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 8.0),
-                      child: LatestReleaseCard(
-                        key: const ValueKey('artist_latest_release'),
-                        title: latest.item.title,
-                        imageUrl: latest.item.imageUrl,
-                        eyebrow: _releaseEyebrow(latest.kind, latest.item.subtitle),
-                        caption: 'Latest release',
-                        palette: artPalette,
-                        onTap: () => openDetailShelfItem(
-                          context,
-                          latest.item,
-                          artistNameHint: _resolvedArtistName,
+                    child: DetailReveal(
+                      animation: _reveal,
+                      index: 0,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: LatestReleaseCard(
+                          key: const ValueKey('artist_latest_release'),
+                          title: latest.item.title,
+                          imageUrl: latest.item.imageUrl,
+                          eyebrow: _releaseEyebrow(latest.kind, latest.item.subtitle),
+                          caption: 'Latest release',
+                          palette: artPalette,
+                          onTap: () => openDetailShelfItem(
+                            context,
+                            latest.item,
+                            artistNameHint: _resolvedArtistName,
+                          ),
                         ),
                       ),
                     ),
@@ -550,33 +569,46 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                 // "Top songs" horizontal 4-row pager grid, 20 at most
                 if (_topSongs.isNotEmpty)
                   SliverToBoxAdapter(
-                    child: Selector<MusicProvider, ({Track? currentTrack, bool isPlaying})>(
-                      selector: (_, mp) => (
-                        currentTrack: mp.currentTrack,
-                        isPlaying: mp.isPlaying,
-                      ),
-                      builder: (context, playbackState, _) => TopSongsPagerGrid(
-                        songs: _shownSongs,
-                        onSongTap: (queue, index) {
-                          context.read<MusicProvider>().playTrackList(queue, initialIndex: index);
+                    child: DetailReveal(
+                      key: const PageStorageKey('top-songs'),
+                      animation: _reveal,
+                      index: 1,
+                      child: Selector<MusicProvider, ({Track? currentTrack, bool isPlaying})>(
+                        // Nothing to the grid unless the song is one of its own.
+                        selector: (_, mp) {
+                          final current = mp.currentTrack;
+                          final here = current != null && _shownSongs.any((s) => s.isSameTrackAs(current));
+                          return (currentTrack: here ? current : null, isPlaying: here && mp.isPlaying);
                         },
-                        currentTrack: playbackState.currentTrack,
-                        isPlaying: playbackState.isPlaying,
-                        accentColor: accentColor,
-                        palette: artPalette,
+                        builder: (context, playbackState, _) => TopSongsPagerGrid(
+                          songs: _shownSongs,
+                          onSongTap: (queue, index) {
+                            context.read<MusicProvider>().playTrackList(queue, initialIndex: index);
+                          },
+                          currentTrack: playbackState.currentTrack,
+                          isPlaying: playbackState.isPlaying,
+                          accentColor: accentColor,
+                          palette: artPalette,
+                        ),
                       ),
                     ),
                   ),
 
                 // Albums, Singles & EPs, Featured on, Playlists, Fans might
-                // also like - each with Show all past five items.
-                for (final shelf in _shelves)
-                  SliverToBoxAdapter(
+                // also like - each with Show all past five items. Lazy, and
+                // each keyed so it keeps its place sideways.
+                SliverList.builder(
+                  itemCount: _shelves.length,
+                  itemBuilder: (context, i) => DetailReveal(
+                    key: PageStorageKey('shelf:$i:${_shelves[i].title}'),
+                    animation: _reveal,
+                    index: 2 + i,
                     child: ShelfCarousel(
-                      shelf: shelf,
+                      shelf: _shelves[i],
                       artistNameHint: _resolvedArtistName,
                     ),
                   ),
+                ),
 
                 // About, then the listener stats, at the end (BitChord order).
                 if (_description != null && _description!.isNotEmpty)

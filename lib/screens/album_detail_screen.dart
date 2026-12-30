@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/track.dart';
 import '../presentation/detail/album_page.dart';
@@ -104,6 +105,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
   /// Play or Shuffle pressed while the songs were on their way.
   final PendingPlay _pending = PendingPlay();
 
+  /// The skeleton's hand-over to the rows, once for the page.
+  late final AnimationController _reveal =
+      AnimationController(vsync: this, duration: Motion.entrance, value: 1);
+  bool _revealed = false;
+
+  /// The list as ordered and filtered, worked out when one of the three
+  /// changes rather than on every build.
+  ({List<Track> tracks, AlbumSort sort, String query})? _listedFor;
+  List<Track> _queue = const [];
+  List<_Row> _rows = const [];
+  int _seconds = 0;
+
   @override
   void initState() {
     super.initState();
@@ -145,6 +158,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     _palette.dispose();
     _canvas.dispose();
     _entrance.dispose();
+    _reveal.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -188,6 +202,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
       _failure = null;
       _adoptTrackMetadata();
     });
+    // Only over a skeleton that was seen: an answer that beat the page in needs
+    // no entrance of its own.
+    if (!_revealed && _entrance.arrived && !MediaQuery.disableAnimationsOf(context)) {
+      _reveal.forward(from: 0);
+    }
+    _revealed = true;
     _startCanvas();
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null) _play(asked);
@@ -259,26 +279,34 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
         .replaceAll('ç', 'c');
   }
 
-  /// The album in the chosen order. Identity-stable (the same Track objects),
-  /// so row numbers keyed by identity survive a sort.
-  List<Track> _sortedTracks() => sortAlbumTracks(_tracks, _sort);
-
-  List<Track> _getFilteredTracks() {
-    final sorted = _sortedTracks();
-    final query = _searchQuery.trim();
-    if (query.isEmpty) return sorted;
-    final q = _normalize(query);
-    return sorted.where((t) =>
-        _normalize(t.trackName).contains(q) ||
-        _normalize(t.artistName).contains(q)).toList();
+  /// The album in the chosen order: what Play, the queue and the rows follow.
+  List<Track> _sortedTracks() {
+    _list();
+    return _queue;
   }
-  int _totalSeconds() {
-    var total = 0;
-    for (final t in _tracks) {
-      final ms = t.durationMs;
-      if (ms != null && ms > 0) total += (ms / 1000).round();
+
+  void _list() {
+    final wanted = (tracks: _tracks, sort: _sort, query: _searchQuery.trim());
+    if (wanted == _listedFor) return;
+    if (!identical(_listedFor?.tracks, _tracks)) {
+      _seconds = 0;
+      for (final t in _tracks) {
+        final ms = t.durationMs;
+        if (ms != null && ms > 0) _seconds += (ms / 1000).round();
+      }
     }
-    return total;
+    _listedFor = wanted;
+    // By position, not by song: a track listed twice keeps both its numbers.
+    final positions = sortAlbumPositions(_tracks, _sort);
+    _queue = _sort == AlbumSort.albumOrder ? _tracks : [for (final p in positions) _tracks[p]];
+    final q = _normalize(wanted.query);
+    _rows = [
+      for (var i = 0; i < positions.length; i++)
+        if (q.isEmpty ||
+            _normalize(_queue[i].trackName).contains(q) ||
+            _normalize(_queue[i].artistName).contains(q))
+          (track: _queue[i], number: positions[i] + 1, queueIndex: i),
+    ];
   }
 
   ReleaseDownloadState _downloadState(MusicProvider mp) {
@@ -337,12 +365,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
   }
 
   String _formatTotalDuration() {
-    int totalSec = 0;
-    for (final t in _tracks) {
-      if (t.durationMs != null && t.durationMs! > 0) {
-        totalSec += (t.durationMs! / 1000).round();
-      }
-    }
+    final totalSec = _seconds;
     if (totalSec <= 0) return '${_tracks.length} songs';
     final mins = (totalSec / 60).round();
     if (mins < 60) {
@@ -584,20 +607,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     );
   }
 
-  Widget _trackRow({
-    required Track track,
-    required List<Track> order,
-    required Map<Track, int> numberOf,
-    required ArtworkPalette pal,
-  }) {
+  Widget _trackRow({required _Row row, required ArtworkPalette pal}) {
     final accent = pal.accent;
-    final number = numberOf[track] ?? 0;
+    final track = row.track;
+    final number = row.number;
+    final order = _queue;
     return RepaintBoundary(
       child: Selector<MusicProvider, ({bool isCurrent, bool isPlaying})>(
-        selector: (_, mp) => (
-          isCurrent: track.isSameTrackAs(mp.currentTrack),
-          isPlaying: mp.isPlaying,
-        ),
+        // Play and pause concern the current row only; the others do not move.
+        selector: (_, mp) {
+          final current = track.isSameTrackAs(mp.currentTrack);
+          return (isCurrent: current, isPlaying: current && mp.isPlaying);
+        },
         builder: (context, st, _) {
           final current = st.isCurrent;
           final duration = track.durationText;
@@ -608,7 +629,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
               color: current ? accent.withValues(alpha: 0.12) : Colors.transparent,
               child: InkWell(
                 // The queue is the album in the order SHOWN, from this row.
-                onTap: () => _playFrom(order, order.indexWhere((t) => identical(t, track))),
+                onTap: () => _playFrom(order, row.queueIndex),
                 splashColor: Colors.white.withValues(alpha: 0.08),
                 highlightColor: Colors.white.withValues(alpha: 0.04),
                 child: Padding(
@@ -725,22 +746,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     // block always sits over the fade and never over the picture's subject.
     final heroH = (media.size.width / 0.92).clamp(media.padding.top + 56 + 262, 560.0);
     _headerHeight = heroH;
-    final displayedTracks = _getFilteredTracks();
-    final order = _sortedTracks();
+    _list();
+    final rows = _rows;
     final title = _resolvedTitle ?? widget.albumName;
-
-    // Track numbers once per build, by identity: indexOf per row was O(n^2)
-    // and numbered a repeated track by its first appearance.
-    final numberOf = Map<Track, int>.identity();
-    for (var i = 0; i < _tracks.length; i++) {
-      numberOf[_tracks[i]] = i + 1;
-    }
+    final hasAbout = _resolvedDescription != null && _resolvedDescription!.isNotEmpty;
+    // Where each block stands among those arriving after the skeleton.
+    final firstRow = hasAbout ? 1 : 0;
 
     final metadataLine = releaseMetaLine(
       kind: _resolvedKind ?? 'Album',
       year: _resolvedYear,
       trackCount: _tracks.length,
-      totalSeconds: _totalSeconds(),
+      totalSeconds: _seconds,
     );
 
     final dl = _downloadState(musicProvider);
@@ -808,16 +825,20 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
               else if (_failure != null && _tracks.isEmpty)
                 SliverToBoxAdapter(child: _errorView(musicProvider, pal.accent))
               else ...[
-                if (_resolvedDescription != null && _resolvedDescription!.isNotEmpty)
+                if (hasAbout)
                   SliverToBoxAdapter(
-                    child: AboutSection(
-                      title: 'About the album',
-                      text: _resolvedDescription!,
-                      accentColor: pal.accent,
+                    child: DetailReveal(
+                      animation: _reveal,
+                      index: 0,
+                      child: AboutSection(
+                        title: 'About the album',
+                        text: _resolvedDescription!,
+                        accentColor: pal.accent,
+                      ),
                     ),
                   ),
 
-                if (_isSearching && displayedTracks.isEmpty)
+                if (_isSearching && rows.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 28),
@@ -834,13 +855,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                   padding: const EdgeInsets.only(top: 8, bottom: 8),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
-                      (context, index) => _trackRow(
-                        track: displayedTracks[index],
-                        order: order,
-                        numberOf: numberOf,
-                        pal: pal,
+                      (context, index) => DetailReveal(
+                        key: ValueKey('row:${rows[index].number}'),
+                        animation: _reveal,
+                        index: firstRow + index,
+                        child: _trackRow(row: rows[index], pal: pal),
                       ),
-                      childCount: displayedTracks.length,
+                      childCount: rows.length,
                       addRepaintBoundaries: true,
                       addAutomaticKeepAlives: false,
                     ),
@@ -849,40 +870,50 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
                 // Runtime summary and the (p) line
                 SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _formatTotalDuration(),
-                          style: AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.5),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+                  child: DetailReveal(
+                    animation: _reveal,
+                    index: firstRow + rows.length,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _formatTotalDuration(),
+                            style: AppFont.style(
+                              color: Colors.white.withValues(alpha: 0.5),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          // The year only when the page said it.
-                          _resolvedYear != null
-                              ? '℗ $_resolvedYear ${_resolvedArtist ?? title}'
-                              : '℗ ${_resolvedArtist ?? title}',
-                          style: AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.35),
-                            fontSize: 12,
+                          const SizedBox(height: 4),
+                          Text(
+                            // The year only when the page said it.
+                            _resolvedYear != null
+                                ? '℗ $_resolvedYear ${_resolvedArtist ?? title}'
+                                : '℗ ${_resolvedArtist ?? title}',
+                            style: AppFont.style(
+                              color: Colors.white.withValues(alpha: 0.35),
+                              fontSize: 12,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
 
-                // More by the artist / You might also like / Other versions
-                for (final shelf in _shelves)
-                  SliverToBoxAdapter(
-                    child: ShelfCarousel(shelf: shelf, artistNameHint: _resolvedArtist),
+                // More by the artist / You might also like / Other versions.
+                // Lazy, and each keyed so it keeps its place sideways.
+                SliverList.builder(
+                  itemCount: _shelves.length,
+                  itemBuilder: (context, i) => DetailReveal(
+                    key: PageStorageKey('shelf:$i:${_shelves[i].title}'),
+                    animation: _reveal,
+                    index: firstRow + rows.length + 1 + i,
+                    child: ShelfCarousel(shelf: _shelves[i], artistNameHint: _resolvedArtist),
                   ),
+                ),
 
                 const SliverToBoxAdapter(child: SizedBox(height: 120)), // mini player + nav bar
               ],
@@ -940,25 +971,27 @@ enum AlbumSort {
   final IconData icon;
 }
 
-/// [tracks] in [sort] order. Stable (ties keep album order) and never mutates
-/// its input.
-List<Track> sortAlbumTracks(List<Track> tracks, AlbumSort sort) {
+/// One line of the list: the song, its number on the album, and its place in
+/// the queue as ordered.
+typedef _Row = ({Track track, int number, int queueIndex});
+
+/// The positions of [tracks] in [sort] order. Stable: ties keep album order.
+List<int> sortAlbumPositions(List<Track> tracks, AlbumSort sort) {
+  final positions = [for (var i = 0; i < tracks.length; i++) i];
+  int tie(int c, int a, int b) => c != 0 ? c : a.compareTo(b);
   switch (sort) {
     case AlbumSort.albumOrder:
-      return tracks;
+      break;
     case AlbumSort.title:
-      final indexed = [for (var i = 0; i < tracks.length; i++) (i, tracks[i])];
-      indexed.sort((a, b) {
-        final c = a.$2.trackName.toLowerCase().compareTo(b.$2.trackName.toLowerCase());
-        return c != 0 ? c : a.$1.compareTo(b.$1);
-      });
-      return [for (final e in indexed) e.$2];
+      positions.sort((a, b) =>
+          tie(tracks[a].trackName.toLowerCase().compareTo(tracks[b].trackName.toLowerCase()), a, b));
     case AlbumSort.duration:
-      final indexed = [for (var i = 0; i < tracks.length; i++) (i, tracks[i])];
-      indexed.sort((a, b) {
-        final c = (b.$2.durationMs ?? 0).compareTo(a.$2.durationMs ?? 0);
-        return c != 0 ? c : a.$1.compareTo(b.$1);
-      });
-      return [for (final e in indexed) e.$2];
+      positions.sort((a, b) => tie((tracks[b].durationMs ?? 0).compareTo(tracks[a].durationMs ?? 0), a, b));
   }
+  return positions;
 }
+
+/// [tracks] in [sort] order. Never mutates its input.
+List<Track> sortAlbumTracks(List<Track> tracks, AlbumSort sort) => sort == AlbumSort.albumOrder
+    ? tracks
+    : [for (final p in sortAlbumPositions(tracks, sort)) tracks[p]];
