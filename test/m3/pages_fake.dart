@@ -129,7 +129,8 @@ const moods = [
 
 Future<List<DiscoverMood>> loadMoods() async => moods;
 
-/// [page] on a phone, with what Home reads above it.
+/// [page] on a phone, with what Home reads above the app, as in the real one,
+/// so that pages opened from it find it too.
 Future<void> pumpPage(
   WidgetTester tester,
   MusicProvider music,
@@ -138,20 +139,19 @@ Future<void> pumpPage(
   double textScale = 1,
   bool rtl = false,
   bool reduced = false,
-}) =>
-    pumpHost(
-      tester,
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<MusicProvider>.value(value: music),
-          ChangeNotifierProvider<AuthService>.value(value: AuthService()),
-          ChangeNotifierProvider<HomeViewModeStore>(
-              create: (_) => HomeViewModeStore()),
-        ],
-        child: page,
-      ),
-      size: size,
-      textScale: textScale,
-      rtl: rtl,
-      reduced: reduced,
-    );
+}) async {
+  if (find.byType(MaterialApp).evaluate().isEmpty) {
+    await pumpHost(tester, const SizedBox(),
+        size: size, textScale: textScale, rtl: rtl, reduced: reduced);
+  }
+  final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      ChangeNotifierProvider<MusicProvider>.value(value: music),
+      ChangeNotifierProvider<AuthService>.value(value: AuthService()),
+      ChangeNotifierProvider<HomeViewModeStore>(
+          create: (_) => HomeViewModeStore()),
+    ],
+    child: MaterialApp(theme: app.theme, builder: app.builder, home: page),
+  ));
+}

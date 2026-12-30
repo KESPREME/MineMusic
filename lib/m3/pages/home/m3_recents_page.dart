@@ -20,7 +20,6 @@ import '../../components/m3_toolbar.dart';
 import '../../components/m3_track_row.dart' show M3RowAction;
 import '../../sheets/m3_sheet_parts.dart';
 import '../../sheets/m3_song_sheets.dart';
-import '../../tokens/m3_haptics.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
@@ -82,7 +81,6 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
     final music = _music;
     final removed = music.removeRecentlyPlayed(ids);
     if (removed.isEmpty) return;
-    M3Haptics.commit();
     showM3Snack(
       context,
       message: clearing
@@ -315,15 +313,19 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
       ]);
 
       var offset = 0;
+      final seen = <String>[];
       final groups = groupHistory(visible, music.listeningStats.lastPlayedAt(),
           widget.now ?? DateTime.now());
       for (final group in groups) {
         final from = offset;
         offset += group.tracks.length;
+        seen.add(group.label);
         slivers
           ..add(SliverToBoxAdapter(child: M3SectionHeading(group.label)))
           ..add(M3SongRows(
-            key: ValueKey('history_${group.label}_$from'),
+            // Stays the same when songs above are removed.
+            key: ValueKey('history_${group.label}_'
+                '${seen.where((l) => l == group.label).length}'),
             tracks: group.tracks,
             origin: SongSheetOrigin.history,
             onPlay: (i) => _play(visible, index: from + i),
