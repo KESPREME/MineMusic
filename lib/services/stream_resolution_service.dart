@@ -134,6 +134,9 @@ class StreamResolutionService {
   // --- In-flight coalescing ---
   final Map<String, Future<ResolvedStream?>> _inFlight = {};
 
+  // --- What the first source was asked ahead of a tap ---
+  final Map<String, (Future<LegResult?>, DateTime)> _ahead = {};
+
   // --- Sources whose link for a song failed its check ---
   final Map<String, (Set<int>, DateTime)> _rejected = {};
 
@@ -208,6 +211,36 @@ class StreamResolutionService {
     return null;
   }
 
+  /// A quiet look ahead for a song that may be tapped: one request to the first
+  /// source and no fallbacks. A resolve of the same song takes that answer as
+  /// its own, and goes on to the other sources if there is none.
+  Future<void> prefetch(ResolveRequest request) async {
+    final id = request.videoId;
+    if (cachedUrlFor(id) != null || _inFlight.containsKey(id)) return;
+    if (_ahead.containsKey(id) || _isDemoted(0)) return;
+    if (_rejectedFor(id).contains(0)) return;
+    final asked = Future.sync(() => _sources.first.ask(request));
+    _ahead[id] = (asked, DateTime.now());
+    while (_ahead.length > 8) {
+      _ahead.remove(_ahead.keys.first);
+    }
+    void drop() {
+      if (identical(_ahead[id]?.$1, asked)) _ahead.remove(id);
+    }
+
+    try {
+      if (await asked == null) drop();
+    } catch (e) {
+      drop(); // a resolve asks again, and reports what it is told
+    }
+  }
+
+  Future<LegResult?>? _takeAhead(String id) {
+    final entry = _ahead.remove(id);
+    if (entry == null) return null;
+    return DateTime.now().difference(entry.$2) > cacheTtl ? null : entry.$1;
+  }
+
   Future<ResolvedStream?> _shared(ResolveRequest request) {
     final cached = cachedUrlFor(request.videoId);
     if (cached != null) return Future.value(cached);
@@ -264,7 +297,8 @@ class StreamResolutionService {
     Future<void> ask(int i) async {
       final source = _sources[i];
       try {
-        final result = await Future.sync(() => source.ask(request));
+        final result = await ((i == 0 ? _takeAhead(id) : null) ??
+            Future.sync(() => source.ask(request)));
         if (done.isCompleted) return;
         if (result == null) {
           _failed(i, id, ResolveFailure(source.name, reason: 'no link'));
@@ -424,11 +458,14 @@ class StreamResolutionService {
   }
 
   /// Drop a bad cached URL (e.g. after a 403 mid-playback).
-  void invalidate(String videoId) => _cache.remove(videoId);
+  void invalidate(String videoId) {
+    _cache.remove(videoId);
+    _ahead.remove(videoId);
+  }
 
   /// Everything held about [videoId]: the listener is trying it afresh.
   void forget(String videoId) {
-    _cache.remove(videoId);
+    invalidate(videoId);
     _rejected.remove(videoId);
   }
 
@@ -445,6 +482,7 @@ class StreamResolutionService {
     _cache.clear();
     _inFlight.clear();
     _rejected.clear();
+    _ahead.clear();
   }
 
   int _epoch = 0;

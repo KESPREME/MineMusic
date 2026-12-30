@@ -724,6 +724,7 @@ for (final track in releases)
   int _searchGeneration = 0;
 
   void _beginSearchSession(String query, {SearchKind kind = SearchKind.songs}) {
+    _searchAheadTimer?.cancel();
     _searchGeneration++;
     _searchPhase = SearchPhase.loading;
     _activeSearchQuery = query;
@@ -734,6 +735,42 @@ for (final track in releases)
 
   bool _isCurrentSearchSession(int gen) => gen == _searchGeneration;
 
+  // The first result of a search is the likeliest tap: its link is looked for
+  // once the results have stood still for a moment.
+  static const Duration _searchSettle = Duration(milliseconds: 600);
+  Timer? _searchAheadTimer;
+  String? _searchAheadQuery;
+
+  /// One quiet request, and none offline, in low-data mode, off Wi-Fi or while
+  /// a song is loading.
+  Future<void> _prepareFirstResult(int gen) async {
+    bool wanted() =>
+        !_disposed &&
+        _isCurrentSearchSession(gen) &&
+        !_isOfflineMode &&
+        !_isLowDataMode &&
+        !_audioService.isLoading;
+    if (!wanted() || _searchedTracks.isEmpty) return;
+    final query = _activeSearchQuery.trim().toLowerCase();
+    if (query == _searchAheadQuery) return;
+    final track = _searchedTracks.first;
+    if (track.source != 'youtube' || track.id == _currentTrack?.id) return;
+    try {
+      if (await _isOnDisk(track)) return;
+      if (!await AnalysisPlatform.networkAllowed(allowCellular: false)) return;
+      if (!wanted()) return;
+      _searchAheadQuery = query;
+      await _streamResolution.prefetch(ResolveRequest(
+        videoId: track.id,
+        title: track.trackName,
+        artist: track.artistName,
+        durationMs: track.durationMs,
+      ));
+    } catch (e) {
+      if (kDebugMode) debugPrint('MusicProvider: Search prefetch failed: $e');
+    }
+  }
+
   void _finishSearchSession(
     int gen, {
     required bool hasResults,
@@ -743,6 +780,11 @@ for (final track in releases)
     _searchPhase = error != null
         ? SearchPhase.error
         : (hasResults ? SearchPhase.results : SearchPhase.empty);
+    _searchAheadTimer?.cancel();
+    if (hasResults && error == null && _activeSearchKind == SearchKind.songs) {
+      _searchAheadTimer =
+          Timer(_searchSettle, () => unawaited(_prepareFirstResult(gen)));
+    }
     notifyListeners();
   }
 
@@ -755,6 +797,7 @@ for (final track in releases)
   }
 
   void _resetSearchSession() {
+    _searchAheadTimer?.cancel();
     _searchGeneration++;
     _searchPhase = SearchPhase.idle;
     _activeSearchQuery = '';
@@ -2430,6 +2473,8 @@ for (final track in releases)
       if (state.processingState == ProcessingState.completed &&
           _currentTrack != null &&
           !_isStopping &&
+          // Another song is on its way: the one that ended is left behind.
+          !_audioService.isLoading &&
           hasPlayedMeaningfully) {
         _hasPlayedCurrentTrack = false;
         unawaited(_onSequenceRanDry());
@@ -4334,10 +4379,10 @@ for (final track in releases)
     _clearError();
 
     try {
-      // Stop current playback if any. A paused song too: left loaded, the play
-      // button sounds it under the new song's title while that one resolves.
+      // The song before goes silent now, not when the new one is ready. The
+      // player is kept: building a new one costs the new song that long.
       if (_isPlaying || _audioService.hasLoadedSource) {
-        await _audioService.stop();
+        await _audioService.silence();
       }
 
       // Set context before attempting playback
@@ -4785,7 +4830,7 @@ for (final track in releases)
     try {
       // A song still loading over a paused one leaves that one loaded too.
       if (_isPlaying || _audioService.hasLoadedSource) {
-        await _audioService.stop();
+        await _audioService.silence();
       }
       if (gen != _playbackGeneration) return;
 
@@ -7828,6 +7873,7 @@ for (final track in releases)
     _connectivityStatusSubscription?.cancel();
     _sleepTimer?.cancel();
     _playPrefetchTimer?.cancel();
+    _searchAheadTimer?.cancel();
     _downloads.dispose();
     debugPrint('MusicProvider: Disposed.');
     super.dispose();

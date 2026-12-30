@@ -1131,8 +1131,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     // A new window ends any transition in flight: both decks, gains restored.
     beforeTransport?.call();
     _nativeClip = null; // whatever a native mix had put in the old window goes with it
+    // Paused, not stopped: the player is kept for the new window. (Left playing,
+    // it would start the new source before it may be heard.)
     if (_audioPlayer.playing) {
-      await _audioPlayer.stop();
+      await _audioPlayer.pause();
     }
     await _decks.standbyIfAny?.stop();
     _activeGain = 1.0;
@@ -1323,6 +1325,28 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     bool hasNext = false,
   }) async {
     await play(filePath, isLocal: true, title: title, artist: artist, artUri: artUri, id: id, hasPrevious: hasPrevious, hasNext: hasNext);
+  }
+
+  /// Silences what is sounding, at once, and keeps the player for the song that
+  /// comes next. [stop] gives the player up, and the next song then waits for a
+  /// new one to be built.
+  Future<void> silence() async {
+    _playRequestSeq++;
+    try {
+      _sourceEpoch++;
+      _resumeWanted = false;
+      _incomingOnStandby = false;
+      _recovery.cancel();
+      beforeTransport?.call();
+      await _audioPlayer.pause();
+      await _decks.standbyIfAny?.pause();
+      if (_clipInWindow) await restoreNextAfterNativeMix();
+      _activeGain = 1.0;
+      _standbyGain = 0.0;
+    } catch (e) {
+      debugPrint('Error silencing audio: $e');
+      throw Exception('Failed to silence audio: $e');
+    }
   }
 
   Future<void> pause() async {

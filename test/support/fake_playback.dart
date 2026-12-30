@@ -196,8 +196,21 @@ class FakeAudio extends Fake implements AudioService {
 
   @override
   Future<void> stop() async {
+    released++;
     loaded = false; // the queue and index stay, as in just_audio
     _setPlaying(false);
+    final gate = stopGate;
+    stopGate = null;
+    if (gate != null) await gate.future;
+  }
+
+  /// How often the sound was cut with the player kept, and given up.
+  int silenced = 0, released = 0;
+
+  @override
+  Future<void> silence() async {
+    silenced++;
+    _setPlaying(false); // still loaded, as a paused player is
     final gate = stopGate;
     stopGate = null;
     if (gate != null) await gate.future;
