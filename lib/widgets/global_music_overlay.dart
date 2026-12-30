@@ -12,6 +12,7 @@ import '../m3/components/m3_snack.dart';
 import '../m3/player/m3_album_scope.dart';
 import '../m3/player/m3_flight.dart';
 import '../m3/player/m3_mini_bar.dart';
+import '../m3/player/m3_mini_host.dart';
 import '../m3/player/m3_player_flight.dart';
 import '../m3/tokens/m3_motion.dart';
 import '../models/track.dart';
@@ -746,7 +747,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
           }
           if (!isGlassTheme) {
             return const StepAsideForModals(
-              child: SafeArea(top: false, child: M3MiniBar()),
+              child: SafeArea(
+                  top: false, child: M3MiniAtFoot(child: M3MiniBar())),
             );
           }
 

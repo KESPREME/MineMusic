@@ -26,6 +26,8 @@ import 'm3/components/m3_nav_bar.dart';
 import 'm3/pages/home/m3_discover_page.dart';
 import 'm3/pages/home/m3_explore_page.dart';
 import 'm3/player/m3_mini_bar.dart';
+import 'm3/player/m3_mini_host.dart';
+import 'm3/components/m3_tab_stack.dart';
 import 'm3/theme/m3_theme.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'theme/amoled_theme.dart';
@@ -876,7 +878,7 @@ class _MainScreenState extends State<MainScreen> {
                     // tickers muted, nothing painted, layout untouched.
                     return CoveredGate(
                       covered: _searchCovered,
-                      child: FadeIndexedStack(
+                      child: (materialYou ? M3TabStack.new : FadeIndexedStack.new)(
                         index: state.index,
                         children: [
                           TickerMode(
@@ -953,7 +955,8 @@ class _MainScreenState extends State<MainScreen> {
   Widget _m3Shell(bool hasMiniPlayer, Widget pages) => M3BottomStack(
         resetOn: (_currentIndex, _searchMode),
         mini: hasMiniPlayer
-            ? const StepAsideForModals(child: M3MiniBar())
+            ? const StepAsideForModals(
+                child: M3MiniOverBar(child: M3MiniBar()))
             : null,
         nav: M3ClearForDiscover(
           child: StepAsideForModals(

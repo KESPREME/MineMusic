@@ -305,6 +305,10 @@ class M3BottomStack extends StatefulWidget {
   /// A new value brings the bar back, such as the tab index.
   final Object? resetOn;
 
+  /// How far the bar holds up what sits on it; nothing while it is away.
+  static double get lift => _lift;
+  static double _lift = _barHeight;
+
   @override
   State<M3BottomStack> createState() => _M3BottomStackState();
 }
@@ -318,6 +322,7 @@ class _M3BottomStackState extends State<M3BottomStack>
   void _hide(bool hidden) {
     if (hidden == _hidden) return;
     _hidden = hidden;
+    M3BottomStack._lift = hidden ? 0 : _barHeight;
     final motion = M3Motion.of(context);
     final target = hidden ? 1.0 : 0.0;
     if (motion.reduced) {
