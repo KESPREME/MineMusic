@@ -874,7 +874,20 @@ for (final track in releases)
 
   // Error Tracking for auto-failover
   int _consecutiveErrors = 0;
-  final List<String> _failedTrackIds = [];
+
+  /// The listener picked the song on screen (a tap, Next, Previous, a restored
+  /// session). Only a song the queue moved to by itself may be skipped when it
+  /// cannot play.
+  bool _currentChosen = true;
+
+  /// The next move inside the player's window is the listener's.
+  bool _listenerStepped = false;
+
+  /// The song that could not be loaded: trying it again starts from nothing.
+  String? _failedSongId;
+
+  /// How many songs in a row the queue may skip by itself.
+  static const int _maxAutoSkips = 3;
 
   // Discovery Caching (TTL based)
   final Map<String, DateTime> _discoveryCacheTimes = {};
@@ -2481,7 +2494,8 @@ for (final track in releases)
     final due = _awaitingNetwork;
     _awaitingNetwork = null;
     if (due == null || due.generation != _playbackGeneration || _isPlaying) return;
-    unawaited(_playTrackInternal(due.track, setContext: false, clearQueue: false));
+    unawaited(_playTrackInternal(due.track,
+        setContext: false, clearQueue: false, byListener: _currentChosen));
   }
 
   /// Whether what a skip leads to can sound without a connection. Asked before
@@ -2507,10 +2521,14 @@ for (final track in releases)
     if (_disposed) return;
     switch (why) {
       case RecoveryStop.unplayable:
+        if (_currentChosen) {
+          unawaited(_stayOnFailed(_couldNotPlay));
+          return;
+        }
         _tell("Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.");
         // The window holds the dead item: build a new one from the queue.
         _windowIsStale = true;
-        unawaited(skipToNext());
+        unawaited(skipToNext(byListener: false));
       case RecoveryStop.repeatedFailures:
         _tell("Several songs in a row couldn't be played. Playback paused.");
       case RecoveryStop.unreachable:
@@ -2754,7 +2772,9 @@ for (final track in releases)
     // A replay of the same track is a new play, not more of the last one.
     listeningStats.onTrackChanged(null);
     await playTrack(t,
-        playlistTracks: _currentPlayingTracks, playlistId: _currentPlaylistId);
+        playlistTracks: _currentPlayingTracks,
+        playlistId: _currentPlaylistId,
+        byListener: false);
   }
 
   void _setPlaybackContext(List<Track>? tracks,
@@ -2955,7 +2975,7 @@ for (final track in releases)
           debugPrint(
               'MusicProvider: End of Downloaded List -> Looping to start');
         _playOfflineTrackInternal(list[0],
-            setContext: false, clearQueue: false);
+            setContext: false, clearQueue: false, byListener: false);
       } else if (_autoplayEnabled && !_suppressAutoplayOnce) {
         if (_queue.isNotEmpty) {
           final next = _queue.removeAt(0);
@@ -3373,7 +3393,8 @@ for (final track in releases)
   Future<void> _playTrackInternal(Track track,
       {bool setContext = true,
       bool clearQueue = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = false}) async {
     if (setContext) {
       _setPlaybackContext(_currentPlayingTracks,
           playlistId: _currentPlaylistId, clearQueue: clearQueue);
@@ -3393,14 +3414,16 @@ for (final track in releases)
         await playOfflineTrack(track,
             setContext: setContext,
             clearQueue: setContext ? clearQueue : false,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
       } else {
         await playTrack(track,
             playlistTracks: _currentPlayingTracks,
             playlistId: _currentPlaylistId,
             setContext: setContext,
             clearQueue: setContext ? clearQueue : false,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
       }
     } catch (e) {
       debugPrint("Error in _playTrackInternal: $e");
@@ -3699,6 +3722,8 @@ for (final track in releases)
         mix.incomingId == next.id;
 
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
+    _currentChosen = _listenerStepped;
+    _listenerStepped = false;
     _windowIsStale = false; // the player moved there itself
     listeningStats.onTrackChanged(_currentTrack);
     // A new current track clears the dry-window latch, so whichever track
@@ -3988,7 +4013,7 @@ for (final track in releases)
   /// previous song's (stop() keeps them), so skip and previous must not use them.
   bool _windowIsStale = false;
 
-  Future<void> skipToNext() async {
+  Future<void> skipToNext({bool byListener = true}) async {
     debugPrint('MusicProvider: SkipNext requested.');
     if (_currentTrack != null && _cutOff && !await _nextIsOnPhone()) {
       _tell("$_offlineReason The next song isn't on this phone.");
@@ -4021,6 +4046,7 @@ for (final track in releases)
     // branch at all, so it was skipped over entirely.
     if (!_windowIsStale && _audioService.hasNextInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: skip inside window');
+      _listenerStepped = byListener;
       await _audioService.seekToNextInWindow();
       return;
     }
@@ -4066,7 +4092,8 @@ for (final track in releases)
         _autoplayQueue.first.id == resolved.id) {
       _autoplayQueue.removeAt(0);
     }
-    await _playTrackInternal(resolved, setContext: false, clearQueue: false);
+    await _playTrackInternal(resolved,
+        setContext: false, clearQueue: false, byListener: byListener);
     notifyListeners();
   }
 
@@ -4091,6 +4118,7 @@ for (final track in releases)
     // seek inside its own window — instant, and no re-resolve.
     if (!_windowIsStale && _audioService.hasPreviousInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: previous inside window');
+      _listenerStepped = true;
       await _audioService.seekToPreviousInWindow();
       return;
     }
@@ -4099,7 +4127,7 @@ for (final track in releases)
     if (isRealCuratedPlaylist && _currentIndex > 0) {
       final prevTrack = list[_currentIndex - 1];
       if (_cutOff && await _refusedOffline(prevTrack)) return;
-      await _playTrackInternal(prevTrack, setContext: false);
+      await _playTrackInternal(prevTrack, setContext: false, byListener: true);
       return;
     }
 
@@ -4112,14 +4140,17 @@ for (final track in releases)
         _queue.insert(0, _currentTrack!);
       }
       await _playTrackInternal(prevTrack,
-          setContext: false, clearQueue: false, recordHistory: false);
+          setContext: false,
+          clearQueue: false,
+          recordHistory: false,
+          byListener: true);
       notifyListeners();
       return;
     }
 
     // 3. Fallback: if in curated playlist and repeat is on, wrap around to last track
     if (isRealCuratedPlaylist && _repeatMode != RepeatMode.off && list.isNotEmpty) {
-      await _playTrackInternal(list.last, setContext: false);
+      await _playTrackInternal(list.last, setContext: false, byListener: true);
       return;
     }
 
@@ -4172,6 +4203,7 @@ for (final track in releases)
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+    bool byListener = true,
   }) async {
     final isQueueRowPlayback = !setContext && !clearQueue;
 
@@ -4255,7 +4287,8 @@ for (final track in releases)
         await playOfflineTrack(track,
             setContext: false, // set above: a playlist stays that playlist
             clearQueue: clearQueue,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
         return;
       }
 
@@ -4286,6 +4319,8 @@ for (final track in releases)
       }
 
       _currentTrack = sanitizedTrack;
+      _currentChosen = byListener;
+      _listenerStepped = false;
       _windowIsStale = true;
       // Time and length belong to the song before: the lyric lookup below must
       // not take its length, nor the scrubber its position.
@@ -4345,6 +4380,14 @@ for (final track in releases)
       }
 
       _playableHead = effectiveTrack;
+
+      // Tried again after failing: no link, no session id and no verdict is
+      // carried over from the last time.
+      if (_failedSongId == sanitizedTrack.id) {
+        _failedSongId = null;
+        _streamResolution.forget(playableId);
+        _innerTubeService.forgetPlaybackSession();
+      }
 
       // A Spotify song's file is under the id just found for it.
       if (track.source == 'spotify') {
@@ -4557,7 +4600,6 @@ for (final track in releases)
             'MusicProvider: Successfully started playback of ${effectiveTrack.trackName}');
       }
       _consecutiveErrors = 0; // Reset error count on success
-      _failedTrackIds.remove(effectiveTrack.id);
     } catch (e, s) {
       if (gen != _playbackGeneration) {
         if (kDebugMode) {
@@ -4573,14 +4615,12 @@ for (final track in releases)
         debugPrint('Stack trace: $s');
       }
       final message = 'Failed to play ${track.trackName}: ${e.toString()}';
-      if (isQueueRowPlayback) {
-        _errorMessage =
-            message.length > 150 ? '${message.substring(0, 147)}...' : message;
-        notifyListeners();
-        rethrow;
+      if (_cutOff && !_isOnPhone(track) && !isQueueRowPlayback) {
+        return _waitForNetwork(track);
       }
-      if (_cutOff && !_isOnPhone(track)) return _waitForNetwork(track);
-      await _handlePlaybackError(message);
+      await _handlePlaybackError(message, chosen: byListener);
+      // A queue row the listener tapped stays in the queue.
+      if (isQueueRowPlayback && byListener) rethrow;
     }
   }
 
@@ -4588,7 +4628,8 @@ for (final track in releases)
       {bool setContext = true,
       bool clearQueue = true,
       List<Track>? contextList,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = true}) async {
     bool knownOffline =
         track.source == 'local' || _downloads.metadata.containsKey(track.id);
 
@@ -4598,7 +4639,8 @@ for (final track in releases)
           playlistId: _currentPlaylistId,
           setContext: setContext,
           clearQueue: clearQueue,
-          recordHistory: recordHistory);
+          recordHistory: recordHistory,
+          byListener: byListener);
       return;
     }
 
@@ -4624,14 +4666,16 @@ for (final track in releases)
         setContext: setContext,
         clearQueue: clearQueue,
         contextList: contextList,
-        recordHistory: recordHistory);
+        recordHistory: recordHistory,
+        byListener: byListener);
   }
 
   Future<void> _playOfflineTrackInternal(Track track,
       {bool setContext = true,
       bool clearQueue = true,
       List<Track>? contextList,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = true}) async {
     // A file started from the Library screens comes straight here: an online
     // song still resolving must not replace it.
     final gen = ++_playbackGeneration;
@@ -4650,6 +4694,8 @@ for (final track in releases)
 
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
+    _currentChosen = byListener;
+    _listenerStepped = false;
     _windowIsStale = true;
     _announceOnce(() {
       _paletteService.clear();
@@ -4725,7 +4771,8 @@ for (final track in releases)
                   : null,
               playlistId: _currentPlaylistId,
               setContext: setContext,
-              clearQueue: clearQueue);
+              clearQueue: clearQueue,
+              byListener: byListener);
           return;
         }
 
@@ -4793,7 +4840,8 @@ for (final track in releases)
         debugPrint('Stack trace: $s');
       }
       await _handlePlaybackError(
-          'Failed to play offline track: ${e.toString()}');
+          'Failed to play offline track: ${e.toString()}',
+          chosen: byListener);
     }
   }
 
@@ -5130,7 +5178,14 @@ for (final track in releases)
     }
   }
 
-  Future<void> _handlePlaybackError(String message) async {
+  static const String _couldNotPlay =
+      "Couldn't play this song. Tap play to try again.";
+
+  /// A song that cannot play. One the listener picked stays on screen, paused,
+  /// for them to try again: it is never replaced with another. One the queue
+  /// reached by itself is skipped, a few in a row at most.
+  Future<void> _handlePlaybackError(String message,
+      {required bool chosen}) async {
     debugPrint("Playback Error: $message");
 
     // Dummy padding sources (silent WAV) must never count as track failures —
@@ -5141,31 +5196,35 @@ for (final track in releases)
       return;
     }
 
-    // Same track already failed recently: do not loop on it.
-    if (_failedTrackIds.contains(id)) {
-      await stopTrack();
-      return;
-    }
-    _failedTrackIds.add(id);
-    if (_failedTrackIds.length > 20)
-      _failedTrackIds.remove(_failedTrackIds.first);
-
-    _errorMessage =
-        message.length > 150 ? '${message.substring(0, 147)}...' : message;
-
-    // Automatic Failover: If it's an online track and we have a next one, try skipping
-    if (!_isOfflineTrack && !_isOfflineMode && _networkService.isConnected) {
-      _consecutiveErrors++;
-      if (_consecutiveErrors <= 1) {
-        if (kDebugMode)
-          debugPrint("MusicProvider: Attempting auto-skip after error...");
-        skipToNext();
+    if (!chosen &&
+        !_isOfflineTrack &&
+        !_isOfflineMode &&
+        _networkService.isConnected) {
+      if (++_consecutiveErrors <= _maxAutoSkips) {
+        _tell("Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.");
+        _windowIsStale = true;
+        unawaited(skipToNext(byListener: false));
         return;
       }
+      _consecutiveErrors = 0;
+      await _stayOnFailed(
+          "Several songs in a row couldn't be played. Playback paused.");
+      return;
     }
+    await _stayOnFailed(_couldNotPlay);
+  }
 
-    await stopTrack();
-    _consecutiveErrors = 0; // Reset
+  /// Stops on the current song, its queue and context as they are.
+  Future<void> _stayOnFailed(String message) async {
+    final gen = _playbackGeneration;
+    _failedSongId = _currentTrack?.id;
+    // Whatever the player holds is not this song.
+    _windowIsStale = true;
+    if (_audioService.hasLoadedSource) await _audioService.stop();
+    if (gen != _playbackGeneration) return; // something else was picked
+    _isPlaying = false;
+    _position = Duration.zero;
+    _tell(message);
   }
 
   // --- Queue Management ---
@@ -5871,7 +5930,8 @@ for (final track in releases)
         return true;
       } catch (e) {
         if (!superseded()) {
-          await _handlePlaybackError("Error playing offline file.");
+          await _handlePlaybackError("Error playing offline file.",
+              chosen: true);
         }
         return true;
       }

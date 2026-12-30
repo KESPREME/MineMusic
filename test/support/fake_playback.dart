@@ -285,6 +285,8 @@ class QuietInnerTube extends Fake implements InnerTubeService {
   @override
   Future<void> warmUp() async {}
   @override
+  void forgetPlaybackSession() {}
+  @override
   Future<List<Track>> getRadioTracks(String videoId, {int limit = 15}) async =>
       <Track>[];
   @override
