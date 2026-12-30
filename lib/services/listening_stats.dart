@@ -17,6 +17,12 @@
 // Private by construction: the log lives in this device's preferences and is
 // never sent anywhere.
 //
+// A stored log is never written over unread. One this build cannot read (damaged,
+// or written by a newer version) is first set aside under [asideKey], and is
+// taken back in as soon as it can be read. There is one such copy: with the
+// slot taken by another log, the stored one is left where it is and nothing is
+// saved. A bad entry costs that entry, and is written back as it was.
+//
 // Known gap, stated rather than hidden: a session still open when the process is
 // killed is lost, because it is only written when it closes.
 
@@ -115,6 +121,9 @@ class ListeningStats extends ChangeNotifier {
 
   /// The play log.
   static const String logKey = 'listening_log_v1';
+
+  /// A log this build could not read.
+  static const String asideKey = '${logKey}_unreadable';
 
   /// A single session longer than this is a clock jump (time zone change, a
   /// device clock corrected by the network), not listening. It is capped.
@@ -314,102 +323,113 @@ class ListeningStats extends ChangeNotifier {
     _loading = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-
-      final legacy = prefs.getString(storageKey);
-      if (legacy != null) {
-        try {
-          final json = jsonDecode(legacy);
-          if (json is Map<String, dynamic> &&
-              json['y'] is int &&
-              json['ms'] is int &&
-              (json['ms'] as int) >= 0) {
-            final y = json['y'] as int;
-            _untrackedMs[y] = (_untrackedMs[y] ?? 0) + (json['ms'] as int);
-          }
-        } catch (_) {}
-        // Folded into the log below; the old key is not read twice.
-        await prefs.remove(storageKey);
-      }
+      final clears = _clears;
 
       final raw = prefs.getString(logKey);
-      if (raw != null) {
-        final json = jsonDecode(raw);
-        if (json is Map<String, dynamic> && json['v'] == 1) {
-          final tracks = json['tracks'];
-          if (tracks is Map<String, dynamic>) {
-            tracks.forEach((id, value) {
-              if (value is Map<String, dynamic>) {
-                _tracks.putIfAbsent(id, () => ListenedTrack.fromJson(id, value));
-              }
-            });
-          }
-          final untracked = json['untracked'];
-          if (untracked is Map<String, dynamic>) {
-            untracked.forEach((y, ms) {
-              final year = int.tryParse(y);
-              if (year != null && ms is int && ms >= 0) {
-                _untrackedMs[year] = (_untrackedMs[year] ?? 0) + ms;
-              }
-            });
-          }
-          final plays = json['plays'];
-          if (plays is List) {
-            final restored = <PlayRecord>[];
-            for (final p in plays) {
-              if (p is List && p.length >= 2 && p[0] is int && p[1] is int) {
-                final id = p.length > 2 ? p[2] as String? : null;
-                restored.add(PlayRecord(
-                  startMs: (p[0] as int) * 1000,
-                  ms: p[1] as int,
-                  trackId: id,
-                ));
-              }
-            }
-            // Restored plays are older than anything recorded this session.
-            _records.insertAll(0, restored);
-            final open = _openRecord;
-            if (open != null) _openRecord = open + restored.length;
-          }
-        }
+      var log = raw == null ? null : _StoredLog.parse(raw);
+      final aside = prefs.getString(asideKey);
+      if (raw != null && log == null && raw != aside) {
+        // No copy, no "read": nothing may be saved over the only one.
+        if (aside != null || !await prefs.setString(asideKey, raw)) return;
       }
-      if (legacy != null) _dirtyBeforeLoad = true;
+      final recovered =
+          aside == null || aside == raw ? null : _StoredLog.parse(aside);
+      if (recovered != null) log = recovered..add(log);
+
+      final legacy = prefs.getString(storageKey);
+      final legacyTotal = legacy == null ? null : _legacyTotal(legacy);
+      // Cleared while this was being read: what was read is gone.
+      if (clears != _clears) return;
+
+      if (log != null) _restore(log);
+      if (legacyTotal != null) {
+        final (year, ms) = legacyTotal;
+        _untrackedMs[year] = (_untrackedMs[year] ?? 0) + ms;
+      }
+      _loaded = true;
+
+      final owed = _dirtyBeforeLoad || legacyTotal != null || recovered != null;
+      _dirtyBeforeLoad = false;
+      // The old places go only once what they held is in the log on disk.
+      if (owed && await _persist()) {
+        if (legacyTotal != null) await prefs.remove(storageKey);
+        if (recovered != null) await prefs.remove(asideKey);
+      }
+      notifyListeners();
     } catch (e) {
       debugPrint('ListeningStats: load failed: $e');
+    } finally {
+      _loading = false;
     }
-    _loaded = true;
-    if (_dirtyBeforeLoad) {
-      _dirtyBeforeLoad = false;
-      _persist();
-    }
-    notifyListeners();
   }
+
+  /// The old minutes-only total, as (year, ms). Null when it cannot be read; it
+  /// then stays where it is.
+  static (int, int)? _legacyTotal(String raw) {
+    try {
+      final json = jsonDecode(raw);
+      if (json is Map<String, dynamic> &&
+          json['y'] is int &&
+          json['ms'] is int &&
+          (json['ms'] as int) >= 0) {
+        return (json['y'] as int, json['ms'] as int);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _restore(_StoredLog log) {
+    log.tracks.forEach((id, t) => _tracks.putIfAbsent(id, () => t));
+    log.untracked.forEach((year, ms) {
+      _untrackedMs[year] = (_untrackedMs[year] ?? 0) + ms;
+    });
+    // Restored plays are older than anything recorded this session.
+    _records.insertAll(0, log.plays);
+    final open = _openRecord;
+    if (open != null) _openRecord = open + log.plays.length;
+    _badPlays = log.badPlays;
+    _badTracks = log.badTracks;
+    _badUntracked = log.badUntracked;
+  }
+
+  /// Stored entries this build cannot read, written back as they were.
+  List<Object?> _badPlays = const [];
+  Map<String, Object?> _badTracks = const {};
+  Map<String, Object?> _badUntracked = const {};
+
+  /// Moved on by [clear], so that a read in progress knows to drop what it read.
+  int _clears = 0;
 
   /// Something changed before the stored log was read: write once after it is.
   bool _dirtyBeforeLoad = false;
 
-  Future<void> _persist() async {
+  /// True when the log is on disk as it stands.
+  Future<bool> _persist() async {
     // Never write before the stored log has been read: the write would replace
     // years of plays with this session's, and the read would then count this
     // session twice.
     if (!_loaded) {
       _dirtyBeforeLoad = true;
-      return;
+      return false;
     }
     try {
       final prefs = await SharedPreferences.getInstance();
       final used = {for (final r in _records) r.trackId}..remove(null);
-      await prefs.setString(
+      return await prefs.setString(
         logKey,
         jsonEncode({
           'v': 1,
           'tracks': {
+            ..._badTracks,
             for (final id in used)
               if (_tracks[id] != null) id: _tracks[id]!.toJson(),
           },
           'untracked': {
+            ..._badUntracked,
             for (final e in _untrackedMs.entries) '${e.key}': e.value,
           },
           'plays': [
+            ..._badPlays,
             for (final r in _records)
               [
                 r.startMs ~/ 1000,
@@ -421,6 +441,7 @@ class ListeningStats extends ChangeNotifier {
       );
     } catch (e) {
       debugPrint('ListeningStats: save failed: $e');
+      return false;
     }
   }
 
@@ -429,13 +450,95 @@ class ListeningStats extends ChangeNotifier {
     _records.clear();
     _tracks.clear();
     _untrackedMs.clear();
+    _badPlays = const [];
+    _badTracks = const {};
+    _badUntracked = const {};
     _openRecord = null;
+    _clears++;
+    // Nothing stored is wanted any more, so the log may be written again.
+    _loaded = true;
+    _dirtyBeforeLoad = false;
     if (_openedAt != null) _openedAt = _clock();
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(logKey);
       await prefs.remove(storageKey);
+      await prefs.remove(asideKey);
     } catch (_) {}
+  }
+}
+
+/// A stored log, read entry by entry.
+class _StoredLog {
+  final List<PlayRecord> plays = [];
+  final Map<String, ListenedTrack> tracks = {};
+  final Map<int, int> untracked = {};
+  final List<Object?> badPlays = [];
+  final Map<String, Object?> badTracks = {};
+  final Map<String, Object?> badUntracked = {};
+
+  /// The furthest a [DateTime] reaches, in seconds.
+  static const int _maxSeconds = 8640000000000;
+
+  /// Null when [raw] is not a log this build reads.
+  static _StoredLog? parse(String raw) {
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      if (json['v'] != 1) return null;
+      final log = _StoredLog();
+      (json['tracks'] as Map<String, dynamic>?)?.forEach((id, value) {
+        try {
+          log.tracks[id] =
+              ListenedTrack.fromJson(id, value as Map<String, dynamic>);
+        } catch (_) {
+          log.badTracks[id] = value;
+        }
+      });
+      (json['untracked'] as Map<String, dynamic>?)?.forEach((y, ms) {
+        final year = int.tryParse(y);
+        if (year != null && ms is int && ms >= 0) {
+          log.untracked[year] = ms;
+        } else {
+          log.badUntracked[y] = ms;
+        }
+      });
+      for (final p in json['plays'] as List<dynamic>? ?? const []) {
+        if (p is List &&
+            p.length >= 2 &&
+            p[0] is int &&
+            (p[0] as int).abs() <= _maxSeconds &&
+            p[1] is int &&
+            (p.length == 2 || p[2] is String?)) {
+          log.plays.add(PlayRecord(
+            startMs: (p[0] as int) * 1000,
+            ms: p[1] as int,
+            trackId: p.length > 2 ? p[2] as String? : null,
+          ));
+        } else {
+          log.badPlays.add(p);
+        }
+      }
+      return log;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Takes [newer] in as well. A play in both is counted once.
+  void add(_StoredLog? newer) {
+    if (newer == null) return;
+    final seen = {for (final p in plays) (p.startMs, p.trackId)};
+    plays.addAll(
+        newer.plays.where((p) => !seen.contains((p.startMs, p.trackId))));
+    plays.sort((a, b) => a.startMs.compareTo(b.startMs));
+    tracks.addAll(newer.tracks);
+    // The larger, not the sum: a total carried into both is the same minutes.
+    newer.untracked.forEach((year, ms) {
+      if (ms > (untracked[year] ?? 0)) untracked[year] = ms;
+    });
+    badPlays.addAll(newer.badPlays);
+    badTracks.addAll(newer.badTracks);
+    badUntracked.addAll(newer.badUntracked);
   }
 }

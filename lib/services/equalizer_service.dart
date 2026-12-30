@@ -462,14 +462,26 @@ class EqualizerService extends ChangeNotifier {
   Future<EqState> _load() async {
     try {
       final p = await _prefs();
-      final v2 = EqState.decode(p.getString(_stateKey));
+      final raw = p.getString(_stateKey);
+      final v2 = EqState.decode(raw);
       if (v2 != null) return v2;
+      if (raw != null && raw.isNotEmpty) {
+        // Damaged, or a newer version's: it is kept before anything is saved
+        // over it. One copy; with the slot taken, this one is left in place.
+        final copy = p.getString(_unreadableKey);
+        _keepStored = copy != raw &&
+            (copy != null || !await p.setString(_unreadableKey, raw));
+      }
       return _migrateLegacy(p);
     } catch (e) {
       if (kDebugMode) debugPrint('EqualizerService: load failed: $e');
+      _keepStored = true;
       return const EqState();
     }
   }
+
+  static const String _unreadableKey = '${_stateKey}_unreadable';
+  bool _keepStored = false;
 
   /// The first version stored three loose keys. Carry the listener's choice over.
   EqState _migrateLegacy(SharedPreferences p) {
@@ -498,6 +510,7 @@ class EqualizerService extends ChangeNotifier {
   }
 
   Future<void> _save() async {
+    if (_keepStored) return;
     try {
       final p = await _prefs();
       await p.setString(_stateKey, _state.encode());

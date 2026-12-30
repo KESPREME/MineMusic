@@ -1521,3 +1521,11 @@ FAKE one - take turns with `tester.runAsync` and `pump` (see `letItRun` in `upda
 - "Truth > count" — 3 honest sections beats 8 fake ones
 - No new dependencies without measured necessity (darttubefix REJECTED:
   stream-extraction only, no Home parsing)
+
+## Stored data is never written over unread
+
+- Playlists, liked songs, history: `providers/stored_list.dart`. The listening log, recent searches
+  and the equalizer state follow its rule: what cannot be read is copied to `<key>_unreadable`
+  first. For these three there is ONE copy and a second failure does not replace it (the stored
+  value is then left in place and nothing is saved over it). The listening log takes its copy back
+  in as soon as it can be read. Clearing the history or the searches removes the copy too.
