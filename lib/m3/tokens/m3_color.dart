@@ -8,6 +8,11 @@ abstract final class M3Color {
   /// Used when the phone offers no wallpaper colours and nothing is playing.
   static const Color fallbackSeed = Color(0xFF6750A4);
 
+  /// Cover colours the component gallery tries.
+  static const Color sampleOchre = Color(0xFF7A6A00);
+  static const Color sampleTeal = Color(0xFF0B6A73);
+  static const Color sampleRose = Color(0xFFB3355A);
+
   /// OKLab chroma under this reads as grey.
   static const double greyChroma = 0.04;
 

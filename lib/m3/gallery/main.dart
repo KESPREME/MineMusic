@@ -1,0 +1,128 @@
+import 'package:flutter/material.dart';
+
+import '../components/m3_press.dart';
+import '../theme/m3_theme.dart';
+import '../tokens/m3_color.dart';
+import '../tokens/m3_type.dart';
+import 'gallery_tape.dart';
+
+/// The component gallery, an entry point of its own and never part of the app:
+/// `flutter build apk --profile -t lib/m3/gallery/main.dart`.
+///
+/// `--dart-define=GALLERY_MODE=light|dark|black` and
+/// `--dart-define=GALLERY_PAGE=<n>` choose where it starts.
+void main() => runApp(const M3Gallery());
+
+/// One page of the gallery.
+typedef GalleryPage = (String title, Widget section);
+
+const List<GalleryPage> galleryPages = [];
+
+enum GalleryMode { light, dark, black }
+
+/// Seeds a cover might give; the album button walks through them.
+const List<Color> _covers = [
+  M3Color.fallbackSeed,
+  M3Color.sampleOchre,
+  M3Color.sampleTeal,
+  M3Color.sampleRose,
+];
+
+class M3Gallery extends StatefulWidget {
+  const M3Gallery({super.key, this.pages = galleryPages, this.playing = true});
+
+  final List<GalleryPage> pages;
+  final bool playing;
+
+  @override
+  State<M3Gallery> createState() => _M3GalleryState();
+}
+
+class _M3GalleryState extends State<M3Gallery> {
+  GalleryMode _mode = GalleryMode.values.asNameMap()[
+          const String.fromEnvironment('GALLERY_MODE')] ??
+      GalleryMode.dark;
+  int _page = const int.fromEnvironment('GALLERY_PAGE');
+  int _cover = 0;
+  late bool _playing = widget.playing;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness =
+        _mode == GalleryMode.light ? Brightness.light : Brightness.dark;
+    final black = _mode == GalleryMode.black;
+    final page =
+        widget.pages.isEmpty ? null : widget.pages[_page % widget.pages.length];
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: M3Theme.build(
+          scheme: schemeFromSeed(_covers.first, brightness), black: black),
+      home: M3AlbumTheme(
+        scheme: schemeFromSeed(_covers[_cover], brightness),
+        child: Builder(
+          builder: (context) => Scaffold(
+            body: SafeArea(
+              child: Column(
+                children: [
+                  _bar(context, page?.$1 ?? 'Gallery'),
+                  Expanded(
+                    child: GalleryTape(
+                      playing: _playing,
+                      child: SingleChildScrollView(
+                        key: ValueKey(_page),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
+                        child: page?.$2 ?? const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bar(BuildContext context, String title) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: M3Type.of(context).emphasized.titleLarge),
+              ),
+            ),
+            _button('Previous page', Icons.chevron_left_rounded,
+                () => _turn(-1)),
+            _button('Next page', Icons.chevron_right_rounded, () => _turn(1)),
+            _button('Mode ${_mode.name}', Icons.contrast_rounded, () {
+              setState(() => _mode = GalleryMode
+                  .values[(_mode.index + 1) % GalleryMode.values.length]);
+            }),
+            _button('Next cover', Icons.palette_outlined, () {
+              setState(() => _cover = (_cover + 1) % _covers.length);
+            }),
+            _button(
+                _playing ? 'Stop tape' : 'Play tape',
+                _playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                () => setState(() => _playing = !_playing)),
+          ],
+        ),
+      );
+
+  void _turn(int by) {
+    if (widget.pages.isEmpty) return;
+    setState(() => _page = (_page + by) % widget.pages.length);
+  }
+
+  Widget _button(String label, IconData icon, VoidCallback onTap) => M3Press(
+        onTap: onTap,
+        semanticLabel: label,
+        builder: (context, _, __) => Icon(icon),
+      );
+}
