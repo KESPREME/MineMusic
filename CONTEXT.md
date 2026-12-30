@@ -943,6 +943,7 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   and checked beside the load (a few KB just past 1 MiB); Android VR after 1.2 s, Saavn after
   2.5 s, web + PO token only when all have failed. Saavn only ever answers with the same
   title, version and artist. A refused anonymous id is replaced (`visitor_id`), not reused.
+  "Not a bot" is about the CONNECTION, not the id: these requests have their own, replaced when refused.
 - A song already whole in the audio cache plays from its file: no link, no connection.
 - A tapped song is never swapped for another: it stays, paused, with a notice. Only the
   queue moving on by itself may skip, three in a row at most.

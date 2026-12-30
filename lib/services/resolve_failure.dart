@@ -8,6 +8,7 @@ class ResolveFailure implements Exception {
     required this.reason,
     this.aboutTheSong = false,
     this.refusedSession = false,
+    this.refusedConnection = false,
   });
 
   final String client;
@@ -21,6 +22,9 @@ class ResolveFailure implements Exception {
 
   /// The session id the request carried was refused: a new one is wanted.
   final bool refusedSession;
+
+  /// The connection the request went over was refused: a new one is wanted.
+  final bool refusedConnection;
 
   @override
   String toString() => 'client=$client'

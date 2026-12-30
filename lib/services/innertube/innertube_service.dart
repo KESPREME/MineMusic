@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 import 'detail_shelves_parser.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
@@ -31,12 +33,17 @@ enum YouTubeClientType {
 
 class InnerTubeService {
   InnerTubeService._internal(
-      [http.Client? client, Duration limit = _requestTimeout])
-      : _httpClient = _BoundedClient(client ?? http.Client(), limit);
+      [http.Client? client,
+      Duration limit = _requestTimeout,
+      http.Client Function()? playerConnection])
+      : _httpClient = _BoundedClient(client ?? http.Client(), limit),
+        _connectPlayer = playerConnection ??
+            (client == null ? _ownConnection : () => client);
   @visibleForTesting
   InnerTubeService.withClient(http.Client client,
-      {Duration timeout = _requestTimeout})
-      : this._internal(client, timeout);
+      {Duration timeout = _requestTimeout,
+      http.Client Function()? playerConnection})
+      : this._internal(client, timeout, playerConnection);
   factory InnerTubeService() => instance;
   static final InnerTubeService instance = InnerTubeService._internal();
 
@@ -834,7 +841,13 @@ class InnerTubeService {
     // Bounded: a stalled player POST must degrade to the fallback ladder
     // (or an audible error), never an eternal spinner. Callers already
     // catch and continue on failure.
-    final response = await _httpClient
+    // The token-free clients have a connection of their own (see
+    // [_playerConnection]).
+    final connection = clientType == YouTubeClientType.visionos ||
+            clientType == YouTubeClientType.androidVr
+        ? _playerConnection
+        : _httpClient;
+    final response = await connection
         .post(
           Uri.parse('$_apiUrl/player?prettyPrint=false'),
           headers: _buildHeaders(clientType: clientType, visitor: visitor),
@@ -912,6 +925,7 @@ class InnerTubeService {
     _playbackVisitor = null;
     _visitorFlight = null;
     _refusedVisitors.clear();
+    _replaceConnection(_playerConnection);
     unawaited(_removeSavedVisitor());
     _browseGeneration++;
     _browseCache.clear();
@@ -959,6 +973,25 @@ class InnerTubeService {
     }
   }
 
+  // ── The connection player requests go over ───────────────────────────────
+  //
+  // "Not a bot" is a verdict on the connection: once given, every request on it
+  // is refused, whatever the song and whatever the id, while the same request on
+  // a new connection is answered. So these requests share theirs with nothing
+  // else, and a refused one is replaced.
+
+  final http.Client Function() _connectPlayer;
+  late http.Client _playerConnection = _connectPlayer();
+
+  static http.Client _ownConnection() => _PlayerConnection();
+
+  /// Only [refused]: another request may have replaced it already.
+  void _replaceConnection(http.Client refused) {
+    if (!identical(refused, _playerConnection)) return;
+    _playerConnection = _connectPlayer();
+    if (refused is _PlayerConnection) refused.retire();
+  }
+
   // ── The id a player request carries ─────────────────────────────────────
   //
   // About one anonymous visitorData in ten is refused by the player for every
@@ -985,8 +1018,10 @@ class InnerTubeService {
     }
   }
 
-  /// The listener is trying again after a failure: do not reuse the id.
+  /// The listener is trying again after a failure: do not reuse the id, nor the
+  /// connection.
   void forgetPlaybackSession() {
+    _replaceConnection(_playerConnection);
     final id = _playbackVisitor;
     if (id != null) _refuseVisitor(id);
   }
@@ -1098,11 +1133,12 @@ class InnerTubeService {
   /// [ResolveFailure].
   Future<String> clientAudioUrl(String videoId, YouTubeClientType client,
       {int preferredBitrate = 256}) async {
-    // Only visionOS's word is taken about the id: Android VR is bot-gated now
-    // and then whatever it is sent.
+    // Only visionOS's word is taken about the id.
     final judgesId = client == YouTubeClientType.visionos;
-    for (var attempt = 0;; attempt++) {
+    var botAnswers = 0;
+    for (var attempt = 1;; attempt++) {
       final id = await _playbackVisitorId();
+      final connection = _playerConnection;
       try {
         final answer = await _getPlayerWithClient(videoId, client,
             visitor: id, timeout: _playerTimeout);
@@ -1111,9 +1147,16 @@ class InnerTubeService {
         if (judgesId && id != null) _keepVisitor(id);
         return url;
       } on ResolveFailure catch (failure) {
-        if (!judgesId || !failure.refusedSession) rethrow;
-        if (id != null) _refuseVisitor(id);
-        if (attempt > 0) rethrow;
+        if (failure.refusedConnection) {
+          _replaceConnection(connection);
+          // Refused on a new connection as well: then it may be the id.
+          if (++botAnswers > 1 && judgesId && id != null) _refuseVisitor(id);
+        } else if (judgesId && failure.refusedSession) {
+          if (id != null) _refuseVisitor(id);
+        } else {
+          rethrow;
+        }
+        if (attempt >= (judgesId ? 3 : 2)) rethrow;
       }
     }
   }
@@ -1132,7 +1175,7 @@ class InnerTubeService {
       throw ResolveFailure(client.name,
           reason: _shortReason('$status $reason'),
           aboutTheSong: !refused,
-          refusedSession: refused);
+          refusedConnection: refused);
     }
     // Never another song than the one asked for.
     final answered = answer['videoDetails']?['videoId'];
@@ -3244,6 +3287,7 @@ class InnerTubeService {
 
   void dispose() {
     _httpClient.close();
+    _playerConnection.close();
   }
 
   /// Metadata-run detector shared by artist-run joins: durations ("3:44",
@@ -3308,6 +3352,20 @@ class _CachedBrowseEntry {
 
 /// Bounds every request made through it: a server that takes the call and says
 /// nothing left the search spinner turning for ever.
+/// The connection player requests are sent over. It is kept open between songs,
+/// so the next one does not wait for a new one to be set up.
+class _PlayerConnection extends _BoundedClient {
+  _PlayerConnection._(this._http)
+      : super(IOClient(_http), InnerTubeService._requestTimeout);
+  factory _PlayerConnection() => _PlayerConnection._(
+      HttpClient()..idleTimeout = const Duration(seconds: 60));
+
+  final HttpClient _http;
+
+  /// Closes it once what is still under way on it has been answered.
+  void retire() => _http.close();
+}
+
 class _BoundedClient extends http.BaseClient {
   _BoundedClient(this._inner, this._limit);
 

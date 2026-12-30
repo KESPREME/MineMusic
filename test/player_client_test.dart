@@ -132,16 +132,71 @@ void main() {
     expect(server.count('visitor_id'), 1);
   });
 
-  test('a bot refusal is about the id too', () async {
-    final server = _Server(verdict: {
-      'status': 'LOGIN_REQUIRED',
-      'reason': "Sign in to confirm you're not a bot",
+  group('a connection that was judged a bot', () {
+    // Every request on a connection in [refused] is turned away, whatever id it
+    // carries, as YouTube does.
+    late List<(int, String?)> asked;
+    late int opened;
+
+    InnerTubeService service(bool Function(int connection) refused) {
+      asked = [];
+      opened = 0;
+      return InnerTubeService.withClient(
+        MockClient((request) async {
+          if (request.url.path.endsWith('player')) fail('shared connection');
+          return _json({
+            'responseContext': {'visitorData': 'id'}
+          });
+        }),
+        playerConnection: () {
+          final mine = ++opened;
+          return MockClient((request) async {
+            asked.add((mine, request.headers['X-Goog-Visitor-Id']));
+            return refused(mine)
+                ? _json({
+                    'playabilityStatus': {
+                      'status': 'LOGIN_REQUIRED',
+                      'reason': "Sign in to confirm you're not a bot",
+                    }
+                  })
+                : _playable();
+          });
+        },
+      );
+    }
+
+    test('is replaced, and the id is kept', () async {
+      final tube = service((c) => c == 1);
+
+      await _vision(tube);
+      await _vision(tube);
+
+      expect(asked, [(1, 'id'), (2, 'id'), (2, 'id')]);
     });
 
-    await expectLater(_vision(server.service), throwsA(isA<ResolveFailure>()));
+    test('is replaced once for songs refused on it together', () async {
+      final tube = service((c) => c == 1);
 
-    expect(server.playerIds, ['fresh1', 'fresh2'],
-        reason: 'one retry with a new id, no more');
+      await Future.wait([_vision(tube), _vision(tube)]);
+
+      expect(opened, 2);
+    });
+
+    test('is replaced for Android VR too', () async {
+      final tube = service((c) => c == 1);
+
+      await tube.clientAudioUrl(_video, YouTubeClientType.androidVr);
+
+      expect(asked.map((a) => a.$1), [1, 2]);
+    });
+
+    test('is given up on after three', () async {
+      final tube = service((_) => true);
+
+      await expectLater(_vision(tube), throwsA(isA<ResolveFailure>()));
+
+      expect(asked, hasLength(3));
+    });
   });
 
   test('a verdict on the song burns no ids', () async {
