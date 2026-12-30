@@ -23,6 +23,7 @@ import '../../components/m3_chip.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_fab_menu.dart';
 import '../../components/m3_loading_indicator.dart';
+import '../../components/m3_nav_bar.dart' show M3RidesBar;
 import '../../components/m3_press.dart';
 import '../../components/m3_tone.dart';
 import '../../tokens/m3_corners.dart';
@@ -344,20 +345,22 @@ class _M3LibraryPageState extends State<M3LibraryPage>
         PositionedDirectional(
           end: 16,
           bottom: bottom + 16,
-          child: M3FabMenu(
-            label: 'Add to library',
-            items: [
-              M3FabMenuItem(
-                icon: Icons.playlist_add_rounded,
-                label: 'New playlist',
-                onTap: _create,
-              ),
-              M3FabMenuItem(
-                icon: Icons.ios_share_rounded,
-                label: 'Import from Spotify',
-                onTap: () => _push(const ThemedPlaylistImportScreen()),
-              ),
-            ],
+          child: M3RidesBar(
+            child: M3FabMenu(
+              label: 'Add to library',
+              items: [
+                M3FabMenuItem(
+                  icon: Icons.playlist_add_rounded,
+                  label: 'New playlist',
+                  onTap: _create,
+                ),
+                M3FabMenuItem(
+                  icon: Icons.ios_share_rounded,
+                  label: 'Import from Spotify',
+                  onTap: () => _push(const ThemedPlaylistImportScreen()),
+                ),
+              ],
+            ),
           ),
         ),
       ],

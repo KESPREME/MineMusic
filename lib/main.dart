@@ -420,6 +420,7 @@ class _MyAppState extends State<MyApp> {
       // nothing, so the ambient canvas behind every screen still shows through.
       builder: (context, child) {
         return SystemBarsStyle(
+          light: theme.brightness == Brightness.light,
           child: Material(
             type: MaterialType.transparency,
             // Checks for an update after the first frame and, politely, tells

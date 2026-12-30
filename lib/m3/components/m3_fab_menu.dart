@@ -148,7 +148,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
           onTap: () => _set(!_wanted),
           semanticLabel: _wanted ? widget.closeLabel : widget.label,
           stateLayerColor:
-              _wanted ? colors.onPrimary : colors.onPrimaryContainer,
+              _wanted ? colors.onTertiary : colors.onTertiaryContainer,
           stateLayerShape: (_) => RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(
                   _wanted ? M3Corners.extraLarge : M3Corners.large)),
@@ -163,7 +163,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
               return DecoratedBox(
                 decoration: BoxDecoration(
                   color: Color.lerp(
-                      colors.primaryContainer, colors.primary, tint),
+                      colors.tertiaryContainer, colors.tertiary, tint),
                   borderRadius: BorderRadius.circular(
                       radius.clamp(4.0, M3Corners.extraLarge)),
                 ),
@@ -175,8 +175,8 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
                       tint > 0.5 ? Icons.close_rounded : widget.icon,
                       // Switched, not mixed: halfway it would match the button.
                       color: tint > 0.5
-                          ? colors.onPrimary
-                          : colors.onPrimaryContainer,
+                          ? colors.onTertiary
+                          : colors.onTertiaryContainer,
                     ),
                   ),
                 ),
@@ -272,10 +272,10 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
                 item.onTap();
               },
               semanticLabel: item.label,
-              stateLayerColor: colors.onPrimaryContainer,
+              stateLayerColor: colors.onTertiaryContainer,
               builder: (context, pressed, _) => DecoratedBox(
                 decoration: ShapeDecoration(
-                    color: colors.primaryContainer,
+                    color: colors.tertiaryContainer,
                     shape: StadiumBorder(side: m3FloatingEdge(colors))),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
@@ -285,7 +285,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(item.icon, color: colors.onPrimaryContainer),
+                        Icon(item.icon, color: colors.onTertiaryContainer),
                         const SizedBox(width: 12),
                         Flexible(
                           child: Text(
@@ -295,7 +295,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
                             style: M3Type.of(context)
                                 .emphasized
                                 .titleMedium!
-                                .copyWith(color: colors.onPrimaryContainer),
+                                .copyWith(color: colors.onTertiaryContainer),
                           ),
                         ),
                       ],

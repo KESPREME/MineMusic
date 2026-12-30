@@ -58,6 +58,32 @@ void _expectApart(WidgetTester tester, String when) {
 }
 
 void main() {
+  testWidgets('a floating button goes down with the bar, as far as the bar',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: M3BottomStack(
+        nav: M3NavBar(
+          destinations: _destinations,
+          selectedIndex: 0,
+          onSelected: (_) {},
+          onSearch: () {},
+        ),
+        body: Stack(children: [
+          ListView(children: const [SizedBox(height: 4000)]),
+          const Positioned(
+            bottom: 80,
+            child: M3RidesBar(child: SizedBox.square(key: Key('fab'), dimension: 56)),
+          ),
+        ]),
+      ),
+    ));
+    final before = tester.getRect(find.byKey(const Key('fab')));
+    final bar = _rect(tester, M3NavBar).height;
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byKey(const Key('fab'))).top - before.top, closeTo(bar, 0.5));
+  });
+
   testWidgets('the mini player never overlaps the nav bar', (tester) async {
     for (final height in [320.0, 640.0, 915.0]) {
       for (final bottom in [0.0, 24.0, 48.0]) {

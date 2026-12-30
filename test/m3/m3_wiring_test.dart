@@ -76,7 +76,7 @@ void main() {
 
   ColorScheme scheme(ThemeProvider p, {PaletteGenerator? palette}) =>
       p.m3Scheme(
-          platform: Brightness.light, accent: _peach, palette: palette);
+          platform: Brightness.dark, accent: _peach, palette: palette);
 
   group('ThemeProvider', () {
     test('defaults: follow the system, colours from the wallpaper', () async {
@@ -86,12 +86,16 @@ void main() {
       expect(p.m3EffectiveSource, M3ColorSource.wallpaper);
     });
 
-    test('light and system are dark until the screens can be light', () async {
-      expect(kM3LightReady, isFalse);
+    test('light is light, system follows the phone, the rest are dark',
+        () async {
       final p = await provider();
       for (final a in M3Appearance.values) {
         await p.setM3Appearance(a);
-        expect(p.m3Brightness(Brightness.light), Brightness.dark);
+        final light = a == M3Appearance.light || a == M3Appearance.system;
+        expect(p.m3Brightness(Brightness.light),
+            light ? Brightness.light : Brightness.dark);
+        expect(p.m3Brightness(Brightness.dark),
+            a == M3Appearance.light ? Brightness.light : Brightness.dark);
         expect(p.m3Black, a == M3Appearance.black);
       }
     });
@@ -261,9 +265,8 @@ void main() {
       final theme = await page(tester, materialYou);
       expect(find.text('Pure black'), findsNothing);
       expect(find.text('Theme mode'), findsOneWidget);
-      // Nothing is offered that would not change the screen.
-      expect(find.text('Light'), findsNothing);
-      expect(find.text('System'), findsNothing);
+      expect(find.text('Light'), findsOneWidget);
+      expect(find.text('System'), findsOneWidget);
       await tester.tap(find.text('Black'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(theme.m3Appearance, M3Appearance.black);

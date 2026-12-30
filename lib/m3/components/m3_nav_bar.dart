@@ -28,6 +28,8 @@ class M3NavDestination {
   final String label;
 }
 
+/// The bar at the normal text size, without the system's own inset.
+const double _barHeight = 64;
 const double _padding = 6;
 const double _pillWidth = 56;
 const double _pillHeight = 32;
@@ -391,6 +393,27 @@ class _M3BottomStackState extends State<M3BottomStack>
           nav: widget.nav,
         ),
       ),
+    );
+  }
+}
+
+/// Slides [child] down with the bar when a scroll sends the bar away, for a
+/// button that floats over the page.
+class M3RidesBar extends StatelessWidget {
+  const M3RidesBar({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final away =
+        context.findAncestorStateOfType<_M3BottomStackState>()?._away;
+    if (away == null) return child;
+    return ValueListenableBuilder<double>(
+      valueListenable: away,
+      child: child,
+      builder: (context, t, child) => Transform.translate(
+          offset: Offset(0, math.max(0.0, t) * _barHeight), child: child),
     );
   }
 }

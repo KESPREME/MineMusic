@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 /// and labels in half). What the icons sit on is the app's own business: the
 /// painted scroll-edge fades in `widgets/edge_scrim.dart`.
 ///
-/// The one style the app uses. Set once at start-up and by [SystemBarsStyle].
+/// The style of every dark screen. Set once at start-up and by [SystemBarsStyle].
 const SystemUiOverlayStyle kSystemUiStyle = SystemUiOverlayStyle(
   statusBarColor: Color(0x00000000),
   statusBarIconBrightness: Brightness.light,
@@ -17,6 +17,13 @@ const SystemUiOverlayStyle kSystemUiStyle = SystemUiOverlayStyle(
   systemNavigationBarDividerColor: Color(0x00000000),
   systemNavigationBarIconBrightness: Brightness.light,
   systemNavigationBarContrastEnforced: false,
+);
+
+/// [kSystemUiStyle] with dark icons, for Material You's light theme.
+final SystemUiOverlayStyle kSystemUiStyleLight = kSystemUiStyle.copyWith(
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
+  systemNavigationBarIconBrightness: Brightness.dark,
 );
 
 /// Draws under both system bars, on every Android version.
@@ -33,8 +40,10 @@ void setUpSystemBars() {
 /// over everything, so it is always the topmost. It is never hit and draws
 /// nothing.
 class SystemBarsStyle extends StatelessWidget {
-  const SystemBarsStyle({super.key, required this.child});
+  const SystemBarsStyle({super.key, this.light = false, required this.child});
 
+  /// The app is on a light theme.
+  final bool light;
   final Widget child;
 
   @override
@@ -42,10 +51,10 @@ class SystemBarsStyle extends StatelessWidget {
         fit: StackFit.passthrough,
         children: [
           child,
-          const Positioned.fill(
+          Positioned.fill(
             child: AnnotatedRegion<SystemUiOverlayStyle>(
-              value: kSystemUiStyle,
-              child: SizedBox.expand(),
+              value: light ? kSystemUiStyleLight : kSystemUiStyle,
+              child: const SizedBox.expand(),
             ),
           ),
         ],

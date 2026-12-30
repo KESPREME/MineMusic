@@ -6,10 +6,9 @@ import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
 
-/// The old Material You screens still run under this theme and are drawn for
-/// dark only, so until they are replaced the app resolves light and system to
-/// dark. The gallery can show light.
-const bool kM3LightReady = false;
+/// Every Material You screen reads its colours from the scheme, so light and
+/// system are offered beside dark and black.
+const bool kM3LightReady = true;
 
 /// The app theme.
 ///
