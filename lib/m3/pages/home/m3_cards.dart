@@ -65,7 +65,7 @@ class M3Card extends StatelessWidget {
   final Widget? action;
 
   Widget _picture(BuildContext context) =>
-      cover ?? M3Art(url, icon: icon, width: (width * 2).round());
+      cover ?? M3Art(url, icon: icon);
 
   Widget _body(BuildContext context, VoidCallback? tap) {
     final scheme = Theme.of(context).colorScheme;

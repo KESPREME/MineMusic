@@ -232,7 +232,8 @@ class M3OpenFrame {
       container: Rect.lerp(from, Offset.zero & page, t)!,
       corner:
           lerpDouble(corner, M3Corners.extraLarge, t)! * (1 - span(.9, 1)),
-      page: span(.15, .6),
+      // Quick, so that the two pictures are hardly seen as two.
+      page: span(.1, .4),
       ground: span(0, .15),
     );
   }

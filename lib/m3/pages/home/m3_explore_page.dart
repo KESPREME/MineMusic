@@ -7,7 +7,6 @@ import '../../../models/discover_models.dart';
 import '../../../models/track.dart';
 import '../../../presentation/home/home_collections.dart';
 import '../../../providers/music_provider.dart';
-import '../../../utils/image_quality_utils.dart';
 import '../../../utils/read_signature.dart';
 import '../../../widgets/themed_all_artists_screen.dart';
 import '../../../widgets/themed_all_genres_screen.dart';
@@ -332,10 +331,7 @@ class _ReleasesState extends State<_Releases> {
     );
   }
 
-  Widget _art(Track t) => M3Art(
-      ImageQualityUtils.getHighResArtwork(t.albumArtUrl),
-      icon: Icons.album_rounded,
-      width: 600);
+  Widget _art(Track t) => M3Art(t.albumArtUrl, icon: Icons.album_rounded);
 
   @override
   Widget build(BuildContext context) {

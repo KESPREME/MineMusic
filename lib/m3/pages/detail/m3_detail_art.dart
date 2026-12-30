@@ -9,6 +9,7 @@ import '../../../widgets/fallback_network_image.dart';
 import '../../../widgets/playlist/playlist_cover.dart' show isLocalImagePath;
 import '../../theme/m3_theme.dart';
 import '../../tokens/m3_color.dart';
+import '../m3_art.dart';
 
 typedef _Seed = ({Color seed, bool monochrome});
 
@@ -37,33 +38,21 @@ class M3CoverImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final blank = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(child: Icon(icon, size: 40, color: scheme.onSurfaceVariant)),
-    );
-    final small = m3CardImage(url);
-    if (small == null) return blank;
+    // As every card shows it, so that a page opens with its picture there.
+    final card = M3Art(url, icon: icon);
+    if (!large || url.isEmpty || isLocalImagePath(url)) return card;
     final sharp = ImageQualityUtils.getHighResArtwork(url);
     return Stack(
       fit: StackFit.expand,
       children: [
-        blank,
+        card,
         Image(
-          image: small,
+          image: FallbackNetworkImage.providerFor(sharp, memCacheWidth: 1080),
           fit: BoxFit.cover,
           gaplessPlayback: true,
           excludeFromSemantics: true,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         ),
-        if (large && !isLocalImagePath(url))
-          Image(
-            image: FallbackNetworkImage.providerFor(sharp, memCacheWidth: 1080),
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            excludeFromSemantics: true,
-            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-          ),
       ],
     );
   }
