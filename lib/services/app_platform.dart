@@ -143,6 +143,17 @@ class AppPlatform {
     }
   }
 
+  /// The wallpaper's colour ramps (Android 12+), by name: `accent1`..`accent3`,
+  /// `neutral1`, `neutral2`, each 13 ARGB shades from 0 to 1000. Null elsewhere.
+  static Future<Map<Object?, Object?>?> systemPalette() async {
+    try {
+      return await channel
+          .invokeMapMethod<Object?, Object?>('systemPalette');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Calls [listener] with the status each time the host reports a change
   /// (`thermalChanged`), until it is replaced or cleared with null. The host
   /// pushes nothing else on this channel, so this holds its one handler.

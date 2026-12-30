@@ -28,8 +28,9 @@ import io.flutter.plugin.common.MethodChannel;
 /**
  * The few host answers the Dart side cannot get for itself: the installed
  * version, the ABIs, "may this app install APKs", the install hand-off, moving
- * the task to the background instead of finishing it, and how hot the phone is
- * ("thermalStatus", then "thermalChanged" pushed to Dart; see thermal_service.dart).
+ * the task to the background instead of finishing it, how hot the phone is
+ * ("thermalStatus", then "thermalChanged" pushed to Dart; see thermal_service.dart),
+ * and the wallpaper's colours ("systemPalette").
  *
  * Every method is defensive; nothing here is allowed to throw into Dart.
  */
@@ -83,6 +84,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                 case "thermalStatus":
                     result.success(thermalStatus());
                     break;
+                case "systemPalette":
+                    result.success(systemPalette());
+                    break;
                 case "canInstall":
                     result.success(canInstall());
                     break;
@@ -121,6 +125,28 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
             abis.add(abi);
         }
         m.put("abis", abis);
+        return m;
+    }
+
+    /**
+     * Android 12's wallpaper ramps (system_accent1..3, system_neutral1..2),
+     * each shade 0 to 1000 in order. Null below Android 12.
+     */
+    private Map<String, Object> systemPalette() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null;
+        String[] ramps = {"accent1", "accent2", "accent3", "neutral1", "neutral2"};
+        int[] shades = {0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
+        Map<String, Object> m = new HashMap<>();
+        for (String ramp : ramps) {
+            int[] colors = new int[shades.length];
+            for (int i = 0; i < shades.length; i++) {
+                int id = activity.getResources().getIdentifier(
+                        "system_" + ramp + "_" + shades[i], "color", "android");
+                if (id == 0) return null;
+                colors[i] = activity.getColor(id);
+            }
+            m.put(ramp, colors);
+        }
         return m;
     }
 

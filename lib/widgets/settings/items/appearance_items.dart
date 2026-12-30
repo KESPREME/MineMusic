@@ -6,8 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../design/glass/chrome_glass.dart';
+import '../../../m3/theme/m3_theme.dart';
+import '../../../m3/tokens/m3_type.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/theme_provider.dart';
+import '../../../theme/app_font.dart';
 import '../accent_swatches.dart';
 import '../font_picker_sheet.dart';
 import '../settings_rows.dart';
@@ -90,6 +93,67 @@ class DynamicColourItem extends StatelessWidget {
   }
 }
 
+class M3ModeItem extends StatelessWidget {
+  const M3ModeItem({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final chosen =
+        context.select<ThemeProvider, M3Appearance>((t) => t.m3Appearance);
+    // Only what changes the screen is offered (see [kM3LightReady]).
+    const options = kM3LightReady
+        ? [
+            (M3Appearance.system, 'System'),
+            (M3Appearance.light, 'Light'),
+            (M3Appearance.dark, 'Dark'),
+            (M3Appearance.black, 'Black'),
+          ]
+        : [(M3Appearance.dark, 'Dark'), (M3Appearance.black, 'Black')];
+    return SettingsBlock(
+      title: 'Theme mode',
+      child: SettingsSegmented<M3Appearance>(
+        semanticPrefix: 'Theme mode',
+        selected: kM3LightReady || chosen == M3Appearance.black
+            ? chosen
+            : M3Appearance.dark,
+        options: options,
+        onChanged: context.read<ThemeProvider>().setM3Appearance,
+      ),
+    );
+  }
+}
+
+class M3ColorSourceItem extends StatelessWidget {
+  const M3ColorSourceItem({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final (chosen, hasWallpaper) = context
+        .select<ThemeProvider, (M3ColorSource, bool)>(
+            (t) => (t.m3ColorSource, t.systemPalette != null));
+    return SettingsBlock(
+      title: 'Colour from',
+      detail: switch (chosen) {
+        M3ColorSource.wallpaper => hasWallpaper
+            ? 'Your wallpaper'
+            : 'No wallpaper colours on this phone, a default is used',
+        M3ColorSource.albumArt => "The playing song's cover",
+        M3ColorSource.accent => 'The accent colour',
+      },
+      child: SettingsSegmented<M3ColorSource>(
+        semanticPrefix: 'Colour from',
+        selected: chosen,
+        options: const [
+          (M3ColorSource.wallpaper, 'Wallpaper'),
+          (M3ColorSource.albumArt, 'Album art'),
+          (M3ColorSource.accent, 'Accent'),
+        ],
+        onChanged: context.read<ThemeProvider>().setM3ColorSource,
+      ),
+    );
+  }
+}
+
 class PureBlackItem extends StatelessWidget {
   const PureBlackItem({super.key});
 
@@ -137,8 +201,12 @@ class FontItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final family =
-        context.select<ThemeProvider, String>((t) => t.fontFamily);
+    final (chosen, materialYou) = context.select<ThemeProvider, (String, bool)>(
+        (t) => (t.fontFamily, t.isMaterialYou));
+    // The default choice is this theme's own face in Material You.
+    final family = materialYou && chosen == AppFont.defaultFamily
+        ? kM3FontFamily
+        : chosen;
     return SettingsNavRow(
       title: 'Font',
       value: family,

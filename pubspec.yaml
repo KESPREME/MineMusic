@@ -71,6 +71,13 @@ flutter:
     # face arrived, and offline there was no face at all. Names are the ones
     # google_fonts looks up; test/bundled_fonts_test.dart lists them.
     - assets/google_fonts/
+    # The Material You theme's face (OFL-1.1). The licence ships with it.
+    - assets/m3_fonts/OFL-GoogleSansFlex.txt
+
+  fonts:
+    - family: Google Sans Flex
+      fonts:
+        - asset: assets/m3_fonts/GoogleSansFlex.ttf
 
 dev_dependencies:
   flutter_test:

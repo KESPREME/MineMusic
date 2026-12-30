@@ -73,6 +73,10 @@ bool _glassTheme(BuildContext context) =>
 bool _materialYou(BuildContext context) =>
     context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
 
+bool _dynamicMaterialYou(BuildContext context) =>
+    context.select<ThemeProvider, bool>(
+        (t) => t.isMaterialYou && t.isDynamicColorEnabled);
+
 /// The lock screen player is an Android screen.
 bool _android(BuildContext context) =>
     defaultTargetPlatform == TargetPlatform.android;
@@ -146,6 +150,26 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     builder: () => const DynamicColourItem(),
   ),
   SettingItem(
+    'prefs.m3source',
+    page: SettingsPageId.appearance,
+    group: 2,
+    title: 'Colour from',
+    keywords: ['wallpaper', 'album art', 'accent', 'material you', 'color'],
+    visible: _dynamicMaterialYou,
+    builder: () => const M3ColorSourceItem(),
+  ),
+  SettingItem(
+    'prefs.m3mode',
+    page: SettingsPageId.appearance,
+    group: 2,
+    title: 'Theme mode',
+    keywords: [
+      'light', 'dark', 'black', 'AMOLED', 'OLED', 'pure black', 'system', //
+    ],
+    visible: _materialYou,
+    builder: () => const M3ModeItem(),
+  ),
+  SettingItem(
     'prefs.amoled',
     page: SettingsPageId.appearance,
     group: 2,
@@ -154,6 +178,8 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
       'AMOLED', 'OLED', 'black', 'true black', 'dark', 'battery',
       'background', //
     ],
+    // Material You has Black among its theme modes instead.
+    visible: _glassTheme,
     builder: () => const PureBlackItem(),
   ),
   SettingItem(
