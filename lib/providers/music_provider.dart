@@ -2375,7 +2375,8 @@ for (final track in releases)
         // App returning to foreground - resume normal operation
         _startRetryTimer();
         // Force refresh palette if track changed while in background
-        if (_currentTrack != null && paletteGenerator == null) {
+        if (_currentTrack != null &&
+            _paletteService.trackId != _currentTrack!.id) {
           updatePalette();
         }
         break;
@@ -3842,7 +3843,6 @@ for (final track in releases)
           serial: ++_handoverSerial, fromId: previous.id, toId: next.id);
     }
     _announceOnce(() {
-      _paletteService.clear();
       _isOfflineTrack = next.source == 'local';
       // The length still held is the song before's: the lyric lookup must not take it.
       // After a native handoff the player is still on the song before too, so its
@@ -4441,7 +4441,6 @@ for (final track in releases)
       );
       listeningStats.onTrackChanged(sanitizedTrack);
       _announceOnce(() {
-        _paletteService.clear(); // Reset palette immediately
         _isOfflineTrack = false;
         _updateCurrentIndex();
 
@@ -4812,7 +4811,6 @@ for (final track in releases)
     _windowIsStale = true;
     _beginLoad(track);
     _announceOnce(() {
-      _paletteService.clear();
       _isOfflineTrack = true;
       _updateCurrentIndex();
 
@@ -4894,7 +4892,6 @@ for (final track in releases)
       }
 
       _currentTrack = track;
-      _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = true;
 
       if (setContext && contextList == null) {

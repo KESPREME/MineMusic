@@ -50,6 +50,7 @@ import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import 'widgets/fallback_network_image.dart';
 import 'widgets/art_placeholder.dart';
+import 'widgets/art_hold.dart';
 
 /// Full-screen Now Playing experience matching Apple Music / Muzo liquid glass UI/UX
 /// and BitChord full-bleed hero artwork architecture.
@@ -1331,13 +1332,23 @@ child: Transform.scale(
           fit: StackFit.expand,
           children: [
             SizedBox.expand(
-              child: _buildAlbumArtImage(
-                currentTrack,
-                // One decode for the whole flight. Another size is another
-                // ImageCache key: a second decode on an animated frame, and the
-                // placeholder until it lands. That costs more than resampling
-                // 800px into a 46dp box.
-                cacheSize: AppImageCache.heroMemCache,
+              // The cover before stays until this one can be drawn. After a
+              // mix's handoff the old cover is MixOutgoingArt's to show.
+              child: ArtHold<Track>(
+                value: currentTrack,
+                identity: currentTrack.albumArtUrl,
+                hold: musicProvider.sessionHandover.value?.toId !=
+                    currentTrack.id,
+                providers: _artProviders,
+                builder: (context, shown, skip) => _buildAlbumArtImage(
+                  shown,
+                  // One decode for the whole flight. Another size is another
+                  // ImageCache key: a second decode on an animated frame, and
+                  // the placeholder until it lands. That costs more than
+                  // resampling 800px into a 46dp box.
+                  cacheSize: AppImageCache.heroMemCache,
+                  skip: skip,
+                ),
               ),
             ),
             // During a mix, after the handoff: the outgoing artwork fading
@@ -2658,10 +2669,31 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     );
   }
 
+  /// What [_buildAlbumArtImage] draws [track] through at hero size, best first.
+  List<ImageProvider> _artProviders(Track track) {
+    final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
+    if (art.isEmpty) return const [];
+    if (!art.contains('://')) {
+      final f = File(art);
+      if (f.existsSync()) {
+        return [
+          ResizeImage.resizeIfNeeded(
+              AppImageCache.heroMemCache, null, FileImage(f))
+        ];
+      }
+    }
+    return [
+      for (final url in ImageQualityUtils.candidates(track.albumArtUrl))
+        FallbackNetworkImage.providerFor(url,
+            memCacheWidth: AppImageCache.heroMemCache),
+    ];
+  }
+
   Widget _buildAlbumArtImage(
     Track track, {
     BoxFit fit = BoxFit.cover,
     int? cacheSize,
+    int skip = 0,
   }) {
     final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
     if (art.isEmpty) return _buildArtPlaceholder();
@@ -2675,8 +2707,10 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     // The upgraded link, then the one the source gave, then the placeholder. Width
     // only: with a height as well a 16:9 thumbnail is squashed to a square before
     // the crop.
-    return FallbackNetworkImage.forUrl(
-      track.albumArtUrl,
+    // [skip] links are already known to fail: trying them again would put the
+    // placeholder up on the way to the one that works.
+    return FallbackNetworkImage(
+      urls: ImageQualityUtils.candidates(track.albumArtUrl).skip(skip).toList(),
       fit: fit,
       memCacheWidth: size,
       fadeInDuration: const Duration(milliseconds: 120),

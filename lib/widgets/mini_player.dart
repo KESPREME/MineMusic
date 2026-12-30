@@ -22,6 +22,7 @@ import 'player_dock.dart';
 import 'seek_zone.dart';
 import 'track_swap.dart';
 import 'art_placeholder.dart';
+import 'art_hold.dart';
 
 /// Floating liquid-glass mini player matching Muzo sizing (Image 2)
 /// with Previous, Play/Pause, Next inline controls and soft dynamic
@@ -450,12 +451,20 @@ class _PillBody extends StatelessWidget {
   }
 
   /// The cover, changing with the title when a transition moves the session on.
+  /// Otherwise the cover before stays until this one can be drawn.
   Widget _cover(Track track, MusicProvider musicProvider, double size) {
     final handover = musicProvider.sessionHandover.value;
-    return CoverDissolve(
-      identity: handover?.serial,
-      animate: handover?.toId == track.id,
-      child: _pillArt(track.albumArtUrl, size),
+    final handedOver = handover?.toId == track.id;
+    return ArtHold<Track>(
+      value: track,
+      identity: track.albumArtUrl,
+      hold: !handedOver,
+      providers: (track) => _pillArtProviders(track.albumArtUrl),
+      builder: (context, shown, _) => CoverDissolve(
+        identity: handover?.serial,
+        animate: handedOver,
+        child: _pillArt(shown.albumArtUrl, size),
+      ),
     );
   }
 
@@ -681,6 +690,20 @@ class _PressSquishState extends State<_PressSquish> {
   }
 }
 
+
+/// What [_pillArt] draws [url] through: the same keys, so it is decoded once.
+List<ImageProvider> _pillArtProviders(String url) {
+  const px = AppImageCache.thumbnailMemCache;
+  if (url.isEmpty) return const [];
+  if (url.contains('://')) {
+    return [
+      ResizeImage.resizeIfNeeded(px, px, CachedNetworkImageProvider(url))
+    ];
+  }
+  final f = File(url);
+  if (!f.existsSync()) return const [];
+  return [ResizeImage.resizeIfNeeded(px, null, FileImage(f))];
+}
 
 /// The pill's cover: a URL from the network cache, or a file on the device
 /// (a local song's embedded cover, a download's saved art).
