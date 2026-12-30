@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -33,6 +34,8 @@ class M3LyricsView extends StatefulWidget {
     required this.clock,
     this.padding = EdgeInsets.zero,
     this.onUserScroll,
+    this.away = kAlwaysDismissedAnimation,
+    this.awayFade = kAlwaysDismissedAnimation,
   });
 
   /// The player's one clock; not owned here.
@@ -43,6 +46,13 @@ class M3LyricsView extends StatefulWidget {
 
   /// A finger moved the words: true away from the start, false towards it.
   final ValueChanged<bool>? onUserScroll;
+
+  /// How far what the player shows over the ends has stepped away, 0 to 1: the
+  /// words then run on under [padding], and the tools here go too.
+  final ValueListenable<double> away;
+
+  /// The same for opacity, on its own spring.
+  final ValueListenable<double> awayFade;
 
   /// How long after the finger is gone before the list follows again.
   static const Duration resumeAfter = Duration(milliseconds: 3500);
@@ -569,12 +579,20 @@ class _M3LyricsViewState extends State<M3LyricsView>
                 onPressed: _resume,
               ),
               const SizedBox(height: 8),
-              M3LyricsControls(
-                transforms: words,
-                mode: _subMode,
-                loading: _subLoading,
-                onToggle: _toggle,
-                onSource: () => showM3LyricsSourceSheet(context),
+              ValueListenableBuilder<double>(
+                valueListenable: widget.awayFade,
+                builder: (context, away, child) => IgnorePointer(
+                  ignoring: away > .5,
+                  child: Opacity(
+                      opacity: (1 - away).clamp(0.0, 1.0), child: child),
+                ),
+                child: M3LyricsControls(
+                  transforms: words,
+                  mode: _subMode,
+                  loading: _subLoading,
+                  onToggle: _toggle,
+                  onSource: () => showM3LyricsSourceSheet(context),
+                ),
               ),
             ],
           ),
@@ -626,13 +644,11 @@ class _M3LyricsViewState extends State<M3LyricsView>
       builder: (context, constraints) {
         final height = constraints.maxHeight;
         _anchorPx = _synced
-            ? padding.top +
-                math.max(0.0, height - padding.vertical) * _anchorAt
+            ? padding.top + math.max(0.0, height - padding.vertical) * _anchorAt
             : padding.top + _fadeHeight;
         _anchorPx = _anchorPx.clamp(0.0, height);
         final anchor = _anchor.clamp(0, lyrics.length - 1);
-        final sides =
-            EdgeInsets.only(left: padding.left, right: padding.right);
+        final sides = EdgeInsets.only(left: padding.left, right: padding.right);
 
         final list = CustomScrollView(
           controller: _scroll,
@@ -655,9 +671,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
               padding: sides +
                   EdgeInsets.only(
                     // Room for the last line to reach the anchor.
-                    bottom: _synced
-                        ? height - _anchorPx
-                        : padding.bottom + 128,
+                    bottom: _synced ? height - _anchorPx : padding.bottom + 128,
                   ),
               sliver: SliverList.builder(
                 itemCount: lyrics.length - anchor,
@@ -676,17 +690,24 @@ class _M3LyricsViewState extends State<M3LyricsView>
             right: 0,
             height: h,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: fromTop
-                        ? Alignment.topCenter
-                        : Alignment.bottomCenter,
-                    end: fromTop
-                        ? Alignment.bottomCenter
-                        : Alignment.topCenter,
-                    colors: [surface, surface, surface.withValues(alpha: 0)],
-                    stops: [0, solid / h, 1],
+              child: ValueListenableBuilder<double>(
+                valueListenable: widget.away,
+                builder: (context, away, child) => Transform.translate(
+                  offset: Offset(0, (fromTop ? -solid : solid) * away),
+                  child: child,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: fromTop
+                          ? Alignment.topCenter
+                          : Alignment.bottomCenter,
+                      end: fromTop
+                          ? Alignment.bottomCenter
+                          : Alignment.topCenter,
+                      colors: [surface, surface, surface.withValues(alpha: 0)],
+                      stops: [0, solid / h, 1],
+                    ),
                   ),
                 ),
               ),

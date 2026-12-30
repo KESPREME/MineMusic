@@ -10,6 +10,8 @@
 // placeholder. The placeholder is also what shows while the first one loads, so
 // nothing flashes between attempts.
 
+import 'dart:io' show HttpException, SocketException;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -130,6 +132,25 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
     }
   }
 
+  /// Links whose file on the phone has been thrown away once.
+  static final Set<String> _renewed = {};
+
+  /// The link answered, but what is kept of it is no picture: a download cut
+  /// short, such as by the app being closed, leaves an empty file that would be
+  /// found again every time. Throws it away and asks once more. False when that
+  /// is not the trouble, or has been tried.
+  bool _renew(String url, Object error) {
+    if (error is HttpException || error is SocketException) return false;
+    if (!_renewed.add(url)) return false;
+    void again() {
+      if (mounted) setState(() => _round++);
+    }
+
+    CachedNetworkImage.evictFromCache(url)
+        .then((_) => again(), onError: (Object _) => again());
+    return true;
+  }
+
   void _next() {
     if (_advancing) return;
     _advancing = true;
@@ -164,7 +185,8 @@ class _FallbackNetworkImageState extends State<FallbackNetworkImage> {
       memCacheWidth: widget.memCacheWidth,
       fadeInDuration: widget.fadeInDuration,
       placeholder: (_, __) => widget.placeholder,
-      errorWidget: (_, __, ___) {
+      errorWidget: (_, url, error) {
+        if (_renew(url, error)) return widget.placeholder;
         if (_index + 1 < urls.length) {
           _next();
         } else {

@@ -10,6 +10,7 @@ import 'package:music_streaming_app/m3/components/m3_wavy_seek_bar.dart';
 import 'package:music_streaming_app/m3/player/m3_album_scope.dart';
 import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_view.dart';
+import 'package:music_streaming_app/m3/player/m3_lyrics_controls.dart';
 import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
 import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
@@ -365,6 +366,14 @@ void main() {
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         greaterThan(shown.top + 50));
+    double tools() => tester
+        .widget<Opacity>(find
+            .ancestor(
+                of: find.byType(M3LyricsControls),
+                matching: find.byType(Opacity))
+            .first)
+        .opacity;
+    expect(tools(), 0);
 
     await tester.tapAt(const Offset(180, 300));
     await frames(tester);

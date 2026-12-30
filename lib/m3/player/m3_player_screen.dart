@@ -319,9 +319,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     final provider = _provider!;
     _intent = direction;
     try {
-      await (direction > 0
-          ? provider.skipToNext()
-          : provider.skipToPrevious());
+      await (direction > 0 ? provider.skipToNext() : provider.skipToPrevious());
     } finally {
       _intent = null;
     }
@@ -425,8 +423,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     final song = _view == M3PlayerView.song;
     final sounding = shown.playing || shown.loading;
 
-    Widget at(Rect rect, Widget child, {Key? key}) =>
-        Positioned.directional(
+    Widget at(Rect rect, Widget child, {Key? key}) => Positioned.directional(
           key: key,
           textDirection: Directionality.of(context),
           start: rect.left,
@@ -634,11 +631,15 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
       math.max(48, math.min(row.height, (row.width - 32) * 3 / 8));
 
   Widget _viewOf(M3PlayerView view, M3PlayerLayout layout) {
-    final padding = EdgeInsets.only(
-        top: layout.header.height, bottom: layout.deck.height);
+    final padding =
+        EdgeInsets.only(top: layout.header.height, bottom: layout.deck.height);
     return view == M3PlayerView.lyrics
         ? M3LyricsView(
-            clock: _clock, padding: padding, onUserScroll: _userScroll)
+            clock: _clock,
+            padding: padding,
+            onUserScroll: _userScroll,
+            away: _away,
+            awayFade: _awayFade)
         : M3QueueView(padding: padding);
   }
 
@@ -791,8 +792,8 @@ class _Faded extends StatelessWidget {
         animation: opacity,
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
-          final shown = (reverse ? 1 - opacity.value : opacity.value)
-              .clamp(0.0, 1.0);
+          final shown =
+              (reverse ? 1 - opacity.value : opacity.value).clamp(0.0, 1.0);
           return Offstage(
             offstage: !active && shown == 0,
             child: IgnorePointer(
