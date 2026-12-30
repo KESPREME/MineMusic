@@ -22,6 +22,8 @@ import 'core/navigation/shell_back.dart';
 import 'core/perf_trace.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
+import 'm3/components/m3_nav_bar.dart';
+import 'm3/player/m3_mini_bar.dart';
 import 'm3/theme/m3_theme.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'theme/amoled_theme.dart';
@@ -41,7 +43,6 @@ import 'services/explore/explore_controller.dart';
 import 'widgets/themed_nav_bar.dart';
 import 'widgets/themed_home_screen.dart';
 import 'widgets/themed_search_screen.dart';
-import 'widgets/glass_circle_button.dart';
 import 'widgets/fade_indexed_stack.dart';
 import 'widgets/themed_library_screen.dart';
 import 'widgets/global_music_overlay.dart'; // Import Global Overlay
@@ -774,7 +775,9 @@ class _MainScreenState extends State<MainScreen> {
             unawaited(AppPlatform.leaveApp());
         }
       },
-      child: Scaffold(
+      child: themeProvider.isMaterialYou
+          ? _m3Shell(hasMiniPlayer, _pages(true, showSearchOverlay))
+          : Scaffold(
         extendBody: true,
         backgroundColor: Colors.transparent, // Ambient canvas shines through
         body: NotificationListener<ScrollNotification>(
@@ -786,152 +789,14 @@ class _MainScreenState extends State<MainScreen> {
             }
             return false;
           },
-          child: Stack(
-            children: [
-              // z-0: ambient album-art canvas (visible where screens are
-              // transparent; opaque screens are migrated in P5).
-              const AmbientBackdrop(),
-              Navigator(
-                key: mainNavigatorKey,
-                // Sheets and dialogs shown from inside the shell open here,
-                // UNDER the nav bar and pill; this lets them step aside.
-                observers: [ModalRouteTracker.shell, ShellPageTracker.instance, _searchStage],
-                onGenerateRoute: (settings) {
-                  return MaterialPageRoute(
-                    settings: settings,
-                    builder: (_) => ValueListenableBuilder<({int index, bool searchMode})>(
-                      valueListenable: _tabState,
-                      builder: (context, state, _) {
-                        // Under the opaque search overlay once it has landed:
-                        // tickers muted, nothing painted, layout untouched.
-                        return CoveredGate(
-                          covered: _searchCovered,
-                          child: FadeIndexedStack(
-                            index: state.index,
-                            children: [
-                              TickerMode(
-                                enabled: state.index == 0,
-                                child: const ThemedHomeScreen(),
-                              ),
-                              TickerMode(
-                                enabled: state.index == 1 && !state.searchMode,
-                                child: ThemedExploreScreen(
-                                  isActive: state.index == 1 && !state.searchMode,
-                                ),
-                              ),
-                              TickerMode(
-                                enabled: state.index == 2,
-                                child: ThemedLibraryScreen(
-                                  isActive: state.index == 2,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-              // Search overlay (in-place transition). The nav bar's search
-              // pill morphs into the input; the overlay shows only tabs +
-              // results.
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 260),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) {
-                  final transition = FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween(
-                        begin: const Offset(0, 0.03),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  );
-                  // Material You's overlay is not known to be opaque, so its
-                  // page stays drawn.
-                  if (child.key == const ValueKey('search_gone') ||
-                      themeProvider.isMaterialYou) {
-                    return transition;
-                  }
-                  return SearchRevealProbe(
-                    animation: animation,
-                    onRevealed: _onSearchRevealed,
-                    child: transition,
-                  );
-                },
-                child: showSearchOverlay
-                    ? _searchOverlay(_searchEntry.value, themeProvider.isMaterialYou)
-                    : const SizedBox.shrink(key: ValueKey('search_gone')),
-              ),
-              // Content fades into black under the nav bar and pill, which are
-              // drawn over it (and refract what is left). Below a sheet, it
-              // steps aside with them.
-              if (!themeProvider.isMaterialYou)
-                const Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: StepAsideForModals(child: BottomEdgeScrim()),
-                ),
-            ],
-          ),
+          child: _pages(false, showSearchOverlay),
         ),
         bottomNavigationBar: SafeArea(
           top: false,
           // The nav bar (and the pill it hosts) is painted over the shell's
           // navigator, so a sheet opened from a tab could never cover it.
           child: StepAsideForModals(
-          child: themeProvider.isMaterialYou
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: ThemedNavBar(
-                        currentIndex: _currentIndex,
-                        onTap: _onItemTapped,
-                        items: const [
-                          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), activeIcon: Icon(Icons.home_filled), label: 'Home'),
-                          BottomNavigationBarItem(icon: Icon(Icons.explore_outlined), activeIcon: Icon(Icons.explore_rounded), label: 'Explore'),
-                          BottomNavigationBarItem(icon: Icon(Icons.library_music_outlined), activeIcon: Icon(Icons.library_music_rounded), label: 'Library'),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    // Companion circle: search <-> home (Muzo morph).
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 260),
-                      switchInCurve: Curves.easeOutBack,
-                      transitionBuilder: (child, animation) => ScaleTransition(
-                        scale: animation,
-                        child: FadeTransition(opacity: animation, child: child),
-                      ),
-                      child: searchShown
-                          ? GlassCircleButton(
-                              key: const ValueKey('home_circle'),
-                              placement: GlassPlacement.floating,
-                              haptic: false,
-                              icon: Icons.home_outlined,
-                              onTap: () {
-                                _exitSearch();
-                                _onItemTapped(0);
-                              },
-                              semanticLabel: 'Close search',
-                            )
-                          : GlassCircleButton(
-                              key: const ValueKey('search_circle'),
-                              placement: GlassPlacement.floating,
-                              haptic: false,
-                              icon: Icons.search_rounded,
-                              onTap: _enterSearch,
-                              semanticLabel: 'Search',
-                            ),
-                    ),
-                  ],
-                )
-              : ThemedNavBar(
+          child: ThemedNavBar(
                   currentIndex: _currentIndex,
                   onTap: _onItemTapped,
                   searchMode: searchShown,
@@ -971,4 +836,132 @@ class _MainScreenState extends State<MainScreen> {
       ),
     );
   }
+
+  /// The tabs and what opens over them. In Material You the shell below paints
+  /// the ground.
+  Widget _pages(bool materialYou, bool showSearchOverlay) => Stack(
+        children: [
+          // z-0: ambient album-art canvas (visible where screens are
+          // transparent; opaque screens are migrated in P5).
+          if (!materialYou) const AmbientBackdrop(),
+          Navigator(
+            key: mainNavigatorKey,
+            // Sheets and dialogs shown from inside the shell open here,
+            // UNDER the nav bar and pill; this lets them step aside.
+            observers: [ModalRouteTracker.shell, ShellPageTracker.instance, _searchStage],
+            onGenerateRoute: (settings) {
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => ValueListenableBuilder<({int index, bool searchMode})>(
+                  valueListenable: _tabState,
+                  builder: (context, state, _) {
+                    // Under the opaque search overlay once it has landed:
+                    // tickers muted, nothing painted, layout untouched.
+                    return CoveredGate(
+                      covered: _searchCovered,
+                      child: FadeIndexedStack(
+                        index: state.index,
+                        children: [
+                          TickerMode(
+                            enabled: state.index == 0,
+                            child: const ThemedHomeScreen(),
+                          ),
+                          TickerMode(
+                            enabled: state.index == 1 && !state.searchMode,
+                            child: ThemedExploreScreen(
+                              isActive: state.index == 1 && !state.searchMode,
+                            ),
+                          ),
+                          TickerMode(
+                            enabled: state.index == 2,
+                            child: ThemedLibraryScreen(
+                              isActive: state.index == 2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+          // Search overlay (in-place transition). The nav bar's search
+          // pill morphs into the input; the overlay shows only tabs +
+          // results.
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              final transition = FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, 0.03),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+              );
+              // Material You's overlay is not known to be opaque, so its
+              // page stays drawn.
+              if (child.key == const ValueKey('search_gone') ||
+                  materialYou) {
+                return transition;
+              }
+              return SearchRevealProbe(
+                animation: animation,
+                onRevealed: _onSearchRevealed,
+                child: transition,
+              );
+            },
+            child: showSearchOverlay
+                ? _searchOverlay(_searchEntry.value, materialYou)
+                : const SizedBox.shrink(key: ValueKey('search_gone')),
+          ),
+          // Content fades into black under the nav bar and pill, which are
+          // drawn over it (and refract what is left). Below a sheet, it
+          // steps aside with them.
+          if (!materialYou)
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: StepAsideForModals(child: BottomEdgeScrim()),
+            ),
+        ],
+      );
+
+  Widget _m3Shell(bool hasMiniPlayer, Widget pages) => M3BottomStack(
+        resetOn: (_currentIndex, _searchMode),
+        mini: hasMiniPlayer
+            ? const StepAsideForModals(child: M3MiniBar())
+            : null,
+        nav: StepAsideForModals(
+          child: M3NavBar(
+            selectedIndex: _currentIndex,
+            onSelected: _onItemTapped,
+            onSearch: _enterSearch,
+            destinations: const [
+              M3NavDestination(
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                label: 'Home',
+              ),
+              M3NavDestination(
+                icon: Icons.explore_outlined,
+                selectedIcon: Icons.explore_rounded,
+                label: 'Explore',
+              ),
+              M3NavDestination(
+                icon: Icons.library_music_outlined,
+                selectedIcon: Icons.library_music_rounded,
+                label: 'Library',
+              ),
+            ],
+          ),
+        ),
+        body: pages,
+      );
 }

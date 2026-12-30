@@ -1,0 +1,218 @@
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/material.dart';
+
+import '../components/m3_mini_player.dart';
+import '../tokens/m3_corners.dart';
+import 'm3_flight.dart';
+
+/// Where everything is at one moment between the mini player and the open
+/// player. A function of the progress alone, so the trip can be stopped,
+/// reversed and dragged at any point.
+@immutable
+class M3FlightFrame {
+  const M3FlightFrame({
+    required this.container,
+    required this.corner,
+    required this.veil,
+    required this.strip,
+    required this.cover,
+    required this.toCover,
+  });
+
+  factory M3FlightFrame.at(
+    double t, {
+    required Rect from,
+    required Size page,
+    Rect? miniCover,
+    Rect? openCover,
+  }) {
+    double span(double begin, double end) =>
+        ((t - begin) / (end - begin)).clamp(0.0, 1.0);
+    final container = Rect.lerp(from, Offset.zero & page, t)!;
+
+    // Flat at the open end: there the cover moves with the page, under the
+    // finger, and only later turns off to its place in the strip.
+    final toCover = 1 - (1 - t) * (1 - t);
+    return M3FlightFrame(
+      container: container,
+      corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
+          (1 - span(0.92, 1)),
+      veil: 1 - span(0.1, 0.55),
+      strip: 1 - span(0, 0.18),
+      cover: miniCover == null || openCover == null
+          ? null
+          : Rect.lerp(
+              miniCover, openCover.translate(0, container.top), toCover),
+      toCover: toCover,
+    );
+  }
+
+  /// The strip growing into the page.
+  final Rect container;
+  final double corner;
+
+  /// How much of the page is still hidden behind the colour of the container.
+  final double veil;
+
+  /// How much of the strip's own content still shows.
+  final double strip;
+
+  final Rect? cover;
+
+  /// 0 the cover is the strip's, 1 it is the page's.
+  final double toCover;
+}
+
+/// The open player on its way: the mini player's container grows into the page,
+/// and the cover travels from one to the other.
+///
+/// Drawn by moving and clipping only. [page] is built once and handed through.
+class M3PlayerFlight extends StatefulWidget {
+  const M3PlayerFlight({super.key, required this.t, required this.page});
+
+  /// 0 closed, 1 open.
+  final double t;
+  final Widget page;
+
+  @override
+  State<M3PlayerFlight> createState() => _M3PlayerFlightState();
+}
+
+class _M3PlayerFlightState extends State<M3PlayerFlight> {
+  /// How far down the page was in the last frame: its cover is measured there.
+  double _drop = 0;
+
+  /// Frames spent waiting for the page's first layout.
+  int _waited = 0;
+
+  @override
+  void dispose() {
+    // The mini player's own cover is needed from the next paint on.
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => M3Flight.instance.flying = false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final flight = M3Flight.instance;
+    final t = widget.t;
+    final page = MediaQuery.sizeOf(context);
+    final strip = flight.rect(M3FlightEnd.mini, M3FlightPart.strip);
+    final miniCover = flight.rect(M3FlightEnd.mini, M3FlightPart.cover);
+    var openCover = flight.rect(M3FlightEnd.player, M3FlightPart.cover);
+
+    // The page has just been put in: nothing of it can be measured yet.
+    final waiting = t < 1 && strip != null && openCover == null && _waited < 2;
+    if (waiting) _waited++;
+    openCover = openCover?.translate(0, -_drop);
+
+    // With no mini player to grow from, it comes up from below the screen.
+    final from = strip != null
+        ? M3MiniPlayer.margin.deflateRect(strip)
+        : Rect.fromLTWH(M3MiniPlayer.margin.left, page.height,
+            page.width - M3MiniPlayer.margin.horizontal, 72);
+    final frame = M3FlightFrame.at(
+      t,
+      from: from,
+      page: page,
+      miniCover: strip == null ? null : miniCover,
+      openCover: openCover,
+    );
+    _drop = frame.container.top;
+    flight.flying = t < 1 && !waiting && strip != null;
+
+    final colors = Theme.of(context).colorScheme;
+    final ground = Color.lerp(colors.primaryContainer, colors.surface,
+        ((t - 0.15) / 0.35).clamp(0.0, 1.0))!;
+    final stripCopy = flight.anchor(M3FlightEnd.mini, M3FlightPart.strip)?.copy;
+    final coverAt = frame.cover;
+
+    return Opacity(
+      opacity: waiting ? 0 : 1,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ClipRRect(
+              clipper: _Container(RRect.fromRectAndRadius(
+                  frame.container, Radius.circular(frame.corner))),
+              clipBehavior: t < 1 ? Clip.antiAlias : Clip.none,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(
+                    // Not drawn at all behind a closed veil.
+                    opacity: frame.veil < 1 ? 1 : 0,
+                    child: Transform.translate(
+                      offset: Offset(0, frame.container.top),
+                      child: RepaintBoundary(child: widget.page),
+                    ),
+                  ),
+                  if (frame.veil > 0)
+                    IgnorePointer(
+                      child:
+                          ColoredBox(color: ground.withValues(alpha: frame.veil)),
+                    ),
+                  if (frame.strip > 0 && strip != null && stripCopy != null)
+                    Positioned.fromRect(
+                      rect: Rect.fromCenter(
+                        center: frame.container.topCenter +
+                            Offset(0, strip.height / 2),
+                        width: strip.width,
+                        height: strip.height,
+                      ),
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: Opacity(
+                            opacity: frame.strip,
+                            child: Builder(builder: stripCopy),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (t < 1 && coverAt != null)
+            Positioned.fromRect(
+              rect: coverAt,
+              child: IgnorePointer(
+                child: ExcludeSemantics(child: _cover(context, frame)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cover(BuildContext context, M3FlightFrame frame) {
+    final flight = M3Flight.instance;
+    final mini = flight.anchor(M3FlightEnd.mini, M3FlightPart.cover);
+    final open = flight.anchor(M3FlightEnd.player, M3FlightPart.cover);
+    // The large picture: it is on the page already, and scales down cleanly.
+    final copy = open?.copy ?? mini?.copy;
+    if (copy == null) return const SizedBox.shrink();
+    final shape = ShapeBorder.lerp(mini?.shape, open?.shape, frame.toCover);
+    final picture = Builder(builder: copy);
+    if (shape == null) return picture;
+    return ClipPath(
+      clipper: ShapeBorderClipper(
+          shape: shape, textDirection: Directionality.of(context)),
+      child: picture,
+    );
+  }
+}
+
+class _Container extends CustomClipper<RRect> {
+  const _Container(this.at);
+
+  final RRect at;
+
+  @override
+  RRect getClip(Size size) => at;
+
+  @override
+  bool shouldReclip(_Container old) => at != old.at;
+}

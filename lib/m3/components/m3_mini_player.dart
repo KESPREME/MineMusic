@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 
 import '../motion/m3_spring.dart';
 import '../motion/m3_spring_builder.dart';
+import '../player/m3_flight.dart';
 import '../shapes/m3_shapes.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_haptics.dart';
@@ -26,6 +27,8 @@ class M3MiniPlayer extends StatefulWidget {
     required this.playing,
     this.loading = false,
     required this.cover,
+    this.coverCopy,
+    this.contentOnly = false,
     this.progress,
     this.progressBar,
     this.playButton,
@@ -38,6 +41,9 @@ class M3MiniPlayer extends StatefulWidget {
 
   static const Key progressKey = ValueKey('m3-mini-progress');
 
+  /// Around the container.
+  static const EdgeInsets margin = EdgeInsets.fromLTRB(8, 0, 8, 8);
+
   final String title;
   final String artist;
   final bool playing;
@@ -47,6 +53,13 @@ class M3MiniPlayer extends StatefulWidget {
 
   /// The image, clipped to the cover's shape.
   final Widget cover;
+
+  /// The picture alone, to travel into the open player. Without it the cover
+  /// takes no part in that.
+  final WidgetBuilder? coverCopy;
+
+  /// No container and no cover: what is left while both of them travel.
+  final bool contentOnly;
 
   /// 0 to 1, for the flat line.
   final ValueListenable<double>? progress;
@@ -195,8 +208,10 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
     final content = DecoratedBox(
       decoration: ShapeDecoration(
-          color: colors.primaryContainer,
-          shape: shape.copyWith(side: m3FloatingEdge(colors))),
+          color: widget.contentOnly ? null : colors.primaryContainer,
+          shape: widget.contentOnly
+              ? shape
+              : shape.copyWith(side: m3FloatingEdge(colors))),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -249,7 +264,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: M3MiniPlayer.margin,
       child: GestureDetector(
         excludeFromSemantics: true,
         onHorizontalDragStart: swipes ? _onDragStart : null,
@@ -274,17 +289,30 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
   Widget _art() => SizedBox.square(
         dimension: 48,
-        child: M3SpringBuilder(
-          target: widget.playing ? 1 : 0,
-          builder: (context, t, child) => ClipPath(
-            clipper: ShapeBorderClipper(
-              shape: widget.coverShape ?? M3MorphBorder(_cover, t),
-              textDirection: Directionality.of(context),
-            ),
-            child: child,
-          ),
-          child: widget.cover,
-        ),
+        child: widget.contentOnly
+            ? null
+            : M3SpringBuilder(
+                target: widget.playing ? 1 : 0,
+                builder: (context, t, child) {
+                  final shape = widget.coverShape ?? M3MorphBorder(_cover, t);
+                  final cover = ClipPath(
+                    clipper: ShapeBorderClipper(
+                      shape: shape,
+                      textDirection: Directionality.of(context),
+                    ),
+                    child: child,
+                  );
+                  if (widget.coverCopy == null) return cover;
+                  return M3FlightAnchor(
+                    end: M3FlightEnd.mini,
+                    part: M3FlightPart.cover,
+                    shape: shape,
+                    copy: widget.coverCopy,
+                    child: cover,
+                  );
+                },
+                child: widget.cover,
+              ),
       );
 
   Widget _line(ColorScheme colors) => RepaintBoundary(
