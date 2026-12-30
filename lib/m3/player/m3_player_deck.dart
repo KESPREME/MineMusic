@@ -247,6 +247,8 @@ class M3PlayerTransport extends StatelessWidget {
     required this.playing,
     required this.loading,
     required this.compact,
+    required this.travel,
+    required this.other,
     required this.onPrevious,
     required this.onPlayPause,
     required this.onNext,
@@ -260,6 +262,18 @@ class M3PlayerTransport extends StatelessWidget {
 
   /// The small form under the words and the queue.
   final bool compact;
+
+  /// 0 where the big form is, 1 where the small one is. On the way each keeps
+  /// its side buttons where the other has them.
+  final ValueListenable<double> travel;
+
+  /// The height of the other form.
+  final double other;
+
+  /// From the middle to the middle of a side button.
+  static double _reach(double height, bool compact) => compact
+      ? height / 2 + 24 + 56 / 2
+      : height / 2 + 16 + height * 5 / 12;
 
   final VoidCallback onPrevious;
   final VoidCallback onPlayPause;
@@ -288,12 +302,25 @@ class M3PlayerTransport extends StatelessWidget {
             ],
           );
 
+    final shift =
+        _reach(other, !compact) * height / other - _reach(height, compact);
+    Widget kept(double sign, Widget child) => AnimatedBuilder(
+          animation: travel,
+          child: child,
+          builder: (context, child) => Transform.translate(
+            offset: Offset(
+                sign * shift * (compact ? 1 - travel.value : travel.value), 0),
+            child: child,
+          ),
+        );
+
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          side(Icons.skip_previous_rounded, 'Previous', onPrevious),
+          kept(-1,
+              side(Icons.skip_previous_rounded, 'Previous', onPrevious)),
           SizedBox(width: compact ? 24 : 16),
           M3PlayPause(
             playing: playing,
@@ -302,7 +329,7 @@ class M3PlayerTransport extends StatelessWidget {
             size: height,
           ),
           SizedBox(width: compact ? 24 : 16),
-          side(Icons.skip_next_rounded, 'Next', onNext),
+          kept(1, side(Icons.skip_next_rounded, 'Next', onNext)),
         ],
       ),
     );

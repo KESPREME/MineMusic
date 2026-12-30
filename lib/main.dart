@@ -878,7 +878,12 @@ class _MainScreenState extends State<MainScreen> {
                     // tickers muted, nothing painted, layout untouched.
                     return CoveredGate(
                       covered: _searchCovered,
-                      child: (materialYou ? M3TabStack.new : FadeIndexedStack.new)(
+                      child: (materialYou
+                          ? ({required index, required children}) => M3TabStack(
+                              index: index,
+                              covered: state.searchMode,
+                              children: children)
+                          : FadeIndexedStack.new)(
                         index: state.index,
                         children: [
                           TickerMode(
@@ -913,6 +918,13 @@ class _MainScreenState extends State<MainScreen> {
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, animation) {
+              if (materialYou && child.key != const ValueKey('search_gone')) {
+                return M3OverTabs(
+                  animation: animation,
+                  leavesForTabs: () => !_searchMode,
+                  child: child,
+                );
+              }
               final transition = FadeTransition(
                 opacity: animation,
                 child: SlideTransition(
@@ -923,10 +935,7 @@ class _MainScreenState extends State<MainScreen> {
                   child: child,
                 ),
               );
-              // Material You's overlay is not known to be opaque, so its
-              // page stays drawn.
-              if (child.key == const ValueKey('search_gone') ||
-                  materialYou) {
+              if (child.key == const ValueKey('search_gone')) {
                 return transition;
               }
               return SearchRevealProbe(
@@ -964,6 +973,7 @@ class _MainScreenState extends State<MainScreen> {
               selectedIndex: _currentIndex,
               onSelected: _onItemTapped,
               onSearch: _enterSearch,
+              searching: _searchMode,
               destinations: const [
                 M3NavDestination(
                   icon: Icons.home_outlined,

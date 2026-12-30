@@ -49,7 +49,7 @@ class M3FlightFrame {
       corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
       veil: 1 - span(0.08, 0.36),
-      strip: 1 - span(0, 0.12),
+      strip: 1 - span(0, 0.22),
       cover: cover,
       toCover: toCover,
     );

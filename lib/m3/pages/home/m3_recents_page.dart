@@ -21,6 +21,7 @@ import '../../components/m3_track_row.dart' show M3RowAction;
 import '../../sheets/m3_sheet_parts.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
+import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 
@@ -373,7 +374,7 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
         child: Scaffold(
           backgroundColor: Theme.of(context).colorScheme.surface,
           resizeToAvoidBottomInset: false,
-          body: Stack(
+          body: M3FootFade(child: Stack(
             children: [
               CustomScrollView(
                 keyboardDismissBehavior:
@@ -397,7 +398,7 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
                 ),
               ),
             ],
-          ),
+          )),
         ),
       ),
     );

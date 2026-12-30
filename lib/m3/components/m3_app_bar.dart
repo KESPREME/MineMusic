@@ -84,7 +84,7 @@ class _M3AppBarState extends State<M3AppBar> {
           (height(title, large, 2) +
                   (subtitle == null
                       ? 0
-                      : height(subtitle, under, 1) + _Bar.gap) +
+                      : height(subtitle, under, 2) + _Bar.gap) +
                   _Bar.below)
               .ceilToDouble(),
         );
@@ -203,7 +203,7 @@ class _Bar extends SliverPersistentHeaderDelegate {
                                   padding: const EdgeInsets.only(top: _Bar.gap),
                                   child: Text(
                                     subtitle!,
-                                    maxLines: 1,
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: under,
                                   ),

@@ -425,6 +425,16 @@ void main() {
         expect(a.height, closeTo(b.height, 1));
         final c = tester.getRect(seek.first), d = tester.getRect(seek.last);
         expect((c.center - d.center).distance, lessThan(1));
+        for (final icon in [
+          Icons.skip_previous_rounded,
+          Icons.skip_next_rounded
+        ]) {
+          final side = find.byIcon(icon, skipOffstage: false);
+          expect(
+              (tester.getCenter(side.first) - tester.getCenter(side.last))
+                  .distance,
+              lessThan(1));
+        }
       }
       await tester.pumpAndSettle();
     });

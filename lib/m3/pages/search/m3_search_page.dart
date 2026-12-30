@@ -30,6 +30,7 @@ import '../../tokens/m3_type.dart';
 import '../library/m3_collection_sheet.dart';
 import '../library/m3_library_parts.dart';
 import '../library/m3_playlist_actions.dart';
+import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import '../m3_art.dart';
@@ -68,6 +69,9 @@ class _M3SearchPageState extends State<M3SearchPage> {
   final _focus = FocusNode();
   final _history = SearchHistoryStore();
   List<SearchHistoryEntry> _recents = const [];
+
+  /// Until then it is not known that there are none.
+  bool _recentsRead = false;
   Timer? _debounce;
   String _query = '';
   SearchKind _kind = SearchKind.songs;
@@ -91,7 +95,11 @@ class _M3SearchPageState extends State<M3SearchPage> {
     _query = _words.text;
     _words.addListener(_changed);
     _history.load().then((_) {
-      if (mounted) setState(() => _recents = _history.entries);
+      if (!mounted) return;
+      setState(() {
+        _recents = _history.entries;
+        _recentsRead = true;
+      });
     });
   }
 
@@ -192,7 +200,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
     return Scaffold(
       backgroundColor: scheme.surface,
       resizeToAvoidBottomInset: false,
-      body: SafeArea(
+      body: M3FootFade(child: SafeArea(
         bottom: false,
         child: Column(
           children: [
@@ -217,7 +225,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: M3ConnectedGroup<bool>(
                 segments: const [
-                  M3Segment(value: false, label: 'MineMusic'),
+                  M3Segment(value: false, label: 'Mine Music'),
                   M3Segment(value: true, label: 'Your library'),
                 ],
                 selected: {_library},
@@ -280,7 +288,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -368,6 +376,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
 
   List<Widget> _start(MusicProvider music) {
     if (_recents.isEmpty) {
+      if (!_recentsRead) return const [];
       return [
         _fill(const M3Empty(
           icon: Icons.search_rounded,

@@ -259,7 +259,7 @@ class M3SheetRow extends StatelessWidget {
           children: [
             if (leading ?? (icon == null ? null : Icon(icon, color: faded))
                 case final start?) ...[
-              start,
+              IconTheme.merge(data: IconThemeData(color: faded), child: start),
               const SizedBox(width: 16),
             ],
             Expanded(

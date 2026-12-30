@@ -9,6 +9,7 @@ import '../../components/m3_press.dart';
 import '../../motion/m3_spring_builder.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
+import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 
 /// Height of the small bar a header collapses into, below the status bar.
@@ -110,7 +111,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
 
     return Scaffold(
       backgroundColor: scheme.surface,
-      body: LayoutBuilder(builder: (context, box) {
+      body: M3FootFade(child: LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth;
         final Widget cover;
         final double coverEnd;
@@ -243,7 +244,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               ),
           ],
         );
-      }),
+      })),
     );
   }
 

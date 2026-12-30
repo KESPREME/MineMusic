@@ -45,6 +45,7 @@ class M3NavBar extends StatefulWidget {
     required this.selectedIndex,
     required this.onSelected,
     this.onSearch,
+    this.searching = false,
     this.searchLabel = 'Search',
   });
 
@@ -56,6 +57,9 @@ class M3NavBar extends StatefulWidget {
 
   /// No search action without it.
   final VoidCallback? onSearch;
+
+  /// Search is what is shown, over the destination.
+  final bool searching;
   final String searchLabel;
 
   @override
@@ -103,14 +107,20 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: CustomPaint(
-                key: M3NavBar.indicatorKey,
-                painter: _Pill(
-                  head: _head,
-                  tail: _tail,
-                  count: widget.destinations.length,
-                  color: colors.secondaryContainer,
-                  textDirection: Directionality.of(context),
+              child: M3SpringBuilder(
+                target: widget.searching ? 0 : 1,
+                spring: (m) => m.effectsDefault,
+                builder: (context, t, child) => CustomPaint(
+                  key: M3NavBar.indicatorKey,
+                  painter: _Pill(
+                    head: _head,
+                    tail: _tail,
+                    count: widget.destinations.length,
+                    color: colors.secondaryContainer
+                        .withValues(alpha: t.clamp(0.0, 1.0)),
+                    textDirection: Directionality.of(context),
+                  ),
+                  child: child,
                 ),
                 child: Row(
                   children: [
@@ -130,7 +140,7 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
   Widget _item(BuildContext context, int index, M3NavDestination destination) {
     final colors = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
-    final selected = index == widget.selectedIndex;
+    final selected = index == widget.selectedIndex && !widget.searching;
     return M3Press(
       onTap: () => widget.onSelected(index),
       semanticLabel: destination.label,
@@ -185,22 +195,31 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
       child: M3Press(
         onTap: widget.onSearch,
         semanticLabel: widget.searchLabel,
+        selected: widget.searching,
         stateLayerColor: colors.onTertiaryContainer,
         stateLayerShape: _searchShape,
-        builder: (context, pressed, _) => DecoratedBox(
-          decoration: ShapeDecoration(
-              color: colors.tertiaryContainer, shape: _searchShape(pressed)),
-          child: SizedBox.square(
-            dimension: 48,
-            child:
-                Icon(Icons.search_rounded, color: colors.onTertiaryContainer),
+        builder: (context, pressed, _) => M3SpringBuilder(
+          target: widget.searching ? 1 : 0,
+          spring: (m) => m.effectsDefault,
+          builder: (context, t, _) => DecoratedBox(
+            decoration: ShapeDecoration(
+              color:
+                  Color.lerp(colors.tertiaryContainer, colors.tertiary, t),
+              shape: _searchShape(math.max(pressed, t.clamp(0.0, 1.0))),
+            ),
+            child: SizedBox.square(
+              dimension: 48,
+              child: Icon(Icons.search_rounded,
+                  color: Color.lerp(
+                      colors.onTertiaryContainer, colors.onTertiary, t)),
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Square at rest, round under the finger.
+  /// Square at rest, round under the finger and while searching.
   static ShapeBorder _searchShape(double pressed) => RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(
             (M3Corners.large + 8 * pressed).clamp(0.0, 24.0)),

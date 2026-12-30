@@ -7,6 +7,7 @@ import '../../../providers/music_provider.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_search_field.dart';
+import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_collections.dart';
@@ -66,7 +67,7 @@ class _M3LibrarySearchPageState extends State<M3LibrarySearchPage>
 
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
-      body: SafeArea(
+      body: M3FootFade(child: SafeArea(
         bottom: false,
         child: Column(
           children: [
@@ -128,7 +129,7 @@ class _M3LibrarySearchPageState extends State<M3LibrarySearchPage>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 

@@ -56,6 +56,30 @@ double _centre(WidgetTester tester, String label) =>
     tester.getCenter(find.text(label)).dx;
 
 void main() {
+  testWidgets('while searching, search is chosen and no page is',
+      (tester) async {
+    Widget bar(bool searching) => Scaffold(
+          bottomNavigationBar: M3NavBar(
+            destinations: _destinations,
+            selectedIndex: 0,
+            onSelected: (_) {},
+            onSearch: () {},
+            searching: searching,
+          ),
+        );
+    await pumpHost(tester, bar(false));
+    expect(find.byIcon(Icons.home), findsOneWidget);
+    expect(tester.getSemantics(find.bySemanticsLabel('Search')),
+        isNot(isSemantics(isSelected: true)));
+    await pumpHost(tester, bar(true));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.home), findsNothing);
+    expect(tester.getSemantics(find.bySemanticsLabel('Search')),
+        isSemantics(isSelected: true));
+    expect(tester.getSemantics(find.bySemanticsLabel('Home')),
+        isSemantics(isSelected: false));
+  });
+
   testWidgets('taps pick a destination or search', (tester) async {
     final log = <int>[];
     var searches = 0;

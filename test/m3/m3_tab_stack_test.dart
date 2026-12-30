@@ -42,6 +42,50 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
+  testWidgets('search comes up on its own ground and leaves at once',
+      (tester) async {
+    var searching = false;
+    late StateSetter set;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(builder: (context, setState) {
+        set = setState;
+        return Stack(children: [
+          M3TabStack(
+              index: 0, covered: searching, children: const [Text('tab')]),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            transitionBuilder: (child, animation) => child.key == null
+                ? child
+                : M3OverTabs(
+                    animation: animation,
+                    leavesForTabs: () => !searching,
+                    child: child),
+            child: searching
+                ? const Text('search', key: ValueKey('search'))
+                : const SizedBox.shrink(),
+          ),
+        ]);
+      }),
+    ));
+    Finder over(Type type) => find
+        .descendant(of: find.byType(M3OverTabs), matching: find.byType(type));
+
+    set(() => searching = true);
+    await tester.pump();
+    expect(tester.widget<ColoredBox>(over(ColoredBox)).color.a, 1);
+    expect(tester.widget<Opacity>(over(Opacity)).opacity, greaterThan(.3));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Opacity>(over(Opacity)).opacity, 1);
+
+    set(() => searching = false);
+    await tester.pump();
+    expect(tester.widget<Opacity>(over(Opacity)).opacity, 0);
+    expect(_opacity(tester), closeTo(.35, .01));
+    await tester.pumpAndSettle();
+    expect(_opacity(tester), 1);
+    expect(find.text('search'), findsNothing);
+  });
+
   group('the mini player', () {
     final atRoot = AppRouteObserver.instance.isAtRoot;
     Finder at(String key) => find.byKey(Key(key)).hitTestable();

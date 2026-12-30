@@ -560,6 +560,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                           playing: sounding,
                           loading: shown.loading,
                           compact: false,
+                          travel: _travel,
+                          other: M3PlayerLayout.deckTransport,
                           onPrevious: _previous,
                           onPlayPause: _playPause,
                           onNext: _next,
@@ -604,7 +606,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
             Rect.fromLTWH(
               layout.names.left,
               layout.names.top,
-              song ? layout.names.width : layout.miniNamesWidth,
+              layout.names.width,
               layout.names.height,
             ),
             key: const ValueKey('names'),
@@ -612,6 +614,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               layout,
               by: layout.miniNames - layout.names.topLeft,
               scale: M3PlayerLayout.namesScale,
+              smallWidth: layout.miniNamesWidth,
               rtl: rtl,
               child: M3PlayerNames(
                 track: shown.track,
@@ -701,6 +704,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 playing: shown.playing || shown.loading,
                 loading: shown.loading,
                 compact: true,
+                travel: _travel,
+                other: _transportHeight(layout.transport),
                 onPrevious: _previous,
                 onPlayPause: _playPause,
                 onNext: _next,
@@ -760,13 +765,15 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         ),
       );
 
-  /// [child], laid out at its song place, carried [by] towards its header
-  /// place and away with the header.
+  /// [child], laid out at its song place, and [by] from there in the header:
+  /// it leaves the one with the cover's edge and comes up in the other, so that
+  /// it never passes over the cover or the words. Goes away with the header.
   Widget _travelling(
     M3PlayerLayout layout, {
     required Offset by,
     required bool rtl,
     double scale = 1,
+    double? smallWidth,
     required Widget child,
   }) =>
       AnimatedBuilder(
@@ -774,15 +781,30 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         child: child,
         builder: (context, child) {
           final t = _travel.value;
+          final small = t >= .5;
           final away = -layout.header.height * _away.value * t;
+          final rise = layout.wide
+              ? 0.0
+              : (layout.miniCover.bottom - layout.cover.bottom) * t;
+          final offset = small
+              ? Offset((by.dx + 24 * (1 - t)) * (rtl ? -1 : 1), by.dy + away)
+              : Offset(0, rise);
+          final shown = small ? (t - .55) / .35 : 1 - t / .35;
           return Transform.translate(
-            offset: Offset((rtl ? -by.dx : by.dx) * t, by.dy * t + away),
+            offset: offset,
             child: Transform.scale(
-              scale: lerpDouble(1, scale, t),
+              scale: small ? scale : 1,
               alignment: AlignmentDirectional.topStart,
               child: Opacity(
-                opacity: (1 - _awayFade.value * t).clamp(0.0, 1.0),
-                child: child,
+                opacity: (shown.clamp(0.0, 1.0) * (1 - _awayFade.value * t))
+                    .clamp(0.0, 1.0),
+                child: smallWidth == null
+                    ? child
+                    : Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: SizedBox(
+                            width: small ? smallWidth : null, child: child),
+                      ),
               ),
             ),
           );
@@ -865,9 +887,10 @@ class _Faded extends StatelessWidget {
         animation: opacity,
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
+          final hold = active ? from : 0;
           final shown =
-              (((reverse ? 1 - opacity.value : opacity.value) - from) /
-                      (1 - from))
+              (((reverse ? 1 - opacity.value : opacity.value) - hold) /
+                      (1 - hold))
                   .clamp(0.0, 1.0);
           return Offstage(
             offstage: !active && shown == 0,

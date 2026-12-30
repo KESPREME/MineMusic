@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../m3_foot_fade.dart';
 import '../../../models/playlist.dart';
 import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
@@ -239,7 +240,7 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
         );
     return Scaffold(
       backgroundColor: scheme.surface,
-      body: Column(
+      body: M3FootFade(child: Column(
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(
@@ -285,7 +286,7 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 

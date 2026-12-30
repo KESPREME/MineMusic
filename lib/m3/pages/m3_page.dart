@@ -4,6 +4,7 @@ import '../components/m3_app_bar.dart';
 import '../components/m3_buttons.dart';
 import '../components/m3_pull_refresh.dart';
 import '../tokens/m3_type.dart';
+import 'm3_foot_fade.dart';
 
 /// Space at the sides of a page.
 const double kM3PageSide = 16;
@@ -52,9 +53,11 @@ class M3Page extends StatelessWidget {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       resizeToAvoidBottomInset: false,
-      body: onRefresh == null
-          ? list
-          : M3PullRefresh(onRefresh: onRefresh!, child: list),
+      body: M3FootFade(
+        child: onRefresh == null
+            ? list
+            : M3PullRefresh(onRefresh: onRefresh!, child: list),
+      ),
     );
   }
 }
