@@ -106,44 +106,183 @@ class SaavnService {
     return (targetMs - candidateMs).abs() <= 3000;
   }
 
-  /// Pick the best duration-matched result from a `search.getResults`
-  /// response. Returns null when no candidate is within tolerance.
+  /// The first result of a `search.getResults` response that IS the song asked
+  /// for: the same title, one of the same artists, and the same length. A
+  /// cover, karaoke, remix, live or sped up version that was not asked for is
+  /// refused, and so is anything doubtful: no match is better than the wrong
+  /// song. Without a known length on both sides the song's first artist must be
+  /// one of the result's.
   static SaavnMatch? parseBestMatch(
     Map<String, dynamic> response, {
+    required String titleQuery,
     required String artistQuery,
     int? targetDurationMs,
   }) {
     final results = response['results'];
     if (results is! List || results.isEmpty) return null;
 
+    final wantedTitle = comparableTitle(titleQuery);
+    final wantedArtists = _askedArtists(artistQuery);
+    if (wantedTitle.isEmpty || wantedArtists.isEmpty) return null;
+    final wantedMarks = _versionMarks(titleQuery);
+
     for (final raw in results) {
       if (raw is! Map<String, dynamic>) continue;
-      final moreInfo = raw['moreInfo'];
-      if (moreInfo is! Map<String, dynamic>) continue;
+      // The answer says `more_info`; it used to say `moreInfo`.
+      final info = raw['more_info'] ?? raw['moreInfo'];
+      if (info is! Map<String, dynamic>) continue;
 
-      final encrypted = moreInfo['encrypted_media_url'] as String?;
-      if (encrypted == null || encrypted.isEmpty) continue;
+      final encrypted = info['encrypted_media_url'];
+      if (encrypted is! String || encrypted.isEmpty) continue;
 
-      final durationSec = int.tryParse(moreInfo['duration']?.toString() ?? '');
-      if (!isDurationWithinTolerance(
-        targetDurationMs,
-        durationSec == null ? null : durationSec * 1000,
-      )) {
+      final title = _text(raw['title']) ?? _text(info['title']) ?? '';
+      if (comparableTitle(title) != wantedTitle) continue;
+      if (!wantedMarks.containsAll(_versionMarks(title))) continue;
+
+      final artists = _resultArtists(raw, info);
+      // A karaoke or tribute act, or such an album, under the same title.
+      final about = [_text(info['album']) ?? '', ...artists].join(' | ');
+      if (_imitation.hasMatch(_fold(about))) continue;
+
+      final names = {for (final a in artists) _fold(a)}..remove('');
+      final seconds = int.tryParse(info['duration']?.toString() ?? '');
+      final duration =
+          seconds == null || seconds <= 0 ? null : seconds * 1000;
+      final timed = duration != null && targetDurationMs != null;
+      if (timed && !isDurationWithinTolerance(targetDurationMs, duration)) {
         continue;
       }
+      final artistMatches = timed
+          ? wantedArtists.any(names.contains)
+          : names.contains(wantedArtists.first);
+      if (!artistMatches) continue;
 
       return SaavnMatch(
         id: raw['id']?.toString() ?? '',
-        title: (raw['title']?.toString() ?? '').isNotEmpty
-            ? raw['title'].toString()
-            : moreInfo['title']?.toString() ?? '',
+        title: title,
         encryptedMediaUrl: encrypted,
-        imageUrl: upgradeImageUrl(moreInfo['image']?.toString() ?? ''),
-        durationMs: durationSec == null ? null : durationSec * 1000,
+        imageUrl: upgradeImageUrl(
+            _text(raw['image']) ?? _text(info['image']) ?? ''),
+        durationMs: duration,
       );
     }
     return null;
   }
+
+  static String? _text(Object? value) =>
+      value is String && value.isNotEmpty ? _unescape(value) : null;
+
+  static List<String> _resultArtists(
+      Map<String, dynamic> raw, Map<String, dynamic> info) {
+    final names = <String>[];
+    final map = info['artistMap'] ?? raw['artistMap'];
+    if (map is Map<String, dynamic>) {
+      final primary = map['primary_artists'];
+      if (primary is List) {
+        for (final a in primary) {
+          final name = a is Map ? _text(a['name']) : null;
+          if (name != null) names.add(name);
+        }
+      }
+    }
+    if (names.isEmpty) {
+      final flat = _text(info['primary_artists']) ??
+          _text(info['primaryArtists']) ??
+          _text(info['singers']);
+      if (flat != null) names.addAll(flat.split(','));
+    }
+    return names;
+  }
+
+  /// The asked artists, folded. A YouTube row can carry more than names
+  /// ("A & B, Album, 3:45"): every part is a candidate, the whole string too
+  /// (for "Simon & Garfunkel").
+  static List<String> _askedArtists(String artist) {
+    final parts = <String>[
+      ...artist.split(RegExp(
+          r'\s*(?:,|&|;|/|•|·|\||\bfeat\.?\s|\bft\.?\s|\s[x×]\s|\band\b)\s*',
+          caseSensitive: false)),
+      artist.split(',').first,
+    ];
+    return [
+      for (final p in parts)
+        if (_fold(p).isNotEmpty && !RegExp(r'^\d+ \d\d$').hasMatch(_fold(p)))
+          _fold(p),
+    ];
+  }
+
+  static final RegExp _featured = RegExp(
+      r'[(\[]\s*(?:feat|ft|featuring|with)\b[^)\]]*[)\]]|\s(?:feat|ft)\.\s.*$',
+      caseSensitive: false);
+  static final RegExp _releaseNote = RegExp(
+      r'[(\[]\s*(?:from\b|original\b|(?:\d{4}\s+)?remaster)[^)\]]*[)\]]'
+      r'|\s[-–]\s*(?:from\b.*|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version))*)$',
+      caseSensitive: false);
+
+  /// A title as compared: without who features, which release or remaster it
+  /// is from, case, accents and punctuation.
+  @visibleForTesting
+  static String comparableTitle(String title) => _fold(_unescape(title)
+      .replaceAll(_featured, ' ')
+      .replaceAll(_releaseNote, ' '));
+
+  static final RegExp _version = RegExp(
+      r'\b(remix|mix|live|karaoke|cover|instrumental|sped up|speed up|slowed|'
+      r'reverb|nightcore|acoustic|unplugged|lofi|lo fi|8d|tribute|reprise|'
+      r'mashup)\b');
+  static final RegExp _imitation = RegExp(r'\b(karaoke|tribute|cover version)\b');
+
+  static Set<String> _versionMarks(String title) => {
+        for (final m in _version.allMatches(_fold(_unescape(title)
+            .replaceAll(_featured, ' '))))
+          m.group(1)!,
+      };
+
+  static const Map<String, String> _accents = {
+    'a': 'àáâãäåāăą',
+    'c': 'çćĉċč',
+    'd': 'ďđ',
+    'e': 'èéêëēĕėęě',
+    'g': 'ĝğġģ',
+    'h': 'ĥħ',
+    'i': 'ìíîïĩīĭįı',
+    'j': 'ĵ',
+    'k': 'ķ',
+    'l': 'ĺļľŀł',
+    'n': 'ñńņňŉ',
+    'o': 'òóôõöøōŏő',
+    'r': 'ŕŗř',
+    's': 'śŝşšș',
+    't': 'ţťŧț',
+    'u': 'ùúûüũūŭůűų',
+    'w': 'ŵ',
+    'y': 'ýÿŷ',
+    'z': 'źżž',
+  };
+  static final Map<String, String> _plain = {
+    for (final e in _accents.entries)
+      for (final c in e.value.split('')) c: e.key,
+  };
+
+  /// Lower case, Latin accents off (other scripts keep their marks: they spell
+  /// the word), everything but letters, marks and digits as one space.
+  static String _fold(String text) {
+    final out = StringBuffer();
+    for (final c in text.toLowerCase().split('')) {
+      out.write(_plain[c] ?? c);
+    }
+    return out
+        .toString()
+        .replaceAll(RegExp(r"['’]|[\u0300-\u036f]"), '')
+        .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
+        .replaceFirst(RegExp(r'^\s*the\s+'), '')
+        .trim();
+  }
+
+  static String _unescape(String text) => text
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&amp;', '&');
 
   /// Saavn returns `50x50` thumbnails; swap to 500x500 for crisp artwork.
   static String upgradeImageUrl(String url) =>
@@ -192,6 +331,7 @@ class SaavnService {
         final data = jsonDecode(body) as Map<String, dynamic>;
         final match = parseBestMatch(
           data,
+          titleQuery: title,
           artistQuery: artist,
           targetDurationMs: targetDurationMs,
         );
@@ -206,7 +346,7 @@ class SaavnService {
         return null;
       }
       final url = buildStreamUrl(decrypted, kbps);
-      if (kDebugMode) debugPrint('SaavnService: resolved "$query" -> $url');
+      if (kDebugMode) debugPrint('SaavnService: resolved "$query"');
       return url;
     } catch (e) {
       if (kDebugMode) debugPrint('SaavnService: resolveStreamUrl failed: $e');
