@@ -3709,8 +3709,14 @@ for (final track in releases)
     final file = await _localFileFor(track) ?? await _cachedFileFor(track);
     if (file != null) {
       final ms = track.durationMs ?? track.duration?.inMilliseconds;
+      // Search results come without a length; the player knows its own song's.
+      final playing = _currentTrack?.id == track.id && _duration > Duration.zero;
       return AudioFacts.ofFile(file,
-          length: ms == null ? null : Duration(milliseconds: ms));
+          length: playing
+              ? _duration
+              : ms == null
+                  ? null
+                  : Duration(milliseconds: ms));
     }
     final link = _streamResolution.cachedUrlFor(track.id)?.url;
     return link == null ? null : AudioFacts.fromUrl(link);
