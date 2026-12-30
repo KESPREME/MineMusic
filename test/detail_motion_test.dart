@@ -12,6 +12,7 @@ import 'package:music_streaming_app/screens/album_detail_screen.dart';
 import 'package:music_streaming_app/screens/artist_detail_screen.dart';
 import 'package:music_streaming_app/utils/app_image_cache.dart';
 import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
+import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart';
 import 'package:music_streaming_app/widgets/fallback_network_image.dart';
 
 import 'detail_fakes.dart';
@@ -152,6 +153,121 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 15));
     imageCache.clear();
+  });
+
+  double opacityOf(WidgetTester tester, String text) => tester
+      .widget<FadeTransition>(find.ancestor(of: find.text(text), matching: find.byType(FadeTransition)).first)
+      .opacity
+      .value;
+
+  testWidgets('the rows arrive over the skeleton once, not again', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await pumpDetailApp(tester, p, albumPage, navigator: navigator);
+    await tester.pump(const Duration(milliseconds: 100));
+    p.albums['MPREb_x']!.complete(albumData([detailTrack('a', name: 'Alpha')]));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacityOf(tester, 'Alpha'), inExclusiveRange(0, 1), reason: 'arriving');
+    await arrive(tester);
+    expect(opacityOf(tester, 'Alpha'), 1);
+    navigator.currentState!.push(MaterialPageRoute(builder: (_) => const SizedBox()));
+    await arrive(tester);
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacityOf(tester, 'Alpha'), 1, reason: 'not on the way back');
+    await arrive(tester);
+  });
+
+  testWidgets('songs handed over are simply there', (tester) async {
+    await pumpDetailApp(tester, p,
+        AlbumDetailScreen(albumId: 'x', albumName: 'Record', cachedTracks: [detailTrack('a', name: 'Alpha')]));
+    expect(opacityOf(tester, 'Alpha'), 1);
+    await arrive(tester);
+  });
+
+  testWidgets('a header scrolled off is left alone', (tester) async {
+    await pumpDetailApp(tester, p,
+        AlbumDetailScreen(albumId: 'x', albumName: 'Record', cachedTracks: [for (var i = 0; i < 40; i++) detailTrack('$i')]));
+    await arrive(tester);
+    final scroll = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
+    List<Transform> moved() => tester
+        .widgetList<Transform>(find.descendant(
+            of: find.byType(ImmersiveHeader, skipOffstage: false),
+            matching: find.byType(Transform, skipOffstage: false),
+            skipOffstage: false))
+        .toList();
+    scroll.jumpTo(100);
+    await tester.pump();
+    final near = moved();
+    scroll.jumpTo(140);
+    await tester.pump();
+    expect(identical(moved().first, near.first), isFalse, reason: 'it follows while in view');
+    scroll.jumpTo(500);
+    await tester.pump();
+    final gone = moved();
+    scroll.jumpTo(560);
+    await tester.pump();
+    final after = moved();
+    expect(after, hasLength(gone.length));
+    for (var i = 0; i < after.length; i++) {
+      expect(identical(after[i], gone[i]), isTrue);
+    }
+  });
+
+  testWidgets('play and pause rebuild the current row only', (tester) async {
+    await pumpDetailApp(tester, p,
+        AlbumDetailScreen(albumId: 'x', albumName: 'Record', cachedTracks: [detailTrack('a'), detailTrack('b')]));
+    await arrive(tester);
+    InkWell row(String id) => tester.widget<InkWell>(
+        find.ancestor(of: find.text('Song $id'), matching: find.byType(InkWell)).first);
+    p.setPlayback(detailTrack('a'), isPlaying: true);
+    await tester.pump();
+    final a = row('a');
+    final b = row('b');
+    p.setPlayback(detailTrack('a'));
+    await tester.pump();
+    expect(identical(row('a'), a), isFalse);
+    expect(identical(row('b'), b), isTrue);
+  });
+
+  testWidgets('a song listed twice keeps both its numbers', (tester) async {
+    final twice = detailTrack('a', name: 'Refrain');
+    await pumpDetailApp(tester, p,
+        AlbumDetailScreen(albumId: 'x', albumName: 'Record', cachedTracks: [twice, detailTrack('b'), twice]));
+    await arrive(tester);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    await tester.tap(find.text('Refrain').last);
+    await tester.pump();
+    expect(p.played.single, ['a', 'b', 'a']);
+    expect(p.startedAt, 2);
+  });
+
+  testWidgets('shelves are built as they are reached, and keep their place', (tester) async {
+    DetailShelf shelf(int n) => DetailShelf(title: 'Shelf $n', items: [
+          for (var i = 0; i < 12; i++)
+            DetailShelfItem(title: 'S$n item $i', subtitle: '', browseId: 'MPREb_$n$i', imageUrl: ''),
+        ]);
+    await pumpDetailApp(tester, p, artistPage);
+    p.artists.single.complete(ArtistDetailData(
+        name: 'Artist', heroImageUrl: '', shelves: [for (var n = 0; n < 8; n++) shelf(n)]));
+    await arrive(tester);
+    expect(find.text('Shelf 7', skipOffstage: false), findsNothing, reason: 'not built yet');
+    expect(tester.widgetList(find.byType(ShelfCarousel, skipOffstage: false)).length, lessThan(8));
+
+    await tester.drag(find.text('S0 item 0'), const Offset(-600, 0));
+    await arrive(tester);
+    expect(find.text('S0 item 0'), findsNothing);
+    final scroll = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await arrive(tester);
+    expect(find.text('Shelf 0', skipOffstage: false), findsNothing, reason: 'let go');
+    scroll.jumpTo(0);
+    await arrive(tester);
+    expect(find.text('Shelf 0'), findsOneWidget);
+    expect(find.text('S0 item 0'), findsNothing, reason: 'still where it was left');
   });
 
   testWidgets('another song started meanwhile wins over the early press', (tester) async {

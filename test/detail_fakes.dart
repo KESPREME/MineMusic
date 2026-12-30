@@ -15,6 +15,7 @@ class DetailProvider extends MusicProvider {
   final byName = <String, Completer<Album?>>{};
   final artists = <Completer<ArtistDetailData>>[];
   final played = <List<String>>[];
+  int startedAt = 0;
   int albumAsks = 0;
   bool offline = false;
   Track? playing;
@@ -53,8 +54,10 @@ class DetailProvider extends MusicProvider {
   }
 
   @override
-  Future<void> playTrackList(List<Track> tracks, {int initialIndex = 0, String? playlistId}) async =>
-      played.add([for (final t in tracks) t.id]);
+  Future<void> playTrackList(List<Track> tracks, {int initialIndex = 0, String? playlistId}) async {
+    startedAt = initialIndex;
+    played.add([for (final t in tracks) t.id]);
+  }
 
   @override
   Future<AlbumDetailData> fetchAlbumPageData(String browseId) {

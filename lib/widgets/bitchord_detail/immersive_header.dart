@@ -254,9 +254,12 @@ class ImmersiveHeader extends StatelessWidget {
 
     final body = controller == null
         ? layers(0)
-        : AnimatedBuilder(
-            animation: controller,
-            builder: (context, _) => layers(controller.hasClients && controller.position.hasPixels ? controller.offset : 0.0),
+        : _HeaderScroll(
+            controller: controller,
+            // Past the header's own height nothing in it changes any more; with
+            // reduced motion there is no parallax, so nothing past 0.
+            limit: still ? 0 : h,
+            builder: layers,
           );
 
     return SizedBox(
@@ -265,12 +268,67 @@ class ImmersiveHeader extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned.fill(child: body),
+          // Its own layer: moving the photo does not repaint the title block.
+          Positioned.fill(child: RepaintBoundary(child: body)),
           if (child != null) Align(alignment: Alignment.bottomCenter, child: child),
         ],
       ),
     );
   }
+}
+
+/// Rebuilds [builder] when the part of the scroll offset the header shows
+/// changes: nothing once it is scrolled off.
+class _HeaderScroll extends StatefulWidget {
+  const _HeaderScroll({required this.controller, required this.limit, required this.builder});
+
+  final ScrollController controller;
+  final double limit;
+  final Widget Function(double offset) builder;
+
+  @override
+  State<_HeaderScroll> createState() => _HeaderScrollState();
+}
+
+class _HeaderScrollState extends State<_HeaderScroll> {
+  double _offset = 0;
+
+  double _read() {
+    final c = widget.controller;
+    if (!c.hasClients || !c.position.hasPixels) return 0;
+    return math.min(c.offset, widget.limit);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _offset = _read();
+    widget.controller.addListener(_onScroll);
+  }
+
+  @override
+  void didUpdateWidget(_HeaderScroll old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onScroll);
+      widget.controller.addListener(_onScroll);
+    }
+    _offset = _read();
+  }
+
+  void _onScroll() {
+    final next = _read();
+    if (next != _offset) setState(() => _offset = next);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_offset);
 }
 
 /// The fade, in the wash of the moment.
