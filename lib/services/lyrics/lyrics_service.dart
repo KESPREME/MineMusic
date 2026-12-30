@@ -17,6 +17,7 @@ import 'better_lyrics_provider.dart';
 import 'bini_lyrics_provider.dart';
 import 'genius_provider.dart';
 import 'kugou_provider.dart';
+import 'lyric_credits.dart';
 import 'lrc_red_provider.dart';
 import 'lrclib_provider.dart';
 import 'lyric_timings_codec.dart';
@@ -740,7 +741,8 @@ class LyricsService {
     }
 
     if (kDebugMode) debugPrint('LyricsService: Disk cache hit for "$title"');
-    final withGaps = withInstrumentalGaps(entries);
+    // Rows saved before credits were left out still hold them.
+    final withGaps = withInstrumentalGaps(withoutCredits(entries));
     _storeMemory(cacheKey, withGaps, diskEntry.provider);
     return LyricsLookupResult(
       entries: withGaps,
@@ -814,7 +816,10 @@ class LyricsService {
           // it is eager on purpose - the listener asked for it by name.
           lazy: provider.isLazy && onlyProvider == null,
           plainIsLastResort: provider == LyricsProvider.youtubeMusic,
-          fetch: () => _fetchFrom(provider, context, cacheKey),
+          fetch: () async {
+            final entries = await _fetchFrom(provider, context, cacheKey);
+            return entries == null ? null : withoutCredits(entries);
+          },
         ),
     ];
 
