@@ -67,6 +67,10 @@ const double _anchorAt = .3;
 /// Height of the fade over each end of the list.
 const double _fadeHeight = 32;
 
+/// What the tools over the end of the list take from it, so that no line has
+/// them on top.
+const double _toolsHeight = 56;
+
 /// How far the list slides in after a jump to a line it had not built.
 const double _slide = 96;
 
@@ -737,7 +741,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
               ),
             ),
             fade(padding.top, fromTop: true),
-            fade(padding.bottom, fromTop: false),
+            fade(padding.bottom + _toolsHeight, fromTop: false),
           ],
         );
       },

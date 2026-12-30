@@ -380,10 +380,12 @@ class M3PlayerToggles extends StatelessWidget {
             sleep != null,
             () => showM3SleepTimerSheet(context),
           ),
-          M3IconButton(
-            icon: _outputIcon(kind),
-            semanticLabel: 'Output, $name',
-            onPressed: () => showM3OutputSheet(context),
+          // Lit while the sound goes somewhere else than the phone.
+          toggle(
+            _outputIcon(kind),
+            'Output, $name',
+            const {'bluetooth', 'wired', 'usb', 'hdmi'}.contains(kind),
+            () => showM3OutputSheet(context),
           ),
           // The two extras leave a very narrow column.
           if (box.maxWidth >= 6 * kMinInteractiveDimension) ...[

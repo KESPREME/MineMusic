@@ -210,25 +210,23 @@ void main() {
 
   testWidgets('sections in playing order, with their counts', (tester) async {
     await _show(tester, full());
-    expect(find.text('Now playing'), findsOneWidget);
     expect(find.text('Next in queue'), findsOneWidget);
     expect(find.text('Next from Playlist'), findsOneWidget);
     expect(find.text('Autoplay'), findsOneWidget);
     expect(find.bySemanticsLabel('Next in queue, 3 songs'), findsOneWidget);
     expect(find.text('Clear'), findsOneWidget);
     expect(_shown(tester),
-        ['Now', 'Q1', 'Q2', 'Q3', 'C1', 'C2', 'C3', 'A1', 'A2', 'A3']);
+        ['Q1', 'Q2', 'Q3', 'C1', 'C2', 'C3', 'A1', 'A2', 'A3']);
   });
 
   testWidgets('a tap in any section plays that song in place', (tester) async {
     final music = full();
     await _show(tester, music);
-    for (final name in ['Now', 'Q2', 'C2', 'A2']) {
+    for (final name in ['Q2', 'C2', 'A2']) {
       await tester.tap(find.text(name));
       await _settle(tester, 20);
     }
     expect(music.played, [
-      ('Now', false, false),
       ('Q2', false, false),
       ('C2', false, false),
       ('A2', false, false),
@@ -246,7 +244,7 @@ void main() {
     await tester.tap(find.text('Undo'));
     await _settle(tester);
     expect(_names(music.queue), ['Q1', 'Q2', 'Q3']);
-    expect(_shown(tester).sublist(1, 4), ['Q1', 'Q2', 'Q3']);
+    expect(_shown(tester).sublist(0, 3), ['Q1', 'Q2', 'Q3']);
   });
 
   testWidgets('three quick removals, each undone to where it was',
@@ -275,7 +273,7 @@ void main() {
     expect(_row('A2'), findsNothing);
     await tester.tap(find.text('Undo'));
     await _settle(tester);
-    expect(_shown(tester).sublist(7), ['A1', 'A2', 'A3']);
+    expect(_shown(tester).sublist(6), ['A1', 'A2', 'A3']);
 
     await _swipeAway(tester, 'A1');
     await tester.pump(const Duration(seconds: 5));
@@ -311,7 +309,7 @@ void main() {
     await _dragBy(tester, 'A3', -2);
     expect(_names(music.station), ['A3', 'A1', 'A2']);
     expect(_shown(tester),
-        ['Now', 'Q2', 'Q3', 'Q1', 'C1', 'C3', 'C2', 'A3', 'A1', 'A2']);
+        ['Q2', 'Q3', 'Q1', 'C1', 'C3', 'C2', 'A3', 'A1', 'A2']);
     expect(felt, contains(M3Haptic.step));
   });
 
@@ -376,7 +374,7 @@ void main() {
     await gesture.up();
     await _settle(tester);
     expect(_names(music.queue), ['Q1', 'Q3']);
-    expect(_shown(tester).sublist(0, 3), ['Now', 'Q1', 'Q3']);
+    expect(_shown(tester).sublist(0, 2), ['Q1', 'Q3']);
     expect(tester.takeException(), isNull);
   });
 
@@ -573,7 +571,7 @@ void main() {
     await _settle(tester);
     await _dragBy(tester, 'Q1', 1);
     expect(_names(music.queue), ['Q2', 'Q1', 'Q3']);
-    expect(_shown(tester).sublist(1, 4), ['Q2', 'Q1', 'Q3']);
+    expect(_shown(tester).sublist(0, 3), ['Q2', 'Q1', 'Q3']);
     expect(tester.takeException(), isNull);
   });
 

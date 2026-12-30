@@ -64,6 +64,8 @@ void main() {
         expect((now.veil - last.veil).abs(), lessThan(0.01));
         expect(now.cover!.left, greaterThanOrEqualTo(now.container.left));
         expect(now.cover!.top, greaterThanOrEqualTo(now.container.top));
+        expect(
+            now.cover!.bottom, lessThanOrEqualTo(now.container.bottom + .01));
         last = now;
       }
     });

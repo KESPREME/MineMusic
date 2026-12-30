@@ -478,24 +478,27 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
     // The same shape of tree before and after the first swipe, so that the
     // row's state survives it.
     final drag = _drag;
-    row = Stack(
-      fit: StackFit.passthrough,
-      children: [
-        if (drag != null)
-          Positioned.fill(
-            key: const ValueKey('actions'),
-            child: ExcludeSemantics(child: _backdrop(scheme, drag)),
-          ),
-        // Moved by paint only.
-        ValueListenableBuilder<double>(
-          key: const ValueKey('row'),
-          valueListenable: drag ?? const AlwaysStoppedAnimation<double>(0),
-          child: row,
-          builder: (context, dx, child) =>
-              Transform.translate(offset: Offset(dx, 0), child: child),
-        ),
-      ],
-    );
+    row = ClipRect(
+        // A swiped row leaves at the group's edge, not at the screen's.
+        clipBehavior: drag == null ? Clip.none : Clip.hardEdge,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            if (drag != null)
+              Positioned.fill(
+                key: const ValueKey('actions'),
+                child: ExcludeSemantics(child: _backdrop(scheme, drag)),
+              ),
+            // Moved by paint only.
+            ValueListenableBuilder<double>(
+              key: const ValueKey('row'),
+              valueListenable: drag ?? const AlwaysStoppedAnimation<double>(0),
+              child: row,
+              builder: (context, dx, child) =>
+                  Transform.translate(offset: Offset(dx, 0), child: child),
+            ),
+          ],
+        ));
 
     if (start == null && end == null) return row;
     return Listener(
@@ -649,11 +652,13 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
                 RepaintBoundary(
                   child: M3PlayingBars(
                     playing: widget.playing,
-                    color: scheme.onPrimary,
+                    color: widget.cover == null
+                        ? scheme.onPrimary
+                        : scheme.primaryFixed,
                     // The picture shows through; the placeholder note must not.
                     scrim: widget.cover == null
                         ? scheme.primary
-                        : scheme.primary.withValues(alpha: .72),
+                        : scheme.scrim.withValues(alpha: .5),
                   ),
                 ),
             ],

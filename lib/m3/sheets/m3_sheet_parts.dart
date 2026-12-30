@@ -209,9 +209,9 @@ class M3SheetRow extends StatelessWidget {
         builder: (context, tint, _) {
           final rest =
               danger ? scheme.errorContainer : scheme.surfaceContainerHigh;
-          final fill = Color.lerp(rest, scheme.primaryContainer, tint)!;
+          final fill = Color.lerp(rest, scheme.secondaryContainer, tint)!;
           final ink = active
-              ? scheme.onPrimaryContainer
+              ? scheme.onSecondaryContainer
               : danger
                   ? scheme.onErrorContainer
                   : scheme.onSurface;

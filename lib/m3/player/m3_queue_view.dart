@@ -420,7 +420,6 @@ class _M3QueueViewState extends State<M3QueueView> {
         context.select<MusicProvider, bool>((m) => m.autoplayEnabled);
     final current =
         context.select<MusicProvider, Track?>((m) => m.currentTrack);
-    final playing = context.select<MusicProvider, bool>((m) => m.isPlaying);
     final canClear =
         context.select<MusicProvider, bool>((m) => m.canClearQueue);
 
@@ -468,37 +467,8 @@ class _M3QueueViewState extends State<M3QueueView> {
     }
 
     final blocks = <M3QueueBlock>[
-      if (current != null) ...[
-        M3QueueBox(
-          'now',
-          height: sizes.heading + sizes.row,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: sizes.heading,
-                child: const M3QueueHeading('Now playing'),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: kM3QueueSide),
-                child: SizedBox(
-                  height: sizes.row,
-                  child: M3QueueRow(
-                    key: ValueKey(current.id),
-                    track: current,
-                    current: true,
-                    playing: playing,
-                    position: M3RowPosition.single,
-                    onTap: () => _play(current),
-                    onMore: () => _more(current),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        _transitionLine(context, sizes),
-      ],
+      // The song itself is in the header over the list.
+      if (current != null) _transitionLine(context, sizes),
       ...section(_Section.queue, 'Next in queue'),
       ...section(_Section.collection, 'Next from $source'),
       M3QueueBox(

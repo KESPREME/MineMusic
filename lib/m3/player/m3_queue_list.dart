@@ -749,6 +749,14 @@ class _M3QueueListState extends State<M3QueueList>
               ],
             ),
           ),
+          // Rows dissolve into the controls instead of being cut off by them.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: widget.padding.bottom,
+            height: 24,
+            child: IgnorePointer(child: _dissolve(context)),
+          ),
           if (ghost != null)
             Positioned(
               key: const ValueKey('leaving'),
@@ -780,6 +788,19 @@ class _M3QueueListState extends State<M3QueueList>
                   child: _proxy(context, held, rows),
                 ),
         ],
+      ),
+    );
+  }
+
+  static Widget _dissolve(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [surface, surface.withValues(alpha: 0)],
+        ),
       ),
     );
   }

@@ -358,8 +358,8 @@ class _M3SongMenuState extends State<M3SongMenu> {
             children: [
               if (plan.tiles.isNotEmpty) _tiles(plan.tiles, watch.download),
               for (final group in [
-                plan.library,
-                plan.navigate,
+                // One group: apart, each is often a single row.
+                [...plan.library, ...plan.navigate],
                 plan.more,
               ])
                 if (group.isNotEmpty)

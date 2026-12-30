@@ -47,6 +47,14 @@ class M3PlayerLayout {
 
   static const double deckTransport = 56;
 
+  /// The row that switches between the views, and the small controls over it.
+  static double viewsHeight(TextScaler scaler) =>
+      math.max(_target, scaler.scale(14) * 20 / 14 + 16) + 4;
+  static double deckHeight(TextScaler scaler) =>
+      _seekHeight(scaler) + deckTransport + 4;
+  static double _seekHeight(TextScaler scaler) =>
+      math.max(seekBar, timesTop + scaler.scale(12) * 16 / 12);
+
   static const double _topBar = 48;
   static const double _coverMin = 160;
   static const double _coverFloor = 120;
@@ -99,8 +107,8 @@ class M3PlayerLayout {
     final titleLine = scaler.scale(24) * 32 / 24;
     final artistLine = scaler.scale(16) * 24 / 16;
     final timeLine = scaler.scale(12) * 16 / 12;
-    final viewsH = math.max(_target, scaler.scale(14) * 20 / 14 + 16) + 4;
-    final seekH = math.max(seekBar, timesTop + timeLine);
+    final viewsH = viewsHeight(scaler);
+    final seekH = _seekHeight(scaler);
     final wide = width > height && height < 560;
 
     var titleH = math.max(_target, titleLine);
@@ -111,9 +119,8 @@ class M3PlayerLayout {
     var volumeH = hasVolume ? _target : 0.0;
 
     final available = math.max(0.0, height - _topBar - viewsH);
-    var coverSide = wide
-        ? math.max(0.0, math.min(available - 8, width * 0.42))
-        : _coverMin;
+    var coverSide =
+        wide ? math.max(0.0, math.min(available - 8, width * 0.42)) : _coverMin;
 
     double rows() =>
         titleH + artistH + stripH + seekH + transportH + togglesH + volumeH;
@@ -135,6 +142,9 @@ class M3PlayerLayout {
     }
 
     var spare = math.max(0.0, available - need());
+    // Kept between the volume's tall handle and the switch under it.
+    final low = wide ? 0.0 : math.min(spare, 12.0);
+    spare -= low;
     if (!wide) {
       final grow = math.max(0.0, math.min(spare, width - 48 - coverSide));
       coverSide += grow;
@@ -175,7 +185,7 @@ class M3PlayerLayout {
     } else {
       // What no row can use is shared out between them.
       final gap = spare / 5;
-      var y = viewsTop - gap;
+      var y = viewsTop - low - gap;
       y -= volumeH;
       volume = row(16, y, width - 32, volumeH);
       y -= togglesH;
@@ -187,10 +197,9 @@ class M3PlayerLayout {
       y -= stripH;
       strip = row(24, y, math.max(0, width - 48), stripH);
       y -= titleH + artistH;
-      names = Rect.fromLTWH(
-          24, y, math.max(0, width - 92), titleH + artistH);
-      like = _beside(names, width - 16 - _target, titleH, titleLine,
-          artistLine);
+      names = Rect.fromLTWH(24, y, math.max(0, width - 92), titleH + artistH);
+      like =
+          _beside(names, width - 16 - _target, titleH, titleLine, artistLine);
       cover = Rect.fromLTWH(
         (width - coverSide) / 2,
         _topBar + math.max(0, y - _topBar - coverSide) / 2,
@@ -199,18 +208,17 @@ class M3PlayerLayout {
       );
     }
 
-    final headerH = math.max(
-        72.0, (titleLine + artistLine) * namesScale + 16);
+    final headerH = math.max(72.0, (titleLine + artistLine) * namesScale + 16);
     final middle = headerH / 2;
-    final miniNamesWidth = math.max(
-        0.0, math.min(names.width, (width - 124 - 56) / namesScale));
+    final miniNamesWidth =
+        math.max(0.0, math.min(names.width, (width - 124 - 56) / namesScale));
     // The names keep their two rows' boundary; what is seen is centred.
     final miniNames = Offset(
       124,
       middle -
           ((titleH - titleLine) + (titleLine + artistLine) / 2) * namesScale,
     );
-    final deckH = seekH + deckTransport + 4;
+    final deckH = deckHeight(scaler);
 
     return M3PlayerLayout._(
       size: size,

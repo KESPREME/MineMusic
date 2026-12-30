@@ -396,19 +396,37 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
     // Its own scaffold, so that short notices show on the player and not under
     // it.
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, box) => _page(
-            context,
-            shown,
-            M3PlayerLayout(
-              size: box.biggest,
-              scaler: MediaQuery.textScalerOf(context),
-              hasStrip: shown.lyrics != null,
-              hasVolume: hasVolume,
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    return Theme(
+      data: theme.copyWith(
+        snackBarTheme: theme.snackBarTheme.copyWith(
+          // Clear of what a thumb is likely to want next.
+          insetPadding: EdgeInsets.fromLTRB(
+              12,
+              0,
+              12,
+              M3PlayerLayout.viewsHeight(scaler) +
+                  (_view == M3PlayerView.song
+                      ? 0
+                      : M3PlayerLayout.deckHeight(scaler)) +
+                  8),
+        ),
+      ),
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, box) => _page(
+              context,
+              shown,
+              M3PlayerLayout(
+                size: box.biggest,
+                scaler: MediaQuery.textScalerOf(context),
+                hasStrip: shown.lyrics != null,
+                hasVolume: hasVolume,
+              ),
             ),
           ),
         ),

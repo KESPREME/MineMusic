@@ -51,7 +51,7 @@ class M3PlayerTopBar extends StatelessWidget {
                     Text(
                       source,
                       maxLines: 1,
-                      style: type.emphasized.labelMedium!
+                      style: type.emphasized.labelLarge!
                           .copyWith(color: scheme.onSurface),
                     ),
                   ],

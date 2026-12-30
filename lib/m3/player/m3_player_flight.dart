@@ -33,18 +33,24 @@ class M3FlightFrame {
     final container = Rect.lerp(from, Offset.zero & page, t)!;
 
     // Flat at the open end: there the cover moves with the page, under the
-    // finger, and only later turns off to its place in the strip.
-    final toCover = 1 - (1 - t) * (1 - t);
+    // finger, and only later turns off to its place in the strip. Quick at the
+    // other, so that it leads and the container never grows round nothing.
+    final toCover = 1 - (1 - t) * (1 - t) * (1 - t);
+    var cover = miniCover == null || openCover == null
+        ? null
+        : Rect.lerp(miniCover, openCover.translate(0, container.top), toCover);
+    if (cover != null) {
+      // Held in while the container is still too low for it.
+      final over = cover.bottom - (container.bottom - 8 * (1 - t));
+      if (over > 0) cover = cover.translate(0, -over);
+    }
     return M3FlightFrame(
       container: container,
       corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
-      veil: 1 - span(0.1, 0.55),
-      strip: 1 - span(0, 0.18),
-      cover: miniCover == null || openCover == null
-          ? null
-          : Rect.lerp(
-              miniCover, openCover.translate(0, container.top), toCover),
+      veil: 1 - span(0.08, 0.36),
+      strip: 1 - span(0, 0.12),
+      cover: cover,
       toCover: toCover,
     );
   }
@@ -127,7 +133,7 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
 
     final colors = Theme.of(context).colorScheme;
     final ground = Color.lerp(colors.primaryContainer, colors.surface,
-        ((t - 0.15) / 0.35).clamp(0.0, 1.0))!;
+        ((t - 0.04) / 0.22).clamp(0.0, 1.0))!;
     final stripCopy = flight.anchor(M3FlightEnd.mini, M3FlightPart.strip)?.copy;
     final coverAt = frame.cover;
 
