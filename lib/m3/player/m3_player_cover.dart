@@ -213,7 +213,7 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
       urls: urls.skip(skip).toList(),
       fit: BoxFit.cover,
       memCacheWidth: size,
-      fadeInDuration: const Duration(milliseconds: 120),
+      fadeInDuration: M3Motion.pictureIn,
       placeholder: placeholder,
     );
   }

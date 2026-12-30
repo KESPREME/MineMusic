@@ -19,6 +19,12 @@ class M3EffectsSpring extends SpringDescription {
 
 /// The Material 3 Expressive motion scheme: the springs everything moves on.
 class M3Motion {
+  /// A picture fading in over its placeholder.
+  static const Duration pictureIn = Duration(milliseconds: 120);
+
+  /// How long lyrics moved by a finger stay put before they follow the song.
+  static const Duration wordsRest = Duration(milliseconds: 3500);
+
   M3Motion({
     required this.spatialFast,
     required this.spatialDefault,

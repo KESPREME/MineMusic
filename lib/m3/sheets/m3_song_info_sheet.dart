@@ -9,11 +9,10 @@ Future<void> openM3SongInfo(BuildContext context, Track track) {
   final length = track.duration ??
       (track.durationMs == null
           ? null
-          : Duration(milliseconds: track.durationMs!));
+          : Duration(seconds: track.durationMs! ~/ 1000));
   final facts = [
     ('Album', track.albumName.isNotEmpty ? track.albumName : 'Single'),
     ('Duration', _clock(length)),
-    ('Quality', 'Lossless • High Fidelity (320kbps AAC)'),
     ('Source', _source(track.source)),
     ('Song ID', track.id),
   ];

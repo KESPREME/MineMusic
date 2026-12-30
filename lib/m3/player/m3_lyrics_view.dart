@@ -55,7 +55,7 @@ class M3LyricsView extends StatefulWidget {
   final ValueListenable<double> awayFade;
 
   /// How long after the finger is gone before the list follows again.
-  static const Duration resumeAfter = Duration(milliseconds: 3500);
+  static const Duration resumeAfter = M3Motion.wordsRest;
 
   @override
   State<M3LyricsView> createState() => _M3LyricsViewState();
