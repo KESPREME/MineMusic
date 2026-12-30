@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lock_title">Now playing</string>
+    <string name="lock_previous">Previous song</string>
+    <string name="lock_play">Play</string>
+    <string name="lock_pause">Pause</string>
+    <string name="lock_next">Next song</string>
+    <string name="lock_show_lyrics">Show lyrics</string>
+    <string name="lock_hide_lyrics">Hide lyrics</string>
+    <string name="lock_close">Close player</string>
+    <string name="lock_position">Song position</string>
+    <string name="lock_position_of">%1$s of %2$s</string>
+</resources>

@@ -122,6 +122,8 @@ flutter {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.11.0"))
     implementation("com.google.firebase:firebase-firestore")
+    // The media session, for the lock screen player (audio_service uses the same one).
+    implementation("androidx.media:media:1.7.0")
 
     // JVM unit tests (./gradlew :app:testDebugUnitTest).
     testImplementation("junit:junit:4.13.2")

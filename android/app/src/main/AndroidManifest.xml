@@ -26,6 +26,10 @@
     <!-- For notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- The lock screen player (off by default). Only to open that screen from the
+         background: nothing is ever drawn over other apps. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Background Audio Permissions -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
@@ -79,6 +83,19 @@
                 <data android:scheme="minemusic" />
             </intent-filter>
         </activity>
+
+        <!-- The player over the lock screen. Its own task, out of Recents, and nothing
+             else of the app can be reached from it. -->
+        <activity
+            android:name="com.example.music_streaming_app.lockscreen.LockScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.example.music_streaming_app.lockscreen"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|navigation|uiMode"
+            android:label="@string/lock_title"
+            android:theme="@style/lock_theme" />
 
         <!-- The downloaded update APK, readable by the installer only. -->
         <provider

@@ -15,6 +15,7 @@ import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 
+import com.example.music_streaming_app.lockscreen.LockScreenChannel;
 import com.ryanheise.audioservice.AudioServiceFragmentActivity;
 
 import java.io.File;
@@ -78,6 +79,8 @@ public class MainActivity extends AudioServiceFragmentActivity {
         // Version, ABIs, install hand-off, move-to-background, thermal status.
         if (appChannel != null) appChannel.dispose();
         appChannel = AppChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
+        // The player over the lock screen (off by default).
+        LockScreenChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
         // Equalizer, bass boost, spatial widening, loudness: native audio effects.
         EqualizerChannel.register(audioManager, flutterEngine.getDartExecutor().getBinaryMessenger());
         // AutoMix v2: mode switch, PCM dump and liveness check of the native mixer.
