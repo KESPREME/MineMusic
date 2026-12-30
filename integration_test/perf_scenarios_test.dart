@@ -37,8 +37,12 @@ import 'package:music_streaming_app/main.dart' as app;
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/innertube/innertube_service.dart';
+import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart';
 import 'package:music_streaming_app/widgets/library/library_shelves.dart';
 import 'package:music_streaming_app/widgets/mini_player.dart';
+import 'package:music_streaming_app/widgets/themed_album_detail_screen.dart';
+import 'package:music_streaming_app/widgets/themed_artist_detail_screen.dart';
 import 'package:music_streaming_app/widgets/themed_nav_bar.dart';
 import 'package:provider/provider.dart';
 
@@ -428,6 +432,11 @@ final List<_Scenario> _scenarios = <_Scenario>[
   const _Scenario('scroll_library', _scrollLibrary),
   const _Scenario('skip5', _skip5Open),
   const _Scenario('skip5_closed', _skip5Closed),
+  const _Scenario('open_artist', _openArtist),
+  const _Scenario('open_album', _openAlbum),
+  const _Scenario('scroll_artist', _scrollArtist),
+  const _Scenario('scroll_album', _scrollAlbum),
+  const _Scenario('album_actions', _albumActions),
 ];
 
 /// T1: Home, Library, Search, Home through the real tab bar.
@@ -622,3 +631,132 @@ Future<String?> _skip5Closed(_Harness h) async {
   });
   return null;
 }
+
+// Artist and album pages. They need the network: the pages are real ones, found
+// by name, so a run without a connection reports them as skipped.
+
+/// Pages for the opening scenarios. Each phase opens its own, so an opening is
+/// always a first one: nothing of the page is in memory.
+const Map<String, List<String>> _detailArtists = <String, List<String>>{
+  'paused': <String>['Coldplay', 'Daft Punk', 'Adele'],
+  'playing': <String>['Arctic Monkeys', 'Tame Impala', 'Gorillaz'],
+};
+
+typedef _Pages = ({List<Widget> artists, List<Widget> albums});
+final Map<String, _Pages> _pages = <String, _Pages>{};
+
+Future<_Pages> _detailPages(_Harness h) async {
+  final known = _pages[h.phase];
+  if (known != null) return known;
+  final artists = <Widget>[];
+  final albums = <Widget>[];
+  for (final name in _detailArtists[h.phase]!) {
+    try {
+      final hit = (await InnerTubeService()
+              .searchArtists(name, limit: 3)
+              .timeout(const Duration(seconds: 12)))
+          .first;
+      artists.add(ThemedArtistDetailScreen(
+        artistId: hit.id,
+        artistName: name,
+        artistImage: hit.albumArtUrl,
+      ));
+      final page = await InnerTubeService()
+          .getArtistPageData(hit.id)
+          .timeout(const Duration(seconds: 12));
+      final album = page.shelves.expand((s) => s.items).firstWhere((i) => i.type == 'album');
+      albums.add(ThemedAlbumDetailScreen(
+        albumId: album.browseId,
+        albumName: album.title,
+        artistName: name,
+        albumImage: album.imageUrl,
+      ));
+    } catch (e) {
+      debugPrint('PERF no page for $name: $e');
+    }
+  }
+  return _pages[h.phase] = (artists: artists, albums: albums);
+}
+
+void _push(Widget page) => mainNavigatorKey.currentState!
+    .push(MaterialPageRoute<void>(builder: (_) => page));
+
+/// Push, let the page fill itself, back: once per page, never warmed up.
+Future<String?> _openCold(_Harness h, String name, List<Widget> pages) async {
+  if (pages.isEmpty) return 'no page to open (offline?)';
+  await h.goHome();
+  await h.dismissUpdateSheet();
+  await h.binding.traceAction(() async {
+    for (final page in pages) {
+      _push(page);
+      await h.ms(2600);
+      await h.backIfOpen();
+      await h.ms(700);
+    }
+  }, reportKey: '${name}_${h.phase}');
+  return null;
+}
+
+Future<String?> _openArtist(_Harness h) async =>
+    _openCold(h, 'open_artist', (await _detailPages(h)).artists);
+
+Future<String?> _openAlbum(_Harness h) async =>
+    _openCold(h, 'open_album', (await _detailPages(h)).albums);
+
+/// Opens [page] and waits for its content, then runs [body] on it.
+Future<String?> _onPage(
+  _Harness h,
+  String name,
+  List<Widget> pages,
+  Finder ready,
+  Future<void> Function() body,
+) async {
+  if (pages.isEmpty) return 'no page to open (offline?)';
+  await h.goHome();
+  _push(pages.first);
+  final clock = Stopwatch()..start();
+  while (ready.evaluate().isEmpty) {
+    if (clock.elapsed > const Duration(seconds: 15)) return 'the page never filled';
+    await h.ms(100);
+  }
+  await h.ms(1200);
+  await h.measure(name, body);
+  await h.closeAll();
+  return null;
+}
+
+Future<void> _flingPage(_Harness h) async {
+  for (final dy in const <double>[-520, -520, -520, 520, 520, 520]) {
+    await h.tester.flingFrom(const Offset(200, 480), Offset(0, dy), 2400);
+    await h.ms(900);
+  }
+}
+
+Future<String?> _scrollArtist(_Harness h) async => _onPage(h, 'scroll_artist',
+        (await _detailPages(h)).artists, find.byType(TopSongsPagerGrid), () => _flingPage(h));
+
+Future<String?> _scrollAlbum(_Harness h) async => _onPage(h, 'scroll_album',
+        (await _detailPages(h)).albums, find.byType(BitchordSwipeableTrackRow), () => _flingPage(h));
+
+/// The album page under a finger: the sort menu, the search field, a swiped row.
+Future<String?> _albumActions(_Harness h) async => _onPage(h, 'album_actions',
+        (await _detailPages(h)).albums, find.byType(BitchordSwipeableTrackRow), () async {
+      await h.tap(h.semantics('Sort'));
+      await h.ms(700);
+      await h.tap(find.text('Title'));
+      await h.ms(700);
+      await h.tap(h.semantics('Search in album'));
+      await h.ms(600);
+      await h.tap(h.semantics('Close search'));
+      await h.ms(600);
+      final row = find.byType(BitchordSwipeableTrackRow).hitTestable();
+      if (row.evaluate().isNotEmpty) {
+        await h.tester.timedDrag(
+            row.first, const Offset(60, 0), const Duration(milliseconds: 250));
+        await h.ms(600);
+      }
+      await h.tap(h.semantics('Sort'));
+      await h.ms(700);
+      await h.tap(find.text('Album order'));
+      await h.ms(700);
+    });
