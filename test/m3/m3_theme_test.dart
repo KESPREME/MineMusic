@@ -51,7 +51,7 @@ void main() {
       expect(radiusOf(t.snackBarTheme.shape), M3Corners.large);
       expect(t.snackBarTheme.behavior, SnackBarBehavior.floating);
       expect(
-          (t.inputDecorationTheme.border! as OutlineInputBorder)
+          (t.inputDecorationTheme.border! as UnderlineInputBorder)
               .borderRadius
               .topLeft
               .x,

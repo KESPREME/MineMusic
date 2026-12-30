@@ -63,7 +63,8 @@ abstract final class M3Theme {
       ),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
-        border: OutlineInputBorder(
+        // A filled field: an outline would lift the label out of it.
+        border: UnderlineInputBorder(
           borderRadius: BorderRadius.circular(M3Corners.large),
           borderSide: BorderSide.none,
         ),

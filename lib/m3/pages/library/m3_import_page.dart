@@ -366,9 +366,6 @@ class _M3ImportPageState extends State<M3ImportPage> {
                 onSubmitted: (_) => _importLink(),
                 decoration: InputDecoration(
                   labelText: 'Playlist link',
-                  border: OutlineInputBorder(
-                      borderRadius:
-                          BorderRadius.circular(M3Corners.large)),
                   suffixIcon: M3IconButton(
                     icon: Icons.content_paste_rounded,
                     semanticLabel: 'Paste',

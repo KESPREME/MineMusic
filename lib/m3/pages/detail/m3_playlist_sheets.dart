@@ -121,11 +121,7 @@ class _EditState extends State<_Edit> {
     InputDecoration field(String label) => InputDecoration(
           labelText: label,
           counterText: '',
-          filled: true,
           fillColor: scheme.surfaceContainerHighest,
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(M3Corners.medium),
-              borderSide: BorderSide.none),
         );
     final mosaic = _image.isEmpty
         ? playlistCollageCovers(Playlist(
