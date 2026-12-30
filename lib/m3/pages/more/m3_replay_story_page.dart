@@ -2,8 +2,10 @@
 // stops while a finger holds the page, and nothing else ticks.
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../providers/music_provider.dart';
 import '../../../screens/replay_screen.dart' show replayShareText;
 import '../../../screens/replay_story_screen.dart' show ReplayStoryScreen;
 import '../../../services/replay/replay_summary.dart';
@@ -16,11 +18,17 @@ import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import 'm3_route.dart';
 
-Future<void> openM3ReplayStory(BuildContext context, ReplaySummary summary) =>
-    Navigator.of(context, rootNavigator: true).push<void>(M3AxisRoute<void>(
-      motion: M3Motion.of(context),
-      builder: (_) => M3ReplayStoryPage(summary: summary),
-    ));
+/// The whole screen is the story's: the mini player is away until it closes.
+Future<void> openM3ReplayStory(
+    BuildContext context, ReplaySummary summary) async {
+  final music = context.read<MusicProvider>()..setHideMiniPlayer(true);
+  await Navigator.of(context, rootNavigator: true)
+      .push<void>(M3AxisRoute<void>(
+    motion: M3Motion.of(context),
+    builder: (_) => M3ReplayStoryPage(summary: summary),
+  ));
+  music.setHideMiniPlayer(false);
+}
 
 class M3ReplayStoryPage extends StatefulWidget {
   const M3ReplayStoryPage(

@@ -280,7 +280,8 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
       slivers: liked.isEmpty
           ? [
               M3EmptySliver(M3Empty(
-                icon: Icons.favorite_rounded,
+                // The cover above is the heart already.
+                icon: null,
                 title: 'Songs you like live here',
                 message: 'Tap the heart on any song to save it.',
                 actionLabel: 'Find music',

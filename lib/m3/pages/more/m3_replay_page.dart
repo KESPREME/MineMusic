@@ -374,7 +374,8 @@ class _CardsState extends State<_Cards> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(face.label.toLowerCase(),
+                      Text('${face.label[0].toUpperCase()}'
+                          '${face.label.substring(1).toLowerCase()}',
                           style:
                               type.baseline.labelLarge!.copyWith(color: ink)),
                       Text(

@@ -31,7 +31,8 @@ class M3Empty extends StatefulWidget {
     this.shape,
   }) : error = true;
 
-  final IconData icon;
+  /// Null under a picture that says it already: words only.
+  final IconData? icon;
   final String title;
   final String? message;
   final String? actionLabel;
@@ -84,36 +85,38 @@ class _M3EmptyState extends State<M3Empty> with SingleTickerProviderStateMixin {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ValueListenableBuilder<double>(
-              valueListenable: _pop!,
-              child: ExcludeSemantics(
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: error
-                        ? scheme.errorContainer
-                        : scheme.secondaryContainer,
-                    shape: M3ShapeBorder(shape),
-                  ),
-                  child: SizedBox.square(
-                    dimension: 120,
-                    child: Icon(
-                      widget.icon,
-                      size: 48,
+            if (widget.icon case final icon?) ...[
+              ValueListenableBuilder<double>(
+                valueListenable: _pop!,
+                child: ExcludeSemantics(
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
                       color: error
-                          ? scheme.onErrorContainer
-                          : scheme.onSecondaryContainer,
+                          ? scheme.errorContainer
+                          : scheme.secondaryContainer,
+                      shape: M3ShapeBorder(shape),
+                    ),
+                    child: SizedBox.square(
+                      dimension: 120,
+                      child: Icon(
+                        icon,
+                        size: 48,
+                        color: error
+                            ? scheme.onErrorContainer
+                            : scheme.onSecondaryContainer,
+                      ),
                     ),
                   ),
                 ),
+                builder: (context, scale, child) => Transform.rotate(
+                  // Turns as it grows, and stands straight at rest.
+                  angle: (scale - 1) * .8,
+                  child: Transform.scale(
+                      key: const ValueKey('shape'), scale: scale, child: child),
+                ),
               ),
-              builder: (context, scale, child) => Transform.rotate(
-                // Turns as it grows, and stands straight at rest.
-                angle: (scale - 1) * .8,
-                child: Transform.scale(
-                    key: const ValueKey('shape'), scale: scale, child: child),
-              ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+            ],
             Semantics(
               header: true,
               child: Text(widget.title,

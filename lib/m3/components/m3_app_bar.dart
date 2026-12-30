@@ -51,7 +51,7 @@ class _M3AppBarState extends State<M3AppBar> {
     final direction = Directionality.of(context);
     final top = MediaQuery.paddingOf(context).top;
     final back = widget.leading ??
-        (Navigator.maybeOf(context)?.canPop() ?? false
+        (ModalRoute.of(context)?.impliesAppBarDismissal ?? false
             ? const BackButton()
             : null);
 

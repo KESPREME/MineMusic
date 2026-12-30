@@ -250,6 +250,7 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
                     icon: active && playing
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
+                    size: M3ButtonSize.medium,
                     onPressed: visible.isEmpty
                         ? null
                         : () {
@@ -266,6 +267,7 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
                     label: 'Shuffle',
                     icon: Icons.shuffle_rounded,
                     variant: M3ButtonVariant.tonal,
+                    size: M3ButtonSize.medium,
                     onPressed:
                         visible.isEmpty ? null : () => _shuffle(visible),
                   ),
