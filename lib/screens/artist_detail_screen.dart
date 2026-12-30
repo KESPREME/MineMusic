@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
-import '../utils/app_image_cache.dart';
 import '../theme/app_font.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -8,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/bitchord_page_models.dart';
 import '../models/track.dart';
 import '../presentation/detail/artist_page.dart';
+import '../presentation/detail/detail_hero_photo.dart';
 import '../presentation/detail/detail_load_error.dart';
 import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
@@ -20,9 +20,7 @@ import '../widgets/account_button.dart';
 import '../widgets/themed_settings_screen.dart';
 import 'account_switcher_sheet.dart';
 import '../utils/artwork_palette_resolver.dart';
-import '../utils/image_quality_utils.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
-import '../widgets/fallback_network_image.dart';
 import '../widgets/baked_shadow.dart';
 
 /// Aspect ratio for artist hero photography matching BitChord ARTIST_PHOTO_RATIO in DetailScreen.kt
@@ -54,7 +52,7 @@ class ArtistDetailScreen extends StatefulWidget {
   State<ArtistDetailScreen> createState() => _ArtistDetailScreenState();
 }
 
-class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
+class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProviderStateMixin {
   bool _isLoading = true;
 
   /// Why there is no page: null while there is one, or one is on its way.
@@ -109,6 +107,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
 
   final RouteEntrance _entrance = RouteEntrance();
   late final DetailPalette _palette = DetailPalette(_entrance);
+
+  /// The colours as painted, easing towards those of [_palette].
+  late final DetailPaletteFade _colours;
   late final DetailPageLoader<ArtistPage> _loader = DetailPageLoader<ArtistPage>(
     entrance: _entrance,
     request: _request,
@@ -125,8 +126,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     super.initState();
     _resolvedArtistName = widget.artistName;
     _resolvedArtistImage = widget.artistImage;
-    _palette.addListener(_onPalette);
     _palette.show(widget.artistImage);
+    _colours = DetailPaletteFade(_palette, this);
+    _palette.addListener(_onPalette);
     _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
     _loader.load();
   }
@@ -135,12 +137,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _entrance.attach(context);
+    _colours.still = MediaQuery.disableAnimationsOf(context);
   }
 
   @override
   void dispose() {
     _loader.dispose();
     _reconnect.dispose();
+    _colours.dispose();
     _palette.dispose();
     _entrance.dispose();
     _scrollController.dispose();
@@ -309,24 +313,15 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _photo(Color wash) {
-    final url = _resolvedArtistImage ?? '';
-    if (url.isEmpty) return ColoredBox(color: wash);
-    // The upgraded link, then the one the source gave, then - only if the page
-    // has nothing else - the song's cover, then the plain colour.
-    final fallback = widget.fallbackImage ?? '';
-    return FallbackNetworkImage(
-      urls: [
-        ...ImageQualityUtils.candidates(url),
-        if (fallback.isNotEmpty && fallback != url) ...ImageQualityUtils.candidates(fallback),
-      ],
-      fit: BoxFit.cover,
-      // Faces sit in the upper third of a portrait: crop the foot, not the head.
-      alignment: const Alignment(0, -0.6),
-      memCacheWidth: AppImageCache.heroMemCache,
-      placeholder: ColoredBox(color: wash),
-    );
-  }
+  Widget _photo() => DetailHeroPhoto(
+        tapped: widget.artistImage,
+        url: _resolvedArtistImage,
+        // The upgraded link, then the one the source gave, then - only if the
+        // page has nothing else - the song's cover, then the plain colour.
+        fallbackUrl: widget.fallbackImage,
+        // Faces sit in the upper third of a portrait: crop the foot, not the head.
+        alignment: const Alignment(0, -0.6),
+      );
 
   /// "239M monthly listeners" from YouTube's "239M monthly audience".
   String? get _listenersCaption {
@@ -496,15 +491,11 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ArtworkWash(
-                backgroundColor: artPalette.background,
-                washColor: artPalette.wash,
-                accentColor: accentColor,
-                elevatedColor: artPalette.elevated,
+              child: ArtworkWash.following(
+                palette: _colours,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
-                imageUrl: _resolvedArtistImage ?? widget.artistImage,
               ),
             ),
           ),
@@ -517,8 +508,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 child: ImmersiveHeader(
                   height: heroH,
                   washColor: artPalette.wash,
+                  palette: _colours,
                   scrollController: _scrollController,
-                  photo: _photo(artPalette.wash),
+                  photo: _photo(),
                   child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
                 ),
               ),
@@ -526,7 +518,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               if (_isLoading)
                 SliverToBoxAdapter(
                   child: BitchordTracklistSkeleton(
-                    baseColor: accentColor,
+                    palette: _colours,
                     itemCount: 8,
                     hasLeadingThumb: true,
                   ),

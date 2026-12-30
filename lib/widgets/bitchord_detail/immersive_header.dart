@@ -25,7 +25,10 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../utils/artwork_palette_resolver.dart';
 
 /// Smootherstep: zero slope at both ends, so the photo leaves the screen without
 /// a visible start and the fade lands on the wash without a kink.
@@ -111,7 +114,12 @@ class ImmersiveHeader extends StatelessWidget {
     this.parallax = 0.3,
     this.topShade = 0.5,
     this.titleScrim = 0.2,
+    this.palette,
   });
+
+  /// When set, the fade takes its colour from here instead of [washColor] and
+  /// repaints as it moves, without the header being rebuilt.
+  final ValueListenable<ArtworkPalette>? palette;
 
   /// Header height in logical px (snapped to the pixel grid when laid out).
   final double height;
@@ -203,7 +211,9 @@ class ImmersiveHeader extends StatelessWidget {
             right: 0,
             bottom: 0,
             height: fadeH + kImmersiveFootBleed,
-            child: DecoratedBox(decoration: BoxDecoration(gradient: immersiveFadeGradient(washColor))),
+            child: palette == null
+                ? DecoratedBox(decoration: BoxDecoration(gradient: immersiveFadeGradient(washColor)))
+                : CustomPaint(painter: _FadePainter(palette!)),
           ),
         ],
       ),
@@ -261,6 +271,22 @@ class ImmersiveHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The fade, in the wash of the moment.
+class _FadePainter extends CustomPainter {
+  _FadePainter(this.palette) : super(repaint: palette);
+
+  final ValueListenable<ArtworkPalette> palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..shader = immersiveFadeGradient(palette.value.wash).createShader(rect));
+  }
+
+  @override
+  bool shouldRepaint(_FadePainter oldDelegate) => oldDelegate.palette != palette;
 }
 
 class _OpenTopClipper extends CustomClipper<Rect> {

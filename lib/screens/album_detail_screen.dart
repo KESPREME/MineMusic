@@ -8,6 +8,7 @@ import '../theme/app_font.dart';
 import '../models/track.dart';
 import '../presentation/detail/album_page.dart';
 import '../presentation/detail/detail_canvas.dart';
+import '../presentation/detail/detail_hero_photo.dart';
 import '../presentation/detail/detail_load_error.dart';
 import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
@@ -15,12 +16,10 @@ import '../presentation/detail/detail_palette.dart';
 import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../models/bitchord_page_models.dart';
-import '../utils/app_image_cache.dart';
 import '../utils/artwork_palette_resolver.dart';
 import '../widgets/covered_gate.dart';
 import '../widgets/animated_equalizer_icon.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
-import '../widgets/fallback_network_image.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/themed_artist_detail_screen.dart';
@@ -54,7 +53,7 @@ class AlbumDetailScreen extends StatefulWidget {
   State<AlbumDetailScreen> createState() => _AlbumDetailScreenState();
 }
 
-class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
+class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProviderStateMixin {
   bool _isLoading = true;
   List<Track> _tracks = [];
 
@@ -90,6 +89,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   final RouteEntrance _entrance = RouteEntrance();
   late final DetailPalette _palette = DetailPalette(_entrance);
+
+  /// The colours as painted, easing towards those of [_palette].
+  late final DetailPaletteFade _colours;
   late final DetailPageLoader<AlbumPage> _loader = DetailPageLoader<AlbumPage>(
     entrance: _entrance,
     request: _request,
@@ -109,8 +111,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     _resolvedImageUrl = widget.albumImage;
 
     final cached = widget.cachedTracks;
-    _palette.addListener(_onPalette);
     _palette.show(widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null));
+    _colours = DetailPaletteFade(_palette, this);
+    _palette.addListener(_onPalette);
     _scrollController.addListener(_onScroll);
     _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
 
@@ -129,6 +132,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _entrance.attach(context);
+    _colours.still = MediaQuery.disableAnimationsOf(context);
     _canvas.playerCovers = CoveredScope.of(context);
     _canvas.watchPage(context);
   }
@@ -137,6 +141,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   void dispose() {
     _loader.dispose();
     _reconnect.dispose();
+    _colours.dispose();
     _palette.dispose();
     _canvas.dispose();
     _entrance.dispose();
@@ -459,15 +464,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _cover(Color wash) {
-    final url = _resolvedImageUrl ?? widget.albumImage ?? '';
-    if (url.isEmpty) return ColoredBox(color: wash);
-    return FallbackNetworkImage.forUrl(
-      url,
-      fit: BoxFit.cover,
+  Widget _cover() {
+    final cached = widget.cachedTracks;
+    final tapped = widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null);
+    return DetailHeroPhoto(
+      tapped: tapped,
+      url: _resolvedImageUrl ?? tapped,
       alignment: Alignment.topCenter,
-      memCacheWidth: AppImageCache.heroMemCache,
-      placeholder: ColoredBox(color: wash),
     );
   }
 
@@ -506,13 +509,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             onTap: () => _openArtist(musicProvider),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
-              child: DetailLateLine(
-                text: _resolvedArtist,
-                style: AppFont.style(
-                  color: Color.lerp(accent, Colors.white, 0.35),
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.2,
+              // Text only, so it can ease with the colours without the page
+              // being rebuilt.
+              child: ListenableBuilder(
+                listenable: _colours,
+                builder: (context, _) => DetailLateLine(
+                  text: _resolvedArtist,
+                  style: AppFont.style(
+                    color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
             ),
@@ -743,15 +751,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ArtworkWash(
-                backgroundColor: pal.background,
-                washColor: pal.wash,
-                accentColor: pal.accent,
-                elevatedColor: pal.elevated,
+              child: ArtworkWash.following(
+                palette: _colours,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
-                imageUrl: _resolvedImageUrl ?? widget.albumImage,
               ),
             ),
           ),
@@ -764,8 +768,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                 child: ImmersiveHeader(
                   height: heroH,
                   washColor: pal.wash,
+                  palette: _colours,
                   scrollController: _scrollController,
-                  photo: _cover(pal.wash),
+                  photo: _cover(),
                   overlay: DetailCanvasLayer(canvas: _canvas),
                   child: _titleBlock(
                     title: title,
@@ -795,7 +800,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
               if (_isLoading)
                 SliverToBoxAdapter(
                   child: BitchordTracklistSkeleton(
-                    baseColor: pal.accent,
+                    palette: _colours,
                     itemCount: 8,
                     hasLeadingThumb: false,
                   ),
