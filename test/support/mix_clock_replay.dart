@@ -8,7 +8,6 @@
 // steps onto it at the splice, about a second later. With PositionClock that
 // step arrives as a reading of its own.
 
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -64,8 +63,8 @@ class ReplayMix {
   }
 }
 
-class _Words {
-  _Words(this.t, this.words, this.truth, this.position);
+class Words {
+  Words(this.t, this.words, this.truth, this.position);
   final int t, words, truth, position;
 }
 
@@ -78,12 +77,15 @@ class ReplayStage {
 
   late final FakeAudio audio;
   late final MusicProvider provider;
-  late final LyricClock clock;
-  late final LyricClockFeed feed;
+  late LyricClock clock;
+  late LyricClockFeed feed;
   final List<Duration> announced = <Duration>[];
-  final List<_Words> samples = <_Words>[];
+  final List<Words> samples = <Words>[];
 
   FakeAudio createAudio() => FakeAudio();
+
+  /// What the seek bar was last given.
+  int bar = 0;
 
   /// Song [a] is playing, with [b] next in the window.
   Future<void> open({required int durationMs}) async {
@@ -109,9 +111,21 @@ class ReplayStage {
       ..debugSetDuration(_ms(durationMs))
       ..debugSetPlaying(true);
     provider.seekEvents.listen(announced.add);
+    provider.positionStream.listen((p) => bar = p.inMilliseconds);
+    _openWords();
+  }
+
+  void _openWords() {
     clock = LyricClock(vsync: const TestVSync(), now: () => now.toDouble());
     clock.addListener(() {});
     feed = LyricClockFeed(clock: clock, provider: provider)..start();
+  }
+
+  /// The lyrics page closed and opened again: a new clock and feed.
+  void reopenLyrics() {
+    feed.dispose();
+    clock.dispose();
+    _openWords();
   }
 
   void dispose() {
@@ -120,9 +134,14 @@ class ReplayStage {
     provider.dispose();
   }
 
+  /// A frame as the app draws one: the clock runs none while it is stopped.
+  void tick() {
+    if (clock.isPlaying) clock.advanceFrame();
+  }
+
   void frame(int truth) {
-    clock.advanceFrame();
-    samples.add(_Words(now, clock.positionMs, truth, provider.position.inMilliseconds));
+    tick();
+    samples.add(Words(now, clock.positionMs, truth, provider.position.inMilliseconds));
   }
 
   /// The widest the words were off the song between [from] and [to].
@@ -164,6 +183,60 @@ class MixReplay extends ReplayStage {
 
   bool _handedOff = false;
 
+  /// Set once the app moved the player: the reading is the song again from
+  /// there (the sink was flushed).
+  int? _movedTo;
+  int _movedAt = 0;
+
+  @override
+  FakeAudio createAudio() => _DeckAudio();
+
+  /// The player was moved to [to] on the incoming item.
+  void _moved(int to) {
+    _movedTo = to;
+    _movedAt = _songMs;
+    _switchedAt ??= _songMs;
+    _splicedAt ??= _songMs;
+    (audio as _DeckAudio).heard = _ms(to);
+  }
+
+  int? get _sinceMove => _movedTo == null ? null : _movedTo! + _songMs - _movedAt;
+
+  /// The player's clock steps onto the sound now.
+  void spliceNow() => _splicedAt = _songMs;
+
+  Future<void> pause() async {
+    await report();
+    await provider.pauseTrack();
+    playing = false;
+    await pumpEventQueue(times: 5);
+  }
+
+  Future<void> resume() async {
+    await provider.resumeTrack();
+    playing = true;
+    await pumpEventQueue(times: 5);
+  }
+
+  Future<void> seek(int to) async {
+    // The provider moves the player off the outgoing item first; this is where
+    // it lands.
+    (audio as _DeckAudio).heard = _ms(mix.resumeMs);
+    await provider.seekTo(_ms(to));
+    _moved(to);
+    await report();
+  }
+
+  /// "Next" just after the handoff: meant for the song leaving, so it lands on
+  /// the incoming one's clipped item, at its resume point.
+  Future<void> skipAsItHandsOver() async {
+    (audio as _DeckAudio).heard = _ms(mix.resumeMs);
+    await provider.skipToNext();
+    _moved(mix.resumeMs);
+    await report(); // a player says where it landed, paused or not
+    await pumpEventQueue(times: 5);
+  }
+
   /// The outgoing item's reading the run starts at, and the one the handoff is
   /// published at.
   static const int _start = ReplayMix.takeoverMs - 500;
@@ -181,12 +254,14 @@ class MixReplay extends ReplayStage {
 
   /// What the player says.
   int get raw {
+    if (_movedTo != null) return _sinceMove!;
     if (!onIncoming) return (_start + _songMs).clamp(0, _fileMs);
     return spliced ? truth : mix.resumeMs + sinceSwitch;
   }
 
   /// Where the sound is, on the clock the listener is shown.
   int get truth {
+    if (_movedTo != null) return _sinceMove!;
     if (!onIncoming) {
       return _handedOff ? mix.heard(raw) : raw;
     }
@@ -207,6 +282,11 @@ class MixReplay extends ReplayStage {
       if (playing) _songMs += 8;
       if (!_handedOff && raw >= _handoffAt) {
         _handedOff = true;
+        provider.transitions.ui.value = TransitionUiState(
+          phase: TransitionPhase.fading,
+          outgoingId: a.id,
+          incomingId: b.id,
+        );
         provider.transitions.nativeHandoff.value = NativeHandoff(
           outgoingId: a.id,
           incomingId: b.id,
@@ -222,13 +302,13 @@ class MixReplay extends ReplayStage {
         provider.debugSetPlaying(playing);
       }
       var due = playing && now >= _nextReading;
-      if (!onIncoming && _start + _songMs >= _fileMs) {
+      if (!onIncoming && playing && _start + _songMs >= _fileMs) {
         _switchedAt = _songMs;
         audio.index = 1;
         provider.debugOnWindowItem(b.id);
         due = true;
       }
-      if (onIncoming && !spliced) {
+      if (onIncoming && !spliced && playing) {
         final mixEnd = ReplayMix.mixMs + ReplayMix.takeoverMs - _fileMs;
         if (sinceSwitch >= (mixEnd > 0 ? mixEnd : 0) + mix.spliceAfterMs) {
           _splicedAt = _songMs;
@@ -240,7 +320,7 @@ class MixReplay extends ReplayStage {
         await report();
       }
       if (now % 16 == 0) {
-        _handedOff ? frame(truth) : clock.advanceFrame();
+        _handedOff ? frame(truth) : tick();
       }
       await each?.call();
     }
@@ -330,7 +410,7 @@ class DeckReplay extends ReplayStage {
         provider.notifyListeners();
       }
       if (now % 16 == 0) {
-        _swapped ? frame(_incoming.round()) : clock.advanceFrame();
+        _swapped ? frame(_incoming.round()) : tick();
       }
     }
   }

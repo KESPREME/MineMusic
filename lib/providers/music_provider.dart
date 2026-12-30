@@ -1682,7 +1682,9 @@ for (final track in releases)
   /// The player reported [raw] as its position (the audio service's clock, mapped through the handoff).
   void _onPlayerPosition(Duration raw) {
     // FIX: Skip position updates when not playing to save battery
-    if (!_isPlaying) return;
+    // Except while a mix is being seen through: paused in it, the one reading that says where the
+    // song stopped (or that the player's clock has stepped since) must not be lost.
+    if (!_isPlaying && !_nativeView.watching) return;
     final pos = _presentPosition(raw);
     if (_position != pos) {
       _position = pos;
@@ -3978,6 +3980,9 @@ for (final track in releases)
       ..stop()
       ..reset();
     if (await _landNativeHandoff() && fresh) {
+      // The player is on this song's clipped item, at its resume point: a move like any seek.
+      _position = _audioService.activePosition;
+      if (!_seekEvents.isClosed) _seekEvents.add(_position);
       notifyListeners();
       return;
     }

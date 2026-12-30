@@ -127,7 +127,7 @@ class LyricClockFeed with WidgetsBindingObserver {
       // The player kept playing while nothing was drawn. Land on where it is
       // BEFORE the clock runs again, so the first frame back shows the right
       // line instead of the one the listener left.
-      clock.jump(provider.position.inMilliseconds);
+      clock.jump(provider.position.inMilliseconds, stale: true);
     }
     clock.setPlaying(_clockShouldRun);
   }

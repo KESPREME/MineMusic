@@ -466,8 +466,8 @@ class LyricClock extends ChangeNotifier {
   double _sampledAtMs = double.nan;
   int _discontinuity = 0;
 
-  /// The position is still the one [reset] was given: whatever the app held at
-  /// the track change, which can be a reading's interval old.
+  /// The position is still one the app had lying by ([reset], or a [jump] to a
+  /// stale one), which can be a reading's interval old.
   bool _unread = false;
 
   // ── Time ───────────────────────────────────────────────────────────────────
@@ -569,8 +569,11 @@ class LyricClock extends ChangeNotifier {
 
   /// The app moved the playhead on purpose - a seek, a line tap, a scrub end.
   /// Only this may roll the words backwards.
-  void jump(int positionMs) {
-    _unread = false;
+  ///
+  /// [stale]: [positionMs] is not where the player just landed but the last the
+  /// app heard, so the next reading is taken as it is.
+  void jump(int positionMs, {bool stale = false}) {
+    _unread = stale;
     _discontinuity++;
     _reportedMs = positionMs;
     _sampledAtMs = _nowMs();

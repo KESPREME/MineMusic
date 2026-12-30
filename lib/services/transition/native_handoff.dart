@@ -135,6 +135,9 @@ class NativeHandoffView {
   int _shownMs = 0;
   int _atMs = 0;
 
+  /// Whether a mix is still being seen through: the player's clock may yet step.
+  bool get watching => _handoff != null;
+
   /// The handoff whose mapping is in force, or null once readings pass as they are.
   NativeHandoff? get handoff => !_left || _holding ? _handoff : null;
 
