@@ -51,7 +51,7 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
   Widget build(BuildContext context) {
     final palette = widget.palette;
 
-    return AnimatedBuilder(
+    final shimmer = AnimatedBuilder(
       animation: palette == null ? _opacityAnim : Listenable.merge([_opacityAnim, palette]),
       builder: (context, _) {
         final color = palette?.value.accent ?? widget.baseColor ?? Colors.white;
@@ -122,5 +122,7 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
         );
       },
     );
+    // The boxes say nothing to a screen reader; this does.
+    return Semantics(label: 'Loading songs', child: shimmer);
   }
 }

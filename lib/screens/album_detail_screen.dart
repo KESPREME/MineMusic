@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../widgets/jelly_icon_button.dart';
+import '../widgets/jelly_press.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -558,6 +559,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     required MusicProvider musicProvider,
   }) {
     final accent = pal.accent;
+    final hasArtist = _resolvedArtist?.isNotEmpty ?? false;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -565,44 +567,57 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: BakedShadowText(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppFont.style(
-                color: Colors.white,
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.7,
-                height: 1.1,
-                shadows: const [Shadow(color: Color(0x66000000), blurRadius: 14)],
+            child: Semantics(
+              header: true,
+              child: BakedShadowText(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppFont.style(
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.7,
+                  height: 1.1,
+                  shadows: const [Shadow(color: Color(0x66000000), blurRadius: 14)],
+                ),
               ),
             ),
           ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _openArtist(musicProvider),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 6, 28, 2),
-              // Text only, so it can ease with the colours without the page
-              // being rebuilt.
-              child: ListenableBuilder(
-                listenable: _colours,
-                builder: (context, _) => DetailLateLine(
-                  text: _resolvedArtist,
-                  style: AppFont.style(
-                    color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
+          // A full-sized target that gives under the finger, round the words.
+          Semantics(
+            button: hasArtist,
+            child: JellyPress(
+              onTap: hasArtist ? () => _openArtist(musicProvider) : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    // Text only, so it can ease with the colours without the
+                    // page being rebuilt.
+                    child: ListenableBuilder(
+                      listenable: _colours,
+                      builder: (context, _) => DetailLateLine(
+                        text: _resolvedArtist,
+                        style: AppFont.style(
+                          color: Color.lerp(_colours.value.accent, Colors.white, 0.35),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 6, 28, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 28),
             child: DetailLateLine(
               text: _isLoading ? null : metadataLine,
               textKey: const ValueKey('album_meta'),
@@ -613,7 +628,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           DetailActionRow(
             accent: accent,
             playLabel: _pending.asked == DetailPlay.inOrder ? 'Starting…' : 'Play',
@@ -660,6 +675,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     );
   }
 
+  void _openRowSheet(Track track) =>
+      ThemedOptionsSheet.show(context, origin: SongSheetOrigin.album, track: track);
+
   Widget _trackRow({required _Row row, required ArtworkPalette pal}) {
     final accent = pal.accent;
     final track = row.track;
@@ -680,9 +698,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
             palette: pal,
             child: Material(
               color: current ? accent.withValues(alpha: 0.12) : Colors.transparent,
-              child: InkWell(
+              child: Semantics(
+                button: true,
+                child: InkWell(
                 // The queue is the album in the order SHOWN, from this row.
                 onTap: () => _playFrom(order, row.queueIndex),
+                // The same sheet as the dots.
+                onLongPress: () => _openRowSheet(track),
                 splashColor: Colors.white.withValues(alpha: 0.08),
                 highlightColor: Colors.white.withValues(alpha: 0.04),
                 child: Padding(
@@ -697,6 +719,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                                 ? Icon(Icons.play_arrow_rounded, color: accent, size: 20)
                                 : Text(
                                     '$number',
+                                    maxLines: 1,
+                                    softWrap: false,
                                     style: AppFont.style(
                                       color: Colors.white.withValues(alpha: 0.45),
                                       fontSize: 16,
@@ -759,11 +783,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                       JellyIconButton(
                         tooltip: 'More',
                         icon: Icon(Icons.more_vert_rounded, color: Colors.white.withValues(alpha: 0.5), size: 20),
-                        onPressed: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.album, track: track),
+                        onPressed: () => _openRowSheet(track),
                       ),
                     ],
                   ),
                 ),
+              ),
               ),
             ),
           );
