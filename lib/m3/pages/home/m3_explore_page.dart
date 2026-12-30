@@ -38,14 +38,15 @@ class M3ExplorePage extends StatefulWidget {
   const M3ExplorePage(
       {super.key,
       this.isActive = true,
-      this.onDiscover,
+      this.discover,
       this.loadMoods = m3LoadMoods});
 
   /// Nothing is asked of the network until the tab is first looked at.
   final bool isActive;
 
-  /// Opens the feed of songs to swipe through; null leaves its card out.
-  final VoidCallback? onDiscover;
+  /// The feed of songs to swipe through, opened from its card; null leaves the
+  /// card out.
+  final WidgetBuilder? discover;
   final M3MoodsLoader loadMoods;
 
   @override
@@ -119,8 +120,8 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
     final empty = releases.isEmpty && trending.isEmpty && _moods.isEmpty;
 
     final slivers = <Widget>[
-      if (widget.onDiscover case final open? when !music.isOfflineMode)
-        SliverToBoxAdapter(child: _Discover(onTap: open)),
+      if (widget.discover case final page? when !music.isOfflineMode)
+        SliverToBoxAdapter(child: _Discover(page: page)),
     ];
     if (empty) {
       if (_loading) {
@@ -225,9 +226,9 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
 
 /// The way into the feed: one song at a time, picked for the listener.
 class _Discover extends StatelessWidget {
-  const _Discover({required this.onTap});
+  const _Discover({required this.page});
 
-  final VoidCallback onTap;
+  final WidgetBuilder page;
 
   @override
   Widget build(BuildContext context) {
@@ -235,46 +236,50 @@ class _Discover extends StatelessWidget {
     final type = M3Type.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(kM3PageSide, 8, kM3PageSide, 0),
-      child: M3Press(
-        onTap: onTap,
-        semanticLabel: 'Discover. Swipe through songs picked for you',
-        builder: (context, pressed, states) => DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.tertiaryContainer,
-            borderRadius:
-                BorderRadius.circular(M3Corners.extraLarge - 12 * pressed),
-          ),
-          child: ExcludeSemantics(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Discover',
-                            style: type.emphasized.headlineSmall!.copyWith(
-                                color: scheme.onTertiaryContainer)),
-                        const SizedBox(height: 4),
-                        Text('Swipe through songs picked for you',
-                            style: type.baseline.bodyMedium!.copyWith(
-                                color: scheme.onTertiaryContainer)),
-                      ],
+      child: M3Open(
+        page: page,
+        corner: M3Corners.extraLarge,
+        builder: (context, open) => M3Press(
+          onTap: () => m3OpenOnce(open),
+          semanticLabel: 'Discover. Swipe through songs picked for you',
+          builder: (context, pressed, states) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.tertiaryContainer,
+              borderRadius:
+                  BorderRadius.circular(M3Corners.extraLarge - 12 * pressed),
+            ),
+            child: ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Discover',
+                              style: type.emphasized.headlineSmall!.copyWith(
+                                  color: scheme.onTertiaryContainer)),
+                          const SizedBox(height: 4),
+                          Text('Swipe through songs picked for you',
+                              style: type.baseline.bodyMedium!.copyWith(
+                                  color: scheme.onTertiaryContainer)),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 16),
-                  DecoratedBox(
-                    decoration: ShapeDecoration(
-                        color: scheme.tertiary,
-                        shape: M3ShapeBorder(M3Shapes.cookie9Sided)),
-                    child: SizedBox.square(
-                      dimension: 64,
-                      child: Icon(Icons.swipe_vertical_rounded,
-                          size: 28, color: scheme.onTertiary),
+                    const SizedBox(width: 16),
+                    DecoratedBox(
+                      decoration: ShapeDecoration(
+                          color: scheme.tertiary,
+                          shape: M3ShapeBorder(M3Shapes.cookie9Sided)),
+                      child: SizedBox.square(
+                        dimension: 64,
+                        child: Icon(Icons.swipe_vertical_rounded,
+                            size: 28, color: scheme.onTertiary),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -23,6 +23,7 @@ import 'core/perf_trace.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
+import 'm3/pages/home/m3_discover_page.dart';
 import 'm3/pages/home/m3_explore_page.dart';
 import 'm3/player/m3_mini_bar.dart';
 import 'm3/theme/m3_theme.dart';
@@ -467,8 +468,7 @@ class _ThemedExploreScreenState extends State<ThemedExploreScreen> {
       }
       return M3ExplorePage(
         isActive: widget.isActive,
-        onDiscover: () => ExploreScreen.open(context,
-            seed: context.read<MusicProvider>().currentTrack),
+        discover: (_) => const M3DiscoverPage(),
       );
     }
     return ChangeNotifierProvider<ExploreController>(
@@ -954,28 +954,30 @@ class _MainScreenState extends State<MainScreen> {
         mini: hasMiniPlayer
             ? const StepAsideForModals(child: M3MiniBar())
             : null,
-        nav: StepAsideForModals(
-          child: M3NavBar(
-            selectedIndex: _currentIndex,
-            onSelected: _onItemTapped,
-            onSearch: _enterSearch,
-            destinations: const [
-              M3NavDestination(
-                icon: Icons.home_outlined,
-                selectedIcon: Icons.home_rounded,
-                label: 'Home',
-              ),
-              M3NavDestination(
-                icon: Icons.explore_outlined,
-                selectedIcon: Icons.explore_rounded,
-                label: 'Explore',
-              ),
-              M3NavDestination(
-                icon: Icons.library_music_outlined,
-                selectedIcon: Icons.library_music_rounded,
-                label: 'Library',
-              ),
-            ],
+        nav: M3ClearForDiscover(
+          child: StepAsideForModals(
+            child: M3NavBar(
+              selectedIndex: _currentIndex,
+              onSelected: _onItemTapped,
+              onSearch: _enterSearch,
+              destinations: const [
+                M3NavDestination(
+                  icon: Icons.home_outlined,
+                  selectedIcon: Icons.home_rounded,
+                  label: 'Home',
+                ),
+                M3NavDestination(
+                  icon: Icons.explore_outlined,
+                  selectedIcon: Icons.explore_rounded,
+                  label: 'Explore',
+                ),
+                M3NavDestination(
+                  icon: Icons.library_music_outlined,
+                  selectedIcon: Icons.library_music_rounded,
+                  label: 'Library',
+                ),
+              ],
+            ),
           ),
         ),
         body: pages,
