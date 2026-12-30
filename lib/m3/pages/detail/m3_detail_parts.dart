@@ -247,18 +247,44 @@ class M3ListTools extends StatelessWidget {
           if (searching)
             Padding(
               padding: const EdgeInsetsDirectional.only(top: 8, end: 8),
-              child: M3SearchField(
-                controller: controller,
-                hint: hint,
-                autofocus: true,
-                onChanged: onChanged,
-                onBack: onClose,
+              child: _IntoView(
+                child: M3SearchField(
+                  controller: controller,
+                  hint: hint,
+                  autofocus: true,
+                  onChanged: onChanged,
+                  onBack: onClose,
+                ),
               ),
             ),
         ],
       ),
     );
   }
+}
+
+/// Brings a search field that has just opened up the page, clear of the small
+/// bar and the keyboard.
+class _IntoView extends StatefulWidget {
+  const _IntoView({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_IntoView> createState() => _IntoViewState();
+}
+
+class _IntoViewState extends State<_IntoView> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, alignment: .2);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Words about an album or artist, a few lines until asked for.

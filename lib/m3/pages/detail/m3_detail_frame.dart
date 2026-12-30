@@ -110,7 +110,6 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
 
     return Scaffold(
       backgroundColor: scheme.surface,
-      resizeToAvoidBottomInset: false,
       body: LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth;
         final Widget cover;
