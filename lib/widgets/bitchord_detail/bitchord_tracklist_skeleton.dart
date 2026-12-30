@@ -1,23 +1,17 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-
-import '../../utils/artwork_palette_resolver.dart';
 
 /// Shimmer skeleton loader for BitChord tracklists across Album, Artist & Playlist screens.
 class BitchordTracklistSkeleton extends StatefulWidget {
   final int itemCount;
   final bool hasLeadingThumb;
+  /// Null for a quiet white, which claims no colour before there is one.
   final Color? baseColor;
-
-  /// When set, the accent of the moment wins over [baseColor].
-  final ValueListenable<ArtworkPalette>? palette;
 
   const BitchordTracklistSkeleton({
     super.key,
     this.itemCount = 6,
     this.hasLeadingThumb = false,
     this.baseColor,
-    this.palette,
   });
 
   @override
@@ -49,13 +43,12 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
 
   @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-
     final shimmer = AnimatedBuilder(
-      animation: palette == null ? _opacityAnim : Listenable.merge([_opacityAnim, palette]),
+      animation: _opacityAnim,
       builder: (context, _) {
-        final color = palette?.value.accent ?? widget.baseColor ?? Colors.white;
-        final shimmerColor = color.withValues(alpha: _opacityAnim.value);
+        final base = widget.baseColor;
+        final strength = base == null ? _opacityAnim.value * 0.45 : _opacityAnim.value;
+        final shimmerColor = (base ?? Colors.white).withValues(alpha: strength);
         return Column(
           children: List.generate(widget.itemCount, (index) {
             return Padding(
@@ -99,7 +92,7 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
                           height: 12,
                           decoration: BoxDecoration(
                             color: shimmerColor.withValues(
-                              alpha: (_opacityAnim.value * 0.75).clamp(0.0, 1.0),
+                              alpha: (strength * 0.75).clamp(0.0, 1.0),
                             ),
                             borderRadius: BorderRadius.circular(4),
                           ),

@@ -127,6 +127,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
       AnimationController(vsync: this, duration: Motion.entrance, value: 1);
   bool _revealed = false;
 
+  /// One skeleton, carried from the wait into the hand-over.
+  final GlobalKey _skeletonKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -176,6 +179,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     // No photo of the artist was found: the song's cover rather than a blank
     // header, and the page takes its colours.
     if (image == null || image.isEmpty) image = widget.fallbackImage;
+    // Only over a skeleton that was seen: an answer that beat the page in needs
+    // no entrance of its own.
+    final handOver = page.failure == null &&
+        !_revealed &&
+        _entrance.arrived &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (page.failure == null) _revealed = true;
+    if (handOver) _reveal.value = 0;
     setState(() {
       _resolvedArtistName = page.name ?? _resolvedArtistName;
       if (image != null && image.isNotEmpty) _resolvedArtistImage = image;
@@ -189,13 +200,12 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
       _isLoading = false;
     });
     _palette.show(_resolvedArtistImage);
-    if (page.failure == null) {
-      // Only over a skeleton that was seen: an answer that beat the page in
-      // needs no entrance of its own.
-      if (!_revealed && _entrance.arrived && !MediaQuery.disableAnimationsOf(context)) {
-        _reveal.forward(from: 0);
-      }
-      _revealed = true;
+    if (handOver) {
+      // The clock starts once the rows have been laid out: building them can be
+      // a slow frame, and that must not eat their arrival.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reveal.forward();
+      });
     }
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null && _topSongs.isNotEmpty) _play(asked);
@@ -330,7 +340,12 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _photo() => DetailHeroPhoto(
+  Widget _skeleton() =>
+      BitchordTracklistSkeleton(key: _skeletonKey, itemCount: 8, hasLeadingThumb: true);
+
+  Widget _photo(Size box) => DetailHeroPhoto(
+        box: box,
+        crop: true,
         tapped: widget.artistImage,
         url: _resolvedArtistImage,
         // The upgraded link, then the one the source gave, then - only if the
@@ -513,6 +528,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
             child: RepaintBoundary(
               child: ArtworkWash.following(
                 palette: _colours,
+                tint: () => _colours.tint,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
@@ -530,22 +546,17 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                   washColor: artPalette.wash,
                   palette: _colours,
                   scrollController: _scrollController,
-                  photo: _photo(),
+                  photo: _photo(Size(media.size.width, heroH)),
                   child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
                 ),
               ),
 
               if (_isLoading)
-                SliverToBoxAdapter(
-                  child: BitchordTracklistSkeleton(
-                    palette: _colours,
-                    itemCount: 8,
-                    hasLeadingThumb: true,
-                  ),
-                )
+                SliverToBoxAdapter(child: _skeleton())
               else if (_failure != null && _topSongs.isEmpty && _shelves.isEmpty)
                 SliverToBoxAdapter(child: _errorView(musicProvider, accentColor))
               else ...[
+                DetailSkeletonExit(reveal: _reveal, child: _skeleton()),
                 // Latest release
                 if (_latestRelease case final latest?)
                   SliverToBoxAdapter(

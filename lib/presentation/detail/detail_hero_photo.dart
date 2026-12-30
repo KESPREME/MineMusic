@@ -7,17 +7,37 @@ import '../../design/tokens/motion.dart';
 import '../../utils/app_image_cache.dart';
 import '../../utils/image_quality_utils.dart';
 import '../../widgets/fallback_network_image.dart';
+import 'cached_picture.dart';
+
+/// Header pictures are asked for in steps of this many pixels, so that headers
+/// of nearly the same size share what is cached.
+const _step = 120;
+
+int _stepUp(double pixels) => ((pixels / _step).ceil() * _step).clamp(_step, 1920);
+
+/// [url] cut by the server to [width] x [height] pixels around the face (`-p`),
+/// or null for a link that cannot be asked that way.
+@visibleForTesting
+String? croppedLink(String url, int width, int height) {
+  if (!url.contains('googleusercontent.com')) return null;
+  final size = '=w$width-h$height-p-l90-rj';
+  final suffix = RegExp(r'=(w\d+-h\d+|s\d+)[^"\s]*');
+  if (suffix.hasMatch(url)) return url.replaceFirst(suffix, size);
+  return url.contains('=') ? null : '$url$size';
+}
 
 /// The picture of a detail page's header.
 ///
-/// The picture the listener tapped is already on the phone: it stands until the
-/// large one is decoded, and the large one fades in over it, in the same crop.
+/// The picture the listener tapped is already decoded: it is there from the
+/// first frame, and the large one fades in over it.
 /// A later, different picture fades in over the one before. With no picture at
 /// all nothing is drawn, and the page's own wash shows.
 class DetailHeroPhoto extends StatefulWidget {
   const DetailHeroPhoto({
     super.key,
     required this.url,
+    required this.box,
+    this.crop = false,
     this.tapped,
     this.fallbackUrl,
     this.alignment = Alignment.center,
@@ -26,8 +46,14 @@ class DetailHeroPhoto extends StatefulWidget {
   /// The page's picture; its upgraded link is tried first.
   final String? url;
 
-  /// The small picture on the card that was tapped, exactly as the card had it.
+  /// The small picture on the card that was tapped, by the card's own link.
   final String? tapped;
+
+  /// The header's size, in logical pixels.
+  final Size box;
+
+  /// A portrait: ask for it cut to the header's shape. Covers stay square.
+  final bool crop;
 
   /// Tried when every link of [url] fails.
   final String? fallbackUrl;
@@ -46,40 +72,64 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
   ImageProvider? _decoded;
 
   List<String> _urls = const [];
+
+  /// The width, in pixels, the header's picture is decoded at.
+  int _width = AppImageCache.heroMemCache;
+  double? _pixelRatio;
   ImageStream? _watched;
   ImageStreamListener? _listener;
   Timer? _covered;
 
-  List<String> _links() {
+  /// What to ask for, best first, and the width to decode it at.
+  ({List<String> urls, int width}) _wanted() {
     final url = widget.url ?? '';
-    if (url.isEmpty) return const [];
+    final dpr = _pixelRatio!;
+    final headerWidth = widget.box.width * dpr;
+    // A square cover is never wanted larger than its own 1200.
+    var width = headerWidth.ceil().clamp(1, 1200);
+    if (url.isEmpty) return (urls: const [], width: width);
     final fallback = widget.fallbackUrl ?? '';
-    return [
+    final urls = [
       ...ImageQualityUtils.candidates(url),
       if (fallback.isNotEmpty && fallback != url) ...ImageQualityUtils.candidates(fallback),
     ];
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    final tapped = widget.tapped ?? '';
-    if (tapped.startsWith('http')) _under = CachedNetworkImageProvider(tapped);
-    _urls = _links();
+    if (widget.crop) {
+      final w = _stepUp(headerWidth);
+      final cut = croppedLink(urls.first, w, _stepUp(widget.box.height * dpr));
+      if (cut != null) {
+        width = w;
+        urls.insert(0, cut);
+      }
+    }
+    return (urls: urls.toSet().toList(), width: width);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_watched == null) _watch(0);
+    final first = _pixelRatio == null;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    if (_pixelRatio == dpr) return;
+    _pixelRatio = dpr;
+    final wanted = _wanted();
+    _urls = wanted.urls;
+    _width = wanted.width;
+    final tapped = widget.tapped ?? '';
+    if (first && tapped.startsWith('http')) {
+      // Failing a decoded copy, a small decode of the one on the phone's disk.
+      _under = decodedPicture(tapped, pixelRatio: dpr) ??
+          ResizeImage(CachedNetworkImageProvider(tapped), width: AppImageCache.cardMemCache);
+    }
+    _watch(0);
   }
 
   @override
   void didUpdateWidget(DetailHeroPhoto old) {
     super.didUpdateWidget(old);
-    final urls = _links();
-    if (urls.join('|') == _urls.join('|')) return;
-    _urls = urls;
+    final wanted = _wanted();
+    if (wanted.width == _width && wanted.urls.join('|') == _urls.join('|')) return;
+    _urls = wanted.urls;
+    _width = wanted.width;
     _covered?.cancel();
     // The picture on screen stays under the new one.
     _under = _decoded ?? _under;
@@ -91,7 +141,7 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
   void _watch(int i) {
     _unwatch();
     if (i >= _urls.length) return;
-    final provider = FallbackNetworkImage.providerFor(_urls[i], memCacheWidth: AppImageCache.heroMemCache);
+    final provider = FallbackNetworkImage.providerFor(_urls[i], memCacheWidth: _width);
     final listener = ImageStreamListener(
       (info, _) {
         info.dispose();
@@ -147,7 +197,7 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
             urls: _urls,
             fit: BoxFit.cover,
             alignment: widget.alignment,
-            memCacheWidth: AppImageCache.heroMemCache,
+            memCacheWidth: _width,
             fadeInDuration: Motion.resolve(context, Motion.emphasized),
             placeholder: const SizedBox.expand(),
           ),
