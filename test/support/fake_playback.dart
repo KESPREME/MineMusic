@@ -276,9 +276,6 @@ class FakeAudio extends Fake implements AudioService {
   }
 
   @override
-  bool get activePlaying => playing;
-
-  @override
   Future<void> seekTo(Duration position) async {}
   @override
   Future<void> setSkipSilence(bool enabled) async {}
