@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.StatFs;
 import android.provider.Settings;
 
 import androidx.annotation.NonNull;
@@ -91,6 +92,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                     break;
                 case "install":
                     result.success(install(call.<String>argument("path")));
+                    break;
+                case "freeBytes":
+                    result.success(new StatFs(call.<String>argument("path")).getAvailableBytes());
                     break;
                 default:
                     result.notImplemented();

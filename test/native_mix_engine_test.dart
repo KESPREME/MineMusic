@@ -80,8 +80,9 @@ class _Hooks implements TransitionHooks {
 
   @override
   TransitionContext? context() => ctx;
+  bool stopAfter = false;
   @override
-  bool get stopAfterTrack => false;
+  bool get stopAfterTrack => stopAfter;
   @override
   Future<IndexedAudioSource?> buildIncoming(String trackId) async =>
       AudioSource.uri(Uri.parse('https://example.com/$trackId.m4a'));
@@ -255,6 +256,25 @@ void main() {
       expect(r.native.calls, isEmpty);
       await r.seekTo(90000);
       expect(r.decks.calls.first, startsWith('prepare'), reason: 'the legacy engine carries on');
+    });
+
+    test('"stop after this song" takes back an armed mix and its clipped copy; undone, it arms again',
+        () async {
+      final r = await _Rig.make();
+      await r.seekTo(70000);
+      expect(r.native.calls, contains('clipNext b'));
+
+      r.native.calls.clear();
+      r.hooks.stopAfter = true;
+      await r.step(100);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.native.calls, containsAll(<String>['abort bail', 'restoreNext']));
+      await r.step(100);
+      expect(r.native.calls, isNot(contains('arm')));
+
+      r.hooks.stopAfter = false;
+      await r.step(100);
+      expect(r.native.calls, contains('arm'), reason: 'the pair was not blocked');
     });
 
     test('arms about 30 s before the takeover, not before', () async {

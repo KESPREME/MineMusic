@@ -1856,6 +1856,33 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// clipped, or when the clipped item is the one playing (then it is the song, and stays).
   Future<void> restoreNextAfterNativeMix() => _editClip(_restoreNext);
 
+  /// Takes everything after the song [id] (after the current item when it is not
+  /// there) out of the window, so the player ends there by itself. In line with
+  /// the clip edits: a native mix's copy of the next song goes with the rest.
+  Future<void> dropWindowAfter(String id) => _editClip(() async {
+        final p = _audioPlayer;
+        final current = p.currentIndex;
+        if (current == null) return;
+        // Not before [current]: a mix may have moved the screen on while the
+        // player is still on the song before.
+        var keep = p.sequence.indexWhere(
+            (s) => s.tag is MediaItem && (s.tag! as MediaItem).id == id, current);
+        if (keep < 0) keep = current;
+        final end = p.sequence.length;
+        if (keep + 1 >= end) return;
+        final clipped = _nativeClip?.clipped;
+        if (clipped != null &&
+            p.sequence.skip(keep + 1).any((s) => identical(s, clipped))) {
+          _nativeClip = null;
+        }
+        await p.removeAudioSourceRange(keep + 1, end);
+        if (_windowTracks.length > keep + 1) {
+          _windowTracks.removeRange(keep + 1, _windowTracks.length);
+        }
+        _publishQueue();
+        engineEvent?.call();
+      });
+
   Future<void> _restoreNext() async {
     final clip = _nativeClip;
     _nativeClip = null;

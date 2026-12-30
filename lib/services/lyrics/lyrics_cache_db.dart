@@ -101,7 +101,19 @@ class LyricsCacheSchema {
   /// their word timings, where they had any, were guesses from the old vowel
   /// counter. A cache is disposable. Refetching is cheaper than showing a
   /// stale guess for a week.
-  static const int version = 3;
+  ///
+  /// 4: rows from the sources that were removed are dropped. A row holds the
+  /// words and timings themselves, not a pointer to them, so keeping one would
+  /// go on showing what that source sent.
+  static const int version = 4;
+
+  /// What [LyricsCacheEntry.provider] held for the sources removed in 4.
+  static const List<String> removedProviders = [
+    'musixmatch',
+    'paxSenix',
+    'paxSenixSpotify',
+    'paxSenixMusixmatch',
+  ];
 
   static LyricsSchemaDb over(DatabaseExecutor db) => _SqfliteSchemaDb(db);
 
@@ -131,6 +143,10 @@ class LyricsCacheSchema {
     }
     if (oldVersion < 3) {
       await db.execute('DELETE FROM $table');
+    }
+    if (oldVersion < 4) {
+      final names = removedProviders.map((n) => "'$n'").join(', ');
+      await db.execute('DELETE FROM $table WHERE provider IN ($names)');
     }
   }
 

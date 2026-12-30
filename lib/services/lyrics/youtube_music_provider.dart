@@ -1,22 +1,21 @@
 // lib/services/lyrics/youtube_music_provider.dart
 // YouTube Music's Lyrics tab, for the exact video that is playing.
 //
-// Port of `YouTubeLyrics.kt`. Two InnerTube calls as the WEB_REMIX client:
-//
 //   next    {videoId}   -> the watch panel's tabs; the one titled "Lyrics" holds
 //                          a browseEndpoint (browseId "MPLYt_...", sometimes
 //                          with params)
-//   browse  {browseId}  -> musicDescriptionShelfRenderer.description, the text
+//   browse  {browseId}  -> the lyrics, in one of two shapes
 //
-// WHY THE PREVIOUS VERSION NEVER ANSWERED
+// TWO SHAPES, BY WHO ASKS
 //
-// It scraped youtube.com/watch, which is answered 429 with no lyrics tab at all;
-// guessed the browse id as a constant `MPLYt_` (the real one is per video); and
-// read only `simpleText`, where lyrics come as `runs[].text`.
+// The web client is answered with a description shelf of plain text even when
+// the song has timed lyrics. The phone app is answered with `timedLyricsData`:
+// whole lines, each with a `cueRange`, or without one when the song has no
+// timings. So the page is asked for as the phone first, and as the web only when
+// that gave nothing.
 //
 // The only source here keyed on the video rather than on a name, so it cannot
-// return the wrong recording the way a title search can. It carries no timings,
-// which is why it sits near the bottom of the order and cannot word-sync.
+// return the wrong recording the way a title search can. It never times words.
 
 import 'dart:async';
 import 'dart:convert';
@@ -25,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../models/lyrics_entry.dart';
+import 'lyric_notes.dart';
 import 'lyrics_http.dart';
 
 class YouTubeMusicLyricsProvider {
@@ -45,6 +45,12 @@ class YouTubeMusicLyricsProvider {
   static const String _clientId = '67';
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+
+  // The phone app's identity, which is what is served the timed lines.
+  static const String _mobileVersion = '7.21.50';
+  static const String _mobileClientId = '21';
+  static const String _mobileUserAgent =
+      'com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 11) gzip';
 
   static final RegExp _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
@@ -67,13 +73,15 @@ class YouTubeMusicLyricsProvider {
       final endpoint = findLyricsEndpoint(next);
       if (endpoint == null) return null;
 
-      final page = await _post('browse', <String, dynamic>{
+      final browse = <String, dynamic>{
         'browseId': endpoint.browseId,
         if (endpoint.params != null) 'params': endpoint.params,
-      });
-      if (page == null) return null;
+      };
+      final mobile = await _post('browse', browse, mobile: true);
+      final fromMobile = linesFromTimed(mobile) ?? linesFromBrowse(mobile);
+      if (fromMobile != null) return fromMobile;
 
-      return linesFromBrowse(page);
+      return linesFromBrowse(await _post('browse', browse));
     } catch (e) {
       if (kDebugMode) debugPrint('YouTubeMusicLyrics: lookup failed: $e');
       return null;
@@ -131,6 +139,54 @@ class YouTubeMusicLyricsProvider {
     );
   }
 
+  /// The lines of the phone app's answer.
+  ///
+  /// Timed when the lines carry a `cueRange`, plain when none of them does. A
+  /// line of only note signs is an instrumental break: it is left out, and the
+  /// time it covers is the gap between its neighbours.
+  @visibleForTesting
+  static List<LyricsEntry>? linesFromTimed(Object? page) {
+    final data = _findList(page, 'timedLyricsData');
+    if (data == null) return null;
+
+    int? ms(Object? value) =>
+        value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+
+    final timed = <({int index, int start, int? end, String text})>[];
+    final plain = <LyricsEntry>[];
+    var anyCue = false;
+    for (final item in data) {
+      if (item is! Map) continue;
+      final line = item['lyricLine'];
+      final text = line is String ? line.trim() : '';
+      final cue = item['cueRange'];
+      final start = cue is Map ? ms(cue['startTimeMilliseconds']) : null;
+      if (start != null) anyCue = true;
+      if (isNoteOnly(text)) continue;
+      plain.add(LyricsEntry(timeMs: 0, text: trimNotes(text)));
+      if (start == null) continue;
+      final end = ms((cue as Map)['endTimeMilliseconds']);
+      timed.add((
+        index: timed.length,
+        start: start,
+        end: end != null && end > start ? end : null,
+        text: trimNotes(text),
+      ));
+    }
+
+    if (!anyCue) return plain.isEmpty ? null : plain;
+    if (timed.isEmpty) return null;
+    // List.sort is not stable; the original place breaks a tie.
+    timed.sort((a, b) {
+      final byStart = a.start.compareTo(b.start);
+      return byStart != 0 ? byStart : a.index.compareTo(b.index);
+    });
+    return <LyricsEntry>[
+      for (final l in timed)
+        LyricsEntry(timeMs: l.start, endMs: l.end, text: l.text),
+    ];
+  }
+
   /// Plain lines out of a browse response's description shelf.
   ///
   /// Joins `runs[].text` (and `simpleText`) with nothing between them, then
@@ -147,35 +203,41 @@ class YouTubeMusicLyricsProvider {
 
     final lines = <LyricsEntry>[
       for (final raw in text.split(RegExp(r'\r\n|\r|\n')))
-        if (raw.trim().isNotEmpty) LyricsEntry(timeMs: 0, text: raw.trim()),
+        if (!isNoteOnly(raw.trim()))
+          LyricsEntry(timeMs: 0, text: trimNotes(raw.trim())),
     ];
     return lines.isEmpty ? null : lines;
   }
 
-  Future<Object?> _post(String method, Map<String, dynamic> body) async {
+  Future<Object?> _post(
+    String method,
+    Map<String, dynamic> body, {
+    bool mobile = false,
+  }) async {
+    final version = mobile ? _mobileVersion : _clientVersion;
     try {
       final response = await _client
           .post(
             Uri.parse('$_apiUrl/$method?prettyPrint=false'),
-            headers: const <String, String>{
+            headers: <String, String>{
               'Content-Type': 'application/json',
               'Accept': 'application/json',
               'Accept-Language': 'en-US,en;q=0.9',
-              'X-YouTube-Client-Name': _clientId,
-              'X-YouTube-Client-Version': _clientVersion,
+              'X-YouTube-Client-Name': mobile ? _mobileClientId : _clientId,
+              'X-YouTube-Client-Version': version,
               'X-Origin': _origin,
               'Origin': _origin,
               'Referer': '$_origin/',
-              'User-Agent': _userAgent,
+              'User-Agent': mobile ? _mobileUserAgent : _userAgent,
             },
             body: jsonEncode(<String, dynamic>{
               'context': <String, dynamic>{
                 'client': <String, dynamic>{
-                  'clientName': 'WEB_REMIX',
-                  'clientVersion': _clientVersion,
+                  'clientName': mobile ? 'ANDROID_MUSIC' : 'WEB_REMIX',
+                  'clientVersion': version,
                   'hl': 'en',
                   'gl': 'US',
-                  'platform': 'DESKTOP',
+                  if (!mobile) 'platform': 'DESKTOP',
                 },
                 'request': <String, dynamic>{'useSsl': true},
               },
@@ -210,6 +272,24 @@ class YouTubeMusicLyricsProvider {
         _collectNamed(value, name, out);
       }
     }
+  }
+
+  /// The first list stored under the key [name], anywhere in [node].
+  static List<Object?>? _findList(Object? node, String name) {
+    if (node is Map) {
+      final direct = node[name];
+      if (direct is List) return direct;
+    }
+    final children = node is Map
+        ? node.values
+        : node is List
+            ? node
+            : const <Object?>[];
+    for (final child in children) {
+      final found = _findList(child, name);
+      if (found != null) return found;
+    }
+    return null;
   }
 
   /// All the text in [node]: a bare string, a list of them, `{simpleText}`, or

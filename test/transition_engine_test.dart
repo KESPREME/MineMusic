@@ -586,6 +586,48 @@ void main() {
       expect(r.engine.phase, TransitionPhase.idle);
     });
 
+    test('"stop after this song" mixes into nothing, with the fade off too',
+        () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      r.hooks.stopAfter = true;
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.calls, isEmpty, reason: 'no standby deck is loaded');
+      expect(r.engine.upcoming.value, isNull, reason: 'no mix is promised');
+    });
+
+    test('a crossfade already loading is given up, and comes back when undone',
+        () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+
+      r.hooks.stopAfter = true;
+      await r.step(30);
+      expect(r.engine.phase, TransitionPhase.idle);
+
+      r.hooks.stopAfter = false;
+      await r.step(30);
+      expect(r.engine.phase, TransitionPhase.arming, reason: 'the pair was not blocked');
+    });
+
+    test('a crossfade already sounding is taken back before the handoff', () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+
+      r.hooks.stopAfter = true;
+      await r.runUntil(() => r.engine.phase == TransitionPhase.idle, maxSteps: 100);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.swaps, 0);
+      expect(r.hooks.handoffs, isEmpty, reason: 'the next song is never shown');
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.standbyGain, 0.0);
+    });
+
     test('a timer that fires fades over eight seconds on the wall clock',
         () async {
       final r = await Rig.make(enabled: false);

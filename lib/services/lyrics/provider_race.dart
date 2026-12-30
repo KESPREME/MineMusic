@@ -40,6 +40,13 @@
 // setting; collapsing it into reject would blank the screen for a song that
 // does have lyrics.
 //
+// A PROVIDER WHOSE ANSWER MAY BE EITHER
+//
+// YouTube Music answers with timed lines or with plain text, and its place in
+// the order is earned by the timed ones. Its plain text must not ride that place:
+// [ProviderRaceSpec.plainIsLastResort] ranks it below every other held answer,
+// and keeps it from starting the clock on the sources still being asked.
+//
 // A LAZY PROVIDER IS NOT STARTED, NOT JUST NOT PRIORITISED
 //
 // Genius scrapes a web page. Starting it with everything else spends bandwidth
@@ -104,6 +111,7 @@ class ProviderRaceSpec {
     required this.provider,
     required this.fetch,
     this.lazy = false,
+    this.plainIsLastResort = false,
   });
 
   final LyricsProvider provider;
@@ -115,6 +123,10 @@ class ProviderRaceSpec {
 
   /// Held back until the consumer reaches this spec in priority order.
   final bool lazy;
+
+  /// A plain-text answer from this source loses to a plain answer from any other,
+  /// whatever their order, and starts no grace period.
+  final bool plainIsLastResort;
 }
 
 /// The three things the provider sheet needs to hear, per provider.
@@ -240,12 +252,13 @@ class ProviderRace {
           case LyricsVerdict.accept:
             return LyricsRaceOutcome.accepted(attempt.spec.provider, entries);
           case LyricsVerdict.hold:
-            held = _Held.better(held, attempt.spec.provider, entries, plain: false);
+            held = _Held.better(held, attempt.spec, entries, plain: false);
             graceTimer ??= Timer(grace, () {
               if (!stop.isCompleted) stop.complete();
             });
           case LyricsVerdict.holdPlain:
-            held = _Held.better(held, attempt.spec.provider, entries, plain: true);
+            held = _Held.better(held, attempt.spec, entries, plain: true);
+            if (attempt.spec.plainIsLastResort) break;
             graceTimer ??= Timer(grace, () {
               if (!stop.isCompleted) stop.complete();
             });
@@ -265,9 +278,9 @@ class ProviderRace {
             case LyricsVerdict.accept:
               return LyricsRaceOutcome.accepted(attempt.spec.provider, entries);
             case LyricsVerdict.hold:
-              held = _Held.better(held, attempt.spec.provider, entries, plain: false);
+              held = _Held.better(held, attempt.spec, entries, plain: false);
             case LyricsVerdict.holdPlain:
-              held = _Held.better(held, attempt.spec.provider, entries, plain: true);
+              held = _Held.better(held, attempt.spec, entries, plain: true);
             case LyricsVerdict.reject:
               break;
           }
@@ -297,23 +310,31 @@ class ProviderRace {
 
 /// The best answer that was held rather than accepted.
 class _Held {
-  const _Held(this.provider, this.entries, this.plain);
+  const _Held(this.spec, this.entries, this.plain);
 
-  final LyricsProvider provider;
+  final ProviderRaceSpec spec;
   final List<LyricsEntry> entries;
   final bool plain;
 
+  LyricsProvider get provider => spec.provider;
+
+  /// How good a kind of answer this is; higher wins.
+  static int _rank(ProviderRaceSpec spec, bool plain) =>
+      !plain ? 2 : (spec.plainIsLastResort ? 0 : 1);
+
   /// Keeps the existing answer unless the new one ranks strictly higher: a
-  /// line-synced answer beats a plain one, and between equals the first (the
-  /// one the listener put higher) stays.
+  /// line-synced answer beats a plain one, a plain one beats a last-resort plain
+  /// one, and between equals the first (the one the listener put higher) stays.
   static _Held better(
     _Held? current,
-    LyricsProvider provider,
+    ProviderRaceSpec spec,
     List<LyricsEntry> entries, {
     required bool plain,
   }) {
-    if (current == null) return _Held(provider, entries, plain);
-    if (current.plain && !plain) return _Held(provider, entries, plain);
+    if (current == null ||
+        _rank(spec, plain) > _rank(current.spec, current.plain)) {
+      return _Held(spec, entries, plain);
+    }
     return current;
   }
 }

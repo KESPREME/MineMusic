@@ -153,12 +153,18 @@ lrc.red/LyricsPlus/Bini; `_SharedDocuments` fetches a shared TTML once; 100-entr
 start at once, answers consumed in PRIORITY order; word-synced accepted; line-synced HELD (prioritize ON = default, key
 `prioritize_syllable_sync_v2`; the old key was an accident, never read); plain text ranks last; 4s grace after the first hold,
 10s overall deadline; at the stop, already-settled answers are re-judged. Losers keep running and report late through
-`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Keyed PaxSenix
-Spotify/Musixmatch are listed but never raced without a key (`flutter_secure_storage`, `PaxSenixKeyStore`). Callbacks are
+`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Callbacks are
 PER LOOKUP (`LyricsRaceCallbacks`), replayed to a joiner of an in-flight lookup; dedup key = (track, onlyProvider).
-UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's. Musixmatch live token returned 403 from the dev IP: UNVERIFIED.
+UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's.
 
-**Cache.** `LyricsCacheSchema` (v3) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
+**YouTube's two sources** (2026-12-30). YouTube Music asks `browse` as ANDROID_MUSIC first: only the phone client is served
+`timedLyricsData` (line cue ranges; some songs answer lines with NO cue range = plain), then the WEB_REMIX shelf. A line of note
+signs is a break, not text (`lyric_notes.dart`). Its place (below every word source, above KuGou/LRCLIB) is for timed answers;
+plain text is `plainIsLastResort` in the race: loses to any other plain answer and starts no grace. YouTube Transcript reads
+`player` (IOS) caption tracks: `get_transcript` answers 400 for every client. Person-written captions in the sung language only.
+Two sources were removed (owner's decision); their cache rows are dropped (cache v4) and the stored API key deleted once.
+
+**Cache.** `LyricsCacheSchema` (v4) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
 rows. Read path = `decodeCachedLyrics` (1:1 with what was stored — `parseLrc` added a head entry and the positional timings were
 discarded). Disk only when TIMED; plain text is memory-only; prefetch never leaves an unsynced answer. `parseLrc` no longer
 invents word timings (LRCLIB/KuGou are line-synced); `parsePlainText` stamps 0.
@@ -171,7 +177,7 @@ track length (3s patience). Settings sheet re-runs the lookup on close if anythi
 **Sheets/back.** Live sheet stays on the PLAYER's navigator (a root-navigator sheet would open UNDER the player card, which the
 global overlay draws above the root navigator); it is a `DraggableScrollableSheet` (drag anywhere; pops once; snap-at-50% not
 BitChord's 25%). Back is `resolveShellBack` in `main.dart`: player routes close before the player. Settings sheet: root navigator,
-mini player hidden meanwhile, max 0.85 height, PaxSenix key dialog (opens empty). Edge-autoscroll Ticker KEPT (unverified that
+mini player hidden meanwhile, max 0.85 height. Edge-autoscroll Ticker KEPT (unverified that
 ReorderableListView's own reaches the ends).
 
 **Translate/romanize.** Port of LyricsTranslation.kt: real responses split by SENTENCE, markers come back as their own segments —
@@ -731,10 +737,14 @@ The flat `youtube_cookies` jar is gone. `AuthService` now holds a registry of
 `GoogleAccountSession`, each with domain- and expiry-aware `AuthCookie`s plus
 its `YouTubeProfile` channels.
 
-- **Storage** is `flutter_secure_storage`, with a SharedPreferences mirror that
-  is *read* as well as written. A device with an unusable keystore degrades to
-  less-protected, not to signed-out. Legacy `youtube_cookies` migrates lazily
-  and is dropped only after a successful save in the new format.
+- **Storage** is `flutter_secure_storage` ONLY; cookies are never written to preferences. The
+  preferences mirror and `youtube_cookies` of earlier builds are read, moved (write, read back,
+  compare) and only then removed, so on an unusable keystore they stay and nobody is signed out.
+  A write that fails is retried once on a recreated store, then the session lives for the run and
+  `AuthService.notices` says so once (the provider shows it). The sign-in WebView's Google cookies
+  are cleared once stored, and on sign-out.
+- **Android backup** takes `FlutterSharedPreferences.xml` and nothing else
+  (`res/xml/backup_rules.xml`, `backup_extraction_rules.xml`).
 - **Account id derives from SSID/SID/HSID**, never the whole jar. Google rotates
   SAPISID and rewrites expiry metadata every sign-in, so hashing the jar minted
   a new id per login and forked duplicate accounts. Falls back to the signing
@@ -845,6 +855,11 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `pumpAndSettle` never settles on `TransitionDiagram` while enabled (use `pump(Duration)`);
   the queue's `LiquidGlassSegmented` thumb only highlights the FIRST active segment, which
   is why the transition toggle is a chip, not a 4th segment.
+- Sleep timer: the newest choice is the only one in force (`sleepTimerChoice`; 0 = End of Track).
+  While End of Track waits the player holds NOTHING after the current song (`dropWindowAfter`,
+  appends refused, loop-one off), so it ends by itself; checking at the advance is too late. The
+  engine mixes into nothing then, and gives up a planned mix like a bail (pair not blocked,
+  native clip restored), so Turn Off brings it back. A skip is not the song ending.
 - Quality pass (plan section 12): `loudness.dart` (BS.1770 meter, mid+side, validated against
   ffmpeg), `level_plan.dart` (pair balancing; `mixGains` is the one gain law, used by the
   engine AND the lab), `phase_lock.dart` (speed-trim beat lock), `MixTrace` / `UpcomingMix` on
@@ -1510,3 +1525,19 @@ FAKE one - take turns with `tester.runAsync` and `pump` (see `letItRun` in `upda
 - "Truth > count" — 3 honest sections beats 8 fake ones
 - No new dependencies without measured necessity (darttubefix REJECTED:
   stream-extraction only, no Home parsing)
+
+## Stored data is never written over unread
+
+- Playlists, liked songs, history: `providers/stored_list.dart`. The listening log, recent searches
+  and the equalizer state follow its rule: what cannot be read is copied to `<key>_unreadable`
+  first. For these three there is ONE copy and a second failure does not replace it (the stored
+  value is then left in place and nothing is saved over it). The listening log takes its copy back
+  in as soon as it can be read. Clearing the history or the searches removes the copy too.
+
+## Downloads: the queue and a full phone
+
+- Every song asked for and not yet on the phone is in `downloadQueue` (prefs), in the order asked,
+  written once per burst of changes. Restored by `loadMetadata`; started by the connectivity kick.
+- Full phone (errno 28, or `freeBytes` against the URL's `clen`): the queue PAUSES, says
+  "Not enough space on this phone" once, keeps finished ranges. It goes on when a download is asked
+  for, or at a connectivity/lifecycle kick that finds room. No services, no WorkManager.

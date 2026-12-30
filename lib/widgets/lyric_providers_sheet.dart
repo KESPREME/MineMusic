@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
-import 'jelly_icon_button.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -435,21 +434,17 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
   Widget _row(BuildContext context, LyricsProvider provider, _LiveData data) {
     final isCurrent = data.current == provider;
     final state = data.states[provider] ?? ProviderState.notFetched;
-    final needsKey = provider.requiresApiKey && !_lyricsService.hasPaxSenixKey;
 
-    final status = needsKey
-        ? 'API key required'
-        : switch (state) {
-            ProviderState.fetching => 'Fetching\u2026',
-            ProviderState.found => 'Found',
-            ProviderState.notFound => 'Not found',
-            ProviderState.notFetched => 'Tap to search',
-          };
+    final status = switch (state) {
+      ProviderState.fetching => 'Fetching\u2026',
+      ProviderState.found => 'Found',
+      ProviderState.notFound => 'Not found',
+      ProviderState.notFetched => 'Tap to search',
+    };
 
     // A source with nothing is not selectable - tapping it would spend a request
-    // to arrive at the answer already on screen - and neither is one that
-    // cannot be asked.
-    final enabled = !needsKey && !isCurrent && state != ProviderState.notFound;
+    // to arrive at the answer already on screen.
+    final enabled = !isCurrent && state != ProviderState.notFound;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
@@ -815,7 +810,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
             // spend more network time per track to get better timings, and the
             // Settings copy cannot see the list it is talking about.
             _buildPrioritizeRow(context, accentColor),
-            _buildApiKeyRow(context, accentColor),
             const SizedBox(height: 12),
 
             // Reorderable list
@@ -861,7 +855,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
   Widget _glassRow(BuildContext context, int index, Color accentColor) {
     final provider = _providers[index];
     final isEnabled = _enabled.contains(provider);
-    final needsKey = provider.requiresApiKey && !_lyricsService.hasPaxSenixKey;
 
     return GestureDetector(
       key: ValueKey(provider),
@@ -948,9 +941,7 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    needsKey
-                        ? '${provider.description} \u00b7 API key required'
-                        : provider.description,
+                    provider.description,
                     style: AppFont.style(
                       color: isEnabled
                           ? Colors.white.withValues(alpha: 0.5)
@@ -1050,93 +1041,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
     );
   }
 
-  /// "PaxSenix API key - optional", shared by both layouts.
-  ///
-  /// The keyed Spotify and Musixmatch sources need the listener's own key; with
-  /// none they are listed, disabled and never asked. The key lives in the
-  /// platform keystore and is never shown back: the dialog opens empty.
-  Widget _buildApiKeyRow(
-    BuildContext context,
-    Color accentColor, {
-    bool materialYou = false,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return ValueListenableBuilder<bool>(
-      valueListenable: _lyricsService.paxSenixKeyConfigured,
-      builder: (context, configured, _) {
-        return InkWell(
-          onTap: () => _editApiKey(context, configured),
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'PaxSenix API key',
-                        style: materialYou
-                            ? MaterialYouTypography.titleMedium(
-                                colorScheme.onSurface,
-                              )
-                            : AppFont.style(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Optional \u00b7 ${configured ? 'configured' : 'not configured'}',
-                        style: materialYou
-                            ? MaterialYouTypography.bodySmall(
-                                colorScheme.onSurfaceVariant,
-                              )
-                            : AppFont.style(
-                                color: Colors.white.withValues(alpha: 0.5),
-                                fontSize: 12,
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(
-                  configured ? Icons.key_rounded : Icons.key_off_rounded,
-                  size: 20,
-                  color: materialYou
-                      ? colorScheme.onSurfaceVariant
-                      : Colors.white.withValues(alpha: configured ? 0.8 : 0.4),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _editApiKey(BuildContext context, bool configured) async {
-    HapticFeedback.selectionClick();
-    final result = await showDialog<_ApiKeyAction>(
-      context: context,
-      builder: (_) => _ApiKeyDialog(configured: configured),
-    );
-    if (result == null) return;
-    switch (result) {
-      case _SaveKey(:final key):
-        await _lyricsService.setPaxSenixKey(key);
-        // Saving a key switches the two keyed sources on.
-        if (mounted) setState(_loadProviders);
-      case _ClearKey():
-        await _lyricsService.setPaxSenixKey('');
-    }
-    _markChanged();
-  }
-
   Widget _buildMaterialYouLayout(BuildContext context, Color accentColor) {
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -1199,11 +1103,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
               colorScheme.primary,
               materialYou: true,
             ),
-            _buildApiKeyRow(
-              context,
-              colorScheme.primary,
-              materialYou: true,
-            ),
             const SizedBox(height: 8),
             Flexible(
               child: ClipRRect(
@@ -1218,8 +1117,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                     _reorderPosition ??= Scrollable.maybeOf(context)?.position;
                     final provider = _providers[index];
                     final isEnabled = _enabled.contains(provider);
-                    final needsKey = provider.requiresApiKey &&
-                        !_lyricsService.hasPaxSenixKey;
 
                     return ListTile(
                       key: ValueKey(provider),
@@ -1245,9 +1142,7 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                         ),
                       ),
                       subtitle: Text(
-                        needsKey
-                            ? '${provider.description} \u00b7 API key required'
-                            : provider.description,
+                        provider.description,
                         style: TextStyle(
                           color: isEnabled
                               ? colorScheme.onSurfaceVariant
@@ -1270,107 +1165,5 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
         ),
       ),
     );
-  }
-}
-
-// =============================================================================
-// API key dialog
-// =============================================================================
-
-sealed class _ApiKeyAction {
-  const _ApiKeyAction();
-}
-
-class _SaveKey extends _ApiKeyAction {
-  const _SaveKey(this.key);
-  final String key;
-}
-
-class _ClearKey extends _ApiKeyAction {
-  const _ClearKey();
-}
-
-/// A password-style field for the PaxSenix key: Save / Cancel / Clear.
-///
-/// Opens EMPTY even when a key is stored. A secret that can be read back out of
-/// a settings screen is a secret over a shoulder; to replace it, type the new
-/// one, and to remove it, Clear.
-class _ApiKeyDialog extends StatefulWidget {
-  const _ApiKeyDialog({required this.configured});
-
-  final bool configured;
-
-  @override
-  State<_ApiKeyDialog> createState() => _ApiKeyDialogState();
-}
-
-class _ApiKeyDialogState extends State<_ApiKeyDialog> {
-  final TextEditingController _controller = TextEditingController();
-  bool _obscure = true;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('PaxSenix API key'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Optional. Unlocks the PaxSenix Spotify and Musixmatch sources. '
-            'It is kept in the device keystore and never shown again.',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _controller,
-            obscureText: _obscure,
-            autocorrect: false,
-            enableSuggestions: false,
-            autofocus: true,
-            decoration: InputDecoration(
-              labelText: widget.configured ? 'Replace the saved key' : 'API key',
-              suffixIcon: JellyIconButton(
-                tooltip: _obscure ? 'Show key' : 'Hide key',
-                icon: Icon(_obscure
-                    ? Icons.visibility_rounded
-                    : Icons.visibility_off_rounded),
-                onPressed: () => setState(() => _obscure = !_obscure),
-              ),
-            ),
-            onSubmitted: (_) => _save(),
-          ),
-        ],
-      ),
-      actions: [
-        if (widget.configured)
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(const _ClearKey()),
-            child: const Text('Clear'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _save,
-          child: const Text('Save'),
-        ),
-      ],
-    );
-  }
-
-  void _save() {
-    final key = _controller.text.trim();
-    if (key.isEmpty) {
-      Navigator.of(context).pop();
-      return;
-    }
-    Navigator.of(context).pop(_SaveKey(key));
   }
 }
