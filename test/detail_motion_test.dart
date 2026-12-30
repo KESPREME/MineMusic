@@ -129,14 +129,16 @@ void main() {
     addTearDown(() => FlutterError.onError = previous);
     Widget page(String url) => Directionality(
           textDirection: TextDirection.ltr,
-          child: DetailHeroPhoto(tapped: small, url: url),
+          child: DetailHeroPhoto(tapped: small, url: url, box: const Size(400, 434)),
         );
-    bool under() => tester
-        .widgetList<Image>(find.byType(Image))
-        .any((i) => i.image is CachedNetworkImageProvider && (i.image as CachedNetworkImageProvider).url == small);
+    // With no decoded copy, the card's picture is read small from the disk.
+    bool under() => tester.widgetList<Image>(find.byType(Image)).map((i) => i.image).any((i) =>
+        i is ResizeImage &&
+        i.width == AppImageCache.cardMemCache &&
+        (i.imageProvider as CachedNetworkImageProvider).url == small);
 
     // The large one is already decoded: what stands under it goes after the fade.
-    final provider = FallbackNetworkImage.providerFor(large, memCacheWidth: AppImageCache.heroMemCache);
+    final provider = FallbackNetworkImage.providerFor(large, memCacheWidth: 1200);
     final image = (await tester.runAsync(() => createTestImage(width: 4, height: 4)))!;
     final key = await provider.obtainKey(ImageConfiguration.empty);
     await tester.pumpWidget(page('https://img.test/slow.jpg'));
@@ -165,6 +167,8 @@ void main() {
     await pumpDetailApp(tester, p, albumPage, navigator: navigator);
     await tester.pump(const Duration(milliseconds: 100));
     p.albums['MPREb_x']!.complete(albumData([detailTrack('a', name: 'Alpha')]));
+    // The rows are laid out, then the clock starts.
+    await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect(opacityOf(tester, 'Alpha'), inExclusiveRange(0, 1), reason: 'arriving');

@@ -80,7 +80,11 @@ class _ShelfGridScreenState extends State<ShelfGridScreen> with TickerProviderSt
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ArtworkWash.following(palette: _colours, washFraction: 0.2),
+              child: ArtworkWash.following(
+                palette: _colours,
+                tint: () => _colours.tint,
+                washFraction: 0.2,
+              ),
             ),
           ),
           CustomScrollView(

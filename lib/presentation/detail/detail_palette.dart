@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -17,8 +19,20 @@ class DetailPalette extends ChangeNotifier {
   @visibleForTesting
   static Future<ArtworkPalette> Function(String url)? debugResolve;
 
+  /// Before a picture has been read: the page's own dark and white, and nothing
+  /// that could pass for one of the picture's colours.
+  static final ArtworkPalette neutral = ArtworkPalette(
+    background: ArtworkPalette.defaultDark.background,
+    wash: ArtworkPalette.defaultDark.wash,
+    elevated: ArtworkPalette.defaultDark.elevated,
+    accent: const Color(0xFFFFFFFF),
+    onBackground: ArtworkPalette.defaultDark.onBackground,
+    onBackgroundVariant: ArtworkPalette.defaultDark.onBackgroundVariant,
+    divider: ArtworkPalette.defaultDark.divider,
+  );
+
   final RouteEntrance _entrance;
-  ArtworkPalette _value = ArtworkPalette.defaultDark;
+  ArtworkPalette _value = neutral;
   String? _url;
   int _generation = 0;
   bool _disposed = false;
@@ -30,7 +44,8 @@ class DetailPalette extends ChangeNotifier {
     _url = url;
     final generation = ++_generation;
     final cached = ArtworkPaletteResolver.getCached(url);
-    if (cached != null) {
+    // The resolver's stand-in for an unreadable picture is not its colours.
+    if (cached != null && cached != ArtworkPalette.defaultDark) {
       _set(cached);
       return;
     }
@@ -78,7 +93,8 @@ ArtworkPalette _lerp(ArtworkPalette a, ArtworkPalette b, double t) => ArtworkPal
 class DetailPaletteFade extends ChangeNotifier implements ValueListenable<ArtworkPalette> {
   DetailPaletteFade(this._palette, TickerProvider vsync)
       : _from = _palette.value,
-        _to = _palette.value {
+        _to = _palette.value,
+        _fromTint = _tintOf(_palette.value) {
     _clock = AnimationController(vsync: vsync, duration: Motion.colour, value: 1)
       ..addListener(notifyListeners);
     _palette.addListener(_retarget);
@@ -89,14 +105,24 @@ class DetailPaletteFade extends ChangeNotifier implements ValueListenable<Artwor
   ArtworkPalette _from;
   ArtworkPalette _to;
 
+  double _fromTint;
+
   /// Reduced motion: the new colours at once.
   bool still = false;
 
+  static double _tintOf(ArtworkPalette p) => identical(p, DetailPalette.neutral) ? 0 : 1;
+
+  double get _eased => _clock.value >= 1 ? 1 : Motion.standard.transform(_clock.value);
+
+  /// How far the page has taken on the picture's colours: 0 while neutral, 1
+  /// once it has them.
+  double get tint => lerpDouble(_fromTint, _tintOf(_to), _eased)!;
+
   @override
-  ArtworkPalette get value =>
-      _clock.value >= 1 ? _to : _lerp(_from, _to, Motion.standard.transform(_clock.value));
+  ArtworkPalette get value => _clock.value >= 1 ? _to : _lerp(_from, _to, _eased);
 
   void _retarget() {
+    _fromTint = tint;
     _from = value;
     _to = _palette.value;
     if (still) {

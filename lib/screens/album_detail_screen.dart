@@ -121,6 +121,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
       AnimationController(vsync: this, duration: Motion.entrance, value: 1);
   bool _revealed = false;
 
+  /// One skeleton, carried from the wait into the hand-over.
+  final GlobalKey _skeletonKey = GlobalKey();
+
   /// The list as ordered and filtered, worked out when one of the three
   /// changes rather than on every build.
   ({List<Track> tracks, AlbumSort sort, String query})? _listedFor;
@@ -200,6 +203,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
   void _apply(AlbumPage page) {
     if (!mounted) return;
+    // Only over a skeleton that was seen: an answer that beat the page in needs
+    // no entrance of its own.
+    final handOver = !_revealed && _entrance.arrived && !MediaQuery.disableAnimationsOf(context);
+    _revealed = true;
+    if (handOver) _reveal.value = 0;
     setState(() {
       _tracks = page.tracks;
       if (page.artist != null) _resolvedArtist = page.artist;
@@ -214,12 +222,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
       _failure = null;
       _adoptTrackMetadata();
     });
-    // Only over a skeleton that was seen: an answer that beat the page in needs
-    // no entrance of its own.
-    if (!_revealed && _entrance.arrived && !MediaQuery.disableAnimationsOf(context)) {
-      _reveal.forward(from: 0);
+    if (handOver) {
+      // The clock starts once the rows have been laid out: building them can be
+      // a slow frame, and that must not eat their arrival.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reveal.forward();
+      });
     }
-    _revealed = true;
     _startCanvas();
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null) _play(asked);
@@ -541,10 +550,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
 
   // ── Build ──────────────────────────────────────────────────────────────────
 
-  Widget _cover() {
+  Widget _skeleton() =>
+      BitchordTracklistSkeleton(key: _skeletonKey, itemCount: 8, hasLeadingThumb: false);
+
+  Widget _cover(Size box) {
     final cached = widget.cachedTracks;
     final tapped = widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null);
     return DetailHeroPhoto(
+      box: box,
       tapped: tapped,
       url: _resolvedImageUrl ?? tapped,
       alignment: Alignment.topCenter,
@@ -678,6 +691,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
   void _openRowSheet(Track track) =>
       ThemedOptionsSheet.show(context, origin: SongSheetOrigin.album, track: track);
 
+  /// The artist under a song only where it says something: a feature, a
+  /// compilation. The album's own artist on every row says nothing.
+  bool _namesAnother(String artist) =>
+      isUsableArtistName(artist) &&
+      _normalize(artist.trim()) != _normalize((_resolvedArtist ?? '').trim());
+
   Widget _trackRow({required _Row row, required ArtworkPalette pal}) {
     final accent = pal.accent;
     final track = row.track;
@@ -753,17 +772,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              track.artistName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppFont.style(
-                                color: Colors.white.withValues(alpha: 0.55),
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w400,
+                            if (_namesAnother(track.artistName)) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                track.artistName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppFont.style(
+                                  color: Colors.white.withValues(alpha: 0.55),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w400,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -855,6 +876,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
             child: RepaintBoundary(
               child: ArtworkWash.following(
                 palette: _colours,
+                tint: () => _colours.tint,
                 washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
                 seamOverhang: 160,
                 meshInset: 120,
@@ -873,7 +895,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                   washColor: pal.wash,
                   palette: _colours,
                   scrollController: _scrollController,
-                  photo: _cover(),
+                  photo: _cover(Size(media.size.width, heroH)),
                   overlay: DetailCanvasLayer(canvas: _canvas),
                   child: _titleBlock(
                     title: title,
@@ -898,16 +920,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                 ),
 
               if (_isLoading)
-                SliverToBoxAdapter(
-                  child: BitchordTracklistSkeleton(
-                    palette: _colours,
-                    itemCount: 8,
-                    hasLeadingThumb: false,
-                  ),
-                )
+                SliverToBoxAdapter(child: _skeleton())
               else if (_failure != null && _tracks.isEmpty)
                 SliverToBoxAdapter(child: _errorView(musicProvider, pal.accent))
               else ...[
+                DetailSkeletonExit(reveal: _reveal, child: _skeleton()),
                 if (hasAbout)
                   SliverToBoxAdapter(
                     child: DetailReveal(

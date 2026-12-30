@@ -113,3 +113,42 @@ class DetailReveal extends StatelessWidget {
     );
   }
 }
+
+/// The skeleton on its way out, over what is arriving under it.
+///
+/// A sliver one pixel tall that paints past itself: a viewport paints earlier
+/// slivers over later ones, so the skeleton lies on top of the rows until they
+/// can be seen, and there is no frame with neither.
+class DetailSkeletonExit extends StatelessWidget {
+  const DetailSkeletonExit({super.key, required this.reveal, required this.child});
+
+  /// The same clock the rows arrive by.
+  final Animation<double> reveal;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: 1,
+        child: AnimatedBuilder(
+          animation: reveal,
+          child: child,
+          builder: (context, child) {
+            // It holds while the first rows come up, and is gone before the last.
+            final gone = const Interval(0.2, 0.7, curve: Motion.standard).transform(reveal.value);
+            if (gone >= 1) return const SizedBox.shrink();
+            return OverflowBox(
+              alignment: Alignment.topCenter,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              child: IgnorePointer(
+                child: ExcludeSemantics(child: Opacity(opacity: 1 - gone, child: child)),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

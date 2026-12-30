@@ -43,13 +43,15 @@ class ArtworkWash extends StatelessWidget {
     this.imageUrl,
     this.seamOverhang = kSeamOverhang,
     this.meshInset = 0.0,
-  }) : palette = null;
+  })  : palette = null,
+        tint = null;
 
   /// Takes its colours from [palette] and repaints as it moves, without any
   /// widget being rebuilt.
   const ArtworkWash.following({
     super.key,
     required ValueListenable<ArtworkPalette> this.palette,
+    this.tint,
     this.washFraction = 0.62,
     this.seamOverhang = kSeamOverhang,
     this.meshInset = 0.0,
@@ -61,6 +63,10 @@ class ArtworkWash extends StatelessWidget {
 
   /// When set, the four colours above are not used.
   final ValueListenable<ArtworkPalette>? palette;
+
+  /// How strong the accent's glow is, 0 to 1, read as [palette] repaints. Zero
+  /// while there are no colours to glow with.
+  final double Function()? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +81,7 @@ class ArtworkWash extends StatelessWidget {
         seamOverhang: seamOverhang,
         meshInset: meshInset,
         palette: palette,
+        tint: tint,
       ),
     );
   }
@@ -94,6 +101,7 @@ class _ArtworkWashPainter extends CustomPainter {
   final double seamOverhang;
   final double meshInset;
   final ValueListenable<ArtworkPalette>? palette;
+  final double Function()? tint;
 
   _ArtworkWashPainter({
     required this.backgroundColor,
@@ -104,6 +112,7 @@ class _ArtworkWashPainter extends CustomPainter {
     required this.seamOverhang,
     this.meshInset = 0.0,
     this.palette,
+    this.tint,
   }) : super(repaint: palette);
 
   @override
@@ -145,7 +154,7 @@ class _ArtworkWashPainter extends CustomPainter {
     _drawBlob(
       canvas: canvas,
       size: size,
-      color: accentColor.withValues(alpha: 0.13),
+      color: accentColor.withValues(alpha: 0.13 * (tint?.call() ?? 1)),
       at: Offset(0.12, holdStop + 0.10),
       radiusFraction: 0.80,
     );
