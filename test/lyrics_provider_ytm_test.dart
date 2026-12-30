@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:music_streaming_app/models/lyrics_entry.dart';
+import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
 import 'package:music_streaming_app/services/lyrics/youtube_music_provider.dart';
 
 String fixture(String name) =>
@@ -167,8 +169,128 @@ void main() {
     });
   });
 
+  // The phone app's answer. HAND-WRITTEN to the shape of a real capture
+  // (`contents.elementRenderer...timedLyricsModel.lyricsData`), with made-up
+  // words.
+  Map<String, dynamic> phonePage(List<Map<String, dynamic>> lines) => {
+        'contents': {
+          'elementRenderer': {
+            'newElement': {
+              'type': {
+                'componentType': {
+                  'model': {
+                    'timedLyricsModel': {
+                      'lyricsData': {'timedLyricsData': lines},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      };
+
+  Map<String, dynamic> cue(String text, Object? start, Object? end) => {
+        'lyricLine': text,
+        if (start != null)
+          'cueRange': {
+            'startTimeMilliseconds': start,
+            if (end != null) 'endTimeMilliseconds': end,
+          },
+      };
+
+  group('timed lyrics (the phone app answer)', () {
+    List<LyricsEntry>? timed(List<Map<String, dynamic>> lines) =>
+        YouTubeMusicLyricsProvider.linesFromTimed(phonePage(lines));
+
+    test('whole lines with their start and end, in playback order', () {
+      final lines = timed([
+        cue('second line', '22850', '27060'),
+        cue('first line', '18870', '22850'),
+      ])!;
+      expect(lines.map((l) => l.text), ['first line', 'second line']);
+      expect(lines.map((l) => l.timeMs), [18870, 22850]);
+      expect(lines.map((l) => l.endMs), [22850, 27060]);
+      expect(lines.every((l) => !l.isWordSynced), isTrue);
+    });
+
+    test('a line of note signs is a gap, not a line', () {
+      final lines = timed([
+        cue('\u266a', '0', '18870'),
+        cue('\u266a sung words \u266a', '18870', '22000'),
+        cue(' \u266a \u266b ', '22000', '40000'),
+        cue('after the break', '40000', '43000'),
+      ])!;
+      expect(lines.map((l) => l.text), ['sung words', 'after the break']);
+      expect(lines.any((l) => l.isMusicalBreak), isFalse);
+
+      final shown = LyricsService.withInstrumentalGaps(lines);
+      expect(shown.map((l) => (l.timeMs, l.text)), [
+        (0, LyricsService.gapMarker),
+        (18870, 'sung words'),
+        (22000, LyricsService.gapMarker),
+        (40000, 'after the break'),
+      ]);
+    });
+
+    test('lines with no cue range are plain lyrics', () {
+      final lines = timed([
+        cue('one', null, null),
+        cue('\u266a', null, null),
+        cue('two', null, null),
+      ])!;
+      expect(lines.map((l) => l.text), ['one', 'two']);
+      expect(lines.every((l) => l.timeMs == 0), isTrue);
+    });
+
+    test('a page without the model, or with only notes, is a miss', () {
+      expect(YouTubeMusicLyricsProvider.linesFromTimed({'contents': []}), isNull);
+      expect(YouTubeMusicLyricsProvider.linesFromTimed(null), isNull);
+      expect(timed([cue('\u266a', '0', '9000')]), isNull);
+    });
+
+    test('the lookup returns the timed lines and asks no more', () async {
+      final asked = <String>[];
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/next')) {
+          return utf8Response(fixture('ytm_next.json'));
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        asked.add(body['context']['client']['clientName'] as String);
+        return utf8Response(jsonEncode(phonePage([
+          cue('a line', 5000, 8000),
+        ])));
+      });
+      final lines = await YouTubeMusicLyricsProvider(client: client)
+          .getLyrics(videoId: 'R-hYM3BqTbA');
+      expect(lines!.single.timeMs, 5000);
+      expect(lines.single.endMs, 8000);
+      expect(asked, ['ANDROID_MUSIC']);
+    });
+
+    test('when the phone answer fails, the web one is used', () async {
+      final asked = <String>[];
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/next')) {
+          return utf8Response(fixture('ytm_next.json'));
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final name = body['context']['client']['clientName'] as String;
+        asked.add(name);
+        return name == 'ANDROID_MUSIC'
+            ? utf8Response('no', 400)
+            : utf8Response(fixture('ytm_browse_lyrics.json'));
+      });
+      final lines = await YouTubeMusicLyricsProvider(client: client)
+          .getLyrics(videoId: 'R-hYM3BqTbA');
+      expect(lines!.first.text, 'Oh');
+      expect(asked, ['ANDROID_MUSIC', 'WEB_REMIX']);
+    });
+  });
+
   group('end to end with a scripted YouTube Music', () {
-    test('POSTs next as WEB_REMIX, then browses the tab it named', () async {
+    test('POSTs next as WEB_REMIX, then browses the tab it named as the phone',
+        () async {
       final calls = <http.Request>[];
       final client = MockClient((request) async {
         calls.add(request);
@@ -209,7 +331,9 @@ void main() {
       final browseBody = jsonDecode(browse.body) as Map<String, dynamic>;
       expect(browseBody['browseId'], 'MPLYt_fNSBQgOdyME-1');
       expect(browseBody.containsKey('params'), isFalse);
-      expect(browseBody['context']['client']['clientName'], 'WEB_REMIX');
+      expect(browseBody['context']['client']['clientName'], 'ANDROID_MUSIC');
+      expect(browse.headers.containsKey('Cookie'), isFalse);
+      expect(browse.headers.containsKey('Authorization'), isFalse);
     });
 
     test('params from the tab are sent on the browse', () async {

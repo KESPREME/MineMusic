@@ -43,11 +43,6 @@ class LyricsHttp {
   /// Connect deadline for the shared client.
   static const Duration connectTimeout = Duration(seconds: 3);
 
-  /// PaxSenix's keyed routes often have to query an upstream catalogue before
-  /// answering. Matches its own client timeout so a valid request is not thrown
-  /// away while the backend is still resolving the track.
-  static const Duration authenticatedTimeout = Duration(seconds: 15);
-
   /// The app's own identity.
   ///
   /// Our own name rather than another product's: borrowing a different app's
@@ -73,34 +68,6 @@ class LyricsHttp {
         () => _client.get(Uri.parse(url), headers: _merge(headers)),
         timeout,
         url,
-      );
-
-  /// A GET carrying a bearer token, without any service-specific browser
-  /// headers. For routes that authenticate with a key the listener supplied.
-  Future<String?> getBearer(
-    String url,
-    String bearer, {
-    Duration timeout = authenticatedTimeout,
-  }) {
-    if (bearer.trim().isEmpty) return Future<String?>.value(null);
-    return getText(
-      url,
-      headers: {'Authorization': 'Bearer ${bearer.trim()}'},
-      timeout: timeout,
-    );
-  }
-
-  /// A GET with a bearer token AND the headers Apple's own web player sends
-  /// alongside one. `amp-api.music.apple.com` answers a token with no `Origin`
-  /// the same way it answers a wrong one - with a 401/403
-  /// (`LyricsHttp.kt:73-84`).
-  Future<String?> getAppleAuthorized(String url, String bearer) => getText(
-        url,
-        headers: {
-          'Authorization': 'Bearer $bearer',
-          'Origin': 'https://music.apple.com',
-          'Referer': 'https://music.apple.com/',
-        },
       );
 
   /// Body of a successful form POST, or null for any failure at all.

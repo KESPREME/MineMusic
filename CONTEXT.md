@@ -153,12 +153,18 @@ lrc.red/LyricsPlus/Bini; `_SharedDocuments` fetches a shared TTML once; 100-entr
 start at once, answers consumed in PRIORITY order; word-synced accepted; line-synced HELD (prioritize ON = default, key
 `prioritize_syllable_sync_v2`; the old key was an accident, never read); plain text ranks last; 4s grace after the first hold,
 10s overall deadline; at the stop, already-settled answers are re-judged. Losers keep running and report late through
-`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Keyed PaxSenix
-Spotify/Musixmatch are listed but never raced without a key (`flutter_secure_storage`, `PaxSenixKeyStore`). Callbacks are
+`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Callbacks are
 PER LOOKUP (`LyricsRaceCallbacks`), replayed to a joiner of an in-flight lookup; dedup key = (track, onlyProvider).
-UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's. Musixmatch live token returned 403 from the dev IP: UNVERIFIED.
+UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's.
 
-**Cache.** `LyricsCacheSchema` (v3) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
+**YouTube's two sources** (2026-12-30). YouTube Music asks `browse` as ANDROID_MUSIC first: only the phone client is served
+`timedLyricsData` (line cue ranges; some songs answer lines with NO cue range = plain), then the WEB_REMIX shelf. A line of note
+signs is a break, not text (`lyric_notes.dart`). Its place (below every word source, above KuGou/LRCLIB) is for timed answers;
+plain text is `plainIsLastResort` in the race: loses to any other plain answer and starts no grace. YouTube Transcript reads
+`player` (IOS) caption tracks: `get_transcript` answers 400 for every client. Person-written captions in the sung language only.
+Two sources were removed (owner's decision); their cache rows are dropped (cache v4) and the stored API key deleted once.
+
+**Cache.** `LyricsCacheSchema` (v4) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
 rows. Read path = `decodeCachedLyrics` (1:1 with what was stored — `parseLrc` added a head entry and the positional timings were
 discarded). Disk only when TIMED; plain text is memory-only; prefetch never leaves an unsynced answer. `parseLrc` no longer
 invents word timings (LRCLIB/KuGou are line-synced); `parsePlainText` stamps 0.
@@ -171,7 +177,7 @@ track length (3s patience). Settings sheet re-runs the lookup on close if anythi
 **Sheets/back.** Live sheet stays on the PLAYER's navigator (a root-navigator sheet would open UNDER the player card, which the
 global overlay draws above the root navigator); it is a `DraggableScrollableSheet` (drag anywhere; pops once; snap-at-50% not
 BitChord's 25%). Back is `resolveShellBack` in `main.dart`: player routes close before the player. Settings sheet: root navigator,
-mini player hidden meanwhile, max 0.85 height, PaxSenix key dialog (opens empty). Edge-autoscroll Ticker KEPT (unverified that
+mini player hidden meanwhile, max 0.85 height. Edge-autoscroll Ticker KEPT (unverified that
 ReorderableListView's own reaches the ends).
 
 **Translate/romanize.** Port of LyricsTranslation.kt: real responses split by SENTENCE, markers come back as their own segments —

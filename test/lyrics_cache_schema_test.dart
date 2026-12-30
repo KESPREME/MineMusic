@@ -5,11 +5,18 @@ import 'package:music_streaming_app/services/lyrics/lyrics_cache_db.dart';
 
 /// A database that understands just the statements the schema code issues.
 class _FakeDb implements LyricsSchemaDb {
-  _FakeDb({Set<String> columns = const {}, this.rows = 0})
-      : columns = {...columns};
+  _FakeDb({
+    Set<String> columns = const {},
+    int rows = 0,
+    List<String>? providers,
+  })  : columns = {...columns},
+        providers = providers ?? List.filled(rows, 'lrclib', growable: true);
 
   final Set<String> columns;
-  int rows;
+
+  /// One entry per row: who the row says answered.
+  List<String> providers;
+  int get rows => providers.length;
   final List<String> executed = [];
 
   @override
@@ -21,8 +28,13 @@ class _FakeDb implements LyricsSchemaDb {
       }
     } else if (sql.contains('ADD COLUMN timings')) {
       columns.add('timings');
-    } else if (sql.startsWith('DELETE FROM')) {
-      rows = 0;
+    } else if (sql == 'DELETE FROM lyrics') {
+      providers = [];
+    } else if (sql.startsWith('DELETE FROM lyrics WHERE provider IN')) {
+      providers = [
+        for (final p in providers)
+          if (!sql.contains("'$p'")) p,
+      ];
     }
   }
 
@@ -74,7 +86,20 @@ void main() {
       expect(db.rows, 40);
     });
 
-    test('the version is 3', () => expect(LyricsCacheSchema.version, 3));
+    test('rows from the removed sources are dropped, the others kept', () async {
+      final db = _FakeDb(columns: {'timings'}, providers: [
+        'musixmatch',
+        'lrcRed',
+        'paxSenix',
+        'paxSenixSpotify',
+        'kugou',
+        'paxSenixMusixmatch',
+      ]);
+      await LyricsCacheSchema.upgrade(db, 3, LyricsCacheSchema.version);
+      expect(db.providers, ['lrcRed', 'kugou']);
+    });
+
+    test('the version is 4', () => expect(LyricsCacheSchema.version, 4));
   });
 
   group('shell back', () {

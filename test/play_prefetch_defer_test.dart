@@ -15,7 +15,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
-import 'package:music_streaming_app/services/lyrics/paxsenix_key_store.dart';
 
 import 'support/fake_lyrics_world.dart';
 
@@ -36,7 +35,7 @@ class _SpyLyrics extends LyricsService {
   _SpyLyrics()
       : super.forTesting(
           cache: FakeLyricsCache(),
-          keys: PaxSenixKeyStore(storage: MemorySecrets()),
+          forgetSecret: (_) async {},
         );
 
   final List<List<Map<String, String>>> prefetches = [];

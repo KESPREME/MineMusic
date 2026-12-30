@@ -146,7 +146,7 @@ void main() {
         'out', () async {
       final w = FakeLyricsWorld();
       w[LyricsProvider.kugou].reply(lineSyncedLines('line'));
-      w[LyricsProvider.unison]
+      w[LyricsProvider.youtubeTranscript]
           .reply(wordSyncedLines('too late'), delay: _ms * 600);
       w.service.raceGrace = _ms * 50;
 
@@ -158,7 +158,8 @@ void main() {
     test('prioritize OFF: the first line-synced answer wins at once', () async {
       final w = FakeLyricsWorld();
       w[LyricsProvider.kugou].reply(lineSyncedLines('line'));
-      w[LyricsProvider.unison].reply(wordSyncedLines('word'), delay: _ms * 40);
+      w[LyricsProvider.youtubeTranscript]
+          .reply(wordSyncedLines('word'), delay: _ms * 40);
 
       final r = await lookup(w, prioritize: false);
       expect(r.provider, LyricsProvider.kugou);
@@ -392,7 +393,7 @@ void main() {
       w2.cache.rows.addAll(w.cache.rows);
       final fresh = LyricsService.forTesting(
         cache: w2.cache,
-        keys: w2.keys,
+        forgetSecret: (_) async {},
       );
       final cached = await fresh.lookup(
         title: 'Borderline',
@@ -507,61 +508,6 @@ void main() {
     test('untimed lyrics get no gap markers', () {
       final entries = plainLines('plain');
       expect(LyricsService.withInstrumentalGaps(entries).length, entries.length);
-    });
-  });
-
-  group('the PaxSenix key', () {
-    test('the keyed sources are not asked without a key', () async {
-      final w = FakeLyricsWorld();
-      w[LyricsProvider.paxSenixSpotify].reply(lineSyncedLines('s'));
-      w[LyricsProvider.paxSenixMusixmatch].reply(wordSyncedLines('m'));
-
-      await lookup(w);
-
-      expect(w[LyricsProvider.paxSenixSpotify].calls, 0);
-      expect(w[LyricsProvider.paxSenixMusixmatch].calls, 0);
-    });
-
-    test('with a key they are asked, with "Bearer " stripped', () async {
-      final w = FakeLyricsWorld();
-      w[LyricsProvider.paxSenixMusixmatch].reply(wordSyncedLines('m'));
-
-      await w.service.setPaxSenixKey('  Bearer secret-key ');
-      final r = await lookup(w);
-
-      expect(w.service.hasPaxSenixKey, isTrue);
-      expect(r.provider, LyricsProvider.paxSenixMusixmatch);
-      expect(w[LyricsProvider.paxSenixMusixmatch].last!.args['apiKey'],
-          'secret-key');
-    });
-
-    test('clearing the key stops them being asked again', () async {
-      final w = FakeLyricsWorld();
-      await w.service.setPaxSenixKey('abc');
-      await w.service.setPaxSenixKey('');
-      expect(w.service.hasPaxSenixKey, isFalse);
-
-      await lookup(w);
-      expect(w[LyricsProvider.paxSenixSpotify].calls, 0);
-    });
-
-    test('saving a key switches the keyed sources on', () async {
-      final w = FakeLyricsWorld();
-      await w.service.setProviderEnabled(LyricsProvider.paxSenixSpotify, false);
-      expect(w.service.isProviderEnabled(LyricsProvider.paxSenixSpotify), isFalse);
-
-      await w.service.setPaxSenixKey('abc');
-
-      expect(w.service.isProviderEnabled(LyricsProvider.paxSenixSpotify), isTrue);
-    });
-
-    test('a keyed source is unavailable without a key and available with one',
-        () async {
-      final w = FakeLyricsWorld();
-      expect(w.service.isAvailable(LyricsProvider.paxSenixSpotify), isFalse);
-      expect(w.service.isAvailable(LyricsProvider.kugou), isTrue);
-      await w.service.setPaxSenixKey('abc');
-      expect(w.service.isAvailable(LyricsProvider.paxSenixSpotify), isTrue);
     });
   });
 }
