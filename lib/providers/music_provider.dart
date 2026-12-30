@@ -5436,6 +5436,12 @@ for (final track in releases)
     }
   }
 
+  /// The album behind a name, returned to the caller. Unlike [navigateToAlbum]
+  /// nothing is left on the provider, so two pages loading at once cannot show
+  /// each other's songs.
+  Future<Album?> loadAlbumByName(String albumName, String artistName) =>
+      _fetchAlbumInternal(albumName, artistName);
+
   // --- Public Prefetcher ---
   Future<void> prefetchMetadata(Track track) async {
     if (track.artistName.isEmpty) return;
