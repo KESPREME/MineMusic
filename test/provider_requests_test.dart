@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/home/ytm_home_source.dart';
+import 'package:music_streaming_app/utils/network_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_playback.dart';
@@ -66,6 +67,10 @@ void main() {
 
   test('a search that keeps failing is not retried in a hot loop', () async {
     await start();
+    // The first look at the network retries what is waiting, as it should.
+    await waitUntil(
+        () => provider.cellularBitrate == NetworkConfig.poorNetworkBitrate,
+        'the first network check');
     tube.down.add('abc');
 
     await provider.searchTracks('abc');

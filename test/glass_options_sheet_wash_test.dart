@@ -60,9 +60,12 @@ Track _track(String id, String art) => Track(
       source: 'youtube',
     );
 
-/// Real async work (decode, bake) finishing under the fake clock.
-Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
+/// Real async work (decode, bake) finishing under the fake clock, however long
+/// a busy machine takes over [until].
+Future<void> _settle(WidgetTester tester, {Finder? until}) async {
+  for (var i = 0;
+      i < 12 || (until != null && i < 400 && until.evaluate().isEmpty);
+      i++) {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 25)));
     await tester.pump(const Duration(milliseconds: 100));
@@ -115,7 +118,11 @@ void main() {
   });
 
   tearDownAll(() {
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows still holds a picture that was being read: the temp folder's.
+    }
   });
 
   Future<void> mount(WidgetTester tester, Track track) async {
@@ -177,7 +184,7 @@ void main() {
         reason: 'and no flash of a placeholder colour',
       );
 
-      await _settle(tester);
+      await _settle(tester, until: find.byType(RawImage));
       expect(find.byType(RawImage), findsOneWidget);
     });
 
@@ -186,7 +193,7 @@ void main() {
       final art = (await tester.runAsync(() => _artFile(dir, 'again')))!;
       final track = _track('t3', art.path);
       await mount(tester, track);
-      await _settle(tester);
+      await _settle(tester, until: find.byType(RawImage));
       await tester.pumpWidget(const SizedBox.shrink());
 
       await mount(tester, track);
