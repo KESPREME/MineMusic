@@ -87,6 +87,13 @@ class M3PlayerLayout {
   /// The small seek bar and transport.
   final Rect deck;
 
+  /// The way from the seek bar and transport of the song to the small ones.
+  Offset get seekShift =>
+      Offset(deck.center.dx, deck.top + seek.height / 2) - seek.center;
+  Offset get transportShift =>
+      Offset(deck.center.dx, deck.top + seek.height + deckTransport / 2) -
+      transport.center;
+
   /// Height of the title's and the artist's rows in the song view.
   final double titleHeight;
   final double artistHeight;

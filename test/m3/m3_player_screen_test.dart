@@ -402,4 +402,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  for (final (size, rtl) in const [
+    (Size(360, 800), false),
+    (Size(800, 360), false),
+    (Size(800, 360), true),
+  ]) {
+    testWidgets(
+        'one set of controls is seen moving to the small deck, '
+        '${size.width}x${size.height}${rtl ? ', right to left' : ''}',
+        (tester) async {
+      await _open(tester, size: size, rtl: rtl);
+      await frames(tester);
+      await tester.tap(find.byIcon(Icons.lyrics_rounded));
+      final play = find.byType(M3PlayPause, skipOffstage: false);
+      final seek = find.byType(M3WavySeekBar, skipOffstage: false);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        if (play.evaluate().length < 2) continue;
+        final a = tester.getRect(play.first), b = tester.getRect(play.last);
+        expect((a.center - b.center).distance, lessThan(1));
+        expect(a.height, closeTo(b.height, 1));
+        final c = tester.getRect(seek.first), d = tester.getRect(seek.last);
+        expect((c.center - d.center).distance, lessThan(1));
+      }
+      await tester.pumpAndSettle();
+    });
+  }
 }

@@ -470,6 +470,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 bottom: layout.size.height - layout.views.top,
                 child: _Faded(
                   opacity: view == M3PlayerView.lyrics ? _lyricsIn : _queueIn,
+                  // The name and the cover pass over it on their way up.
+                  from: .45,
                   active: _view == view,
                   child: _viewOf(view, layout),
                 ),
@@ -543,20 +545,25 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                     ),
                   at(
                     layout.seek,
-                    _seekBar(shown, layout),
+                    _carried(layout.seekShift, 1, _seekBar(shown, layout)),
                     key: const ValueKey('seek'),
                   ),
                   at(
                     layout.transport,
-                    Center(
-                      child: M3PlayerTransport(
-                        height: _transportHeight(layout.transport),
-                        playing: sounding,
-                        loading: shown.loading,
-                        compact: false,
-                        onPrevious: _previous,
-                        onPlayPause: _playPause,
-                        onNext: _next,
+                    _carried(
+                      layout.transportShift,
+                      M3PlayerLayout.deckTransport /
+                          _transportHeight(layout.transport),
+                      Center(
+                        child: M3PlayerTransport(
+                          height: _transportHeight(layout.transport),
+                          playing: sounding,
+                          loading: shown.loading,
+                          compact: false,
+                          onPrevious: _previous,
+                          onPlayPause: _playPause,
+                          onNext: _next,
+                        ),
                       ),
                     ),
                     key: const ValueKey('transport'),
@@ -678,22 +685,53 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: SizedBox(
-                height: layout.seek.height, child: _seekBar(shown, layout)),
+              height: layout.seek.height,
+              child: _carried(layout.seekShift, 1, _seekBar(shown, layout),
+                  small: true),
+            ),
           ),
           SizedBox(
             height: M3PlayerLayout.deckTransport,
-            child: M3PlayerTransport(
-              height: M3PlayerLayout.deckTransport,
-              playing: shown.playing || shown.loading,
-              loading: shown.loading,
-              compact: true,
-              onPrevious: _previous,
-              onPlayPause: _playPause,
-              onNext: _next,
+            child: _carried(
+              layout.transportShift,
+              M3PlayerLayout.deckTransport / _transportHeight(layout.transport),
+              small: true,
+              M3PlayerTransport(
+                height: M3PlayerLayout.deckTransport,
+                playing: shown.playing || shown.loading,
+                loading: shown.loading,
+                compact: true,
+                onPrevious: _previous,
+                onPlayPause: _playPause,
+                onNext: _next,
+              ),
             ),
           ),
         ],
       );
+
+  /// A control that is on the song and, [small], in the deck under the words:
+  /// both go the way between the two places, [by] and to [scale], so that one
+  /// is seen to move while they change over.
+  Widget _carried(Offset by, double scale, Widget child,
+      {bool small = false}) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final way = Offset(rtl ? -by.dx : by.dx, by.dy) * (small ? -1 : 1);
+    return AnimatedBuilder(
+      animation: _travel,
+      child: child,
+      builder: (context, child) {
+        final t = small ? 1 - _travel.value : _travel.value;
+        return Transform.translate(
+          offset: way * t,
+          child: Transform.scale(
+            scale: lerpDouble(1, small ? 1 / scale : scale, t),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
 
   /// [child] slid [by] out of sight while the words are left alone.
   Widget _stepsAway(double by, Widget child) => IgnorePointer(
@@ -796,11 +834,16 @@ class _Faded extends StatelessWidget {
     required this.opacity,
     required this.active,
     this.reverse = false,
+    this.from = 0,
     required this.child,
   });
 
   final M3Spring opacity;
   final bool reverse;
+
+  /// How far [opacity] is before anything shows, for what comes in behind
+  /// something that is still leaving its place.
+  final double from;
 
   /// It is on its way in or in.
   final bool active;
@@ -812,7 +855,9 @@ class _Faded extends StatelessWidget {
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
           final shown =
-              (reverse ? 1 - opacity.value : opacity.value).clamp(0.0, 1.0);
+              (((reverse ? 1 - opacity.value : opacity.value) - from) /
+                      (1 - from))
+                  .clamp(0.0, 1.0);
           return Offstage(
             offstage: !active && shown == 0,
             child: IgnorePointer(
