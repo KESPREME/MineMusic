@@ -351,6 +351,7 @@ class _M3EqualizerPageState extends State<M3EqualizerPage> {
                   value: eq.perOutput,
                   onChanged: available ? eq.setPerOutput : null,
                 ),
+                if (eq.perOutput) _Outputs(current: eq.outputKey),
               ]),
               note(available
                   ? "The equalizer runs in your phone's audio system, so it "
@@ -619,4 +620,63 @@ class _Curve extends CustomPainter {
 
   @override
   bool shouldRepaint(_Curve old) => true;
+}
+
+/// The outputs that keep their own curve, the one in use filled in.
+class _Outputs extends StatelessWidget {
+  const _Outputs({required this.current});
+
+  final String current;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final type = M3Type.of(context);
+    Widget tile(String key, String label) {
+      final on = key == current;
+      final ink =
+          on ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+      return Expanded(
+        child: MergeSemantics(
+          child: Semantics(
+            selected: on,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: on
+                    ? scheme.secondaryContainer
+                    : scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(
+                    on ? M3Corners.extraLarge : M3Corners.medium),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(
+                  children: [
+                    Icon(_M3EqualizerPageState._outputIcon(key), color: ink),
+                    const SizedBox(height: 4),
+                    Text(label,
+                        textAlign: TextAlign.center,
+                        style: type.baseline.labelMedium!.copyWith(color: ink)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          tile('speaker', 'Speaker'),
+          const SizedBox(width: 8),
+          tile('wired', 'Wired'),
+          const SizedBox(width: 8),
+          tile('bluetooth', 'Bluetooth'),
+        ],
+      ),
+    );
+  }
 }

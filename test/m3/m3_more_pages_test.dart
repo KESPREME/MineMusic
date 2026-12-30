@@ -161,6 +161,18 @@ void main() {
       expect(eq.isEnabled, isFalse);
     });
 
+    testWidgets('separate settings per output shows the outputs',
+        (tester) async {
+      final eq = await pump(tester);
+      expect(find.text('Bluetooth'), findsNothing);
+      await tester.ensureVisible(find.text('Separate settings per output'));
+      await settle(tester);
+      await tester.tap(find.text('Separate settings per output'));
+      await settle(tester);
+      expect(eq.perOutput, isTrue);
+      expect(find.text('Bluetooth'), findsOneWidget);
+    });
+
     testWidgets('fits a small phone with large text, mirrored',
         (tester) async {
       await pump(tester,
