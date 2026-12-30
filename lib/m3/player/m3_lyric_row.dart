@@ -7,6 +7,8 @@ import '../../models/lyrics_entry.dart';
 import '../../services/lyrics/lyric_clock.dart';
 import '../../widgets/lyric_line/lyric_gap_dots.dart';
 import '../../widgets/lyric_line/lyric_line.dart';
+import '../../widgets/lyric_line/lyric_line_geometry.dart'
+    show readsFromRight;
 import '../components/m3_press.dart';
 import '../components/m3_spring_value.dart';
 import '../motion/m3_spring.dart';
@@ -33,6 +35,7 @@ class M3LyricRow extends StatefulWidget {
     super.key,
     required this.index,
     required this.entry,
+    required this.direction,
     required this.endMs,
     required this.clock,
     required this.synced,
@@ -51,6 +54,10 @@ class M3LyricRow extends StatefulWidget {
 
   final int index;
   final LyricsEntry entry;
+
+  /// The way the line is read, and so the side it is set against, whatever the
+  /// language of the app.
+  final TextDirection direction;
 
   /// Where a break ends.
   final int endMs;
@@ -124,6 +131,9 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  static TextDirection _directionOf(String text) =>
+      readsFromRight(text) ? TextDirection.rtl : TextDirection.ltr;
+
   Color _color(ColorScheme scheme) {
     if (!widget.synced) return scheme.onSurface;
     final t = _lit.value.clamp(0.0, 1.0);
@@ -152,7 +162,8 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
         offset: Offset(0, widget.trail.value * widget.trailSteps),
         child: Transform.scale(
           scale: _scale.value,
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart
+              .resolve(widget.direction),
           child: child,
         ),
       ),
@@ -164,8 +175,7 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
 
     final body = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
-      // Lyrics read from the left, as the painter lays them out.
-      child: Directionality(textDirection: TextDirection.ltr, child: words),
+      child: Directionality(textDirection: widget.direction, child: words),
     );
 
     return Semantics(
@@ -209,7 +219,7 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
     final scaler = MediaQuery.textScalerOf(context);
 
     Widget plain(String text, TextStyle style, Color color) => RichText(
-          textDirection: TextDirection.ltr,
+          textDirection: _directionOf(text),
           textScaler: scaler,
           text: TextSpan(text: text, style: style.copyWith(color: color)),
         );
@@ -227,10 +237,12 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
         if (_subEntry?.text != sub) {
           _subEntry = LyricsEntry(timeMs: entry.timeMs, text: sub);
         }
+        final direction = _directionOf(sub);
         under = _tinted(
           subColor,
           LyricLine(
             entry: _subEntry!,
+            textDirection: direction,
             timingSource: entry,
             clock: widget.clock,
             style: subStyle,
@@ -239,6 +251,8 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
             rise: false,
           ),
         );
+        // A translation read the other way still sits under its line.
+        if (direction != widget.direction) under = IntrinsicWidth(child: under);
       } else {
         under = plain(sub, subStyle, subColor);
       }
@@ -254,6 +268,7 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
             RepaintBoundary(
               child: LyricLine(
                 entry: entry,
+                textDirection: widget.direction,
                 clock: widget.clock,
                 style: style,
                 tailAlpha: tail,
@@ -280,7 +295,7 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Directionality(
-          textDirection: TextDirection.ltr,
+          textDirection: widget.direction,
           child: _tinted(
             scheme.onSurface,
             LyricGapDots(

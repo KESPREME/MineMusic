@@ -13,6 +13,8 @@ import '../../services/lyrics/lyric_clock.dart';
 import '../../services/lyrics/lyric_sub_line.dart';
 import '../../services/lyrics/lyric_sweep.dart';
 import '../../services/lyrics/lyrics_translation_service.dart';
+import '../../widgets/lyric_line/lyric_line_geometry.dart'
+    show readsFromRight;
 import '../components/m3_empty.dart';
 import '../components/m3_loading_indicator.dart';
 import '../components/m3_snack.dart';
@@ -752,6 +754,17 @@ class _M3LyricsViewState extends State<M3LyricsView>
     );
   }
 
+  /// The way a line is read. One without words, a break, goes with the line
+  /// after it, or before it at the end.
+  static TextDirection _directionAt(List<LyricsEntry> lyrics, int index) {
+    bool words(LyricsEntry e) => !e.isMusicalBreak && e.text.trim().isNotEmpty;
+    final line = lyrics.skip(index).where(words).firstOrNull ??
+        lyrics.take(index).where(words).lastOrNull;
+    return line != null && readsFromRight(line.text)
+        ? TextDirection.rtl
+        : TextDirection.ltr;
+  }
+
   Widget _row(List<LyricsEntry> lyrics, int index) {
     final entry = lyrics[index];
     final next = index + 1 < lyrics.length
@@ -762,6 +775,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
       key: ValueKey((_words, index)),
       index: index,
       entry: entry,
+      direction: _directionAt(lyrics, index),
       endMs: next,
       clock: widget.clock,
       synced: _synced,
@@ -786,7 +800,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
           child: Directionality(
-            textDirection: TextDirection.ltr,
+            textDirection: _directionAt(lyrics, 0),
             child: Text(
               'Not synced',
               style: M3Type.of(context).baseline.labelLarge!.copyWith(

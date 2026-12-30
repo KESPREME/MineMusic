@@ -27,6 +27,17 @@ import 'dart:ui' show BoxHeightStyle, BoxWidthStyle;
 
 import 'package:flutter/painting.dart';
 
+final RegExp _letter = RegExp(r'\p{L}', unicode: true);
+final RegExp _rtlLetter =
+    RegExp('[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]');
+
+/// Whether [text] is read from the right (Arabic, Hebrew, Urdu, Persian...),
+/// going by its first letter.
+bool readsFromRight(String text) {
+  final first = _letter.firstMatch(text)?[0];
+  return first != null && _rtlLetter.hasMatch(first);
+}
+
 /// One visual row of a laid-out line.
 class LyricRow {
   const LyricRow({
@@ -70,10 +81,12 @@ class LyricLineGeometry {
     required this.charRight,
     required this.charRow,
     required this.rows,
+    required this.rtl,
   });
 
   /// Measures [painter], which must already be laid out for [text].
   factory LyricLineGeometry.measure(TextPainter painter, String text) {
+    final rtl = painter.textDirection == TextDirection.rtl;
     final n = text.length;
     final left = Float64List(n);
     final right = Float64List(n);
@@ -131,6 +144,7 @@ class LyricLineGeometry {
         charLeft: left,
         charRight: right,
         charRow: rowOf,
+        rtl: rtl,
         rows: <LyricRow>[
           LyricRow(
             start: 0,
@@ -145,17 +159,17 @@ class LyricLineGeometry {
     }
 
     // Characters with no box (a collapsed space at a wrap, text past an
-    // ellipsis) inherit the previous character's right edge and row, so the
+    // ellipsis) inherit the previous character's far edge and row, so the
     // wipe crosses them at the edge of the row they trail.
-    var prevRight = 0.0;
+    var prevEnd = 0.0;
     var prevRow = 0;
     for (var i = 0; i < n; i++) {
       if (hasBox[i]) {
-        prevRight = right[i];
+        prevEnd = rtl ? left[i] : right[i];
         prevRow = rowOf[i];
       } else {
-        left[i] = prevRight;
-        right[i] = prevRight;
+        left[i] = prevEnd;
+        right[i] = prevEnd;
         rowOf[i] = prevRow;
       }
     }
@@ -195,6 +209,7 @@ class LyricLineGeometry {
       charRight: right,
       charRow: rowOf,
       rows: rows,
+      rtl: rtl,
     );
   }
 
@@ -209,6 +224,9 @@ class LyricLineGeometry {
   final Int32List charRow;
 
   final List<LyricRow> rows;
+
+  /// Read from the right: the wipe enters a row at its right edge.
+  final bool rtl;
 
   int get rowCount => rows.length;
 
@@ -232,7 +250,18 @@ class LyricLineGeometry {
       final s = math.max(from, row.start);
       final e = math.min(to, row.end);
       if (s >= e) continue;
-      visit(r, charLeft[s], charRight[e - 1]);
+      if (rtl) {
+        // The last letter is the leftmost, unless the range mixes scripts.
+        var x0 = charLeft[s];
+        var x1 = charRight[s];
+        for (var i = s + 1; i < e; i++) {
+          x0 = math.min(x0, charLeft[i]);
+          x1 = math.max(x1, charRight[i]);
+        }
+        visit(r, x0, x1);
+      } else {
+        visit(r, charLeft[s], charRight[e - 1]);
+      }
     }
   }
 
@@ -251,8 +280,10 @@ class LyricLineGeometry {
     List<(int, int)> sweepSpans,
   ) {
     final row = rows[rowIndex];
-    if (revealed <= row.start) return row.left;
-    if (revealed >= row.end) return row.right;
+    if (revealed <= row.start) return rtl ? row.right : row.left;
+    if (revealed >= row.end) return rtl ? row.left : row.right;
+    final from = rtl ? charRight : charLeft;
+    final to = rtl ? charLeft : charRight;
 
     // Inside a sweep span that lies ENTIRELY on this row: even speed across it.
     for (final (s, e) in sweepSpans) {
@@ -260,15 +291,15 @@ class LyricLineGeometry {
       if (s < row.start || e > row.end) continue; // broken over a wrap
       if (e <= s) continue;
       final t = (revealed - s) / (e - s);
-      final x0 = charLeft[s];
-      final x1 = charRight[e - 1];
+      final x0 = from[s];
+      final x1 = to[e - 1];
       return (x0 + (x1 - x0) * t).clamp(row.left, row.right).toDouble();
     }
 
     // Otherwise inside the character: between its edges.
     final i = revealed.floor().clamp(row.start, row.end - 1);
     final f = (revealed - i).clamp(0.0, 1.0).toDouble();
-    return (charLeft[i] + (charRight[i] - charLeft[i]) * f)
+    return (from[i] + (to[i] - from[i]) * f)
         .clamp(row.left, row.right)
         .toDouble();
   }

@@ -123,13 +123,13 @@ class _LyricGapDotsState extends State<LyricGapDots>
           width: double.infinity,
           child: ClipRect(
             child: OverflowBox(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               minHeight: 0,
               maxHeight: lyricGapRowHeight,
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: Transform.scale(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   scale: _collapsedScale + (1 - _collapsedScale) * swell,
                   child: dots,
                 ),

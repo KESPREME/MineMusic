@@ -539,4 +539,19 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Arabic and Hebrew lines are set against the right edge',
+      (tester) async {
+    final provider = _Provider([
+      LyricsEntry(timeMs: 4000, text: 'שלום לך'),
+      LyricsEntry(timeMs: 8000, text: 'hello there'),
+      LyricsEntry(timeMs: 12000, text: 'يا ليل'),
+    ]);
+    await _start(tester, provider, clock);
+    await _sing(tester, clock, 0);
+    final width = tester.getSize(find.byType(M3LyricsView)).width;
+    expect(tester.getTopRight(_text('שלום לך')).dx, closeTo(width - 24, 1));
+    expect(tester.getTopRight(_text('يا ليل')).dx, closeTo(width - 24, 1));
+    expect(tester.getTopLeft(_text('hello there')).dx, closeTo(24, 1));
+  });
 }

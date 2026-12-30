@@ -158,4 +158,45 @@ void main() {
       expect(g.charRight[0] - g.charLeft[0], closeTo(_em, 0.01));
     });
   });
+
+  group('a line read from the right', () {
+    const text = 'אאאא בבבב גגגג דדדד';
+    late LyricLineGeometry g;
+
+    setUp(() {
+      final painter = TextPainter(
+        text: const TextSpan(text: text, style: _style),
+        textDirection: TextDirection.rtl,
+      )..layout(minWidth: 10 * _em, maxWidth: 10 * _em);
+      g = LyricLineGeometry.measure(painter, text);
+    });
+
+    test('is set against the right, and wraps', () {
+      expect(g.rtl, isTrue);
+      expect(g.rowCount, 2);
+      expect(g.rows[0].right, 10 * _em);
+      expect(g.rows[1].right, 10 * _em);
+    });
+
+    test('the voice goes from the right edge to the left', () {
+      final row = g.rows[1];
+      expect(g.xAt(1, row.start.toDouble(), const []), row.right);
+      expect(g.xAt(1, row.start + 1.5, const []), row.right - 1.5 * _em);
+      expect(g.xAt(1, row.end.toDouble(), const []), row.left);
+    });
+
+    test('a word covers its letters, left to right', () {
+      g.forEachRowSegment(0, 4, (row, x0, x1) {
+        expect((row, x0, x1), (0, 6 * _em, 10 * _em));
+      });
+    });
+
+    test('is told by its first letter', () {
+      expect(readsFromRight('שלום hello'), isTrue);
+      expect(readsFromRight('(يا ليل)'), isTrue);
+      expect(readsFromRight('hello שלום'), isFalse);
+      expect(readsFromRight('… 12'), isFalse);
+      expect(readsFromRight('사랑'), isFalse);
+    });
+  });
 }

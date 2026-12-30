@@ -172,6 +172,7 @@ class LyricLine extends StatelessWidget {
     this.glow = false,
     this.maxLines,
     this.ellipsis = false,
+    this.textDirection = TextDirection.ltr,
   });
 
   /// The line to draw.
@@ -219,6 +220,11 @@ class LyricLine extends StatelessWidget {
   /// grows the deck, the one surface that must never resize itself.
   final bool ellipsis;
 
+  /// The way the line is read. From the right it is set against the right edge
+  /// and lit towards the left, and held notes do not swell: that draws letters
+  /// one by one, which these scripts join.
+  final TextDirection textDirection;
+
   @override
   Widget build(BuildContext context) {
     return _LyricLineRender(
@@ -235,6 +241,7 @@ class LyricLine extends StatelessWidget {
       glow: glow,
       maxLines: maxLines,
       ellipsis: ellipsis,
+      textDirection: textDirection,
       textScaler: MediaQuery.textScalerOf(context),
       reduceMotion: MediaQuery.disableAnimationsOf(context),
       // A subtree in a route that is not current has its tickers muted. Its
@@ -260,6 +267,7 @@ class _LyricLineRender extends LeafRenderObjectWidget {
     required this.glow,
     required this.maxLines,
     required this.ellipsis,
+    required this.textDirection,
     required this.textScaler,
     required this.reduceMotion,
     required this.clockEnabled,
@@ -278,6 +286,7 @@ class _LyricLineRender extends LeafRenderObjectWidget {
   final bool glow;
   final int? maxLines;
   final bool ellipsis;
+  final TextDirection textDirection;
   final TextScaler textScaler;
   final bool reduceMotion;
   final bool clockEnabled;
@@ -297,6 +306,7 @@ class _LyricLineRender extends LeafRenderObjectWidget {
         glow: glow,
         maxLines: maxLines,
         ellipsis: ellipsis,
+        textDirection: textDirection,
         textScaler: textScaler,
         reduceMotion: reduceMotion,
         clockEnabled: clockEnabled,
@@ -318,6 +328,7 @@ class _LyricLineRender extends LeafRenderObjectWidget {
       ..glow = glow
       ..maxLines = maxLines
       ..ellipsis = ellipsis
+      ..textDirection = textDirection
       ..textScaler = textScaler
       ..reduceMotion = reduceMotion
       ..clockEnabled = clockEnabled;
@@ -340,6 +351,7 @@ class RenderLyricLine extends RenderBox {
     bool glow = false,
     int? maxLines,
     bool ellipsis = false,
+    TextDirection textDirection = TextDirection.ltr,
     TextScaler textScaler = TextScaler.noScaling,
     bool reduceMotion = false,
     bool clockEnabled = true,
@@ -356,6 +368,7 @@ class RenderLyricLine extends RenderBox {
         _glow = glow,
         _maxLines = maxLines,
         _ellipsis = ellipsis,
+        _textDirection = textDirection,
         _textScaler = textScaler,
         _reduceMotion = reduceMotion,
         _clockEnabled = clockEnabled;
@@ -471,6 +484,16 @@ class RenderLyricLine extends RenderBox {
     _invalidateText();
   }
 
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    _invalidateText();
+    markNeedsSemanticsUpdate();
+  }
+
+  bool get _rtl => _textDirection == TextDirection.rtl;
+
   TextScaler _textScaler;
   set textScaler(TextScaler value) {
     if (_textScaler == value) return;
@@ -555,7 +578,7 @@ class RenderLyricLine extends RenderBox {
 
   TextPainter _makePainter(Color color) => TextPainter(
         text: TextSpan(text: _entry.text, style: _style.copyWith(color: color)),
-        textDirection: TextDirection.ltr,
+        textDirection: _textDirection,
         textScaler: _textScaler,
         maxLines: _maxLines,
         ellipsis: _ellipsis ? '\u2026' : null,
@@ -570,7 +593,7 @@ class RenderLyricLine extends RenderBox {
         const Color(0xFFFFFFFF).withValues(alpha: _tailAlpha),
       );
       final w = _laidOutWidth;
-      if (!w.isNaN) painter.layout(maxWidth: w);
+      if (!w.isNaN) _layOut(painter, w);
       _dim = painter;
     }
     return painter;
@@ -585,10 +608,14 @@ class RenderLyricLine extends RenderBox {
   @visibleForTesting
   LyricLineGeometry get geometry => _geometry0;
 
+  /// From the right the paragraph is as wide as the line, to reach its edge.
+  void _layOut(TextPainter painter, double maxWidth) => painter.layout(
+      minWidth: _rtl && maxWidth.isFinite ? maxWidth : 0, maxWidth: maxWidth);
+
   void _layoutText(double maxWidth) {
     if (_laidOutWidth == maxWidth && _litPainter != null) return;
-    _lit0.layout(maxWidth: maxWidth);
-    _dim?.layout(maxWidth: maxWidth);
+    _layOut(_lit0, maxWidth);
+    if (_dim case final dim?) _layOut(dim, maxWidth);
     _geometry = null;
     _laidOutWidth = maxWidth;
   }
@@ -757,7 +784,7 @@ class RenderLyricLine extends RenderBox {
     super.describeSemanticsConfiguration(config);
     config
       ..label = _entry.text
-      ..textDirection = TextDirection.ltr;
+      ..textDirection = _textDirection;
   }
 
   // ── Paint ──────────────────────────────────────────────────────────────────
@@ -880,7 +907,7 @@ class RenderLyricLine extends RenderBox {
 
     // Held words currently mid-flight take over their sung letters from the
     // plain passes, so a letter is never drawn twice.
-    final growing = (_glow && !_reduceMotion && ownTimings)
+    final growing = (_glow && !_reduceMotion && ownTimings && !_rtl)
         ? _entry.growingWords
         : const <GrowingWord>[];
 
@@ -1015,6 +1042,7 @@ class RenderLyricLine extends RenderBox {
     for (var r = 0; r < g.rowCount; r++) {
       final out = _segments[r]..clear();
       final specials = _specials[r];
+      if (_rtl) _sortByLeft(specials);
       var cursor = -_paintMargin;
       for (var k = 0; k + 2 < specials.length; k += 3) {
         final x0 = specials[k];
@@ -1032,9 +1060,23 @@ class RenderLyricLine extends RenderBox {
     }
   }
 
+  /// Puts the triples of [specials] in x order. Read from the right they come
+  /// the other way round, and a word in another script anywhere.
+  static void _sortByLeft(List<double> specials) {
+    if (specials.length < 6) return;
+    final triples = [
+      for (var k = 0; k + 2 < specials.length; k += 3)
+        (specials[k], specials[k + 1], specials[k + 2]),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    specials.clear();
+    for (final (x0, x1, dy) in triples) {
+      specials..add(x0)..add(x1)..add(dy);
+    }
+  }
+
   /// Draws [painter] over every row's segments, each in its own clip and shifted
-  /// by its own lift. [limit] caps a row's right edge (the lit pass); null
-  /// means the whole row.
+  /// by its own lift. [limit] is where the voice is on a row (the lit pass),
+  /// which is as far as it is drawn; null means the whole row.
   void _paintPass(
     Canvas canvas,
     TextPainter painter,
@@ -1044,13 +1086,14 @@ class RenderLyricLine extends RenderBox {
   ) {
     for (var r = 0; r < g.rowCount; r++) {
       final row = g.rows[r];
-      final cap = limit?.call(r) ?? double.infinity;
+      final cap =
+          limit?.call(r) ?? (_rtl ? double.negativeInfinity : double.infinity);
       final segs = _segments[r];
       for (var k = 0; k + 2 < segs.length; k += 3) {
         final dy = segs[k + 2];
         if (dy.isNaN) continue; // a hole: the swell draws it
-        final a = segs[k];
-        final b = math.min(segs[k + 1], cap);
+        final a = _rtl ? math.max(segs[k], cap) : segs[k];
+        final b = _rtl ? segs[k + 1] : math.min(segs[k + 1], cap);
         if (b <= a) continue;
         // A lifted word paints above its own row by exactly its lift.
         final top = row.top - (dy > 0 ? dy + 1 : 0);
@@ -1106,10 +1149,11 @@ class RenderLyricLine extends RenderBox {
       final edge = edges[r];
       final x0 = softFrom[r];
       if (edge.isInfinite || edge.isNaN || x0.isNaN) continue; // whole row / not reached
-      if (edge <= x0) continue;
+      if (_rtl ? edge >= x0 : edge <= x0) continue;
       final row = g.rows[r];
       canvas.drawRect(
-        Rect.fromLTRB(x0, row.top - _paintMargin * 0.5, edge, row.bottom),
+        Rect.fromLTRB(math.min(x0, edge), row.top - _paintMargin * 0.5,
+            math.max(x0, edge), row.bottom),
         Paint()
           ..blendMode = BlendMode.dstIn
           ..shader = ui.Gradient.linear(
@@ -1140,10 +1184,10 @@ class RenderLyricLine extends RenderBox {
     final softFrom = _softScratchFor(g.rowCount);
     for (var r = 0; r < g.rowCount; r++) {
       final row = g.rows[r];
-      edges[r] = double.negativeInfinity;
+      edges[r] = _rtl ? double.infinity : double.negativeInfinity;
       softFrom[r] = double.nan;
       if (fullyLit || revealed >= row.end) {
-        edges[r] = double.infinity;
+        edges[r] = _rtl ? double.negativeInfinity : double.infinity;
       } else if (revealed > row.start) {
         final x = g.xAt(r, revealed, sweepSpans);
         if (!feather) {
@@ -1161,8 +1205,8 @@ class RenderLyricLine extends RenderBox {
           // nothing lit, at the end the row is exactly fully lit - so progress is
           // continuous from the first pixel to the last, with no pop at the end.
           final zone = lyricFeatherZone(x, row.left, row.right);
-          edges[r] = x + zone.ahead;
-          softFrom[r] = x - zone.behind;
+          edges[r] = _rtl ? x - zone.ahead : x + zone.ahead;
+          softFrom[r] = _rtl ? x + zone.behind : x - zone.behind;
         }
       }
     }
