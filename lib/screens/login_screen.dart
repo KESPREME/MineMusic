@@ -38,7 +38,11 @@ import '../widgets/glass_circle_button.dart';
 /// Google identity cookies (see [GoogleCookieCleaner]) so other saved accounts
 /// keep working.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.addAnotherAccount = false});
+  const LoginScreen({super.key, this.addAnotherAccount = false, this.frame});
+
+  /// Draws the page round the web view in another theme's look; null for the
+  /// one here. Only the look: the sign-in is this screen's for every theme.
+  final Widget Function(BuildContext context, LoginView view)? frame;
 
   /// Ask Google for the account chooser and clear the existing jar, so a
   /// second account can be added without touching the first.
@@ -61,6 +65,24 @@ class LoginScreen extends StatefulWidget {
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
+
+/// What a page round the sign-in has to show.
+typedef LoginView = ({
+  Widget webView,
+
+  /// The page has not painted: cover it.
+  bool loading,
+
+  /// Something has painted, so there is an action to offer.
+  bool pageReady,
+  bool checking,
+  bool failed,
+  String hint,
+  String actionLabel,
+
+  /// Null while there is nothing to confirm.
+  VoidCallback? onConfirm,
+});
 
 /// Where the capture currently stands. Drives every label on the screen, so the
 /// UI cannot claim more certainty than it has.
@@ -344,6 +366,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.frame case final frame?) {
+      final checking = _phase == _LoginPhase.checking;
+      return frame(context, (
+        webView: _webView(),
+        loading: _isLoading,
+        pageReady: _pageReady,
+        checking: checking,
+        failed: _phase == _LoginPhase.failed,
+        hint: _hint,
+        actionLabel: _actionLabel,
+        onConfirm: _actionEnabled && !checking ? _confirmProfile : null,
+      ));
+    }
     final theme = Theme.of(context);
     // Explicitly opaque, and independent of the theme. This screen is pushed
     // into the nested detail navigator when it is reached from the frozen

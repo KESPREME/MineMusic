@@ -25,6 +25,9 @@ class M3Motion {
   /// How long lyrics moved by a finger stay put before they follow the song.
   static const Duration wordsRest = Duration(milliseconds: 3500);
 
+  /// Typing has stopped for long enough to search.
+  static const Duration typingRest = Duration(milliseconds: 420);
+
   M3Motion({
     required this.spatialFast,
     required this.spatialDefault,

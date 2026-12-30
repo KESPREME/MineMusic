@@ -8,9 +8,6 @@ import '../../../presentation/detail/artist_page.dart';
 import '../../../presentation/detail/detail_page_loader.dart';
 import '../../../presentation/detail/pending_play.dart';
 import '../../../providers/music_provider.dart';
-import '../../../screens/account_screen.dart';
-import '../../../screens/account_switcher_sheet.dart';
-import '../../../screens/login_screen.dart';
 import '../../../services/auth_service.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
@@ -22,6 +19,8 @@ import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import '../more/m3_account_page.dart';
+import '../more/m3_sign_in_page.dart';
 import 'm3_detail_art.dart';
 import 'm3_detail_frame.dart';
 import 'm3_detail_parts.dart';
@@ -170,11 +169,11 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   /// Signed in: the account switcher. Signed out: signing in.
   void _account(BuildContext context, AuthService? auth) {
     if (auth == null) {
-      LoginScreen.open(context);
+      openM3SignIn(context);
     } else if (auth.isLoggedIn) {
-      AccountSwitcherSheet.show(context);
+      openM3AccountSwitcher(context);
     } else {
-      AccountScreen.open(context);
+      openM3Account(context);
     }
   }
 

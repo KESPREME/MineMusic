@@ -19,6 +19,7 @@ import '../../components/m3_track_row.dart';
 import '../../player/m3_queue_rows.dart' show m3QueueCover;
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_corners.dart';
+import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import 'm3_detail_art.dart';
 
@@ -272,7 +273,7 @@ class _AddSongsState extends State<_AddSongs> {
       return;
     }
     _debounce =
-        Timer(const Duration(milliseconds: 420), () => _run(v.trim()));
+        Timer(M3Motion.typingRest, () => _run(v.trim()));
   }
 
   Future<void> _run(String query) async {

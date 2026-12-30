@@ -12,16 +12,17 @@ import '../../tokens/m3_color.dart';
 
 typedef _Seed = ({Color seed, bool monochrome});
 
-/// A cover at card size: the entry a card and its page share.
-ImageProvider? m3CardImage(String url) {
+/// A cover at card size: the entry a card and its page share. Another [width]
+/// is a picture of its own.
+ImageProvider? m3CardImage(String url,
+    {int width = AppImageCache.cardMemCache}) {
   if (url.isEmpty) return null;
   if (isLocalImagePath(url)) {
     final path = url.startsWith('file:') ? Uri.parse(url).toFilePath() : url;
     return ResizeImage(FileImage(File(path)),
-        width: AppImageCache.cardMemCache);
+        width: width);
   }
-  return FallbackNetworkImage.providerFor(url,
-      memCacheWidth: AppImageCache.cardMemCache);
+  return FallbackNetworkImage.providerFor(url, memCacheWidth: width);
 }
 
 /// A cover filling its box. The card's picture shows at once; a sharper one
@@ -133,11 +134,11 @@ class _M3CoverScopeState extends State<M3CoverScope> {
       _seed = kept;
       return;
     }
-    final image = m3CardImage(url);
+    // Small: every pixel is counted on the thread that draws.
+    final image = m3CardImage(url, width: 100);
     if (image == null) return;
     try {
-      final palette = await PaletteGenerator.fromImageProvider(
-          ResizeImage(image, width: 100),
+      final palette = await PaletteGenerator.fromImageProvider(image,
           maximumColorCount: 15);
       final seed = seedFromPalette(palette.paletteColors);
       if (_seeds.length >= _kept) _seeds.remove(_seeds.keys.first);
