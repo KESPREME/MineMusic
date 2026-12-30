@@ -16,6 +16,7 @@ import 'services/session/session_store.dart';
 import 'package:video_player_win/video_player_win.dart';
 
 import 'core/navigation/root_navigator.dart';
+import 'core/navigation/search_stage.dart';
 import 'core/navigation/shell_back.dart';
 import 'core/perf_trace.dart';
 import 'providers/music_provider.dart';
@@ -440,9 +441,23 @@ class _MainScreenState extends State<MainScreen> {
 
   /// True while the opaque search overlay has fully landed over the tab pages,
   /// so they are neither painted nor ticked. Switched on when the overlay's
-  /// entry finishes (see [SearchRevealProbe]) and off by [_exitSearch] and
-  /// [_pushDetailFromSearch], in the same frame the overlay starts to leave.
+  /// entry finishes (see [SearchRevealProbe]) and off by [_exitSearch], in the
+  /// same frame the overlay starts to leave.
   final ValueNotifier<bool> _searchCovered = ValueNotifier(false);
+
+  /// Search as a page of the shell's navigator, once its overlay has landed.
+  /// Glass only: Material You keeps its overlay.
+  final SearchStage _searchStage = SearchStage();
+
+  /// Carries the search screen between the overlay and its page.
+  final GlobalKey _searchScreenKey = GlobalKey(debugLabel: 'search');
+
+  /// Which opening of the overlay may draw the screen; one that is fading out
+  /// may outlive the next.
+  final ValueNotifier<int> _searchEntry = ValueNotifier(0);
+
+  /// Search is open, but behind a page.
+  bool get _searchAway => _searchSuspended || _searchStage.covered.value;
 
   @override
   void initState() {
@@ -455,6 +470,7 @@ class _MainScreenState extends State<MainScreen> {
     // page is open on the nested navigator. This screen does not rebuild when
     // one is pushed, so it listens.
     ShellPageTracker.canPop.addListener(_onShellPagesChanged);
+    _searchStage.covered.addListener(_onShellPagesChanged);
   }
 
   bool _shellSyncScheduled = false;
@@ -473,6 +489,8 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     ShellPageTracker.canPop.removeListener(_onShellPagesChanged);
+    _searchStage.dispose();
+    _searchEntry.dispose();
     _tabState.dispose();
     _searchCovered.dispose();
     _minimizeController.dispose();
@@ -482,16 +500,14 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   void _onItemTapped(int index) {
+    // Before the pages go: search must not come back as they leave.
+    if (_searchMode) _exitSearch();
     final mainNav = mainNavigatorKey.currentState;
     if (mainNav != null && mainNav.canPop()) {
       mainNav.popUntil((route) => route.isFirst);
     }
-    if (_currentIndex == index && !_searchMode && !_searchSuspended) return;
+    if (_currentIndex == index) return;
     _minimizeController.expand();
-    if (_searchMode || _searchSuspended) {
-      _searchSuspended = false;
-      _exitSearch();
-    }
     final wasExplore = _currentIndex == 1;
     final isExplore = index == 1;
     setState(() => _currentIndex = index);
@@ -508,6 +524,9 @@ class _MainScreenState extends State<MainScreen> {
   void _enterSearch() {
     HapticFeedback.lightImpact();
     _minimizeController.expand();
+    // Again from a page above search: it comes in over that page.
+    _searchStage.lift();
+    _searchEntry.value++;
     setState(() {
       _searchMode = true;
       _searchSuspended = false;
@@ -521,6 +540,10 @@ class _MainScreenState extends State<MainScreen> {
   void _exitSearch() {
     HapticFeedback.lightImpact();
     _searchFocus.unfocus();
+    // Behind a page there is nothing to fade out, and the page must not be
+    // faded over.
+    if (_searchAway) _searchEntry.value++;
+    _searchStage.lift();
     _searchController.clear();
     _searchPlace = PageStorageBucket();
     Provider.of<MusicProvider>(context, listen: false).clearSearchResults();
@@ -537,11 +560,46 @@ class _MainScreenState extends State<MainScreen> {
   /// build that made the callback: a tap that closes search lands before the
   /// frame in which the last tick completes the entry, and must win.
   void _onSearchRevealed() {
-    if (_searchMode && !_searchSuspended) _searchCovered.value = true;
+    if (!_searchMode || _searchSuspended) return;
+    _searchCovered.value = true;
+    _settleSearch();
   }
+
+  void _settleSearch() {
+    final nav = mainNavigatorKey.currentState;
+    if (nav == null || context.read<ThemeProvider>().isMaterialYou) return;
+    _searchStage.settle(
+      nav,
+      (_) => ValueListenableBuilder<bool>(
+        valueListenable: _searchStage.settled,
+        builder: (context, here, _) => here ? _glassSearch() : const SizedBox.shrink(),
+      ),
+      onRemoved: () {
+        if (mounted && _searchMode) _exitSearch();
+      },
+    );
+  }
+
+  Widget _glassSearch() => PageStorage(
+        key: _searchScreenKey,
+        bucket: _searchPlace,
+        child: SearchScreen(
+          key: const ValueKey('embedded_search'),
+          embedded: true,
+          externalController: _searchController,
+          externalFocusNode: _searchFocus,
+          onPushDetail: _pushDetailFromSearch,
+        ),
+      );
 
   void _pushDetailFromSearch(Widget screen) {
     _searchFocus.unfocus();
+    // A result tapped before the overlay had landed.
+    _settleSearch();
+    if (_searchStage.settled.value) {
+      mainNavigatorKey.currentState!.push(MaterialPageRoute(builder: (_) => screen));
+      return;
+    }
     _searchCovered.value = false;
     setState(() {
       _searchSuspended = true;
@@ -555,6 +613,18 @@ class _MainScreenState extends State<MainScreen> {
       }
     });
   }
+
+  Widget _searchOverlay(int entry, bool materialYou) => ListenableBuilder(
+        key: ValueKey(('search_overlay', entry)),
+        listenable: Listenable.merge([_searchStage.settled, _searchEntry]),
+        builder: (context, _) {
+          if (materialYou) return ThemedSearchScreen(onPushDetail: _pushDetailFromSearch);
+          if (_searchStage.settled.value || _searchEntry.value != entry) {
+            return const SizedBox.shrink();
+          }
+          return _glassSearch();
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -584,6 +654,11 @@ class _MainScreenState extends State<MainScreen> {
     // to be opaque, so a cover left over from the glass one must go.
     if (themeProvider.isMaterialYou) {
       dropSearchCoverForMaterialYou(context, _searchCovered);
+      if (_searchStage.settled.value) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _searchStage.lift();
+        });
+      }
     }
 
     // Tab switch requested from a pushed route (Explore tab bar).
@@ -599,6 +674,9 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
 
+    // The bar is search's while search is what one sees; the overlay stays,
+    // empty, while search is a page of the navigator.
+    final searchShown = _searchMode && !_searchAway;
     final showSearchOverlay = _searchMode && !_searchSuspended;
 
     return PopScope(
@@ -620,7 +698,10 @@ class _MainScreenState extends State<MainScreen> {
         switch (resolveShellBack(
           isPanelOpen: isPanelOpen,
           playerCanPop: playerNav != null && playerNav.canPop(),
-          detailCanPop: shellNav != null && shellNav.canPop(),
+          // The search page is left by closing search, not by popping it.
+          detailCanPop: shellNav != null &&
+              shellNav.canPop() &&
+              !(_searchMode && _searchStage.isOnTop),
           searchMode: _searchMode,
           tabIndex: _currentIndex,
         )) {
@@ -661,7 +742,7 @@ class _MainScreenState extends State<MainScreen> {
                 key: mainNavigatorKey,
                 // Sheets and dialogs shown from inside the shell open here,
                 // UNDER the nav bar and pill; this lets them step aside.
-                observers: [ModalRouteTracker.shell, ShellPageTracker.instance],
+                observers: [ModalRouteTracker.shell, ShellPageTracker.instance, _searchStage],
                 onGenerateRoute: (settings) {
                   return MaterialPageRoute(
                     settings: settings,
@@ -719,7 +800,7 @@ class _MainScreenState extends State<MainScreen> {
                   );
                   // Material You's overlay is not known to be opaque, so its
                   // page stays drawn.
-                  if (child.key != const ValueKey('search_overlay') ||
+                  if (child.key == const ValueKey('search_gone') ||
                       themeProvider.isMaterialYou) {
                     return transition;
                   }
@@ -730,21 +811,7 @@ class _MainScreenState extends State<MainScreen> {
                   );
                 },
                 child: showSearchOverlay
-                    ? Builder(
-                        key: const ValueKey('search_overlay'),
-                        builder: (_) => themeProvider.isMaterialYou
-                            ? ThemedSearchScreen(onPushDetail: _pushDetailFromSearch)
-                            : PageStorage(
-                                bucket: _searchPlace,
-                                child: SearchScreen(
-                                  key: const ValueKey('embedded_search'),
-                                  embedded: true,
-                                  externalController: _searchController,
-                                  externalFocusNode: _searchFocus,
-                                  onPushDetail: _pushDetailFromSearch,
-                                ),
-                              ),
-                      )
+                    ? _searchOverlay(_searchEntry.value, themeProvider.isMaterialYou)
                     : const SizedBox.shrink(key: ValueKey('search_gone')),
               ),
               // Content fades into black under the nav bar and pill, which are
@@ -788,7 +855,7 @@ class _MainScreenState extends State<MainScreen> {
                         scale: animation,
                         child: FadeTransition(opacity: animation, child: child),
                       ),
-                      child: showSearchOverlay
+                      child: searchShown
                           ? GlassCircleButton(
                               key: const ValueKey('home_circle'),
                               placement: GlassPlacement.floating,
@@ -814,7 +881,7 @@ class _MainScreenState extends State<MainScreen> {
               : ThemedNavBar(
                   currentIndex: _currentIndex,
                   onTap: _onItemTapped,
-                  searchMode: showSearchOverlay,
+                  searchMode: searchShown,
                   minimizeController: hasMiniPlayer ? _minimizeController : null,
                   onMinimizedTabTap: _minimizeController.expand,
                   onExpandPlayer: () =>
