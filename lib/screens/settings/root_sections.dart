@@ -3,6 +3,7 @@
 // The lower parts of the first page: the Look picture, the list of pages with
 // what each is set to, and the footer.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -17,6 +18,7 @@ import '../../widgets/home_sections.dart' show PressableScale;
 import '../../widgets/settings/accent_swatches.dart';
 import '../../widgets/settings/glass_card.dart';
 import '../../widgets/settings/items/about_items.dart';
+import '../../widgets/settings/items/lock_screen_items.dart';
 import '../../widgets/settings/items/storage_items.dart';
 import '../../widgets/settings/look_miniature.dart';
 import '../../widgets/settings/settings_rows.dart';
@@ -126,6 +128,11 @@ class SettingsPageList extends StatelessWidget {
             state.synced ? 'Synced' : 'Plain'),
         page(SettingsPageId.artwork, Icons.motion_photos_on_outlined,
             state.moving ? 'On' : 'Off'),
+        if (defaultTargetPlatform == TargetPlatform.android)
+          LockScreenState(
+            builder: (value) => page(SettingsPageId.lockScreen,
+                Icons.screen_lock_portrait_rounded, value),
+          ),
         page(SettingsPageId.storage, Icons.download_for_offline_outlined,
             songCount(state.downloads)),
         const _UpdateRow(),

@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/settings/artwork_sample.dart';
+import '../../widgets/settings/items/lock_screen_items.dart';
 import '../../widgets/settings/look_miniature.dart';
 import '../../widgets/settings/lyric_sample.dart';
 import '../../widgets/settings/setting_anchor.dart';
@@ -79,6 +80,7 @@ class SettingsSubPage extends StatelessWidget {
             ],
           ),
         ],
+        if (page == SettingsPageId.lockScreen) const LockScreenHint(),
       ],
     );
   }
