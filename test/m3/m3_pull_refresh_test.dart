@@ -220,6 +220,25 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a callback that throws at once does not block the next refresh',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: M3PullRefresh(
+        key: key,
+        onRefresh: () {
+          calls++;
+          throw StateError('offline');
+        },
+        child: ListView(),
+      ),
+    ));
+    await expectLater(key.currentState!.refresh(), throwsStateError);
+    await expectLater(key.currentState!.refresh(), throwsStateError);
+    expect(calls, 2);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('reduced motion snaps back', (tester) async {
     await tester.pumpWidget(app(reduced: true));
     final gesture = await pull(tester, 100);

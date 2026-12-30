@@ -5,12 +5,17 @@ import '../theme/m3_theme.dart';
 import '../tokens/m3_color.dart';
 import '../tokens/m3_type.dart';
 import 'gallery_tape.dart';
+import 'sections/carousel_section.dart';
 import 'sections/chip_section.dart';
 import 'sections/empty_section.dart';
+import 'sections/loading_indicator_section.dart';
 import 'sections/m3_slider_section.dart';
 import 'sections/m3_volume_slider_section.dart';
 import 'sections/m3_wavy_seek_bar_section.dart';
+import 'sections/pull_refresh_section.dart';
 import 'sections/search_field_section.dart';
+import 'sections/shaped_art_section.dart';
+import 'sections/shapes_section.dart';
 import 'sections/switch_section.dart';
 import 'sections/track_row_section.dart';
 
@@ -25,6 +30,7 @@ void main() => runApp(const M3Gallery());
 typedef GalleryPage = (String title, Widget section);
 
 const List<GalleryPage> galleryPages = [
+  ('Shapes', ShapesSection()),
   ('Seek bar', M3WavySeekBarSection()),
   ('Sliders', M3SliderSection()),
   ('Volume', M3VolumeSliderSection()),
@@ -33,6 +39,10 @@ const List<GalleryPage> galleryPages = [
   ('Switch', SwitchSection()),
   ('Search field', SearchFieldSection()),
   ('Empty', EmptySection()),
+  ('Loader', LoadingIndicatorSection()),
+  ('Carousel', CarouselSection()),
+  ('Shaped art', ShapedArtSection()),
+  ('Pull to refresh', PullRefreshSection()),
 ];
 
 enum GalleryMode { light, dark, black }

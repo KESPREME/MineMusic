@@ -77,7 +77,9 @@ class M3PullRefreshState extends State<M3PullRefresh>
     setState(() => _turning = true);
     _moveTo(_waiting);
     try {
-      await widget.onRefresh();
+      // Never finishes at once, even if the callback throws at once: refresh()
+      // must have stored this future before it is cleared below.
+      await Future.sync(widget.onRefresh);
     } finally {
       _running = null;
       if (mounted) _moveTo(0);
