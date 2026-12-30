@@ -54,6 +54,8 @@ void main() {
       'lib/widgets/themed_playlist_detail_screen.dart',
       'lib/widgets/themed_liked_songs_screen.dart',
       'lib/widgets/playlist/open_playlist.dart',
+      'lib/widgets/themed_settings_screen.dart',
+      'lib/widgets/themed_extra_screens.dart',
     };
     final outside = dart('lib').where(
         (f) => !path(f).startsWith('lib/m3/') && !allowed.contains(path(f)));

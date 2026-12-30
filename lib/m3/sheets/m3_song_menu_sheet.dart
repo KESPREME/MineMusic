@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../pages/more/m3_song_code_dialog.dart';
 import '../../core/navigation/root_navigator.dart';
 import '../../design/tokens/motion.dart';
 import '../../models/track.dart';
-import '../../presentation/explore/explore_top_pill.dart' show SongCodeDialog;
 import '../../providers/music_provider.dart';
 import '../../utils/share_text.dart';
 import '../../widgets/song_sheet_plan.dart';
@@ -174,18 +174,9 @@ class _M3SongMenuState extends State<M3SongMenu> {
   }
 
   void _code() {
-    final accent = Theme.of(context).colorScheme.primary;
-    final onRoot = m3OnRoot(context);
+    final host = Navigator.of(context).context;
     Navigator.of(context).pop();
-    // The page glass opens: both themes share it.
-    showDialog<void>(
-      context: context,
-      useRootNavigator: onRoot,
-      builder: (_) => Material(
-        type: MaterialType.transparency,
-        child: SongCodeDialog(track: track, accent: accent),
-      ),
-    );
+    openM3SongCode(host, track);
   }
 
   void _notInterested() {

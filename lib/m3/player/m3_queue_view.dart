@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../pages/more/m3_route.dart';
+import '../pages/more/m3_transitions_page.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
-import '../../screens/song_transitions_screen.dart';
 import '../../services/transition/transition_settings.dart';
 // Only the words and the order of the choices, so both themes say the same.
 import '../../widgets/queue_transition_connector.dart' show describeUpcoming;
@@ -597,9 +598,8 @@ class _M3QueueViewState extends State<M3QueueView> {
           settings.setEnabled(next.enabled);
           if (offer) settings.setTipSeen(true);
         },
-        onSettings: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => SongTransitionsScreen(settings: settings),
-        )),
+        onSettings: () => m3Push<void>(
+            context, M3TransitionsPage(settings: settings)),
         onDismiss: offer ? () => settings.setTipSeen(true) : null,
       ),
     );
