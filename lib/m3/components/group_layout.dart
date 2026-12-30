@@ -219,14 +219,17 @@ class RenderM3Group extends RenderBox
       if (room <= least) {
         return ([for (final w in floors) w * room / least], false);
       }
-      final keep = (room - least) / (sum - least);
-      return (
-        [
-          for (var i = 0; i < n; i++)
-            floors[i] + (natural[i] - floors[i]) * keep
-        ],
-        false,
-      );
+      // One cap for all: only the slots wider than it give anything up.
+      List<double> capped(double cap) => [
+            for (var i = 0; i < n; i++)
+              math.max(floors[i], math.min(natural[i], cap)),
+          ];
+      var low = 0.0, high = natural.reduce(math.max);
+      for (var i = 0; i < 40; i++) {
+        final cap = (low + high) / 2;
+        _sum(capped(cap)) > room ? high = cap : low = cap;
+      }
+      return (capped(low), false);
     }
     if (!room.isFinite) return (natural, false);
     List<double> spread(List<double> widths) {

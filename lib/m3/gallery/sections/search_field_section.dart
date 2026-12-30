@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../components/m3_loading_indicator.dart';
 import '../../components/m3_search_field.dart';
-import '../../tokens/m3_type.dart';
 import '../gallery_tape.dart';
 
 /// The search bar: empty, typed, loading, disabled and RTL.
@@ -41,18 +41,12 @@ class _SearchFieldSectionState extends State<SearchFieldSection> {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('Search field',
-                style: M3Type.of(context).emphasized.titleMedium),
-          ),
           M3SearchField(focusNode: _focus, hint: 'Songs, albums, artists'),
           const SizedBox(height: 8),
           M3SearchField(
             controller: _typed,
             hint: 'Search',
-            // Stand-in for the loading indicator.
-            loading: const Icon(Icons.hourglass_top_rounded),
+            loading: const M3LoadingIndicator(size: 32),
           ),
           const SizedBox(height: 8),
           const M3SearchField(hint: 'Disabled', enabled: false),

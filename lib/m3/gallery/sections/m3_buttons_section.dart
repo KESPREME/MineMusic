@@ -39,7 +39,6 @@ class _M3ButtonsSectionState extends State<M3ButtonsSection> {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     const gap = SizedBox(height: M3Corners.medium);
     Widget row(List<Widget> children) => Wrap(
           spacing: M3Corners.small,
@@ -50,8 +49,6 @@ class _M3ButtonsSectionState extends State<M3ButtonsSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Buttons', style: text.headlineSmall),
-        gap,
         row([
           for (final size in M3ButtonSize.values)
             GalleryFinger(

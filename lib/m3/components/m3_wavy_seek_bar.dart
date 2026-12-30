@@ -569,13 +569,9 @@ class _SeekPainter extends CustomPainter {
   void _straight(Canvas canvas, double from, double to, double y, Color color,
       [double thickness = M3WavySeekBarState._stroke]) {
     final length = to - from;
-    if (length <= 0) return;
+    // Shorter than its round ends it would be a speck, not a line.
+    if (length <= thickness) return;
     final r = thickness / 2;
-    if (length <= thickness) {
-      canvas.drawCircle(
-          Offset(from + length / 2, y), length / 2, _fill..color = color);
-      return;
-    }
     canvas.drawLine(
         Offset(from + r, y),
         Offset(to - r, y),

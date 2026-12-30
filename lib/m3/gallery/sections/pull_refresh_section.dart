@@ -65,11 +65,10 @@ class _PullRefreshSectionState extends State<PullRefreshSection> {
     final theme = Theme.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Pull to refresh', style: theme.textTheme.titleLarge),
           Text('Refreshed $_done times', style: theme.textTheme.bodyMedium),
           const SizedBox(height: 8),
           FilledButton.tonal(

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../components/m3_empty.dart';
-import '../../tokens/m3_type.dart';
 import '../gallery_tape.dart';
 
 /// Empty and error states; each beat plays the entrance again.
@@ -12,11 +11,6 @@ class EmptySection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('Empty states',
-                style: M3Type.of(context).emphasized.titleMedium),
-          ),
           ValueListenableBuilder<int>(
             valueListenable: GalleryTape.of(context),
             builder: (context, beat, _) => Column(

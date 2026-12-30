@@ -19,12 +19,9 @@ class _M3PlayPauseSectionState extends State<M3PlayPauseSection> {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Play button', style: text.headlineSmall),
-        const SizedBox(height: M3Corners.medium),
         Wrap(
           spacing: M3Corners.large,
           runSpacing: M3Corners.large,

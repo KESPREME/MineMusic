@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../components/m3_switch.dart';
-import '../../tokens/m3_type.dart';
 import '../gallery_tape.dart';
 
 /// Switches: live, disabled either way, and RTL.
@@ -44,11 +43,6 @@ class _SwitchSectionState extends State<SwitchSection> {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('Switches',
-                style: M3Type.of(context).emphasized.titleMedium),
-          ),
           _line('Tap or drag me', _value, (v) => setState(() => _value = v)),
           _line('Disabled, off', false, null),
           _line('Disabled, on', true, null),

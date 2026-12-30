@@ -30,7 +30,7 @@ class _LoadingIndicatorSectionState extends State<LoadingIndicatorSection> {
     final text = Theme.of(context).textTheme;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: ValueListenableBuilder<int>(
         valueListenable: GalleryTape.of(context),
         builder: (context, beat, _) {
@@ -38,8 +38,6 @@ class _LoadingIndicatorSectionState extends State<LoadingIndicatorSection> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Loading indicator', style: text.titleLarge),
-              const SizedBox(height: 12),
               Wrap(
                 spacing: 24,
                 runSpacing: 12,

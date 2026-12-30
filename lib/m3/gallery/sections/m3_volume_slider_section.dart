@@ -43,11 +43,10 @@ class _M3VolumeSliderSectionState extends State<M3VolumeSliderSection> {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Volume', style: Theme.of(context).textTheme.titleLarge),
             Specimen(
               'Live',
               M3SpringBuilder(

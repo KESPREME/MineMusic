@@ -101,11 +101,10 @@ class _CarouselSectionState extends State<CarouselSection> {
           child: Text(words, style: text.labelLarge),
         );
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Carousel', style: text.titleLarge),
           Text(_opened, style: text.bodyMedium),
           caption('Hero'),
           _carousel(0, M3CarouselLayout.hero),

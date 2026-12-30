@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../components/m3_chip.dart';
-import '../../tokens/m3_type.dart';
 import '../gallery_tape.dart';
 
 /// Filter chips: off, on, with an icon, disabled, long and RTL.
@@ -50,11 +49,6 @@ class _ChipSectionState extends State<ChipSection> {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child:
-                Text('Chips', style: M3Type.of(context).emphasized.titleMedium),
-          ),
           Wrap(spacing: 8, children: [
             for (final mood in _moods) _chip(mood),
             _chip('Downloaded', icon: Icons.download_rounded),

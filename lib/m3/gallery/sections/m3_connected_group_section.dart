@@ -58,14 +58,11 @@ class _M3ConnectedGroupSectionState extends State<M3ConnectedGroupSection> {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     const gap = SizedBox(height: M3Corners.medium);
     void view(Set<int> next) => setState(() => _view = next);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Connected groups', style: text.headlineSmall),
-        gap,
         M3ConnectedGroup<int>(
             segments: _views, selected: _view, onChanged: view),
         gap,

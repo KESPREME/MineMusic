@@ -9,6 +9,7 @@ import '../tokens/m3_corners.dart';
 import '../tokens/m3_haptics.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
+import 'm3_play_pause.dart';
 import 'm3_press.dart';
 
 /// The playing song in one strip: cover, names, play, next and a thin line of
@@ -22,6 +23,7 @@ class M3MiniPlayer extends StatefulWidget {
     required this.title,
     required this.artist,
     required this.playing,
+    this.loading = false,
     required this.cover,
     this.progress,
     this.progressBar,
@@ -38,6 +40,9 @@ class M3MiniPlayer extends StatefulWidget {
   final String title;
   final String artist;
   final bool playing;
+
+  /// The raw state of the player; the button waits before showing it.
+  final bool loading;
 
   /// The image, clipped to the cover's shape.
   final Widget cover;
@@ -207,7 +212,13 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
                     ),
                   ),
                 ),
-                widget.playButton ?? _play(colors),
+                widget.playButton ??
+                    M3PlayPause(
+                      playing: widget.playing,
+                      loading: widget.loading,
+                      onPressed: widget.onPlayPause,
+                      size: 40,
+                    ),
                 M3Press(
                   onTap: widget.onNext,
                   semanticLabel: 'Next track',
@@ -271,34 +282,6 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
         ),
       );
 
-  /// Round while paused, squarer while playing.
-  Widget _play(ColorScheme colors) => M3Press(
-        onTap: widget.onPlayPause,
-        semanticLabel: widget.playing ? 'Pause' : 'Play',
-        haptic: widget.playing ? M3Haptic.toggleOff : M3Haptic.toggleOn,
-        stateLayerColor: colors.onPrimary,
-        builder: (context, pressed, _) => M3SpringBuilder(
-          target: widget.playing ? 1 : 0,
-          spring: (m) => m.spatialFast,
-          builder: (context, t, _) => DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.primary,
-              borderRadius: BorderRadius.circular(
-                  (20 - 8 * t - 4 * pressed).clamp(4.0, 20.0)),
-            ),
-            child: SizedBox.square(
-              dimension: 40,
-              child: Icon(
-                widget.playing
-                    ? Icons.pause_rounded
-                    : Icons.play_arrow_rounded,
-                color: colors.onPrimary,
-              ),
-            ),
-          ),
-        ),
-      );
-
   Widget _line(ColorScheme colors) => RepaintBoundary(
         child: CustomPaint(
           key: M3MiniPlayer.progressKey,
@@ -313,7 +296,8 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
       );
 }
 
-/// Flat progress, rounded at both ends. A stand-in for the wavy bar.
+/// Flat progress, rounded at both ends. Flat on purpose: this strip is on every
+/// page, and a wave here would keep the screen drawing all day.
 class _Line extends CustomPainter {
   _Line({
     required this.progress,

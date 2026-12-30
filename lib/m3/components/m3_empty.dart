@@ -4,7 +4,7 @@ import '../motion/m3_spring.dart';
 import '../shapes/m3_shapes.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
-import 'm3_press.dart';
+import 'm3_buttons.dart';
 
 /// Nothing here, or something went wrong: one shape, a line or two, and maybe
 /// one way out.
@@ -130,30 +130,7 @@ class _M3EmptyState extends State<M3Empty> with SingleTickerProviderStateMixin {
             ],
             if (action != null) ...[
               const SizedBox(height: 16),
-              M3Press(
-                onTap: widget.onAction,
-                stateLayerColor: scheme.onPrimary,
-                builder: (context, pressed, states) => Transform.scale(
-                  scale: 1 - .04 * pressed,
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: scheme.primary,
-                      shape: const StadiumBorder(),
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 40),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 24, vertical: 10),
-                        child: Text(action,
-                            textAlign: TextAlign.center,
-                            style: type.emphasized.labelLarge!
-                                .copyWith(color: scheme.onPrimary)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              M3Button(label: action, onPressed: widget.onAction),
             ],
           ],
         ),

@@ -29,14 +29,11 @@ class _M3ButtonGroupSectionState extends State<M3ButtonGroupSection> {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     const gap = SizedBox(height: M3Corners.medium);
     void nothing() {}
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Button groups', style: text.headlineSmall),
-        gap,
         // The tape presses previous, play and next in turn.
         GalleryFinger(
           at: const Alignment(-0.8, 0),

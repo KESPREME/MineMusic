@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../components/m3_press.dart';
 import '../theme/m3_theme.dart';
@@ -9,11 +10,19 @@ import 'sections/carousel_section.dart';
 import 'sections/chip_section.dart';
 import 'sections/empty_section.dart';
 import 'sections/loading_indicator_section.dart';
+import 'sections/m3_app_bar_section.dart';
 import 'sections/m3_button_group_section.dart';
 import 'sections/m3_buttons_section.dart';
 import 'sections/m3_connected_group_section.dart';
+import 'sections/m3_dialog_section.dart';
+import 'sections/m3_fab_menu_section.dart';
+import 'sections/m3_mini_player_section.dart';
+import 'sections/m3_nav_bar_section.dart';
 import 'sections/m3_play_pause_section.dart';
+import 'sections/m3_sheet_section.dart';
 import 'sections/m3_slider_section.dart';
+import 'sections/m3_snack_section.dart';
+import 'sections/m3_toolbar_section.dart';
 import 'sections/m3_volume_slider_section.dart';
 import 'sections/m3_wavy_seek_bar_section.dart';
 import 'sections/pull_refresh_section.dart';
@@ -35,6 +44,14 @@ typedef GalleryPage = (String title, Widget section);
 
 const List<GalleryPage> galleryPages = [
   ('Shapes', ShapesSection()),
+  ('Nav bar', M3NavBarSection()),
+  ('Mini player', M3MiniPlayerSection()),
+  ('Sheets', M3SheetSection()),
+  ('Dialogs', M3DialogSection()),
+  ('Snack bars', M3SnackSection()),
+  ('Fab menu', M3FabMenuSection()),
+  ('Toolbars', M3ToolbarSection()),
+  ('App bar', M3AppBarSection()),
   ('Play button', M3PlayPauseSection()),
   ('Button groups', M3ButtonGroupSection()),
   ('Connected groups', M3ConnectedGroupSection()),
@@ -74,8 +91,8 @@ class M3Gallery extends StatefulWidget {
 }
 
 class _M3GalleryState extends State<M3Gallery> {
-  GalleryMode _mode = GalleryMode.values.asNameMap()[
-          const String.fromEnvironment('GALLERY_MODE')] ??
+  GalleryMode _mode = GalleryMode.values
+          .asNameMap()[const String.fromEnvironment('GALLERY_MODE')] ??
       GalleryMode.dark;
   int _page = const int.fromEnvironment('GALLERY_PAGE');
   int _cover = 0;
@@ -95,22 +112,40 @@ class _M3GalleryState extends State<M3Gallery> {
       home: M3AlbumTheme(
         scheme: schemeFromSeed(_covers[_cover], brightness),
         child: Builder(
-          builder: (context) => Scaffold(
-            body: SafeArea(
-              child: Column(
-                children: [
-                  _bar(context, page?.$1 ?? 'Gallery'),
-                  Expanded(
-                    child: GalleryTape(
-                      playing: _playing,
-                      child: SingleChildScrollView(
-                        key: ValueKey(_page),
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
-                        child: page?.$2 ?? const SizedBox.shrink(),
+          builder: (context) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: (brightness == Brightness.light
+                    ? SystemUiOverlayStyle.dark
+                    : SystemUiOverlayStyle.light)
+                .copyWith(
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+              systemNavigationBarIconBrightness: brightness == Brightness.light
+                  ? Brightness.dark
+                  : Brightness.light,
+            ),
+            child: Scaffold(
+              body: SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    _bar(context, page?.$1 ?? 'Gallery'),
+                    Expanded(
+                      child: GalleryTape(
+                        playing: _playing,
+                        child: SingleChildScrollView(
+                          key: ValueKey(_page),
+                          padding: EdgeInsets.fromLTRB(16, 8, 16,
+                              48 + MediaQuery.paddingOf(context).bottom),
+                          child: MediaQuery.removePadding(
+                            context: context,
+                            removeBottom: true,
+                            child: page?.$2 ?? const SizedBox.shrink(),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -129,11 +164,11 @@ class _M3GalleryState extends State<M3Gallery> {
                 child: Text(title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: M3Type.of(context).emphasized.titleLarge),
+                    style: M3Type.of(context).emphasized.titleMedium),
               ),
             ),
-            _button('Previous page', Icons.chevron_left_rounded,
-                () => _turn(-1)),
+            _button(
+                'Previous page', Icons.chevron_left_rounded, () => _turn(-1)),
             _button('Next page', Icons.chevron_right_rounded, () => _turn(1)),
             _button('Mode ${_mode.name}', Icons.contrast_rounded, () {
               setState(() => _mode = GalleryMode

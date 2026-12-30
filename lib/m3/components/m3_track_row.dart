@@ -638,7 +638,10 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
                   child: M3PlayingBars(
                     playing: widget.playing,
                     color: scheme.onPrimary,
-                    scrim: scheme.primary.withValues(alpha: .72),
+                    // The picture shows through; the placeholder note must not.
+                    scrim: widget.cover == null
+                        ? scheme.primary
+                        : scheme.primary.withValues(alpha: .72),
                   ),
                 ),
             ],

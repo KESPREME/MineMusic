@@ -106,7 +106,7 @@ class _ShapedArtSectionState extends State<ShapedArtSection> {
     final cool = GalleryArt(scheme.tertiary, scheme.primaryContainer);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: ValueListenableBuilder<int>(
         valueListenable: GalleryTape.of(context),
         builder: (context, beat, _) {
@@ -114,8 +114,6 @@ class _ShapedArtSectionState extends State<ShapedArtSection> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Shaped art', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
               Wrap(
                 spacing: 12,
                 runSpacing: 12,

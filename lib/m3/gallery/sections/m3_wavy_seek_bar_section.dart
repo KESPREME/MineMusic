@@ -88,11 +88,10 @@ class _M3WavySeekBarSectionState extends State<M3WavySeekBarSection> {
         );
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Wavy seek bar', style: Theme.of(context).textTheme.titleLarge),
           Specimen('Playing and pausing', bar(_live, playing: _beat.isEven)),
           Specimen('Touched', bar(_still, held: _beat.isOdd)),
           Specimen('Handing over to the next song',

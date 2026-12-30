@@ -60,11 +60,10 @@ class _M3SliderSectionState extends State<M3SliderSection> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Sliders', style: text.titleLarge),
           Specimen(
             'Standard',
             _glide(
