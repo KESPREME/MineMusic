@@ -4,6 +4,7 @@
 // called, the words that find it, and the row that changes it. The pages are
 // built from these and so is search, so search cannot drift from the screen.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +12,7 @@ import '../../providers/theme_provider.dart';
 import '../../widgets/settings/items/about_items.dart';
 import '../../widgets/settings/items/appearance_items.dart';
 import '../../widgets/settings/items/artwork_items.dart';
+import '../../widgets/settings/items/lock_screen_items.dart';
 import '../../widgets/settings/items/lyrics_items.dart';
 import '../../widgets/settings/items/playback_items.dart';
 import '../../widgets/settings/items/root_rows.dart';
@@ -24,6 +26,7 @@ enum SettingsPageId {
   streaming('Streaming & data'),
   lyrics('Lyrics'),
   artwork('Artwork & motion'),
+  lockScreen('Lock screen'),
   storage('Downloads & storage'),
   about('About');
 
@@ -69,6 +72,10 @@ bool _glassTheme(BuildContext context) =>
 
 bool _materialYou(BuildContext context) =>
     context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
+
+/// The lock screen player is an Android screen.
+bool _android(BuildContext context) =>
+    defaultTargetPlatform == TargetPlatform.android;
 
 /// In the order the pages show them.
 final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
@@ -290,6 +297,27 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     title: 'Full-bleed artwork',
     keywords: ['Animated Cover Art', 'bleed artwork', 'full bleed'],
     builder: () => const FullBleedItem(),
+  ),
+
+  // ── Lock screen ───────────────────────────────────────────────────────
+  SettingItem(
+    'lock.player',
+    page: SettingsPageId.lockScreen,
+    title: 'Lock screen player',
+    keywords: [
+      'lockscreen', 'wake', 'now playing', 'full screen', 'always on',
+      'display over other apps', //
+    ],
+    visible: _android,
+    builder: () => const LockScreenPlayerItem(),
+  ),
+  SettingItem(
+    'lock.paused',
+    page: SettingsPageId.lockScreen,
+    title: 'Show while paused',
+    keywords: ['lockscreen', 'pause'],
+    visible: _android,
+    builder: () => const LockScreenPausedItem(),
   ),
 
   // ── Downloads & storage ───────────────────────────────────────────────

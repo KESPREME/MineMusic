@@ -10,6 +10,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'design/glass/chrome_glass.dart';
 import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
+import 'services/lock_screen/lock_screen_service.dart';
 import 'services/update/update_service.dart';
 import 'widgets/update/update_coordinator.dart';
 import 'services/session/session_store.dart';
@@ -196,6 +197,14 @@ void main() async {
             create: (context) => MusicProvider(
               accentController: context.read<AccentController>(),
             ),
+          ),
+          // The player over the lock screen (off by default): tells the native
+          // side its settings and the current lyrics.
+          Provider<LockScreenService>(
+            lazy: false,
+            create: (context) =>
+                LockScreenService(music: context.read<MusicProvider>())..start(),
+            dispose: (_, service) => service.dispose(),
           ),
           ChangeNotifierProvider(create: (context) => AuthService()),
           ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
