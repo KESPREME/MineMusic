@@ -168,19 +168,25 @@ class _Glyph extends CustomPainter {
   final Color color;
 
   // The triangle is two halves, each of which becomes one bar. The halves
-  // overlap by a hair, and their shared corners stay sharp.
+  // overlap at first, and their shared corners stay sharp. All upright edges
+  // stay upright, and each half stays the mirror of itself top to bottom.
   static const List<List<_Corner>> _play = [
-    [(.26, .16, .05), (.56, .3125, 0), (.56, .6875, 0), (.26, .84, .05)],
-    [(.55, .3074, 0), (.86, .465, .05), (.86, .535, .05), (.55, .6926, 0)],
+    [(.26, .16, .05), (.57, .3176, 0), (.57, .6824, 0), (.26, .84, .05)],
+    [(.54, .3024, 0), (.86, .465, .05), (.86, .535, .05), (.54, .6976, 0)],
   ];
   static const List<List<_Corner>> _pause = [
     [(.24, .18, .04), (.42, .18, .04), (.42, .82, .04), (.24, .82, .04)],
     [(.58, .18, .04), (.76, .18, .04), (.76, .82, .04), (.58, .82, .04)],
   ];
 
+  /// How far into the morph the halves begin to part. Until then they overlap,
+  /// so no seam shows down the triangle.
+  static const double _part = 0.15;
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = progress.value;
+    final apart = math.max(0.0, (t - _part) / (1 - _part));
     final path = Path();
     for (var half = 0; half < 2; half++) {
       final points = <Offset>[];
@@ -188,7 +194,14 @@ class _Glyph extends CustomPainter {
       for (var i = 0; i < 4; i++) {
         final (ax, ay, ar) = _play[half][i];
         final (bx, by, br) = _pause[half][i];
-        points.add(Offset(ax + (bx - ax) * t, ay + (by - ay) * t) * size.width);
+        // The edges the halves share: the right of the first, the left of the
+        // second.
+        final shared = half == 0 ? i == 1 || i == 2 : i == 0 || i == 3;
+        points.add(Offset(
+              ax + (bx - ax) * (shared ? apart : t),
+              ay + (by - ay) * t,
+            ) *
+            size.width);
         radii.add(math.max(0, ar + (br - ar) * t) * size.width);
       }
       _outline(path, points, radii);

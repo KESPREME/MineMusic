@@ -50,6 +50,7 @@ class M3SearchField extends StatefulWidget {
 class _M3SearchFieldState extends State<M3SearchField> {
   TextEditingController? _ownText;
   FocusNode? _ownFocus;
+  final ScrollController _scroll = ScrollController();
 
   TextEditingController get _text =>
       widget.controller ?? (_ownText ??= TextEditingController());
@@ -83,6 +84,7 @@ class _M3SearchFieldState extends State<M3SearchField> {
     widget.controller?.removeListener(_changed);
     _ownFocus?.dispose();
     _ownText?.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -128,31 +130,35 @@ class _M3SearchFieldState extends State<M3SearchField> {
           Expanded(
             // Outside the field's own node, so the hint names it even once
             // there is text.
-            child: Semantics(
-              label: widget.hint,
-              child: TextField(
-                controller: _text,
-                focusNode: _focus,
-                autofocus: widget.autofocus,
-                enabled: widget.enabled,
-                onChanged: widget.onChanged,
-                onSubmitted: widget.onSubmitted,
-                textInputAction: TextInputAction.search,
-                style: style.copyWith(
-                    color: widget.enabled ? scheme.onSurface : quiet),
-                decoration: InputDecoration(
-                  isCollapsed: true,
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  hint: ExcludeSemantics(
-                    child: Text(widget.hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style.copyWith(color: quiet)),
+            child: _EdgeFade(
+              scroll: _scroll,
+              child: Semantics(
+                label: widget.hint,
+                child: TextField(
+                  scrollController: _scroll,
+                  controller: _text,
+                  focusNode: _focus,
+                  autofocus: widget.autofocus,
+                  enabled: widget.enabled,
+                  onChanged: widget.onChanged,
+                  onSubmitted: widget.onSubmitted,
+                  textInputAction: TextInputAction.search,
+                  style: style.copyWith(
+                      color: widget.enabled ? scheme.onSurface : quiet),
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    hint: ExcludeSemantics(
+                      child: Text(widget.hint,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: style.copyWith(color: quiet)),
+                    ),
                   ),
                 ),
               ),
@@ -185,6 +191,61 @@ class _M3SearchFieldState extends State<M3SearchField> {
               (M3Corners.large - M3Corners.extraLarge) * shape),
           child: child,
         ),
+      ),
+    );
+  }
+}
+
+/// Fades the ends of text longer than the field, on the sides where there is
+/// more of it, so the end being typed at stays clear.
+class _EdgeFade extends StatelessWidget {
+  const _EdgeFade({required this.scroll, required this.child});
+
+  static const double _width = 18;
+
+  final ScrollController scroll;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    // Told after layout, so also when a longer text first overflows.
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        (context as Element).markNeedsBuild();
+        return false;
+      },
+      child: AnimatedBuilder(
+        animation: scroll,
+        child: child,
+        builder: (context, child) {
+          final at = scroll.hasClients && scroll.position.hasContentDimensions
+              ? scroll.position
+              : null;
+          final before = at != null && at.extentBefore > 0.5;
+          final after = at != null && at.extentAfter > 0.5;
+          // Only their alpha counts.
+          final solid = Theme.of(context).colorScheme.onSurface;
+          final clear = solid.withValues(alpha: 0);
+          return ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final edge = (_width / bounds.width).clamp(0.0, 0.5);
+              return LinearGradient(
+                begin: rtl ? Alignment.centerRight : Alignment.centerLeft,
+                end: rtl ? Alignment.centerLeft : Alignment.centerRight,
+                stops: [0, edge, 1 - edge, 1],
+                colors: [
+                  before ? clear : solid,
+                  solid,
+                  solid,
+                  after ? clear : solid,
+                ],
+              ).createShader(bounds);
+            },
+            child: child,
+          );
+        },
       ),
     );
   }

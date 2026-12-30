@@ -104,8 +104,13 @@ void main() {
     expect(tester.getRect(_tool('Like')).bottom, lessThanOrEqualTo(640 - 24));
   });
 
-  testWidgets('too many actions scroll, at text x1.3', (tester) async {
-    for (final docked in [false, true]) {
+  testWidgets('what does not fit goes behind one whole button, at text x1.3',
+      (tester) async {
+    for (final (docked, rtl) in [
+      (false, false),
+      (true, false),
+      (false, true),
+    ]) {
       final actions = _actions(extra: 8);
       await pumpHost(
         tester,
@@ -113,8 +118,18 @@ void main() {
             ? M3Toolbar.docked(actions: actions)
             : M3Toolbar.floating(actions: actions)),
         textScale: 1.3,
+        rtl: rtl,
       );
       expect(tester.takeException(), isNull);
+      final more = tester.getRect(find.byKey(M3Toolbar.moreKey));
+      final pill = tester.getRect(_surface);
+      expect(more.size, const Size(48, 48));
+      expect(pill.contains(more.topLeft) && pill.contains(more.bottomRight),
+          isTrue);
+      expect(more.center.dx > 180, !rtl, reason: 'at the end');
+      expect(_tool('Extra 7'), findsNothing);
+      await tester.tap(find.byKey(M3Toolbar.moreKey));
+      await tester.pumpAndSettle();
       expect(tester.getRect(_surface).right, lessThanOrEqualTo(360));
       expect(tester.getSize(_tool('Share')), const Size(48, 48));
       await tester.ensureVisible(_tool('Extra 7'));

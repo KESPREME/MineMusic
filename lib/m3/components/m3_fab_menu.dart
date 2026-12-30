@@ -7,6 +7,7 @@ import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
 import 'm3_press.dart';
+import 'm3_tone.dart';
 
 @immutable
 class M3FabMenuItem {
@@ -275,7 +276,7 @@ class _M3FabMenuState extends State<M3FabMenu> with TickerProviderStateMixin {
               builder: (context, pressed, _) => DecoratedBox(
                 decoration: ShapeDecoration(
                     color: colors.primaryContainer,
-                    shape: const StadiumBorder()),
+                    shape: StadiumBorder(side: m3FloatingEdge(colors))),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
                   child: Padding(

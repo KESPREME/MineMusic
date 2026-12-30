@@ -92,6 +92,30 @@ void main() {
     );
   });
 
+  testWidgets('the glyph parts without a seam and stays even', (tester) async {
+    final at = ValueNotifier(0.0);
+    addTearDown(at.dispose);
+    await tester.pumpWidget(app(M3PlayPauseGlyph(
+        progress: at, color: const Color(0xFFFFFFFF), size: 100)));
+    for (var i = 0; i <= 50; i++) {
+      final t = at.value = i / 50;
+      final glyph = _path(tester);
+      if (t < 0.15) {
+        for (var x = 45.0; x < 65; x += 0.25) {
+          expect(glyph.contains(Offset(x, 50)), isTrue, reason: 't $t, x $x');
+        }
+      }
+      // Each half mirrors itself top to bottom, so no bar ever leans.
+      for (var x = 25.5; x < 86; x += 2) {
+        for (var y = 14.5; y < 50; y += 2) {
+          expect(glyph.contains(Offset(x, y)),
+              glyph.contains(Offset(x, 100 - y)),
+              reason: 't $t at $x, $y');
+        }
+      }
+    }
+  });
+
   testWidgets('morphing and pressing paint, they never lay out', (
     tester,
   ) async {

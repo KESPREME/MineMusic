@@ -34,6 +34,27 @@ enum M3Tone {
       };
 }
 
+/// [ink] stepped back for a second line on [fill]: 80 %, or as much more as it
+/// takes to keep the text readable (4.5 to 1).
+Color m3QuietOn(Color fill, Color ink) {
+  final ground = fill.computeLuminance();
+  for (var alpha = 0.8; alpha < 1; alpha += 0.02) {
+    final shown = Color.alphaBlend(ink.withValues(alpha: alpha), fill);
+    final text = shown.computeLuminance();
+    final (light, dark) = text > ground ? (text, ground) : (ground, text);
+    if ((light + 0.05) / (dark + 0.05) >= 4.5) return shown;
+  }
+  return ink;
+}
+
+/// A hairline round what floats, only on pure black, where a shadow cannot be
+/// seen.
+BorderSide m3FloatingEdge(ColorScheme scheme) =>
+    scheme.brightness == Brightness.dark &&
+            scheme.surface.computeLuminance() == 0
+        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.28))
+        : BorderSide.none;
+
 /// The fill of a control that cannot be used.
 Color m3DisabledContainer(ColorScheme scheme) =>
     scheme.onSurface.withValues(alpha: 0.12);

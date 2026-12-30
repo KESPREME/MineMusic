@@ -216,6 +216,26 @@ void main() {
     expect(radius, 28);
   });
 
+  testWidgets('half open, no row runs through the system buttons',
+      (tester) async {
+    await _open(tester, expandable: true);
+    final paint = tester.widget<CustomPaint>(_surface);
+    final box = tester.renderObject<RenderBox>(_surface);
+    final top = tester.getTopLeft(_surface).dy;
+    final canvas = TestRecordingCanvas();
+    paint.foregroundPainter!.paint(canvas, box.size);
+    final bar = (canvas.invocations.last.invocation.positionalArguments.first
+            as Rect)
+        .translate(0, top);
+    expect(bar.bottom, closeTo(_screen, 0.5));
+    expect(bar.top, closeTo(_screen - 16, 0.5));
+
+    await _drag(tester, _handle(tester), -400);
+    expect(tester.widget<CustomPaint>(_surface).foregroundPainter, isNull);
+    expect(tester.getRect(find.byType(ListView)).bottom,
+        lessThanOrEqualTo(_screen - 16));
+  });
+
   testWidgets('the list grows the sheet first and scrolls only then',
       (tester) async {
     await _open(tester, expandable: true);

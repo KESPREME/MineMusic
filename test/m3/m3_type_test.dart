@@ -44,10 +44,16 @@ void main() {
       final styles = all(theme);
       for (var i = 0; i < styles.length; i++) {
         final s = styles[i];
-        final weight = !heavier ? weights[i] : (weights[i] == 400 ? 500 : 700);
+        // Display and headline: 600, and tighter.
+        final loud = heavier && i < 6;
+        final weight = !heavier
+            ? weights[i]
+            : loud
+                ? 600
+                : (weights[i] == 400 ? 500 : 700);
         expect(s.fontSize, sizes[i], reason: '$name $i');
         expect(s.fontSize! * s.height!, closeTo(lines[i], 0.01));
-        expect(s.letterSpacing, tracking[i]);
+        expect(s.letterSpacing, loud ? -0.5 : tracking[i]);
         expect(s.fontWeight!.value, weight, reason: '$name $i');
         expect(axis(s, 'wght'), weight, reason: 'the variable axis');
         expect(axis(s, 'opsz'), sizes[i]);

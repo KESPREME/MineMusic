@@ -11,6 +11,7 @@ import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
 import 'm3_play_pause.dart';
 import 'm3_press.dart';
+import 'm3_tone.dart';
 
 /// The playing song in one strip: cover, names, play, next and a thin line of
 /// progress. Looks only; put it in an `M3AlbumTheme` to tint it by the cover.
@@ -181,8 +182,9 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
                   widget.artist,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: type.baseline.bodySmall!
-                      .copyWith(color: colors.onPrimaryContainer),
+                  style: type.baseline.bodySmall!.copyWith(
+                      color: m3QuietOn(
+                          colors.primaryContainer, colors.onPrimaryContainer)),
                 ),
               ],
             ),
@@ -192,7 +194,9 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
     );
 
     final content = DecoratedBox(
-      decoration: ShapeDecoration(color: colors.primaryContainer, shape: shape),
+      decoration: ShapeDecoration(
+          color: colors.primaryContainer,
+          shape: shape.copyWith(side: m3FloatingEdge(colors))),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

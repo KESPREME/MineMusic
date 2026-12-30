@@ -4,6 +4,7 @@ import '../motion/m3_spring_builder.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_haptics.dart';
 import 'm3_press.dart';
+import 'm3_tone.dart';
 
 /// One button of an [M3Toolbar]. With [selected] set it is a toggle.
 @immutable
@@ -24,7 +25,8 @@ class M3ToolbarAction {
 }
 
 /// The actions of a page, as a floating pill or docked to the bottom edge.
-/// Takes the system inset itself. Actions that do not fit scroll.
+/// Takes the system inset itself. Actions that do not fit go into a menu behind
+/// one button at the end.
 class M3Toolbar extends StatelessWidget {
   const M3Toolbar.floating({
     super.key,
@@ -43,6 +45,9 @@ class M3Toolbar extends StatelessWidget {
   }) : docked = true;
 
   static const Key surfaceKey = ValueKey('m3-toolbar-surface');
+  static const Key moreKey = ValueKey('m3-toolbar-more');
+
+  static const double _button = 48;
 
   final List<M3ToolbarAction> actions;
 
@@ -65,9 +70,18 @@ class M3Toolbar extends StatelessWidget {
             ? colors.surfaceContainer
             : colors.surfaceContainerHigh;
     final inset = MediaQuery.paddingOf(context).bottom;
-    final buttons = [
-      for (final action in actions) _Button(action: action, vibrant: vibrant)
-    ];
+    // The buttons for [width], with what does not fit behind the last one.
+    List<Widget> fitted(double width, double gap) {
+      final room = ((width + gap) / (_button + gap)).floor();
+      final shown =
+          room >= actions.length ? actions.length : (room < 1 ? 0 : room - 1);
+      return [
+        for (final action in actions.take(shown))
+          _Button(action: action, vibrant: vibrant),
+        if (shown < actions.length)
+          _More(actions: actions.sublist(shown), vibrant: vibrant),
+      ];
+    }
 
     final Widget bar;
     if (docked) {
@@ -80,15 +94,9 @@ class M3Toolbar extends StatelessWidget {
             children: [
               Expanded(
                 child: LayoutBuilder(
-                  builder: (context, box) => SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: box.maxWidth),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: buttons,
-                      ),
-                    ),
+                  builder: (context, box) => Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: fitted(box.maxWidth, 0),
                   ),
                 ),
               ),
@@ -108,15 +116,16 @@ class M3Toolbar extends StatelessWidget {
                 key: surfaceKey,
                 color: color,
                 elevation: 3,
-                shape: const StadiumBorder(),
+                shape: StadiumBorder(side: m3FloatingEdge(colors)),
                 clipBehavior: Clip.antiAlias,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+                child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 4,
-                    children: buttons,
+                  child: LayoutBuilder(
+                    builder: (context, box) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: fitted(box.maxWidth, 4),
+                    ),
                   ),
                 ),
               ),
@@ -142,8 +151,52 @@ class M3Toolbar extends StatelessWidget {
   }
 }
 
+/// The actions that did not fit, in a menu.
+class _More extends StatelessWidget {
+  const _More({required this.actions, required this.vibrant});
+
+  final List<M3ToolbarAction> actions;
+  final bool vibrant;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return MenuAnchor(
+      style: MenuStyle(
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(M3Corners.large),
+          side: m3FloatingEdge(colors),
+        )),
+      ),
+      menuChildren: [
+        for (final action in actions)
+          MenuItemButton(
+            key: ValueKey('m3-tool-${action.label}'),
+            onPressed: action.onTap,
+            leadingIcon: Icon(action.selected ?? false
+                ? action.selectedIcon ?? action.icon
+                : action.icon),
+            trailingIcon: action.selected ?? false
+                ? const Icon(Icons.check_rounded)
+                : null,
+            child: Text(action.label),
+          ),
+      ],
+      builder: (context, menu, _) => _Button(
+        key: M3Toolbar.moreKey,
+        vibrant: vibrant,
+        action: M3ToolbarAction(
+          icon: Icons.more_vert_rounded,
+          label: 'More',
+          onTap: () => menu.isOpen ? menu.close() : menu.open(),
+        ),
+      ),
+    );
+  }
+}
+
 class _Button extends StatelessWidget {
-  const _Button({required this.action, required this.vibrant});
+  const _Button({super.key, required this.action, required this.vibrant});
 
   final M3ToolbarAction action;
   final bool vibrant;

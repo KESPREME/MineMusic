@@ -29,14 +29,19 @@ class M3Type {
 
   static TextTheme _scale(Color color, bool loud) {
     // The emphasized weights are one or two steps up: 400 to 500, 500 to 700.
+    // Display and headline styles go to 600 and sit tighter.
     TextStyle s(double size, double line, double tracking, int weight,
             {bool round = false}) =>
         _style(
           color: color,
           size: size,
           line: line,
-          tracking: tracking,
-          weight: !loud ? weight : (weight == 400 ? 500 : 700),
+          tracking: loud && round ? -0.5 : tracking,
+          weight: !loud
+              ? weight
+              : round
+                  ? 600
+                  : (weight == 400 ? 500 : 700),
           roundness: loud && round ? 100 : 0,
         );
 

@@ -379,6 +379,15 @@ class _M3SheetState extends State<M3Sheet>
                       above: above,
                       below: _tail,
                     ),
+                    // Half open, the list runs on below the screen. It must
+                    // not run through the system's buttons on its way.
+                    foregroundPainter: expandable && sink > 0
+                        ? _BarCover(
+                            color: colors.surfaceContainerLow,
+                            bar: media.padding.bottom,
+                            below: sink,
+                          )
+                        : null,
                     child: child,
                   ),
                 ),
@@ -453,6 +462,45 @@ class _Surface extends CustomPainter {
       radius != old.radius ||
       above != old.above ||
       below != old.below;
+}
+
+/// The sheet's colour over the strip the system bar takes, with a short fade
+/// above it.
+class _BarCover extends CustomPainter {
+  _BarCover({required this.color, required this.bar, required this.below});
+
+  static const double _fade = 16;
+
+  final Color color;
+  final double bar;
+
+  /// How much of the sheet is off the bottom of the screen.
+  final double below;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (bar <= 0) return;
+    final bottom = size.height - below;
+    final top = bottom - bar;
+    if (top - _fade < 0) return;
+    final fade = Rect.fromLTRB(0, top - _fade, size.width, top);
+    canvas
+      ..drawRect(
+        fade,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0), color],
+          ).createShader(fade),
+      )
+      ..drawRect(Rect.fromLTRB(0, top, size.width, bottom),
+          Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_BarCover old) =>
+      color != old.color || bar != old.bar || below != old.below;
 }
 
 /// Hands drags to the sheet first: it grows before the list scrolls, and

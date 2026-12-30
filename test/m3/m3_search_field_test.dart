@@ -62,4 +62,19 @@ void main() {
     expect(find.bySemanticsLabel('Clear'), findsOneWidget);
     handle.dispose();
   });
+
+  testWidgets('fades only the ends that hide text', (tester) async {
+    final text = TextEditingController(text: 'short');
+    addTearDown(text.dispose);
+    await tester.pumpWidget(host(M3SearchField(hint: 'Find', controller: text)));
+    await tester.pumpAndSettle();
+    final scroll =
+        tester.widget<TextField>(find.byType(TextField)).scrollController!;
+    expect(scroll.position.extentAfter, 0);
+    text.text = 'long query ' * 20;
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    expect(find.byType(ShaderMask), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

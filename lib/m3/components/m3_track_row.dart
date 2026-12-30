@@ -12,6 +12,7 @@ import '../tokens/m3_haptics.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
 import 'm3_press.dart';
+import 'm3_tone.dart';
 
 /// Where a row sits in its group, which decides its corners.
 enum M3RowPosition {
@@ -533,8 +534,11 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
 
   Widget _content(BuildContext context, ColorScheme scheme, Color ink) {
     final type = M3Type.of(context);
-    final quiet =
-        widget.current || widget.selected ? ink : scheme.onSurfaceVariant;
+    final quiet = widget.selected
+        ? m3QuietOn(scheme.secondaryContainer, ink)
+        : widget.current
+            ? m3QuietOn(scheme.primaryContainer, ink)
+            : scheme.onSurfaceVariant;
     final actions = {
       for (final a in [widget.startAction, widget.endAction])
         if (a != null) CustomSemanticsAction(label: a.label): a.onCommit,
