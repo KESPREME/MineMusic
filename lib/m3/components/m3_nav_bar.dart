@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../services/screen_reader.dart';
 import '../motion/m3_spring.dart';
 import '../motion/m3_spring_builder.dart';
 import '../player/m3_flight.dart';
@@ -350,6 +351,16 @@ class _M3BottomStackState extends State<M3BottomStack>
   late final M3Spring _away = M3Spring(vsync: this);
   bool _hidden = false;
 
+  @override
+  void initState() {
+    super.initState();
+    ScreenReader.instance.changes.addListener(_onReader);
+  }
+
+  void _onReader() {
+    if (ScreenReader.instance.isOn(context)) _hide(false);
+  }
+
   void _hide(bool hidden) {
     if (hidden == _hidden) return;
     _hidden = hidden;
@@ -366,7 +377,7 @@ class _M3BottomStackState extends State<M3BottomStack>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.accessibleNavigationOf(context)) _hide(false);
+    _onReader();
   }
 
   @override
@@ -379,6 +390,7 @@ class _M3BottomStackState extends State<M3BottomStack>
 
   @override
   void dispose() {
+    ScreenReader.instance.changes.removeListener(_onReader);
     _away.dispose();
     super.dispose();
   }
@@ -387,7 +399,7 @@ class _M3BottomStackState extends State<M3BottomStack>
     final metrics = notification.metrics;
     if (!widget.hideOnScroll ||
         metrics.axis != Axis.vertical ||
-        MediaQuery.accessibleNavigationOf(context)) {
+        ScreenReader.instance.isOn(context)) {
       return false;
     }
     if (notification is UserScrollNotification) {

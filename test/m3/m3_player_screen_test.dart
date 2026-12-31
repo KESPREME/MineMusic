@@ -18,6 +18,7 @@ import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/audio_output_service.dart';
 import 'package:palette_generator/palette_generator.dart';
+import 'package:music_streaming_app/services/screen_reader.dart';
 import 'package:provider/provider.dart';
 
 import 'host.dart';
@@ -458,6 +459,33 @@ void main() {
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         moreOrLessEquals(shown.top, epsilon: 1));
+  });
+
+  testWidgets('a screen reader keeps the controls; other services do not',
+      (tester) async {
+    ScreenReader.instance.debugSet(false);
+    addTearDown(() => ScreenReader.instance.debugSet(null));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final player = _Player()..playing = true;
+    await _open(tester, player: player);
+    await tester.tap(find.text('Lyrics'));
+    await frames(tester);
+    final shown = tester.getRect(find.byType(M3PlayPause)).top;
+    await tester.pump(const Duration(seconds: 5));
+    await frames(tester);
+    expect(tester.getRect(find.byType(M3PlayPause)).top, greaterThan(shown + 50));
+
+    ScreenReader.instance.debugSet(true);
+    await frames(tester);
+    expect(tester.getRect(find.byType(M3PlayPause)).top,
+        moreOrLessEquals(shown, epsilon: 1));
+    await tester.pump(const Duration(seconds: 6));
+    await frames(tester);
+    expect(tester.getRect(find.byType(M3PlayPause)).top,
+        moreOrLessEquals(shown, epsilon: 1));
   });
 
   testWidgets('reduced motion changes views at once', (tester) async {

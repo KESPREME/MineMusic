@@ -13,6 +13,7 @@ import '../../services/lyrics/lyric_clock.dart';
 import '../../services/lyrics/lyric_sub_line.dart';
 import '../../services/lyrics/lyric_sweep.dart';
 import '../../services/lyrics/lyrics_translation_service.dart';
+import '../../services/screen_reader.dart';
 import '../../widgets/lyric_line/lyric_line_geometry.dart'
     show readsFromRight;
 import '../components/m3_empty.dart';
@@ -153,6 +154,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
   void initState() {
     super.initState();
     _sub.addListener(_onSub);
+    ScreenReader.instance.changes.addListener(_onReader);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = _provider;
       if (!mounted || provider == null || provider.currentTrack == null) return;
@@ -165,6 +167,20 @@ class _M3LyricsViewState extends State<M3LyricsView>
     });
   }
 
+  /// A screen reader turned on or off while the words are up.
+  void _onReader() {
+    final reader = ScreenReader.instance.isOn(context);
+    if (reader == _reader) return;
+    setState(() => _reader = reader);
+    if (reader) {
+      _resumeTimer?.cancel();
+    } else if (_followsSong) {
+      _travelSoon();
+    } else {
+      _armResume();
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -174,7 +190,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
       _provider = provider..addListener(_onProvider);
       _adopt();
     }
-    _reader = MediaQuery.accessibleNavigationOf(context);
+    _reader = ScreenReader.instance.isOn(context);
     final ticking = TickerMode.valuesOf(context).enabled;
     if (ticking != _ticking) {
       _ticking = ticking;
@@ -199,6 +215,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   @override
   void dispose() {
+    ScreenReader.instance.changes.removeListener(_onReader);
     if (_listening) widget.clock.removeListener(_onClock);
     _provider?.removeListener(_onProvider);
     _resumeTimer?.cancel();

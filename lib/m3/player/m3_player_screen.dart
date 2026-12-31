@@ -14,6 +14,7 @@ import '../../services/audio_output_service.dart';
 import '../../services/canvas_video_manager.dart';
 import '../../services/lyrics/lyric_clock.dart';
 import '../../services/lyrics/lyric_clock_feed.dart';
+import '../../services/screen_reader.dart';
 import '../../widgets/artist_picker_sheet.dart';
 import '../../widgets/song_sheet_plan.dart';
 import '../../widgets/themed_album_detail_screen.dart';
@@ -127,11 +128,21 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   Object? _handover;
 
   @override
+  void initState() {
+    super.initState();
+    ScreenReader.instance.changes.addListener(_onReader);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _motion = M3Motion.of(context);
-    final talkBack = MediaQuery.accessibleNavigationOf(context);
     if (_provider == null) _bind(context.read<MusicProvider>());
+    _onReader();
+  }
+
+  void _onReader() {
+    final talkBack = ScreenReader.instance.isOn(context);
     if (talkBack != _talkBack) {
       _talkBack = talkBack;
       _syncIdle();
@@ -183,6 +194,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
   @override
   void dispose() {
+    ScreenReader.instance.changes.removeListener(_onReader);
     _idle?.cancel();
     _provider?.removeListener(_onProvider);
     _positions?.cancel();

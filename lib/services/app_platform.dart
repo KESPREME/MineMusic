@@ -154,20 +154,48 @@ class AppPlatform {
     }
   }
 
+  static void Function(int status)? _onThermal;
+  static void Function(bool on)? _onScreenReader;
+
   /// Calls [listener] with the status each time the host reports a change
-  /// (`thermalChanged`), until it is replaced or cleared with null. The host
-  /// pushes nothing else on this channel, so this holds its one handler.
+  /// (`thermalChanged`), until it is replaced or cleared with null.
   static void listenForThermalChanges(void Function(int status)? listener) {
+    _onThermal = listener;
+    _listen();
+  }
+
+  /// Whether a screen reader is exploring by touch. Null when the host cannot
+  /// say.
+  static Future<bool?> screenReader() async {
     try {
-      channel.setMethodCallHandler(listener == null
-          ? null
-          : (call) async {
-              final status = call.arguments;
-              if (call.method == 'thermalChanged' && status is int) {
-                listener(status);
-              }
-              return null;
-            });
+      return await channel.invokeMethod<bool>('screenReader');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// As [listenForThermalChanges], for `screenReaderChanged`.
+  static void listenForScreenReaderChanges(void Function(bool on)? listener) {
+    _onScreenReader = listener;
+    _listen();
+  }
+
+  /// The channel has one handler for everything the host pushes.
+  static void _listen() {
+    try {
+      channel.setMethodCallHandler(
+          _onThermal == null && _onScreenReader == null
+              ? null
+              : (call) async {
+                  final value = call.arguments;
+                  if (call.method == 'thermalChanged' && value is int) {
+                    _onThermal?.call(value);
+                  } else if (call.method == 'screenReaderChanged' &&
+                      value is bool) {
+                    _onScreenReader?.call(value);
+                  }
+                  return null;
+                });
     } catch (_) {
       // No binding yet (a plain test): there is no host to hear from.
     }

@@ -8,6 +8,7 @@ import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/lyrics/lyric_clock.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_translation_service.dart';
+import 'package:music_streaming_app/services/screen_reader.dart';
 import 'package:music_streaming_app/widgets/lyric_line/lyric_gap_dots.dart';
 import 'package:music_streaming_app/widgets/lyric_line/lyric_line.dart';
 import 'package:provider/provider.dart';
@@ -311,6 +312,34 @@ void main() {
     await tester.tap(find.text('Current line'));
     await tester.pumpAndSettle();
     expect(_top(tester, 4), moreOrLessEquals(_anchor, epsilon: 1));
+  });
+
+  testWidgets('a service that is no screen reader leaves the words following',
+      (tester) async {
+    ScreenReader.instance.debugSet(false);
+    addTearDown(() => ScreenReader.instance.debugSet(null));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final provider = _Provider(_lines(40));
+    await _start(tester, provider, clock);
+    await _sing(tester, clock, 4);
+    expect(_top(tester, 4), moreOrLessEquals(_anchor, epsilon: 1));
+    expect(find.text('Current line'), findsNothing);
+
+    // Turned on while the words are up.
+    ScreenReader.instance.debugSet(true);
+    await tester.pumpAndSettle();
+    final held = _top(tester, 6);
+    await _sing(tester, clock, 6);
+    expect(_top(tester, 6), moreOrLessEquals(held, epsilon: 1));
+    expect(find.text('Current line'), findsOneWidget);
+
+    // And off again: back with the song.
+    ScreenReader.instance.debugSet(false);
+    await tester.pumpAndSettle();
+    expect(_top(tester, 6), moreOrLessEquals(_anchor, epsilon: 1));
   });
 
   testWidgets('another song starts over', (tester) async {

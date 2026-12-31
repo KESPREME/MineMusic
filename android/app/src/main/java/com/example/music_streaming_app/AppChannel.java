@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.provider.Settings;
+import android.view.accessibility.AccessibilityManager;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
@@ -30,7 +31,9 @@ import io.flutter.plugin.common.MethodChannel;
  * version, the ABIs, "may this app install APKs", the install hand-off, moving
  * the task to the background instead of finishing it, how hot the phone is
  * ("thermalStatus", then "thermalChanged" pushed to Dart; see thermal_service.dart),
- * and the wallpaper's colours ("systemPalette").
+ * whether a screen reader explores by touch ("screenReader", then
+ * "screenReaderChanged"; see screen_reader.dart), and the wallpaper's colours
+ * ("systemPalette").
  *
  * Every method is defensive; nothing here is allowed to throw into Dart.
  */
@@ -46,6 +49,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
     /** Non-null while this activity listens to the OS for thermal changes. */
     private PowerManager.OnThermalStatusChangedListener thermalListener;
 
+    /** Non-null while this activity listens for a screen reader. */
+    private AccessibilityManager.TouchExplorationStateChangeListener readerListener;
+
     private AppChannel(Activity activity, MethodChannel channel) {
         this.activity = activity;
         this.channel = channel;
@@ -56,11 +62,13 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
         AppChannel handler = new AppChannel(activity, channel);
         channel.setMethodCallHandler(handler);
         handler.watchThermalStatus();
+        handler.watchScreenReader();
         return handler;
     }
 
     /** The activity is going away: stop listening, so nothing outlives it. */
     void dispose() {
+        unwatchScreenReader();
         PowerManager.OnThermalStatusChangedListener listener = thermalListener;
         thermalListener = null;
         if (listener == null) return;
@@ -83,6 +91,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                     break;
                 case "thermalStatus":
                     result.success(thermalStatus());
+                    break;
+                case "screenReader":
+                    result.success(accessibility().isTouchExplorationEnabled());
                     break;
                 case "systemPalette":
                     result.success(systemPalette());
@@ -183,6 +194,40 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
         if (thermalListener == null) return; // disposed while this was queued
         try {
             channel.invokeMethod("thermalChanged", status);
+        } catch (Throwable ignored) {
+            // The engine is gone; there is nobody to tell.
+        }
+    }
+
+    private AccessibilityManager accessibility() {
+        return (AccessibilityManager) activity.getSystemService(Context.ACCESSIBILITY_SERVICE);
+    }
+
+    /** As for the heat: every change, and the answer as it is now. */
+    private void watchScreenReader() {
+        try {
+            readerListener = this::pushScreenReader;
+            accessibility().addTouchExplorationStateChangeListener(readerListener);
+            pushScreenReader(accessibility().isTouchExplorationEnabled());
+        } catch (Throwable t) {
+            readerListener = null;
+        }
+    }
+
+    private void unwatchScreenReader() {
+        AccessibilityManager.TouchExplorationStateChangeListener listener = readerListener;
+        readerListener = null;
+        if (listener == null) return;
+        try {
+            accessibility().removeTouchExplorationStateChangeListener(listener);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void pushScreenReader(boolean on) {
+        if (readerListener == null) return;
+        try {
+            channel.invokeMethod("screenReaderChanged", on);
         } catch (Throwable ignored) {
             // The engine is gone; there is nobody to tell.
         }

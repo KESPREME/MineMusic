@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/m3/components/m3_mini_player.dart';
 import 'package:music_streaming_app/m3/components/m3_nav_bar.dart';
 
+import 'package:music_streaming_app/services/screen_reader.dart';
+
 import 'host.dart';
 
 const _destinations = [
@@ -161,6 +163,28 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(accessibleNavigation: true);
     await tester.pump();
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(_rect(tester, M3NavBar).bottom, 640);
+  });
+
+  testWidgets('a service that is no screen reader does not keep it there',
+      (tester) async {
+    ScreenReader.instance.debugSet(false);
+    addTearDown(() => ScreenReader.instance.debugSet(null));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpHost(tester, _stack());
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(_rect(tester, M3NavBar).top, greaterThanOrEqualTo(640));
+
+    // A reader turned on brings it back, with no touch of the page.
+    ScreenReader.instance.debugSet(true);
+    await tester.pumpAndSettle();
+    expect(_rect(tester, M3NavBar).bottom, 640);
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(_rect(tester, M3NavBar).bottom, 640);
