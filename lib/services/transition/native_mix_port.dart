@@ -5,13 +5,13 @@
 // TransitionHooks stay exactly as they were (the legacy two-deck path, and every test written
 // against it), and the native path is one more, optional collaborator.
 //
-// The flag. The native path is OFF unless the app is built with
+// The flag. The native path is ON in every release and profile build, however it was built: a
+// release must not depend on someone remembering a build argument. Debug builds and tests keep it
+// off unless they ask:
 //
 //   flutter run --dart-define=AUTOMIX_NATIVE=true
 //
-// A dart-define and not a setting: it is a developer switch for the device runs of spikes S1-S4
-// (PLAN section 4), it changes nothing visible, and an app built without it cannot reach the
-// native path at all. The orchestrator flips the default after measuring.
+// `--dart-define=AUTOMIX_NATIVE=false` takes it out of any build.
 
 import 'package:flutter/foundation.dart' show immutable;
 
@@ -19,7 +19,10 @@ import 'native_mixer.dart';
 import 'mix_plan.dart';
 
 /// Whether this build routes transitions through the native mixer when it can.
-const bool kAutomixNative = bool.fromEnvironment('AUTOMIX_NATIVE');
+const bool kAutomixNative = bool.fromEnvironment(
+  'AUTOMIX_NATIVE',
+  defaultValue: bool.fromEnvironment('dart.vm.product') || bool.fromEnvironment('dart.vm.profile'),
+);
 
 /// Whether this build turns the native PCM dump on at startup (`--dart-define=AUTOMIX_DUMP=true`): the
 /// PCM each sink receives goes to `<cache>/mixdump`, the rendered mixes to `<cache>/mixdump/render`.
