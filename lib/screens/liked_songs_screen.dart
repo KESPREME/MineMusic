@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/navigation/sheet_stack.dart';
 import '../models/track.dart';
 import '../presentation/liked/liked_songs_query.dart';
+import '../presentation/liked/liked_view.dart';
 import '../providers/music_provider.dart';
 import '../theme/amoled_theme.dart';
 import '../widgets/collection/collection_kit.dart';
@@ -56,6 +57,8 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
   final Set<String> _selected = {};
 
   bool get _selecting => _selected.isNotEmpty;
+
+  final _view = LikedView();
 
   @override
   void initState() {
@@ -268,16 +271,13 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
     bool downloaded(String id) => provider.isTrackDownloadedSync(id);
 
     // Drop selections that are no longer liked (removed elsewhere).
-    final likedIds = {for (final t in liked) t.id};
+    final likedIds = _view.ids(liked);
     _selected.removeWhere((id) => !likedIds.contains(id));
 
-    final visible = applyLikedQuery(
-      liked,
-      _query,
-      playCounts: _query.sort == LikedSort.mostPlayed ? provider.listeningStats.playCounts() : const {},
-      isDownloaded: downloaded,
-    );
-    final chips = likedFilterChips(liked, isDownloaded: downloaded);
+    final visible = _view.visible(liked, _query,
+        stats: () => provider.listeningStats, isDownloaded: downloaded);
+    final chips = _view.chips(liked, downloaded);
+    Map<String, int>? rows;
     final collectionActive = ourContext && currentId != null && likedIds.contains(currentId);
     final top = MediaQuery.paddingOf(context).top;
     final amoled = AmoledTheme.isOn(context);
@@ -321,7 +321,7 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
                 physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                 slivers: [
                   SliverToBoxAdapter(child: SizedBox(height: top + 64)),
-                  SliverToBoxAdapter(child: _Hero(tracks: liked)),
+                  SliverToBoxAdapter(child: _Hero(count: liked.length, duration: _view.duration(liked))),
                   if (liked.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
@@ -450,8 +450,7 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
                                 childCount: visible.length,
                                 findChildIndexCallback: (key) {
                                   if (key is! ValueKey<String>) return null;
-                                  final i = visible.indexWhere((t) => 'liked_${t.id}' == key.value);
-                                  return i < 0 ? null : i;
+                                  return (rows ??= _view.rows(visible))[key.value];
                                 },
                               ),
                             ),
@@ -628,14 +627,14 @@ class _GradientGlyph extends CustomPainter {
 }
 
 class _Hero extends StatelessWidget {
-  const _Hero({required this.tracks});
+  const _Hero({required this.count, required this.duration});
 
-  final List<Track> tracks;
+  final int count;
+  final String? duration;
 
   @override
   Widget build(BuildContext context) {
-    final n = tracks.length;
-    final duration = formatCollectionDuration(tracks);
+    final n = this.count;
     final count = n == 1 ? '1 song' : '$n songs';
     return Padding(
       padding: const EdgeInsets.fromLTRB(CollectionStyle.gutter, 4, CollectionStyle.gutter, 20),

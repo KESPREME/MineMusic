@@ -8,9 +8,11 @@ import '../theme/app_font.dart';
 import '../design/tokens/motion.dart';
 import '../services/search_history_store.dart';
 import '../providers/music_provider.dart';
+import '../models/playlist.dart';
 import '../models/track.dart';
 import '../models/search_history_entry.dart';
 import '../utils/color_utils.dart';
+import '../utils/last_result.dart';
 import '../widgets/search_result_row.dart';
 import '../widgets/search_skeleton.dart';
 import '../widgets/search_glass_pills.dart';
@@ -855,7 +857,7 @@ class _SearchScreenState extends State<SearchScreen>
 }
 
 /// On-device library scope: local tracks + user playlists, same row language.
-class _LibraryScopeBody extends StatelessWidget {
+class _LibraryScopeBody extends StatefulWidget {
   final String query;
   final void Function(Widget screen) onPushDetail;
 
@@ -863,72 +865,88 @@ class _LibraryScopeBody extends StatelessWidget {
       {super.key, required this.query, required this.onPushDetail});
 
   @override
+  State<_LibraryScopeBody> createState() => _LibraryScopeBodyState();
+}
+
+class _LibraryScopeBodyState extends State<_LibraryScopeBody> {
+  final _tracks = LastResult<List<Track>>();
+  final _playlists = LastResult<List<Playlist>>();
+
+  @override
   Widget build(BuildContext context) {
-    return Consumer<MusicProvider>(
-      builder: (context, provider, child) {
-        final q = query.trim().toLowerCase();
-        if (q.isEmpty) {
-          return _SearchIdleView(
-            icon: Icons.library_music_outlined,
-            message: 'Search your downloads and playlists',
-            bottomClearance: _chromeClearance(context),
-          );
-        }
-        final tracks = provider.localTracks
+    final query = widget.query;
+    final onPushDetail = widget.onPushDetail;
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      return _SearchIdleView(
+        icon: Icons.library_music_outlined,
+        message: 'Search your downloads and playlists',
+        bottomClearance: _chromeClearance(context),
+      );
+    }
+    // Selected, not watched, and filtered only when the library or the words
+    // change.
+    final local = context
+        .select<MusicProvider, List<Track>>((p) => p.localTracks);
+    final mine = context
+        .select<MusicProvider, List<Playlist>>((p) => p.userPlaylists);
+    final (current, playing) = context.select<MusicProvider, (Track?, bool)>(
+        (p) => (p.currentTrack, p.isPlaying));
+    final provider = context.read<MusicProvider>();
+    final tracks = _tracks.of(
+        local,
+        [q],
+        () => local
             .where((t) =>
                 t.trackName.toLowerCase().contains(q) ||
                 t.artistName.toLowerCase().contains(q) ||
                 t.albumName.toLowerCase().contains(q))
-            .toList();
-        final playlists = provider.userPlaylists
-            .where((p) => p.name.toLowerCase().contains(q))
-            .toList();
-        if (tracks.isEmpty && playlists.isEmpty) {
-          return _SearchEmptyView(
-              message: 'Nothing in your library for "$query"');
+            .toList());
+    final playlists = _playlists.of(mine, [q],
+        () => mine.where((p) => p.name.toLowerCase().contains(q)).toList());
+    if (tracks.isEmpty && playlists.isEmpty) {
+      return _SearchEmptyView(
+          message: 'Nothing in your library for "$query"');
+    }
+    return ListView.builder(
+      key: ValueKey('library:$q'),
+      padding: EdgeInsets.fromLTRB(0, 8, 0, _chromeClearance(context)),
+      physics: const BouncingScrollPhysics(),
+      itemCount: tracks.length + playlists.length,
+      itemBuilder: (context, index) {
+        if (index < playlists.length) {
+          final playlist = playlists[index];
+          return SearchResultRow.staged(
+            key: ValueKey('lib-pl:${playlist.id}'),
+            index: index,
+            track: Track(
+              id: playlist.id,
+              trackName: playlist.name,
+              artistName: '',
+              albumName: '',
+              previewUrl: '',
+              albumArt: playlist.imageUrl,
+              source: 'local',
+              durationMs: 0,
+            ),
+            subtitle: 'Playlist • ${playlist.tracks.length} tracks',
+            onTap: () => onPushDetail(ThemedPlaylistDetailScreen(
+              playlistId: playlist.id,
+              playlistName: playlist.name,
+              playlistImage: playlist.imageUrl,
+              cachedTracks: playlist.tracks,
+            )),
+          );
         }
-        return ListView.builder(
-          key: ValueKey('library:$q'),
-          padding: EdgeInsets.fromLTRB(0, 8, 0, _chromeClearance(context)),
-          physics: const BouncingScrollPhysics(),
-          itemCount: tracks.length + playlists.length,
-          itemBuilder: (context, index) {
-            if (index < playlists.length) {
-              final playlist = playlists[index];
-              return SearchResultRow.staged(
-                key: ValueKey('lib-pl:${playlist.id}'),
-                index: index,
-                track: Track(
-                  id: playlist.id,
-                  trackName: playlist.name,
-                  artistName: '',
-                  albumName: '',
-                  previewUrl: '',
-                  albumArt: playlist.imageUrl,
-                  source: 'local',
-                  durationMs: 0,
-                ),
-                subtitle: 'Playlist • ${playlist.tracks.length} tracks',
-                onTap: () => onPushDetail(ThemedPlaylistDetailScreen(
-                  playlistId: playlist.id,
-                  playlistName: playlist.name,
-                  playlistImage: playlist.imageUrl,
-                  cachedTracks: playlist.tracks,
-                )),
-              );
-            }
-            final track = tracks[index - playlists.length];
-            final isPlaying = track.isSameTrackAs(provider.currentTrack) &&
-                provider.isPlaying;
-            return SearchResultRow.staged(
-              key: ValueKey('lib-tr:${track.id}'),
-              index: index,
-              track: track,
-              isPlaying: isPlaying,
-              onTap: () => provider.playTrack(track, playlistTracks: tracks),
-              onMore: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.liked, track: track),
-            );
-          },
+        final track = tracks[index - playlists.length];
+        final isPlaying = track.isSameTrackAs(current) && playing;
+        return SearchResultRow.staged(
+          key: ValueKey('lib-tr:${track.id}'),
+          index: index,
+          track: track,
+          isPlaying: isPlaying,
+          onTap: () => provider.playTrack(track, playlistTracks: tracks),
+          onMore: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.liked, track: track),
         );
       },
     );

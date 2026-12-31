@@ -1063,45 +1063,50 @@ class CollectionSelectionBar extends StatelessWidget {
         offset: visible ? Offset.zero : const Offset(0, 0.4),
         duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: visible ? 1 : 0,
+        // Scale and slide, never opacity: a fade over glass breaks the lens.
+        child: AnimatedScale(
+          scale: visible ? 1 : 0,
+          alignment: Alignment.bottomCenter,
           duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
-          child: GlassSurface(
-            tier: GlassTier.floating,
-            borderRadius: 22,
-            child: Material(
-              type: MaterialType.transparency,
-              child: Row(
-                children: [
-                  for (final a in actions)
-                    Expanded(
-                      child: Semantics(
-                        button: true,
-                        label: a.label,
-                        onTap: () => _run(a),
-                        excludeSemantics: true,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
+          child: ExcludeSemantics(
+            excluding: !visible,
+            child: GlassSurface(
+              tier: GlassTier.floating,
+              borderRadius: 22,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Row(
+                  children: [
+                    for (final a in actions)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          label: a.label,
                           onTap: () => _run(a),
-                          child: SizedBox(
-                            height: 60,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(a.icon, color: a.destructive ? CollectionStyle.accent : Colors.white, size: 22),
-                                const SizedBox(height: 3),
-                                Text(a.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: CollectionStyle.meta(size: 11.5, alpha: 0.9, w: FontWeight.w600)
-                                        .copyWith(color: a.destructive ? CollectionStyle.accent : null)),
-                              ],
+                          excludeSemantics: true,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => _run(a),
+                            child: SizedBox(
+                              height: 60,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(a.icon, color: a.destructive ? CollectionStyle.accent : Colors.white, size: 22),
+                                  const SizedBox(height: 3),
+                                  Text(a.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: CollectionStyle.meta(size: 11.5, alpha: 0.9, w: FontWeight.w600)
+                                          .copyWith(color: a.destructive ? CollectionStyle.accent : null)),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

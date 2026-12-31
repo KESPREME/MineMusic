@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/navigation/sheet_stack.dart';
 import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
+import '../../../presentation/liked/liked_view.dart';
 import '../../../providers/music_provider.dart';
 import '../../../widgets/global_music_overlay.dart' show PlayerAwarePopScope;
 import '../../../widgets/song_sheet_plan.dart';
@@ -40,6 +41,7 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
   LikedQuery _query = const LikedQuery();
   bool _searching = false;
   bool _filters = false;
+  final _view = LikedView();
 
   MusicProvider get _music => context.read<MusicProvider>();
 
@@ -181,21 +183,18 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
         context.select<MusicProvider, List<Track>>((p) => p.likedSongs);
     final music = context.read<MusicProvider>();
     bool downloaded(String id) => music.isTrackDownloadedSync(id);
-    final likedIds = [for (final t in liked) t.id];
-    _selected.removeWhere((id) => !likedIds.contains(id));
-    final visible = applyLikedQuery(
-      liked,
-      _query,
-      playCounts: _query.sort == LikedSort.mostPlayed
-          ? music.listeningStats.playCounts()
-          : const {},
-      isDownloaded: downloaded,
-    );
-    final chips = likedFilterChips(liked, isDownloaded: downloaded);
+    final likedIds = _view.idList(liked);
+    if (_selected.isNotEmpty) {
+      final ids = _view.ids(liked);
+      _selected.removeWhere((id) => !ids.contains(id));
+    }
+    final visible = _view.visible(liked, _query,
+        stats: () => music.listeningStats, isDownloaded: downloaded);
+    final chips = _view.chips(liked, downloaded);
     final now = m3PlayingHere(context, likedIds, _likedContext);
     final picking = _selected.isNotEmpty;
     final none = visible.isEmpty;
-    final duration = formatCollectionDuration(liked);
+    final duration = _view.duration(liked);
     void play() {
       if (now.here) {
         now.playing ? music.pauseTrack() : music.resumeTrack();

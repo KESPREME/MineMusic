@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../theme/app_font.dart';
+import '../models/bitchord_page_models.dart' show PlaylistDetailData;
 import '../models/track.dart';
+import '../presentation/detail/detail_page_loader.dart';
 import '../providers/music_provider.dart';
 import '../utils/app_image_cache.dart';
 import '../utils/artwork_palette_resolver.dart';
+import '../utils/last_result.dart';
 import '../widgets/jelly_icon_button.dart';
 import '../widgets/animated_equalizer_icon.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
@@ -62,6 +65,23 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   final ScrollController _scrollController = ScrollController();
   ArtworkPalette? _artworkPalette;
 
+  /// What the page shows lands once it has arrived, not in mid-slide.
+  final _entrance = RouteEntrance();
+  late final DetailPageLoader<({PlaylistDetailData? page, List<Track> loaded})>
+      _loader = DetailPageLoader(
+    entrance: _entrance,
+    request: _request,
+    apply: _apply,
+    fail: _fail,
+  );
+
+  /// The newest palette asked for: an older picture's colour is dropped.
+  int _paletteRun = 0;
+
+  final _filtered = LastResult<List<Track>>();
+  final _seconds = LastResult<int>();
+  final _durationLine = LastResult<String>();
+
   @override
   void initState() {
     super.initState();
@@ -81,21 +101,35 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
       _tracks = widget.cachedTracks!;
       _isLoading = false;
       _extractCollage();
+    } else if (widget.playlistId.isEmpty) {
+      _error = 'Playlist not found';
+      _isLoading = false;
     } else {
-      _fetchDetails();
+      _loader.load();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance.attach(context);
+  }
+
+  @override
   void dispose() {
+    _loader.dispose();
+    _entrance.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   void _resolvePalette(String imageUrl) {
-    ArtworkPaletteResolver.resolve(imageUrl).then((p) {
-      if (mounted) {
+    final run = ++_paletteRun;
+    ArtworkPaletteResolver.resolve(imageUrl).then((p) async {
+      // Not while the page is still sliding in.
+      await _entrance.done;
+      if (mounted && run == _paletteRun) {
         setState(() {
           _artworkPalette = p;
         });
@@ -125,58 +159,52 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     }
   }
 
-  Future<void> _fetchDetails() async {
-    try {
-      final provider = Provider.of<MusicProvider>(context, listen: false);
-
-      if (widget.playlistId.isNotEmpty) {
-        final pageData = await provider.fetchPlaylistPageData(widget.playlistId);
-        if (pageData.tracks.isNotEmpty && mounted) {
-          setState(() {
-            _tracks = pageData.tracks;
-            _suggestedTracks = pageData.suggestedTracks;
-            _resolvedCurator = pageData.curatorName.isNotEmpty
-                ? pageData.curatorName
-                : widget.artistNameHint ?? 'YouTube Music';
-            _resolvedViews = pageData.viewsText;
-            if (pageData.coverUrl.isNotEmpty) {
-              _resolvedImageUrl = pageData.coverUrl;
-              _resolvePalette(pageData.coverUrl);
-            }
-            _collageThumbnails = pageData.collageThumbnails;
-            _resolvedDescription = pageData.description;
-            _isLoading = false;
-            _extractCollage();
-          });
-          return;
-        }
-
-        // Fallback to fetchPlaylistDetails
-        final loaded = await provider.fetchPlaylistDetails(widget.playlistId);
-        if (mounted) {
-          setState(() {
-            _tracks = loaded;
-            _isLoading = false;
-            _extractCollage();
-            if (loaded.isEmpty) _error = 'No songs found in this playlist';
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _error = 'Playlist not found';
-            _isLoading = false;
-          });
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Failed to load playlist';
-          _isLoading = false;
-        });
-      }
+  Future<({PlaylistDetailData? page, List<Track> loaded})> _request() async {
+    final provider = Provider.of<MusicProvider>(context, listen: false);
+    final pageData = await provider.fetchPlaylistPageData(widget.playlistId);
+    if (pageData.tracks.isNotEmpty) {
+      return (page: pageData, loaded: const <Track>[]);
     }
+    // Fallback to fetchPlaylistDetails
+    return (
+      page: null,
+      loaded: await provider.fetchPlaylistDetails(widget.playlistId),
+    );
+  }
+
+  void _apply(({PlaylistDetailData? page, List<Track> loaded}) answer) {
+    if (!mounted) return;
+    final pageData = answer.page;
+    setState(() {
+      _isLoading = false;
+      if (pageData == null) {
+        _tracks = answer.loaded;
+        _extractCollage();
+        if (answer.loaded.isEmpty) _error = 'No songs found in this playlist';
+        return;
+      }
+      _tracks = pageData.tracks;
+      _suggestedTracks = pageData.suggestedTracks;
+      _resolvedCurator = pageData.curatorName.isNotEmpty
+          ? pageData.curatorName
+          : widget.artistNameHint ?? 'YouTube Music';
+      _resolvedViews = pageData.viewsText;
+      if (pageData.coverUrl.isNotEmpty) {
+        _resolvedImageUrl = pageData.coverUrl;
+        _resolvePalette(pageData.coverUrl);
+      }
+      _collageThumbnails = pageData.collageThumbnails;
+      _resolvedDescription = pageData.description;
+      _extractCollage();
+    });
+  }
+
+  void _fail(Object error) {
+    if (!mounted) return;
+    setState(() {
+      _error = 'Failed to load playlist';
+      _isLoading = false;
+    });
   }
 
   static String _normalize(String input) {
@@ -621,7 +649,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     // FULL BLEED, like the album page: the cover is the page's header, edge to
     // edge, and dissolves into the page colour (see ImmersiveHeader).
     final heroH = (media.size.width / _kPlaylistArtRatio).clamp(media.padding.top + 56 + 262, 560.0);
-    final displayedTracks = _getFilteredTracks();
+    final displayedTracks =
+        _filtered.of([_tracks], [_searchQuery], _getFilteredTracks);
 
     // Curator & views subtitle (e.g. "Tems, 78K views" or "YouTube Music")
     final curatorText = _resolvedCurator ?? 'YouTube Music';
@@ -631,7 +660,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     final metaLine = releaseMetaLine(
       kind: 'Playlist',
       trackCount: _tracks.length,
-      totalSeconds: _totalSeconds(),
+      totalSeconds: _seconds.of([_tracks], const [], _totalSeconds),
     );
 
     return Scaffold(
@@ -711,7 +740,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                               _isLoading = true;
                               _error = null;
                             });
-                            _fetchDetails();
+                            _loader.load();
                           },
                           child: const Text('Try Again'),
                         ),
@@ -785,7 +814,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _formatTotalDuration(),
+                          _durationLine.of([_tracks], const [], _formatTotalDuration),
                           style: AppFont.style(
                             color: Colors.white.withValues(alpha: 0.5),
                             fontSize: 14,

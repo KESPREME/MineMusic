@@ -20,7 +20,9 @@ import '../models/track.dart';
 import '../presentation/liked/liked_songs_query.dart' show normalizeForSearch;
 import '../providers/music_provider.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/last_result.dart';
 import '../widgets/collection/collection_kit.dart';
+import '../widgets/follow_value.dart';
 import '../widgets/global_music_overlay.dart';
 import '../widgets/playlist/add_to_playlist_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
@@ -37,23 +39,16 @@ enum DownloadSort {
 
 /// [tracks] (newest download first, as stored) ordered by [sort].
 List<Track> sortDownloads(List<Track> tracks, DownloadSort sort) {
-  final rows = [for (var i = 0; i < tracks.length; i++) (i, tracks[i])];
-  int cmp(String a, String b) => normalizeForSearch(a).compareTo(normalizeForSearch(b));
-  switch (sort) {
-    case DownloadSort.recent:
-      break;
-    case DownloadSort.title:
-      rows.sort((a, b) {
-        final c = cmp(a.$2.trackName, b.$2.trackName);
-        return c != 0 ? c : a.$1.compareTo(b.$1);
-      });
-    case DownloadSort.artist:
-      rows.sort((a, b) {
-        final c = cmp(a.$2.artistName, b.$2.artistName);
-        return c != 0 ? c : a.$1.compareTo(b.$1);
-      });
-  }
-  return [for (final r in rows) r.$2];
+  if (sort == DownloadSort.recent) return List.of(tracks);
+  // Each name is folded once, not once per comparison.
+  final rows = [
+    for (var i = 0; i < tracks.length; i++)
+      (normalizeForSearch(sort == DownloadSort.title ? tracks[i].trackName : tracks[i].artistName), i),
+  ]..sort((a, b) {
+      final c = a.$1.compareTo(b.$1);
+      return c != 0 ? c : a.$2.compareTo(b.$2);
+    });
+  return [for (final r in rows) tracks[r.$2]];
 }
 
 class DownloadedSongsScreen extends StatefulWidget {
@@ -74,7 +69,9 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
   String? _loadError;
   String _query = '';
   DownloadSort _sort = DownloadSort.recent;
-  int _lastActiveCount = -1;
+  /// Which songs were downloading at the last build.
+  String? _lastActive;
+  final _visible = LastResult<List<Track>>();
 
   bool get _selecting => _selected.isNotEmpty;
 
@@ -235,24 +232,30 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
     final provider = context.read<MusicProvider>();
 
-    // A download finishing (or starting) changes what is on disk.
-    if (_lastActiveCount != active.length) {
-      final changed = _lastActiveCount != -1;
-      _lastActiveCount = active.length;
+    // A download finishing (or starting) changes what is on disk. Which ones,
+    // not how many: one can finish as the next starts.
+    final activeIds = active.map((t) => t.id).join(',');
+    if (_lastActive != activeIds) {
+      final changed = _lastActive != null;
+      _lastActive = activeIds;
       if (changed) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _reload() : null);
     }
 
-    final ids = {for (final t in _tracks) t.id};
-    _selected.removeWhere((id) => !ids.contains(id));
+    if (_selected.isNotEmpty) {
+      final ids = {for (final t in _tracks) t.id};
+      _selected.removeWhere((id) => !ids.contains(id));
+    }
 
-    final words = normalizeForSearch(_query).split(' ').where((w) => w.isNotEmpty).toList();
-    final matching = words.isEmpty
-        ? _tracks
-        : _tracks.where((t) {
-            final hay = normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName}');
-            return words.every(hay.contains);
-          }).toList();
-    final visible = sortDownloads(matching, _sort);
+    final visible = _visible.of(_tracks, [_sort, _query], () {
+      final words = normalizeForSearch(_query).split(' ').where((w) => w.isNotEmpty).toList();
+      final matching = words.isEmpty
+          ? _tracks
+          : _tracks.where((t) {
+              final hay = normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName}');
+              return words.every(hay.contains);
+            }).toList();
+      return sortDownloads(matching, _sort);
+    });
     final top = MediaQuery.paddingOf(context).top;
     final amoled = AmoledTheme.isOn(context);
     final clearance = collectionBottomClearance(context);
@@ -320,23 +323,18 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
                           children: [
                             Text('Downloading', style: CollectionStyle.title(18)),
                             const SizedBox(height: 8),
-                            // Only these rows follow the bytes arriving.
-                            ListenableBuilder(
-                              listenable: provider.downloadProgressChanges,
-                              builder: (context, _) {
-                                final progress = provider.downloadProgress;
-                                return Column(
-                                  children: [
-                                    for (final t in active)
-                                      _DownloadingRow(
-                                        track: t,
-                                        value: progress[t.id],
-                                        onCancel: () => provider.cancelDownload(t.id),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
+                            // Each row follows only its own bytes.
+                            for (final t in active)
+                              FollowValue<double?>(
+                                key: ValueKey('active_${t.id}'),
+                                listenable: provider.downloadProgressChanges,
+                                value: () => provider.downloadProgress[t.id],
+                                builder: (context, value) => _DownloadingRow(
+                                  track: t,
+                                  value: value,
+                                  onCancel: () => provider.cancelDownload(t.id),
+                                ),
+                              ),
                           ],
                         ),
                       ),

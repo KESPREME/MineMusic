@@ -9,6 +9,7 @@ import '../../../models/playlist.dart';
 import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
 import '../../../providers/music_provider.dart';
+import '../../../utils/last_result.dart';
 import '../../../widgets/global_music_overlay.dart' show PlayerAwarePopScope;
 import '../../../widgets/playlist/playlist_cover.dart'
     show playlistCollageCovers;
@@ -56,6 +57,11 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
   bool _searching = false;
   bool _reordering = false;
   bool _leaving = false;
+
+  // Worked out once per playlist (an edit makes a new one) and query.
+  final _ids = LastResult<List<String>>();
+  final _visible = LastResult<List<Track>>();
+  final _duration = LastResult<String?>();
 
   MusicProvider get _music => context.read<MusicProvider>();
 
@@ -209,8 +215,10 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
       }
       return const Scaffold();
     }
-    final ids = {for (final t in p.tracks) t.id};
-    _selected.removeWhere((id) => !ids.contains(id));
+    if (_selected.isNotEmpty) {
+      final ids = {for (final t in p.tracks) t.id};
+      _selected.removeWhere((id) => !ids.contains(id));
+    }
     if (p.tracks.length < 2) _reordering = false;
 
     final cover = p.imageUrl.isNotEmpty
@@ -308,11 +316,14 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
 
   Widget _page(BuildContext context, Playlist p, String cover) {
     final music = context.read<MusicProvider>();
-    final ids = [for (final t in p.tracks) t.id];
+    final stamp = [p.tracks.length];
+    final ids = _ids.of([p], stamp, () => [for (final t in p.tracks) t.id]);
     final now = m3PlayingHere(context, ids, p.id);
-    final visible = applyLikedQuery(p.tracks, _query);
+    final visible = _visible.of([p], [_query.sort, _query.search, ...stamp],
+        () => applyLikedQuery(p.tracks, _query));
     final picking = _selected.isNotEmpty;
-    final duration = formatCollectionDuration(p.tracks);
+    final duration = _duration.of(
+        [p], stamp, () => formatCollectionDuration(p.tracks));
     final facts = [
       p.isUserCreated ? 'Made by you' : 'Imported playlist',
       p.tracks.isEmpty ? 'No songs' : m3Songs(p.tracks.length),

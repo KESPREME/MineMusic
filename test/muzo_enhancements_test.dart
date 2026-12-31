@@ -503,7 +503,8 @@ void main() {
       ]);
 
       final theme = GlassTheme.build(AccentColors.peach);
-      await tester.binding.setSurfaceSize(const Size(400, 1200));
+      // Tall enough for every section: Home builds them as they come into view.
+      await tester.binding.setSurfaceSize(const Size(400, 2400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(

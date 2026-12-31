@@ -161,9 +161,24 @@ class ListeningStats extends ChangeNotifier {
   /// Metadata for every track in [records].
   Map<String, ListenedTrack> get tracks => Map.unmodifiable(_tracks);
 
+  /// Moves on whenever the log changes.
+  int get revision => _revision;
+  int _revision = 0;
+  Map<String, int>? _lastPlayed;
+  Map<String, int>? _counts;
+
+  void _logChanged() {
+    _revision++;
+    _lastPlayed = null;
+    _counts = null;
+  }
+
   /// When each track was last played (epoch ms), from the log. A track played
-  /// before the log existed is simply absent.
-  Map<String, int> lastPlayedAt() {
+  /// before the log existed is simply absent. Read once per change of the log.
+  Map<String, int> lastPlayedAt() =>
+      _lastPlayed ??= Map.unmodifiable(_readLastPlayed());
+
+  Map<String, int> _readLastPlayed() {
     final out = <String, int>{};
     for (final r in _records) {
       final id = r.trackId;
@@ -175,7 +190,10 @@ class ListeningStats extends ChangeNotifier {
   }
 
   /// Counted plays (>= [countedPlay]) per track id, over the whole log.
-  Map<String, int> playCounts() {
+  Map<String, int> playCounts() =>
+      _counts ??= Map.unmodifiable(_readPlayCounts());
+
+  Map<String, int> _readPlayCounts() {
     final counted = countedPlay.inMilliseconds;
     final out = <String, int>{};
     for (final r in _records) {
@@ -287,6 +305,7 @@ class ListeningStats extends ChangeNotifier {
       ));
       _openRecord = _records.length - 1;
     }
+    _logChanged();
     return true;
   }
 
@@ -300,6 +319,7 @@ class ListeningStats extends ChangeNotifier {
     final excess = _records.length - maxRecords;
     if (excess <= 0) return;
     _records.removeRange(0, excess);
+    _logChanged();
     final open = _openRecord;
     _openRecord = open == null || open < excess ? null : open - excess;
     final live = {for (final r in _records) r.trackId};
@@ -385,6 +405,7 @@ class ListeningStats extends ChangeNotifier {
     });
     // Restored plays are older than anything recorded this session.
     _records.insertAll(0, log.plays);
+    _logChanged();
     final open = _openRecord;
     if (open != null) _openRecord = open + log.plays.length;
     _badPlays = log.badPlays;
@@ -448,6 +469,7 @@ class ListeningStats extends ChangeNotifier {
   /// Forget everything (Replay > Clear listening history).
   Future<void> clear() async {
     _records.clear();
+    _logChanged();
     _tracks.clear();
     _untrackedMs.clear();
     _badPlays = const [];

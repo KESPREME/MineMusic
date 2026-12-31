@@ -24,9 +24,11 @@ import 'package:provider/provider.dart';
 import '../core/navigation/sheet_stack.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
+import '../presentation/playlists/offline_status.dart';
 import '../providers/music_provider.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/artwork_palette_resolver.dart';
+import '../utils/last_result.dart';
 import '../widgets/collection/collection_kit.dart';
 import '../widgets/global_music_overlay.dart';
 import '../widgets/home_sections.dart' show PressableScale;
@@ -66,6 +68,13 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
   bool _popping = false;
 
   bool get _selecting => _selected.isNotEmpty;
+
+  // Worked out once per playlist (an edit makes a new one) and search.
+  final _ids = LastResult<Set<String>>();
+  final _visible = LastResult<List<Track>>();
+  final _duration = LastResult<String?>();
+  final _rows = LastResult<Map<String, int>>();
+  final _offline = PlaylistOfflineCache();
 
   @override
   void dispose() {
@@ -284,25 +293,27 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     }
     _resolvePalette(p);
 
-    final ids = {for (final t in p.tracks) t.id};
+    final stamp = [p.tracks.length];
+    final ids = _ids.of([p], stamp, () => {for (final t in p.tracks) t.id});
     _selected.removeWhere((id) => !ids.contains(id));
     bool downloaded(String id) => provider.isTrackDownloadedSync(id);
 
     final q = normalizeForSearch(_filter);
     final visible = q.isEmpty
         ? p.tracks
-        : p.tracks
+        : _visible.of([p], [q, ...stamp], () => p.tracks
             .where((t) => normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName}').contains(q))
-            .toList();
+            .toList());
     final narrowed = q.isNotEmpty;
     final showSearch = p.tracks.length >= 8;
     final active = ourContext && currentId != null && ids.contains(currentId);
-    final allDownloaded = p.tracks.isNotEmpty && p.tracks.every((t) => t.source == 'local' || downloaded(t.id));
+    final allDownloaded = _offline.of(p, downloaded);
+    Map<String, int>? rows;
     final top = MediaQuery.paddingOf(context).top;
     final amoled = AmoledTheme.isOn(context);
     final clearance = collectionBottomClearance(context);
     final tint = _palette?.accent ?? playlistHue(p.name);
-    final duration = formatCollectionDuration(p.tracks);
+    final duration = _duration.of([p], stamp, () => formatCollectionDuration(p.tracks));
     final n = p.tracks.length;
     final meta = [
       p.isUserCreated ? 'Made by you' : 'Imported playlist',
@@ -485,8 +496,10 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
                           childCount: visible.length,
                           findChildIndexCallback: (key) {
                             if (key is! ValueKey<String>) return null;
-                            final i = visible.indexWhere((t) => 'plt_${t.id}' == key.value);
-                            return i < 0 ? null : i;
+                            rows ??= _rows.of([visible], [visible.length], () => {
+                                  for (var i = visible.length - 1; i >= 0; i--) 'plt_${visible[i].id}': i
+                                });
+                            return rows![key.value];
                           },
                         ),
                       ),

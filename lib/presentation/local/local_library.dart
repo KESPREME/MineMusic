@@ -67,11 +67,14 @@ String _albumArtist(List<Track> songs) {
   return top.n * 2 >= songs.length ? top.name : 'Various artists';
 }
 
+/// What a song is searched by, folded once per song.
+final Expando<String> _searchText = Expando();
+
 List<Track> searchLocal(List<Track> tracks, String query) {
   final words = normalizeForSearch(query).split(' ').where((w) => w.isNotEmpty).toList();
   if (words.isEmpty) return tracks;
   return tracks.where((t) {
-    final hay = normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName} ${folderNameOf(t)}');
+    final hay = _searchText[t] ??= normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName} ${folderNameOf(t)}');
     return words.every(hay.contains);
   }).toList();
 }
