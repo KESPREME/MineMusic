@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/navigation/sheet_stack.dart';
+import '../../../models/bitchord_page_models.dart' show PlaylistDetailData;
 import '../../../models/track.dart';
 import '../../../presentation/detail/detail_page_loader.dart';
 import '../../../presentation/detail/pending_play.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
 import '../../../providers/music_provider.dart';
+import '../../../utils/last_result.dart';
 import '../../../widgets/bitchord_detail/release_header.dart'
     show releaseMetaLine;
 import '../../../widgets/song_sheet_plan.dart';
@@ -63,6 +65,22 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
   late final ReconnectListener _reconnect;
   final PendingPlay _pending = PendingPlay();
 
+  /// What the page shows lands once it has arrived, not in mid-slide.
+  final _entrance = RouteEntrance();
+  late final DetailPageLoader<({PlaylistDetailData? page, List<Track> loaded})>
+      _loader = DetailPageLoader(
+    entrance: _entrance,
+    request: _request,
+    apply: _apply,
+    fail: _fail,
+  );
+
+  // Worked out once per list of songs (and search).
+  final _four = LastResult<List<String>>();
+  final _ids = LastResult<List<String>>();
+  final _seconds = LastResult<int>();
+  final _shown = LastResult<List<Track>>();
+
   String get _cover {
     final tapped = widget.playlistImage ?? '';
     if (tapped.isNotEmpty) return tapped;
@@ -78,12 +96,15 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
       return const [];
     }
     final four = _collage ??
-        _tracks
-            .map((t) => t.albumArtUrl)
-            .where((u) => u.isNotEmpty)
-            .toSet()
-            .take(4)
-            .toList();
+        _four.of(
+            [_tracks],
+            const [],
+            () => _tracks
+                .map((t) => t.albumArtUrl)
+                .where((u) => u.isNotEmpty)
+                .toSet()
+                .take(4)
+                .toList());
     return four.length >= 4 ? four : const [];
   }
 
@@ -98,49 +119,67 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
       _tracks = cached;
       _loading = false;
     } else {
-      _fetch();
+      _loader.load();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance.attach(context);
+  }
+
+  @override
   void dispose() {
+    _loader.dispose();
+    _entrance.dispose();
     _reconnect.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _fetch() async {
+  Future<({PlaylistDetailData? page, List<Track> loaded})> _request() async {
     final music = context.read<MusicProvider>();
-    try {
-      if (widget.playlistId.isEmpty) throw StateError('No playlist');
-      final data = await music.fetchPlaylistPageData(widget.playlistId);
-      if (!mounted) return;
-      if (data.tracks.isNotEmpty) {
-        setState(() {
-          _tracks = data.tracks;
-          _suggested = data.suggestedTracks;
-          _curator = data.curatorName.isEmpty ? null : data.curatorName;
-          _views = data.viewsText;
-          if (data.coverUrl.isNotEmpty) _image = data.coverUrl;
-          _collage = data.collageThumbnails;
-          _description = data.description;
-        });
-      } else {
-        final loaded = await music.fetchPlaylistDetails(widget.playlistId);
-        if (!mounted) return;
-        _tracks = loaded;
-      }
-      setState(() => _loading = false);
-      final asked = _pending.take(music);
-      if (asked != null) _play(asked);
-    } catch (_) {
-      if (!mounted) return;
-      _pending.drop();
-      setState(() {
-        _loading = false;
-        _failed = true;
-      });
+    if (widget.playlistId.isEmpty) throw StateError('No playlist');
+    final data = await music.fetchPlaylistPageData(widget.playlistId);
+    if (data.tracks.isNotEmpty) {
+      return (page: data, loaded: const <Track>[]);
     }
+    return (
+      page: null,
+      loaded: await music.fetchPlaylistDetails(widget.playlistId),
+    );
+  }
+
+  void _apply(({PlaylistDetailData? page, List<Track> loaded}) answer) {
+    if (!mounted) return;
+    final music = context.read<MusicProvider>();
+    final data = answer.page;
+    setState(() {
+      _loading = false;
+      if (data == null) {
+        _tracks = answer.loaded;
+        return;
+      }
+      _tracks = data.tracks;
+      _suggested = data.suggestedTracks;
+      _curator = data.curatorName.isEmpty ? null : data.curatorName;
+      _views = data.viewsText;
+      if (data.coverUrl.isNotEmpty) _image = data.coverUrl;
+      _collage = data.collageThumbnails;
+      _description = data.description;
+    });
+    final asked = _pending.take(music);
+    if (asked != null) _play(asked);
+  }
+
+  void _fail(Object error) {
+    if (!mounted) return;
+    _pending.drop();
+    setState(() {
+      _loading = false;
+      _failed = true;
+    });
   }
 
   void _retry() {
@@ -148,7 +187,7 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
       _loading = true;
       _failed = false;
     });
-    _fetch();
+    _loader.load();
   }
 
   void _play(DetailPlay play) {
@@ -229,12 +268,15 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
 
   Widget _body(BuildContext context) {
     final music = context.read<MusicProvider>();
-    final now =
-        m3PlayingHere(context, [for (final t in _tracks) t.id], null);
-    var seconds = 0;
-    for (final t in _tracks) {
-      seconds += ((t.durationMs ?? 0) / 1000).round();
-    }
+    final ids = _ids.of([_tracks], const [], () => [for (final t in _tracks) t.id]);
+    final now = m3PlayingHere(context, ids, null);
+    final seconds = _seconds.of([_tracks], const [], () {
+      var total = 0;
+      for (final t in _tracks) {
+        total += ((t.durationMs ?? 0) / 1000).round();
+      }
+      return total;
+    });
     void play() {
       if (now.here) {
         now.playing ? music.pauseTrack() : music.resumeTrack();
@@ -349,12 +391,15 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
     final q = normalizeForSearch(_query);
     final shown = q.isEmpty
         ? _tracks
-        : [
-            for (final t in _tracks)
-              if (normalizeForSearch('${t.trackName} ${t.artistName}')
-                  .contains(q))
-                t,
-          ];
+        : _shown.of(
+            [_tracks],
+            [q],
+            () => [
+                  for (final t in _tracks)
+                    if (normalizeForSearch('${t.trackName} ${t.artistName}')
+                        .contains(q))
+                      t,
+                ]);
     final description = _description;
     return [
       if (description != null && description.isNotEmpty && q.isEmpty)
