@@ -2,6 +2,9 @@ import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/services/recommendation/ranker.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
+/// What a radio grew from, which is how it is named on a card.
+enum RadioSeed { played, liked, artist }
+
 /// Explore policy: constants + the discovery-tilted ranking configuration.
 /// One shared recommendation stack, one config variant (spec #96/#97).
 abstract class ExplorePolicy {
@@ -24,10 +27,12 @@ abstract class ExplorePolicy {
   static const int maxPerArtist = 2;
 
   /// A source's turns in a batch against the others' ("radio:1" is a radio).
-  static int shareOf(String source) => switch (source) {
+  /// A new release by nobody the listener knows has little to speak for it.
+  static double shareOf(String source) => switch (source) {
         'account' => 5,
         'chart_regional' => 2,
         'new_release' || 'quick_picks' || 'curated' => 1,
+        'new_release_unheard' => 0.25,
         _ => 2,
       };
 
@@ -61,12 +66,17 @@ abstract class ExplorePolicy {
 
   /// Short user-facing explanation (spec #71). A radio pick names the song or
   /// artist it grew from.
-  static String reasonLabel(CandidateReason reason, {String? radioName}) {
+  static String reasonLabel(CandidateReason reason,
+      {String? radioName, RadioSeed radioSeed = RadioSeed.played}) {
     if (radioName != null) {
       final name = radioName.length > 28
           ? '${radioName.substring(0, 27).trimRight()}\u2026'
           : radioName;
-      return 'From your $name radio';
+      return switch (radioSeed) {
+        RadioSeed.played => 'Because you played $name',
+        RadioSeed.liked => 'Because you like $name',
+        RadioSeed.artist => 'More like $name',
+      };
     }
     return switch (reason) {
           CandidateReason.relatedToListening => 'Related to current',
@@ -81,6 +91,7 @@ abstract class ExplorePolicy {
           CandidateReason.exploration => 'Discovery',
           CandidateReason.frequentArtist => 'Often played',
           CandidateReason.curatedPlaylist => 'From a curated playlist',
+          CandidateReason.playingNow => 'Playing now',
     };
   }
 }

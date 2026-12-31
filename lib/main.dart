@@ -466,16 +466,6 @@ class _ThemedExploreScreenState extends State<ThemedExploreScreen> {
   ExploreController? _controller;
 
   @override
-  void didUpdateWidget(ThemedExploreScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive && _controller != null) {
-      if (_controller!.session == null) {
-        _controller!.start(seed: context.read<MusicProvider>().currentTrack);
-      }
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     if (context.select<ThemeProvider, bool>((t) => t.isMaterialYou)) {
       if (_controller != null) {

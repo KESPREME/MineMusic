@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import 'package:music_streaming_app/services/explore/explore_policy.dart';
 import 'package:music_streaming_app/services/explore/explore_source_loader.dart';
 import 'package:music_streaming_app/services/innertube/innertube_service.dart';
 
@@ -57,6 +59,30 @@ class _Backend extends ExploreBackend {
   @override
   Future<List<Track>> playlist(String playlistId) =>
       _answer('playlist', 'playlist $playlistId', _many('pl'));
+}
+
+/// The first radio asked never answers, the others have only two songs.
+class _OneSlowRadio extends _Backend {
+  var _asked = 0;
+
+  @override
+  Future<List<Track>> radio(String videoId) {
+    calls.add('radio $videoId');
+    if (_asked++ == 0) return Completer<List<Track>>().future;
+    return Future.value(_many('r${videoId.substring(0, 3)}', 2));
+  }
+}
+
+/// The account's shelves answer when the test says so.
+class _SlowHome extends _Backend {
+  final homes = <Completer<AccountHome>>[];
+
+  @override
+  Future<AccountHome> accountHome() {
+    calls.add('home');
+    homes.add(Completer());
+    return homes.last.future;
+  }
 }
 
 ExploreSourceLoader _loader(_Backend backend,
@@ -169,6 +195,7 @@ void main() {
         listening: ExploreListening(
             liked: [track], playCounts: {track.id: 20}));
     expect(sources.radios.single.name, 'Arijit Singh');
+    expect(sources.radios.single.kind, RadioSeed.artist);
   });
 
   test('a failing source is only absent', () async {
@@ -228,6 +255,91 @@ void main() {
     expect(sources.radios, hasLength(1));
     expect(backend.named('mix'), isEmpty);
     expect(sources.account, isNotEmpty);
+  });
+
+  test('a mix already fetched is not fetched again', () async {
+    final backend = _Backend();
+    final loader = _loader(backend);
+    for (var i = 0; i < 8; i++) {
+      await loader.load(listening: _history, account: 'me');
+    }
+    final mixes = backend.named('mix');
+    expect(mixes.length, mixes.toSet().length);
+    expect(mixes.length, inInclusiveRange(2, 4));
+  });
+
+  test('a late answer for the account before asks for none of its mixes',
+      () async {
+    final backend = _SlowHome();
+    final loader = _loader(backend,
+        timeout: const Duration(seconds: 5),
+        grace: const Duration(seconds: 5));
+    final first = loader.load(listening: _history, account: 'me');
+    final second = loader.load(listening: _history, account: 'you');
+    expect(backend.homes, hasLength(2));
+    backend.homes[0].complete(
+        AccountHome(songs: _many('old'), mixIds: const ['RDold1', 'RDold2']));
+    final before = await first;
+    expect(backend.named('mix'), isEmpty);
+    expect(before.account, isEmpty);
+    backend.homes[1].complete(
+        AccountHome(songs: _many('new'), mixIds: const ['RDnew1', 'RDnew2']));
+    final after = await second;
+    expect(backend.named('mix').toSet(), {'mix RDnew1', 'mix RDnew2'});
+    expect(after.account.where((t) => t.id.startsWith('old')), isEmpty);
+    expect(after.signedIn, isTrue);
+  });
+
+  test('what the app holds starts the short wait beside a hanging radio',
+      () async {
+    final clock = Stopwatch()..start();
+    final sources = await _loader(_OneSlowRadio(),
+            timeout: const Duration(seconds: 20))
+        .load(
+            listening: ExploreListening(
+                liked: _history.liked,
+                recent: _history.recent,
+                trending: _many('tr'),
+                newReleases: _many('pr')));
+    expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(sources.radios.where((r) => r.tracks.isNotEmpty), hasLength(2));
+  });
+
+  test('with taste to go on, charts in hand do not open the feed alone',
+      () async {
+    final clock = Stopwatch()..start();
+    final sources = await _loader(_Backend(hang: {'radio'}),
+            timeout: const Duration(milliseconds: 300),
+            grace: const Duration(milliseconds: 10))
+        .load(
+            listening: ExploreListening(
+                liked: _history.liked,
+                trending: _many('tr'),
+                newReleases: _many('pr')));
+    expect(clock.elapsed, greaterThan(const Duration(milliseconds: 250)));
+    expect(sources.regionalChart, isNotEmpty);
+  });
+
+  test('each account spends its own seeds', () async {
+    final loader = _loader(_Backend());
+    final six = ExploreListening(liked: _history.liked.take(6).toList());
+    Set<String> seeds(ExploreSources s) => {for (final r in s.radios) r.seedId};
+    final first = seeds(await loader.load(listening: six, account: 'me'));
+    await loader.load(listening: six, account: 'you');
+    final again = seeds(await loader.load(listening: six, account: 'me'));
+    expect(again.intersection(first), isEmpty);
+  });
+
+  test('a seed is named for how the listener knows it', () async {
+    final liked = _t('lik', name: 'Liked One (DH Orchestral Version)');
+    final heard = _t('hrd', name: 'Heard One');
+    final sources = await _loader(_Backend()).load(
+        listening: ExploreListening(liked: [liked], recent: [heard]));
+    final named = {
+      for (final r in sources.radios) r.seedId: (r.kind, r.name)
+    };
+    expect(named[liked.id], (RadioSeed.liked, 'Liked One'));
+    expect(named[heard.id], (RadioSeed.played, 'Heard One'));
   });
 
   test('offline: nothing is asked', () async {

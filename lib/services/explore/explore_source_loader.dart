@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../../models/track.dart';
 import '../innertube/innertube_service.dart';
 import 'explore_engine.dart';
+import 'explore_policy.dart';
 import 'music_quality_filter.dart';
 
 /// What the app already holds about the listener, at the moment of a load.
@@ -102,8 +103,13 @@ class ExploreSourceLoader {
   Future<AccountHome>? _homeInFlight;
   String? _account;
 
-  /// Seeds of the last few loads, passed over while there are others.
-  final _usedSeeds = <String>[];
+  /// Goes up with each change of account: what was asked for before is the
+  /// other account's, however late it answers.
+  int _generation = 0;
+
+  /// Seeds of each account's last few loads, passed over while there are
+  /// others.
+  final _usedSeeds = <String, List<String>>{};
 
   bool _fresh(DateTime at) => _now().difference(at) < cacheTtl;
 
@@ -120,11 +126,13 @@ class ExploreSourceLoader {
     // Another account's shelves and mixes are not to be served.
     if (account != _account) {
       _account = account;
+      _generation++;
       _cache.clear();
       _inFlight.clear();
       _home = null;
       _homeInFlight = null;
     }
+    final generation = _generation;
     final history = anchor != null ||
         listening.liked.isNotEmpty ||
         listening.recent.isNotEmpty;
@@ -132,37 +140,65 @@ class ExploreSourceLoader {
     final arrived = <String, List<Track>>{};
     final enough = Completer<void>();
     Timer? wait;
+    var graceOver = false;
     var pending = 0;
     var count = 0;
+    // With taste to go on, the feed does not open on charts alone: the grace
+    // is not up before a radio or the account has answered, while one may.
+    var personalPending = 0;
+    var personal = false;
+
+    bool isPersonal(String name) =>
+        name.startsWith('radio') || name.startsWith('mix') || name == 'home';
 
     void done() {
       if (!enough.isCompleted) enough.complete();
     }
 
+    void doneIfGraceOver() {
+      if (graceOver && (personal || personalPending == 0)) done();
+    }
+
+    void startGrace() {
+      if (count < _enough || wait != null || enough.isCompleted) return;
+      wait = Timer(grace, () {
+        graceOver = true;
+        doneIfGraceOver();
+      });
+    }
+
+    void take(String name, List<Track> tracks) {
+      arrived[name] = tracks;
+      count += tracks.length;
+      if (isPersonal(name) && tracks.isNotEmpty) personal = true;
+    }
+
     void ask(String name, String? key, Future<List<Track>> Function() fetch) {
       final cached = key == null ? null : _cache[key];
       if (cached != null && _fresh(cached.$2)) {
-        arrived[name] = cached.$1;
-        count += cached.$1.length;
+        take(name, cached.$1);
         return;
       }
       if (offline) return;
       pending++;
+      if (isPersonal(name)) personalPending++;
       _shared(key, fetch).then((tracks) {
-        arrived[name] = tracks;
-        count += tracks.length;
         pending--;
+        if (isPersonal(name)) personalPending--;
+        take(name, tracks);
         if (pending == 0) {
           done();
-        } else if (count >= _enough && wait == null && !enough.isCompleted) {
-          wait = Timer(grace, done);
+        } else {
+          startGrace();
+          doneIfGraceOver();
         }
       });
     }
 
-    final seeds = _pickSeeds(anchor, listening, lowData ? 1 : radioCount);
+    final seeds = _pickSeeds(
+        anchor, listening, account ?? 'anon', lowData ? 1 : radioCount);
     for (var i = 0; i < seeds.length; i++) {
-      final id = seeds[i].$1.id;
+      final id = seeds[i].seedId;
       ask('radio$i', 'radio:$id', () => backend.radio(id));
     }
 
@@ -177,8 +213,11 @@ class ExploreSourceLoader {
           ask('mix$i', null, () async {
             final ids = [...(await home)?.mixIds ?? const <String>[]]
               ..shuffle(math.Random(shuffle));
-            if (i >= ids.length) return const [];
+            // The account may have changed while its shelves were on the way.
+            if (generation != _generation || i >= ids.length) return const [];
             final id = ids[(turn + i) % ids.length];
+            final kept = _cache['mix:$id'];
+            if (kept != null && _fresh(kept.$2)) return kept.$1;
             return _shared('mix:$id', () => backend.mix(id));
           });
         }
@@ -196,22 +235,32 @@ class ExploreSourceLoader {
       }
     }
 
+    // What the app already holds can start the feed too: with enough of it, a
+    // slow source gets only the grace.
+    count += _usable(listening);
+    if (pending > 0) startGrace();
+
     if (pending > 0) await enough.future;
     wait?.cancel();
+    final same = generation == _generation;
 
     return ExploreSources(
+      signedIn: account != null,
       radios: [
         for (var i = 0; i < seeds.length; i++)
           // Listed while still on its way, too: its seed is never a pick.
           ExploreRadio(
-            seedId: seeds[i].$1.id,
-            name: seeds[i].$2,
+            seedId: seeds[i].seedId,
+            name: seeds[i].name,
+            kind: seeds[i].kind,
             tracks: arrived['radio$i'] ?? const [],
           ),
       ],
       account: [
-        for (var i = 0; i < mixCount; i++) ...?arrived['mix$i'],
-        ...?arrived['home'],
+        if (same) ...[
+          for (var i = 0; i < mixCount; i++) ...?arrived['mix$i'],
+          ...?arrived['home'],
+        ],
       ],
       quickPicks: listening.quickPicks,
       favorites: listening.liked,
@@ -229,16 +278,32 @@ class ExploreSourceLoader {
     );
   }
 
+  /// How many songs the app holds that the listener has not just heard.
+  int _usable(ExploreListening listening) {
+    const filter = MusicQualityFilter();
+    final known = {
+      for (final t in [...listening.liked, ...listening.recent]) t.id
+    };
+    return {
+      for (final t in [
+        ...listening.trending,
+        ...listening.newReleases,
+        ...listening.quickPicks,
+      ])
+        if (!known.contains(t.id) && filter.accepts(t)) t.id
+    }.length;
+  }
+
   /// One request per [key] at a time; a good answer is kept. Never throws.
   Future<List<Track>> _shared(
       String? key, Future<List<Track>> Function() fetch) {
     final running = key == null ? null : _inFlight[key];
     if (running != null) return running;
-    final account = _account;
+    final generation = _generation;
     final request = () async {
       try {
         final tracks = await fetch().timeout(timeout);
-        if (key != null && tracks.isNotEmpty && account == _account) {
+        if (key != null && tracks.isNotEmpty && generation == _generation) {
           _cache[key] = (tracks, _now());
         }
         return tracks;
@@ -258,16 +323,16 @@ class ExploreSourceLoader {
   Future<AccountHome?> _accountHome() {
     final cached = _home;
     if (cached != null && _fresh(cached.$2)) return Future.value(cached.$1);
-    final account = _account;
+    final generation = _generation;
     final running = _homeInFlight ??= backend.accountHome();
     return running.timeout(timeout).then<AccountHome?>((home) {
-      if (account == _account) {
+      if (generation == _generation) {
         _home = (home, _now());
         _homeInFlight = null;
       }
       return home;
     }).catchError((Object _) {
-      if (account == _account) _homeInFlight = null;
+      if (generation == _generation) _homeInFlight = null;
       return null;
     });
   }
@@ -275,21 +340,33 @@ class ExploreSourceLoader {
   /// Up to [count] songs to grow radios from, drawn by weight from the current
   /// song, the liked, the most played and the latest heard, with the name each
   /// radio goes by.
-  List<(Track, String)> _pickSeeds(
-      Track? anchor, ExploreListening listening, int count) {
+  List<ExploreRadio> _pickSeeds(Track? anchor, ExploreListening listening,
+      String account, int count) {
     const filter = MusicQualityFilter();
-    final weights = <String, (Track, String, double)>{};
+    final liked = {for (final t in listening.liked) t.id};
+    // Seeds are radios still without their songs.
+    final weights = <String, (ExploreRadio, double)>{};
 
-    void add(Track t, double weight, {String? name}) {
+    void add(Track t, double weight, {String? artist}) {
       if (!filter.accepts(t)) return;
       final old = weights[t.id];
       // Release audio grows a radio of release audio; a video, of videos.
       final w = t.videoType == MusicQualityFilter.atv ? weight * 2 : weight;
-      weights[t.id] = (
-        t,
-        name ?? old?.$2 ?? MusicQualityFilter.cleanTitle(t.trackName),
-        (old?.$3 ?? 0) + w,
-      );
+      final seed = artist != null
+          ? ExploreRadio(
+              seedId: t.id,
+              name: artist,
+              kind: RadioSeed.artist,
+              tracks: const [])
+          : old?.$1 ??
+              ExploreRadio(
+                  seedId: t.id,
+                  name: MusicQualityFilter.shortTitle(t.trackName),
+                  kind: liked.contains(t.id)
+                      ? RadioSeed.liked
+                      : RadioSeed.played,
+                  tracks: const []);
+      weights[t.id] = (seed, (old?.$2 ?? 0) + w);
     }
 
     for (final t in listening.liked) {
@@ -308,33 +385,33 @@ class ExploreSourceLoader {
     for (final e in most.take(10)) {
       final track = byId[e.key]!;
       add(track, 1 + math.min(e.value, 10) / 3,
-          name: MusicQualityFilter.primaryArtist(track.artistName));
+          artist: MusicQualityFilter.primaryArtist(track.artistName));
     }
     // The song on now counts for a handful of liked ones.
     if (anchor != null) add(anchor, math.max(4, weights.length / 4));
 
+    final used = _usedSeeds[account] ??= <String>[];
     var from = weights.values.toList();
     final unused =
-        from.where((s) => !_usedSeeds.contains(s.$1.id)).toList(growable: true);
+        from.where((s) => !used.contains(s.$1.seedId)).toList(growable: true);
     if (unused.length >= count) from = unused;
 
-    final picked = <(Track, String)>[];
+    final picked = <ExploreRadio>[];
     while (picked.length < count && from.isNotEmpty) {
-      var at = _random.nextDouble() * from.fold(0.0, (sum, s) => sum + s.$3);
+      var at = _random.nextDouble() * from.fold(0.0, (sum, s) => sum + s.$2);
       var i = 0;
-      while (i < from.length - 1 && (at -= from[i].$3) > 0) {
+      while (i < from.length - 1 && (at -= from[i].$2) > 0) {
         i++;
       }
-      final seed = from.removeAt(i);
-      picked.add((seed.$1, seed.$2));
+      picked.add(from.removeAt(i).$1);
     }
-    for (final (track, _) in picked) {
-      _usedSeeds
-        ..remove(track.id)
-        ..add(track.id);
+    for (final seed in picked) {
+      used
+        ..remove(seed.seedId)
+        ..add(seed.seedId);
     }
-    while (_usedSeeds.length > 12) {
-      _usedSeeds.removeAt(0);
+    while (used.length > 12) {
+      used.removeAt(0);
     }
     return picked;
   }

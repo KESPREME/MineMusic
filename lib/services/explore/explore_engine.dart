@@ -14,13 +14,16 @@ class ExploreRadio {
     required this.seedId,
     required this.name,
     required this.tracks,
+    this.kind = RadioSeed.played,
   });
 
   /// The song it grew from. Never a pick itself.
   final String seedId;
 
-  /// The song or artist it is called after.
+  /// The song or artist it is called after, and what the listener had to do
+  /// with it.
   final String name;
+  final RadioSeed kind;
   final List<Track> tracks;
 }
 
@@ -35,7 +38,11 @@ class ExploreSources {
     this.regionalChart = const [],
     this.curated = const [],
     this.newReleases = const [],
+    this.signedIn = false,
   });
+
+  /// An account is signed in, whether or not its shelves arrived.
+  final bool signedIn;
 
   final List<ExploreRadio> radios;
 
@@ -57,6 +64,7 @@ class ExploreItem {
     required this.score,
     required this.source,
     this.radioName,
+    this.radioSeed = RadioSeed.played,
     this.secondaryReasons = const [],
     this.isExploration = false,
     this.confidence = 0,
@@ -68,6 +76,7 @@ class ExploreItem {
   final double score;
   final String source;
   final String? radioName;
+  final RadioSeed radioSeed;
   final bool isExploration;
   final double confidence;
 
@@ -77,20 +86,28 @@ class ExploreItem {
   /// there is no reason to give.
   String? get reasonText => reason == CandidateReason.exploration
       ? null
-      : ExplorePolicy.reasonLabel(reason, radioName: radioName);
+      : ExplorePolicy.reasonLabel(reason,
+          radioName: radioName, radioSeed: radioSeed);
 }
 
 class _Candidate {
-  _Candidate(this.track, this.tag, this.key, this.radioName);
+  _Candidate(this.track, this.tag, this.key, this.radio);
 
   Track track;
   final String tag;
   final String key;
-  final String? radioName;
+  final ExploreRadio? radio;
   ScoredCandidate? scored;
 
   String get artist =>
       MusicQualityFilter.primaryArtist(track.artistName).toLowerCase();
+
+  /// From a radio of the listener's songs, or their account.
+  bool get isPersonal => tag == 'account' || tag.startsWith('radio:');
+
+  /// From what is popular or new, whoever is asking.
+  bool get fromOutside =>
+      tag == 'chart_regional' || tag.startsWith('new_release');
 }
 
 /// Explore candidate generation on top of the SHARED recommendation
@@ -111,6 +128,39 @@ class ExploreEngine {
   static final _cyrillic = RegExp(r'[\u0400-\u04FF]');
   static final _arabic = RegExp(r'[\u0600-\u06FF]');
   static final _thai = RegExp(r'[\u0E00-\u0E7F]');
+
+  /// Writing that tells of a language; Latin letters tell of none.
+  static final _scripts = [
+    for (final range in const [
+      r'\u0370-\u03FF', // Greek
+      r'\u0400-\u04FF', // Cyrillic
+      r'\u0590-\u05FF', // Hebrew
+      r'\u0600-\u06FF', // Arabic
+      r'\u0900-\u097F', // Devanagari
+      r'\u0980-\u09FF', // Bengali
+      r'\u0A00-\u0A7F', // Gurmukhi
+      r'\u0A80-\u0AFF', // Gujarati
+      r'\u0B00-\u0B7F', // Odia
+      r'\u0B80-\u0BFF', // Tamil
+      r'\u0C00-\u0C7F', // Telugu
+      r'\u0C80-\u0CFF', // Kannada
+      r'\u0D00-\u0D7F', // Malayalam
+      r'\u0E00-\u0E7F', // Thai
+      r'\u3040-\u30FF', // Kana
+      r'\u4E00-\u9FFF', // Han
+      r'\uAC00-\uD7AF', // Hangul
+    ])
+      RegExp('[$range]'),
+  ];
+
+  static Set<int> _scriptsOf(String text) => {
+        for (var i = 0; i < _scripts.length; i++)
+          if (_scripts[i].hasMatch(text)) i,
+      };
+
+  /// How much of a batch may be charts and releases by strangers, once there is
+  /// taste to go on: one in this many.
+  static const _strangersIn = 8;
 
   /// Filters out tracks in unfamiliar scripts (Cyrillic, Arabic, Thai) that the
   /// user has never listened to, preventing random foreign language songs from invading Explore.
@@ -145,7 +195,7 @@ class ExploreEngine {
     final pool = <String, _Candidate>{}; // by song key
     final ids = <String>{};
 
-    void add(List<Track> tracks, String tag, [String? radioName]) {
+    void add(Iterable<Track> tracks, String tag, [ExploreRadio? radio]) {
       for (final track in tracks) {
         if (!filter.accepts(track)) continue;
         if (_isScriptIncompatible(track, profile)) continue;
@@ -166,7 +216,7 @@ class ExploreEngine {
           continue;
         }
         if (!ids.add(track.id)) continue;
-        pool[key] = _Candidate(track, tag, key, radioName);
+        pool[key] = _Candidate(track, tag, key, radio);
       }
     }
 
@@ -175,10 +225,18 @@ class ExploreEngine {
     add(sources.recentlyPlayed, 'local_history');
     add(sources.account, 'account');
     for (var i = 0; i < sources.radios.length; i++) {
-      add(sources.radios[i].tracks, 'radio:$i', sources.radios[i].name);
+      add(sources.radios[i].tracks, 'radio:$i', sources.radios[i]);
     }
     add(sources.regionalChart, 'chart_regional');
-    add(sources.newReleases, 'new_release');
+    final heard = <String>{
+      ...profile.artists.keys,
+      for (final t in knownTracks)
+        MusicQualityFilter.primaryArtist(t.artistName).toLowerCase(),
+    };
+    bool unheard(Track t) => !heard.contains(
+        MusicQualityFilter.primaryArtist(t.artistName).toLowerCase());
+    add(sources.newReleases.where((t) => !unheard(t)), 'new_release');
+    add(sources.newReleases.where(unheard), 'new_release_unheard');
     add(sources.quickPicks, 'quick_picks');
     add(sources.curated, 'curated');
 
@@ -204,9 +262,28 @@ class ExploreEngine {
       _stableSort(list, (a, b) => shownAge(b)!.compareTo(shownAge(a)!));
     }
 
+    // With anything to go on, the listener's taste leads: charts and releases
+    // they have nothing to do with are a small part, and never the first.
+    final taste = sources.signedIn ||
+        sources.radios.isNotEmpty ||
+        knownTracks.isNotEmpty ||
+        profile.artists.isNotEmpty;
+    final written = _scriptsOf([
+      ...profile.artists.keys,
+      for (final t in knownTracks) '${t.trackName} ${t.artistName}',
+    ].join(' '));
+    bool isStranger(_Candidate c) =>
+        taste &&
+        c.fromOutside &&
+        !heard.contains(c.artist) &&
+        !_scriptsOf('${c.track.trackName} ${c.track.artistName}')
+            .any(written.contains);
+
     final quota = math.min(freshKnown.length, limit ~/ 6);
     final picked = <_Candidate>[];
     final overCap = <_Candidate>[];
+    final heldBack = <_Candidate>[];
+    var strangers = 0;
     final perArtist = <String, int>{};
 
     void take(Iterable<_Candidate> from, int upTo) {
@@ -216,6 +293,13 @@ class ExploreEngine {
         if (count >= ExplorePolicy.maxPerArtist) {
           overCap.add(c);
           continue;
+        }
+        if (isStranger(c)) {
+          if (strangers >= limit ~/ _strangersIn) {
+            heldBack.add(c);
+            continue;
+          }
+          strangers++;
         }
         perArtist[c.artist] = count + 1;
         picked.add(c);
@@ -232,6 +316,11 @@ class ExploreEngine {
     take(shownKnown, limit);
     for (final c in overCap) {
       if (picked.length >= limit) break;
+      if (!isStranger(c)) picked.add(c);
+    }
+    // Too little to go on with: better the charts than a feed that stops.
+    for (final c in heldBack) {
+      if (picked.length >= limit ~/ 2) break;
       picked.add(c);
     }
 
@@ -247,6 +336,18 @@ class ExploreEngine {
     for (final c in familiar) {
       final from = math.min(2, order.length);
       order.insert(from + _random.nextInt(order.length - from + 1), c);
+    }
+
+    if (taste) {
+      // Radios and the account's own open the feed; failing those, anything
+      // that is not a chart or a release.
+      final head = order.where((c) => c.isPersonal).take(3).toList();
+      head.addAll(order
+          .where((c) => !c.isPersonal && !c.fromOutside)
+          .take(3 - head.length));
+      order
+        ..removeWhere(head.contains)
+        ..insertAll(0, head);
     }
 
     return [for (final c in order) _item(c)];
@@ -271,7 +372,9 @@ class ExploreEngine {
             // The ranker's name for what YouTube Music itself recommends.
             source: c.tag == 'account' || c.tag.startsWith('radio:')
                 ? 'native_home'
-                : c.tag,
+                : c.tag == 'new_release_unheard'
+                    ? 'new_release'
+                    : c.tag,
             genre: c.track.genre,
             albumName: c.track.albumName,
             durationMs: c.track.durationMs,
@@ -347,11 +450,16 @@ class ExploreEngine {
 
   ExploreItem _item(_Candidate c) {
     final s = c.scored;
-    final tag = c.tag.startsWith('radio:') ? 'radio' : c.tag;
+    final tag = c.tag.startsWith('radio:')
+        ? 'radio'
+        : c.tag == 'new_release_unheard'
+            ? 'new_release'
+            : c.tag;
     return ExploreItem(
       track: c.track,
       reason: ExplorePolicy.reasonFor(tag),
-      radioName: c.radioName,
+      radioName: c.radio?.name,
+      radioSeed: c.radio?.kind ?? RadioSeed.played,
       secondaryReasons: s == null ? const [] : _secondaryReasons(s),
       score: s?.score ?? 0,
       confidence: s?.confidence ?? 0,

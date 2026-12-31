@@ -128,6 +128,7 @@ String? _reasonFor(MusicProvider provider, Track track) {
       CandidateReason.genreAffinity => 'Your kind of music',
       CandidateReason.exploration => 'Something new',
       CandidateReason.curatedPlaylist => 'From a playlist',
+      CandidateReason.playingNow => 'Playing now',
     };
   }
   return null;

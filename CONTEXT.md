@@ -492,6 +492,19 @@ effect is not in the pipeline, which would hang init forever).
 
 ---
 
+## EXPLORE / DISCOVER FEED (one `ExploreController` for both themes)
+
+- The place is kept 10 minutes after the last settled card (`ExplorePlace` carries it over a closed
+  page); later, or for another `AuthService.identityKey`, a new session: the latter at once, never
+  under a finger.
+- A song already playing is the first card ("Playing now"): not restarted, queue untouched, not
+  recorded as shown, and its end does not move the feed (`leadsPlayback`) until the listener swipes.
+- With any taste signal the first 3 picks are radios / account, and charts + releases by strangers
+  are at most 1 in 8 (only a non-Latin script or the artist can tell they are the listener's).
+- Shown songs and spent radio seeds are kept per identity; a removed account's list is dropped.
+
+---
+
 ## CRITICAL INVARANTS (never violate)
 
 1. **NO global cross-shelf dedupe** — same entity in different shelves = VALID.
