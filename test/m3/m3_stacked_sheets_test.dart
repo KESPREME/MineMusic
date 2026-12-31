@@ -24,6 +24,7 @@ Future<void> _host(
   double textScale = 1,
   Size size = const Size(_w, _h),
   bool expandFirst = false,
+  bool rtl = false,
   List<int>? builds,
 }) async {
   tester.view
@@ -62,7 +63,10 @@ Future<void> _host(
   await tester.pumpWidget(MaterialApp(
     theme: M3Theme.build(
         scheme: schemeFromSeed(M3Color.fallbackSeed, look), black: false),
-    builder: (context, child) => RepaintBoundary(key: _shot, child: child!),
+    builder: (context, child) => Directionality(
+      textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+      child: RepaintBoundary(key: _shot, child: child!),
+    ),
     home: Builder(
       builder: (context) => Scaffold(
         body: Center(
@@ -368,5 +372,15 @@ void main() {
     await _next(tester, 0);
     expect(tester.takeException(), isNull);
     expect(_sheet(tester, 0).top, closeTo(rest.top - _lift * 360, 0.7));
+  });
+
+  testWidgets('360x640 with large text, right to left', (tester) async {
+    await _host(tester, [400, 300],
+        size: const Size(360, 640), textScale: 1.3, rtl: true);
+    final rest = _sheet(tester, 0);
+    await _next(tester, 0);
+    expect(tester.takeException(), isNull);
+    expect(_sheet(tester, 0).width, closeTo(rest.width * (1 - _scale), 0.7));
+    expect(_sheet(tester, 0).center.dx, closeTo(rest.center.dx, 0.5));
   });
 }

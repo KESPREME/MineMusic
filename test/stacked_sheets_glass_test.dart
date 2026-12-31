@@ -278,6 +278,30 @@ void main() {
       expect(head(tester), rest);
     });
 
+    testWidgets('closing the upper one brings a screen reader back to the row',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      final said = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
+          SystemChannels.accessibility, (message) async {
+        said.add(message! as Map<Object?, Object?>);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(
+              SystemChannels.accessibility, null));
+      await song(tester);
+      await tap(tester, find.text('Sleep Timer'));
+      said.clear();
+      await back(tester);
+      final row = tester.getSemantics(find.text('Sleep Timer')).id;
+      expect([
+        for (final m in said)
+          if (m['type'] == 'focus') m['nodeId']
+      ], [row]);
+      semantics.dispose();
+    });
+
     testWidgets('small screen, large text', (tester) async {
       await song(tester, size: const Size(360, 640), textScale: 1.3);
       await tap(tester, find.text('Sleep Timer'));
