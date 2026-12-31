@@ -141,6 +141,17 @@ void main() {
       }
     });
 
+    test('the lyrics hiding rows are found by name and by "lyrics"', () {
+      for (final (query, id) in [
+        ('lyrics', 'lyrics.hideOnScroll'),
+        ('lyrics', 'lyrics.hideAfter'),
+        ('hide controls', 'lyrics.hideOnScroll'),
+        ('hide controls after', 'lyrics.hideAfter'),
+      ]) {
+        expect(search(query).matches(id), isTrue, reason: '"$query" -> $id');
+      }
+    });
+
     test('the artwork rows still reach their own card', () {
       final i = search('canvas video');
       expect(i.matches('playback.canvas'), isTrue);

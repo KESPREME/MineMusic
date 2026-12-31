@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../../models/music_source.dart';
 import '../../../providers/accent_controller.dart';
+import '../../../providers/lyrics_hiding.dart';
 import '../../../providers/music_provider.dart';
 import '../../../providers/theme_provider.dart';
 import '../../../screens/settings/settings_registry.dart';
@@ -21,6 +22,8 @@ import '../../../services/session/session_store.dart';
 import '../../../widgets/settings/identity_row.dart' show describeIdentity;
 import '../../../widgets/settings/items/about_items.dart'
     show kCreditName, openCredit;
+import '../../../widgets/settings/items/lyrics_items.dart'
+    show lyricsHideAfterLabel;
 import '../../../widgets/settings/items/lock_screen_items.dart'
     show kLockScreenAccessRemoved;
 import '../../../widgets/settings/items/playback_items.dart' show hourOfData;
@@ -128,6 +131,30 @@ final Map<String, Widget Function()> kM3SettingRows = {
           subtitle: 'Which sources are asked, and in what order',
           trailing: _chevron,
           onTap: () => openM3LyricsOrder(context),
+        ),
+      ),
+  'lyrics.hideOnScroll': () => ListenableBuilder(
+        listenable: LyricsHiding.instance,
+        builder: (context, _) => M3SettingSwitch(
+          title: 'Hide controls while scrolling',
+          subtitle: 'On the lyrics screen',
+          value: LyricsHiding.instance.onScroll,
+          onChanged: LyricsHiding.instance.setOnScroll,
+        ),
+      ),
+  'lyrics.hideAfter': () => ListenableBuilder(
+        listenable: LyricsHiding.instance,
+        builder: (context, _) => M3SettingBlock(
+          title: 'Hide controls after',
+          detail: 'On the lyrics screen, when nothing is touched',
+          child: M3Choice<int>(
+            selected: LyricsHiding.instance.seconds,
+            options: [
+              for (final s in LyricsHiding.choices)
+                (s, lyricsHideAfterLabel(s)),
+            ],
+            onChanged: LyricsHiding.instance.setSeconds,
+          ),
         ),
       ),
   'playback.canvas': () => _switch(

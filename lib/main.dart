@@ -20,6 +20,7 @@ import 'core/navigation/root_navigator.dart';
 import 'core/navigation/search_stage.dart';
 import 'core/navigation/shell_back.dart';
 import 'core/perf_trace.dart';
+import 'providers/lyrics_hiding.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
@@ -189,6 +190,7 @@ void main() async {
     signIn,
     themeProvider.initialize(),
     SessionStore.instance.preload(),
+    LyricsHiding.instance.load(),
   ]);
 
   runApp(

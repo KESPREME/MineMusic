@@ -13,8 +13,11 @@ import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
+import '../core/navigation/root_navigator.dart';
+import '../providers/lyrics_hiding.dart';
 import '../providers/music_provider.dart';
 import '../services/audio_output_service.dart';
+import '../services/screen_reader.dart';
 import '../services/canvas_video_manager.dart';
 import '../utils/app_image_cache.dart';
 import '../widgets/artist_picker_sheet.dart';
@@ -160,12 +163,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   String? _lastAttachedTrackId;
   bool? _lastAttachedCanvasEnabled;
 
-  // Gesture-phase collapse drivers (stable State fields, never rebuilt):
-  // the queue list and the lyrics body share one threshold language, so a
-  // collapse works the same whether words or rows are scrolling.
-  final ScrollCollapseTracker _queueCollapse = ScrollCollapseTracker();
-  // The lyric panel's dialect: direction only - 20dp one way hides, 20dp the other
-  // way reveals, and the tally resets when the finger changes its mind.
+  // Gesture-phase collapse driver for the lyrics body (a stable State field,
+  // never rebuilt), in the lyric panel's dialect: direction only - 20dp one way
+  // hides, 20dp the other way reveals, and the tally resets when the finger
+  // changes its mind. The queue and the song view give nothing up.
   final ScrollCollapseTracker _lyricsCollapse =
       ScrollCollapseTracker.directional();
 
@@ -182,8 +183,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // ONE answer to "are the controls on screen": the deck AND the mode discs read
   // it, and every way of hiding or revealing them writes it through
-  // _setControlsShown - the 5s lyrics idle, a finger scrolling the lyric, a tap
-  // in the lower half of the panel, the queue list's scroll, a new track.
+  // _setControlsShown - the lyrics idle, a finger scrolling the lyric, a tap
+  // on the words, a new track.
   //
   // It was two flags (a scroll flag and an idle flag) ANDed together. That let
   // the deck come back from an idle hide while a scroll still held it away, and
@@ -216,11 +217,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final ValueNotifier<LyricTransformStatus> _transformStatus =
       ValueNotifier<LyricTransformStatus>(LyricTransformStatus.none);
 
-  // Lyrics idle chrome (BitChord 5s rule): while lyrics are open and the
-  // finger has been still for 5s, the bottom chrome fades and the words
-  // own the screen. Any tap/scroll/track change wakes it back up. The
-  // timer is one-shot and only ever runs while lyrics are open.
-  static const Duration _kLyricsIdleTimeout = Duration(seconds: 5);
+  // Lyrics idle chrome: while lyrics are open and nothing has been touched for
+  // the time set in Settings (5s unless changed, or Off), the bottom chrome
+  // leaves and the words own the screen. Any tap/scroll back/track change wakes
+  // it up. The timer is one-shot and only ever runs while something can hide.
+  MusicProvider? _provider;
+
+  /// Fingers on the player: a scrub, a slider, a pull on the whole sheet.
+  int _fingers = 0;
+
+  /// Playing, or a song on its way.
+  bool _sounding = false;
+  bool _talkBack = false;
+
+  /// A sheet, menu or dialog is over the player.
+  bool _covered = false;
 
   /// Horizontal travel on the artwork that counts as "show me the lyrics".
   static const double _kArtSwipeThreshold = 56;
@@ -381,6 +392,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       duration: _kDeckRevealDuration,
       value: 1.0,
     );
+    ScreenReader.instance.changes.addListener(_onConditions);
+    ModalRouteTracker.anyModalOpen.addListener(_onConditions);
+    LyricsHiding.instance.addListener(_onHidingSetting);
+  }
+
+  static bool _soundOf(MusicProvider p) => p.isPlaying || p.isLoadingTrack;
+
+  void _onPlayback() {
+    final sounding = _soundOf(_provider!);
+    if (sounding == _sounding) return;
+    _sounding = sounding;
+    _syncLyricsHide();
+  }
+
+  /// The screen reader, or what stands over the player, may have changed.
+  void _onConditions() {
+    final talkBack = ScreenReader.instance.isOn(context);
+    // A sheet of the player's own navigator, or one over the whole app.
+    final covered = ModalRoute.of(context)?.isCurrent == false ||
+        ModalRouteTracker.anyModalOpen.value;
+    if (talkBack == _talkBack && covered == _covered) return;
+    _talkBack = talkBack;
+    _covered = covered;
+    _syncLyricsHide();
+  }
+
+  /// A new setting counts at once, and from the start.
+  void _onHidingSetting() {
+    _setControlsShown(true);
+    _syncLyricsHide();
   }
 
   /// How long the artwork takes to collapse into the header.
@@ -417,6 +458,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // standing deck costs no frames.
     _lyricFeed ??= LyricClockFeed(clock: _lyricClock, provider: provider)
       ..start();
+    if (_provider == null) {
+      _provider = provider..addListener(_onPlayback);
+      _sounding = _soundOf(provider);
+    }
+    _onConditions();
   }
 
   @override
@@ -424,6 +470,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _pageController.dispose();
     _heroArtAspect.dispose();
     _queueMorphController.dispose();
+    ScreenReader.instance.changes.removeListener(_onConditions);
+    ModalRouteTracker.anyModalOpen.removeListener(_onConditions);
+    LyricsHiding.instance.removeListener(_onHidingSetting);
+    _provider?.removeListener(_onPlayback);
     _lyricsIdleTimer?.cancel();
     _lyricFeed?.dispose();
     _lyricClock.dispose();
@@ -546,14 +596,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
   }
 
-  // Lyrics idle: 5s of stillness puts the controls away so the words own the
-  // screen. One-shot timer, lyrics-only, so there is no background cost
-  // anywhere else.
+  // Lyrics idle: the chosen stretch of stillness puts the controls away so the
+  // words own the screen. One-shot timer, lyrics-only, so there is no
+  // background cost anywhere else.
   //
   // THE COUNTDOWN ONLY EVER HIDES. It restarts on activity (_pokeLyricsIdle) and
   // on every reveal, and it is not running at all while the controls are away -
   // so a touch on a hidden panel cannot bring them back by accident. Reveal is a
-  // decision (a lower-half tap, a scroll back the other way), taken in
+  // decision (a tap, a scroll back the other way), taken in
   // _setControlsShown. It used to be a side effect of restarting the timer:
   // every pointer-down un-hid the chrome, so "scroll up to hide" flickered the
   // controls back in on the touch that started the scroll.
@@ -561,19 +611,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Scrubbing and dragging the volume SUSPEND it rather than being activity:
   // those are held gestures, and a reader holding the scrubber to find a line
   // should not have the discs disappear under their finger because the gesture
-  // outlasted five seconds. The reference keys its own timer on
+  // outlasted the count. The reference keys its own timer on
   // `(lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging)` and
   // refuses to count those two (NowPlayingScreen.kt:1119-1124).
   void _startLyricsIdle() {
     _cancelLyricsIdle();
-    if (!_isLyricsOpen || !_controlsShown) return;
-    if (_isScrubbing || _isVolumeDragging) return;
+    if (!_mayHideLyrics || !_controlsShown) return;
+    if (_fingers > 0 || _isScrubbing || _isVolumeDragging) return;
     final provider = Provider.of<MusicProvider>(context, listen: false);
     _idleTrackId = provider.currentTrack?.id ?? widget.track.id;
-    _lyricsIdleTimer = Timer(_kLyricsIdleTimeout, () {
-      if (!mounted || !_isLyricsOpen) return;
+    final after = LyricsHiding.instance.after;
+    if (after == null) return;
+    _lyricsIdleTimer = Timer(after, () {
+      if (!mounted || !_mayHideLyrics) return;
       _setControlsShown(false);
     });
+  }
+
+  /// Only the lyrics give anything up, and never while the song is paused, a
+  /// screen reader is on or something is over the player.
+  bool get _mayHideLyrics =>
+      _isLyricsOpen && _sounding && !_talkBack && !_covered;
+
+  /// After any of those changed: everything back, or the count from the start.
+  void _syncLyricsHide() {
+    if (_mayHideLyrics) {
+      _startLyricsIdle();
+      return;
+    }
+    _cancelLyricsIdle();
+    if (_isLyricsOpen) _setControlsShown(true);
   }
 
   /// Stops the countdown. Does NOT reveal anything: it is called on the way out
@@ -1023,20 +1090,24 @@ child: Transform.scale(
               // timer could never fire while words scroll by themselves.
               Listener(
                 behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) => _pokeLyricsIdle(),
+                // A finger that stays down is holding something: a slider,
+                // the lyrics, the whole sheet. The count waits for the lift.
+                onPointerDown: (_) {
+                  _fingers++;
+                  _cancelLyricsIdle();
+                },
+                onPointerUp: (_) => _liftFinger(),
+                onPointerCancel: (_) => _liftFinger(),
                   child: NotificationListener<ScrollNotification>(
                     onNotification: (n) {
                       if (n is ScrollUpdateNotification &&
                           n.dragDetails != null) {
                         _pokeLyricsIdle();
                       }
-                      // Deck collapse routing: the queue page follows its
-                      // list, the lyrics screen its body. The tracker admits
-                      // only finger-phase gestures (see its docs) and reports
+                      // Deck collapse routing: the lyrics screen follows its
+                      // body; nothing else hides. The tracker admits only
+                      // finger-phase gestures (see its docs) and reports
                       // through the single setState gate below.
-                      if (_currentTab == 3) {
-                        return _queueCollapse.handle(n, _onDeckCollapse);
-                      }
                       // Vertical only: the pager's own horizontal drag is a
                       // scroll too, and its pixels are not reading-on.
                       if (_isLyricsOpen && n.metrics.axis == Axis.vertical) {
@@ -1068,7 +1139,6 @@ child: Transform.scale(
                         // across a page change is what made a queue the
                         // listener had scrolled down come back with the deck
                         // already hidden and no way to tell why.
-                        _queueCollapse.reset();
                         _lyricsCollapse.reset();
                         setState(() {
                           _applyControlsShown(true);
@@ -1277,9 +1347,10 @@ child: Transform.scale(
     }
     _lyricsPanelInputs = inputs;
     return _lyricsPanelWidget = LowerHalfTap(
-      // A tap in the lower half brings the controls back when they are away.
-      // Raw pointer events, so it never competes with a lyric row's seek or the
+      // A tap on the words brings the controls back when they are away. Raw
+      // pointer events, so it never competes with a lyric row's seek or the
       // list's drag.
+      anywhere: true,
       enabled: lowerHalfTap,
       onTap: () => _setControlsShown(true),
       child: LyricsScreen(
@@ -2109,10 +2180,18 @@ onDragStart: () {
   // queue controls (shuffle/repeat/autoplay) so the queue screen carries
   // exactly one pill. An AnimatedSwitcher cross-fades the pills on settle.
 
-  // Queue-list scroll drives the shared deck (BitChord collapsePlayerOnScroll
-  // parity): list scrolling down hides the deck, scrolling back up reveals
+  // Lyrics scroll drives the deck (BitChord collapsePlayerOnScroll parity):
+  // reading on hides it, unless Settings says not to; scrolling back reveals
   // it. State-gated so a fling settling produces no rebuild storm.
-  void _onDeckCollapse(bool hide) => _setControlsShown(!hide);
+  void _onDeckCollapse(bool hide) {
+    if (hide && (!LyricsHiding.instance.onScroll || !_mayHideLyrics)) return;
+    _setControlsShown(!hide);
+  }
+
+  void _liftFinger() {
+    if (_fingers > 0) _fingers--;
+    if (_fingers == 0) _startLyricsIdle();
+  }
 
   // Shared player deck (BitChord SlidingPlayerDeck parity): lyric line,
   // scrubber, transport, volume, mode pill, output - ONE block measured at
@@ -2342,7 +2421,6 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
       if (_pageController.hasClients) _pageController.jumpToPage(0);
       setState(() => _queueMorphOpen = false);
     }));
-    _queueCollapse.reset();
   }
 
   /// Lyrics -> queue closes the lyrics silently and leaves the artwork landed

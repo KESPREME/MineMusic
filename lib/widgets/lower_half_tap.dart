@@ -38,7 +38,11 @@ class LowerHalfTap extends StatefulWidget {
     required this.enabled,
     required this.onTap,
     required this.child,
+    this.anywhere = false,
   });
+
+  /// Counts a tap on the whole box, not only its lower half.
+  final bool anywhere;
 
   /// Whether a tap has anything to do. Disabled, the widget watches nothing.
   final bool enabled;
@@ -71,7 +75,7 @@ class _LowerHalfTapState extends State<LowerHalfTap> {
     }
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
-    if (event.localPosition.dy < box.size.height / 2) return;
+    if (!widget.anywhere && event.localPosition.dy < box.size.height / 2) return;
     _pointer = event.pointer;
     _origin = event.position;
     _isTap = true;

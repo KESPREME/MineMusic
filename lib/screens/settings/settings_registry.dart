@@ -308,6 +308,22 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     inline: false,
     builder: () => const LyricProvidersItem(),
   ),
+  SettingItem(
+    'lyrics.hideOnScroll',
+    page: SettingsPageId.lyrics,
+    group: 1,
+    title: 'Hide controls while scrolling',
+    keywords: ['Lyrics', 'lyrics screen', 'full screen', 'hide', 'scroll'],
+    builder: () => const LyricsHideOnScrollItem(),
+  ),
+  SettingItem(
+    'lyrics.hideAfter',
+    page: SettingsPageId.lyrics,
+    group: 1,
+    title: 'Hide controls after',
+    keywords: ['Lyrics', 'lyrics screen', 'full screen', 'timer', 'idle'],
+    builder: () => const LyricsHideAfterItem(),
+  ),
 
   // ── Artwork & motion ──────────────────────────────────────────────────
   SettingItem(

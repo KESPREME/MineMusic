@@ -558,7 +558,7 @@ void main() {
     expect(find.text('Queue'), findsNothing);
   });
 
-  testWidgets('lyrics chrome hides after 5s idle and returns on a lower-half tap',
+  testWidgets('lyrics chrome hides after 5s idle and returns on a tap',
       (tester) async {
     final provider = TestMusicProvider(initialTrack: testTrack(), playing: true);
     final theme = GlassTheme.build(AccentColors.peach).copyWith(
@@ -594,23 +594,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(deckShown(), isFalse);
 
-    // A tap in the TOP half brings nothing back. Reveal is a decision (a
-    // lower-half tap, a scroll back the other way), not a side effect of any
-    // pointer touching the glass; the old "every pointer-down un-hides" flickered
-    // the controls back in on the touch that started a scroll to hide them.
-    await tester.tapAt(const Offset(200, 200));
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(deckShown(), isFalse);
-
-    // The lower half does.
+    // A tap on the words brings them back.
     await tester.tapAt(const Offset(200, 700));
     await tester.pump(const Duration(milliseconds: 500));
     expect(deckShown(), isTrue);
     await tester.pump(const Duration(milliseconds: 500));
   });
 
-  testWidgets('queue scroll collapses the deck and back up reveals it',
+  testWidgets('the queue keeps the deck while it scrolls',
       (tester) async {
     final provider = TestMusicProvider(initialTrack: testTrack(), playing: true);
     for (var i = 0; i < 12; i++) {
@@ -654,27 +645,17 @@ void main() {
     );
     expect(list, findsOneWidget);
 
-    // Finger drags the list down (plain drag: no ballistic bounce to
-    // muddy the assert): the deck collapses.
+    // Only the lyrics screen gives its controls up.
     await tester.drag(list, const Offset(0, -400));
     await tester.pumpAndSettle();
-    expect(deckShown(), isFalse);
-
-    // Drags back up: the deck returns.
-    await tester.drag(list, const Offset(0, 400));
-    await tester.pumpAndSettle();
     expect(deckShown(), isTrue);
-
-    // Slow long drags accumulate instead of gating per-frame, so they
-    // collapse too (back at the top after the drag home above). Travels
-    // well past touch slop so the scrolled distance itself crosses.
     await tester.timedDrag(
       list,
       const Offset(0, -140),
       const Duration(milliseconds: 800),
     );
     await tester.pumpAndSettle();
-    expect(deckShown(), isFalse);
+    expect(deckShown(), isTrue);
   });
 
   testWidgets('short viewport never throws in hero math (deck shares column)',

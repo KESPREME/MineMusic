@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/m3/pages/settings/m3_setting_mapping.dart';
 import 'package:music_streaming_app/m3/pages/settings/m3_setting_rows.dart';
 import 'package:music_streaming_app/m3/pages/settings/m3_settings_page.dart';
@@ -119,6 +120,22 @@ void main() {
     await tester.enterText(find.byType(EditableText), 'zzzzqq');
     await settle(tester);
     expect(find.textContaining('No settings match'), findsOneWidget);
+  });
+
+  testWidgets('the lyrics hiding rows change what the player reads',
+      (tester) async {
+    LyricsHiding.instance.debugReset();
+    addTearDown(LyricsHiding.instance.debugReset);
+    await pump(tester, const M3SettingsSubPage(page: SettingsPageId.lyrics));
+    await tester.tap(find.text('Hide controls while scrolling'));
+    await tester.pumpAndSettle();
+    expect(LyricsHiding.instance.onScroll, isFalse);
+    for (final (label, seconds) in [('30 s', 30), ('Off', 0), ('3 s', 3)]) {
+      await tester.tap(find.descendant(
+          of: anchor('lyrics.hideAfter'), matching: find.text(label)));
+      await tester.pumpAndSettle();
+      expect(LyricsHiding.instance.seconds, seconds);
+    }
   });
 
   testWidgets('theme mode changes what is saved', (tester) async {

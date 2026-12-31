@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/providers/accent_controller.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
@@ -190,6 +191,25 @@ void main() {
     await tester.runAsync(() => theme.toggleTheme());
     await settle(tester);
     expect(find.text('Dynamic colours'), findsOneWidget);
+  });
+
+  testWidgets('the lyrics hiding rows change what the player reads',
+      (tester) async {
+    LyricsHiding.instance.debugReset();
+    addTearDown(LyricsHiding.instance.debugReset);
+    await pump(tester, screen(SettingsPageId.lyrics));
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('setting_lyrics.hideOnScroll')),
+        matching: find.byType(LiquidSwitch)));
+    await settle(tester);
+    expect(LyricsHiding.instance.onScroll, isFalse);
+    for (final (label, seconds) in [('30 s', 30), ('Off', 0), ('3 s', 3)]) {
+      await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey('setting_lyrics.hideAfter')),
+          matching: find.text(label)));
+      await settle(tester);
+      expect(LyricsHiding.instance.seconds, seconds);
+    }
   });
 
   group('search', () {

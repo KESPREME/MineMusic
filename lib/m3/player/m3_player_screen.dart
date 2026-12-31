@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/navigation/root_navigator.dart';
 import '../../models/lyrics_entry.dart';
 import '../../models/track.dart';
+import '../../providers/lyrics_hiding.dart';
 import '../../providers/music_provider.dart';
 import '../../services/audio_output_service.dart';
 import '../../services/canvas_video_manager.dart';
@@ -67,9 +68,6 @@ class M3PlayerScreen extends StatefulWidget {
 
 class _M3PlayerScreenState extends State<M3PlayerScreen>
     with TickerProviderStateMixin {
-  /// Stillness after which the controls leave the words alone.
-  static const Duration _idleAfter = Duration(seconds: 5);
-
   /// The corner of a paused cover, and of the small one in the header.
   static const double _pausedCorner = 28;
   static const double _smallCorner = 12;
@@ -105,6 +103,9 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   Offset _downAt = Offset.zero;
   bool _talkBack = false;
 
+  /// A sheet, menu or dialog is over the player.
+  bool _covered = false;
+
   /// 1 while the song sounds: the cover's shape and size.
   late final M3Spring _play = M3Spring(vsync: this);
 
@@ -131,6 +132,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   void initState() {
     super.initState();
     ScreenReader.instance.changes.addListener(_onReader);
+    ModalRouteTracker.anyModalOpen.addListener(_onCovered);
+    LyricsHiding.instance.addListener(_onHidingSetting);
   }
 
   @override
@@ -139,6 +142,23 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     _motion = M3Motion.of(context);
     if (_provider == null) _bind(context.read<MusicProvider>());
     _onReader();
+    _onCovered();
+  }
+
+  void _onCovered() {
+    // A sheet of the player's own navigator, or one over the whole app.
+    final covered = ModalRoute.of(context)?.isCurrent == false ||
+        ModalRouteTracker.anyModalOpen.value;
+    if (covered != _covered) {
+      _covered = covered;
+      _syncIdle();
+    }
+  }
+
+  /// A new setting counts at once, and from the start.
+  void _onHidingSetting() {
+    _setAway(false);
+    _syncIdle();
   }
 
   void _onReader() {
@@ -153,7 +173,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     _provider = provider;
     _trackId = provider.currentTrack?.id;
     _index = provider.currentIndex;
-    _playing = provider.isPlaying;
+    _playing = _sounding(provider);
     _expanded = provider.isPlayerExpanded;
     _position.value = provider.position;
     _play.jumpTo(_sounding(provider) ? 1 : 0);
@@ -178,8 +198,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     _index = provider.currentIndex;
 
     _play.drive(_sounding(provider) ? 1 : 0, _motion.spatialDefault, _motion);
-    if (provider.isPlaying != _playing) {
-      _playing = provider.isPlaying;
+    if (_sounding(provider) != _playing) {
+      _playing = _sounding(provider);
       _syncIdle();
     }
 
@@ -195,6 +215,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   @override
   void dispose() {
     ScreenReader.instance.changes.removeListener(_onReader);
+    ModalRouteTracker.anyModalOpen.removeListener(_onCovered);
+    LyricsHiding.instance.removeListener(_onHidingSetting);
     _idle?.cancel();
     _provider?.removeListener(_onProvider);
     _positions?.cancel();
@@ -282,9 +304,10 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
   // --- Stepping away from the words ------------------------------------------
 
-  /// Never while paused, or under a screen reader.
+  /// Only the words are ever left alone: never while paused, under a screen
+  /// reader, or behind a sheet.
   bool get _mayStepAway =>
-      _view == M3PlayerView.lyrics && _playing && !_talkBack;
+      _view == M3PlayerView.lyrics && _playing && !_talkBack && !_covered;
 
   void _setAway(bool away) {
     if (away && !_mayStepAway) return;
@@ -301,7 +324,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     if (!_mayStepAway) {
       _setAway(false);
     } else if (!_isAway && _fingers == 0) {
-      _idle = Timer(_idleAfter, () => _setAway(true));
+      final after = LyricsHiding.instance.after;
+      if (after != null) _idle = Timer(after, () => _setAway(true));
     }
   }
 
@@ -321,7 +345,10 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   }
 
   /// The words were moved: away from the start hides, towards it brings back.
-  void _userScroll(bool forward) => _setAway(forward);
+  void _userScroll(bool forward) {
+    if (forward && !LyricsHiding.instance.onScroll) return;
+    _setAway(forward);
+  }
 
   // --- Actions ---------------------------------------------------------------
 

@@ -7,13 +7,17 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:music_streaming_app/models/lyrics_entry.dart';
+import 'package:music_streaming_app/core/navigation/root_navigator.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
+import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/screens/lyrics_screen.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_translation_service.dart';
+import 'package:music_streaming_app/services/screen_reader.dart';
 import 'package:music_streaming_app/widgets/lower_half_tap.dart';
 import 'package:music_streaming_app/widgets/lyric_caption.dart';
 import 'package:music_streaming_app/widgets/lyric_line/lyric_line.dart';
@@ -65,8 +69,19 @@ class _Provider extends MusicProvider {
         previewUrl: '',
       );
 
+  /// Playing, as the song is while its words are read: paused, nothing hides.
+  bool playing = true;
+
   @override
-  bool get isPlaying => false;
+  bool get isPlaying => playing;
+
+  @override
+  bool get isLoadingTrack => false;
+
+  void setPlaying(bool value) {
+    playing = value;
+    notifyListeners();
+  }
 
   @override
   Duration get duration => const Duration(minutes: 4);
@@ -433,19 +448,19 @@ void main() {
       expect(_discsVisible(tester), isTrue);
     });
 
-    testWidgets(
-        'a tap in the lower half brings them back; the upper half does '
-        'not', (tester) async {
+    testWidgets('a tap anywhere on the words brings them back', (tester) async {
       await _openedPlayer(tester);
       await tester.pump(const Duration(seconds: 5));
       await _settleDeck(tester);
       expect(_controlsShown(tester), isFalse);
 
       // Upper half of the panel (the panel is the whole screen now).
-      await tester.tapAt(const Offset(200, 120));
+      await tester.tapAt(const Offset(200, 200));
       await tester.pump();
-      expect(_controlsShown(tester), isFalse,
-          reason: 'only the lower half is a request for the controls');
+      expect(_controlsShown(tester), isTrue);
+      await tester.pump(const Duration(seconds: 5));
+      await _settleDeck(tester);
+      expect(_controlsShown(tester), isFalse);
 
       await tester.tapAt(const Offset(200, 760));
       await tester.pump();
@@ -463,6 +478,16 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await _settleDeck(tester);
       expect(_controlsShown(tester), isFalse);
+      // The words follow the song, and a list still rolling takes no taps.
+      final rolling = tester
+          .widget<ListView>(_lyricList)
+          .controller!
+          .position
+          .isScrollingNotifier;
+      for (var i = 0; i < 100 && rolling.value; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(rolling.value, isFalse);
 
       final lowerLines = find
           .byWidgetPredicate((w) => w is LyricLine)
@@ -541,6 +566,154 @@ void main() {
         expect(_discsVisible(tester), _controlsShown(tester),
             reason: 'after "${step.key}" the discs and the deck disagree');
       }
+    });
+  });
+
+  group('when the controls may leave the words', () {
+    setUp(() {
+      LyricsHiding.instance.debugReset();
+      ModalRouteTracker.debugReset();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+    tearDown(LyricsHiding.instance.debugReset);
+
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await _settleDeck(tester);
+    }
+
+    for (final seconds in [3, 5, 10, 30]) {
+      testWidgets('after $seconds s of stillness, not before', (tester) async {
+        await LyricsHiding.instance.setSeconds(seconds);
+        await _openedPlayer(tester);
+        await tester.pump(Duration(seconds: seconds - 2));
+        expect(_controlsShown(tester), isTrue);
+        await wait(tester, 2);
+        expect(_controlsShown(tester), isFalse);
+      });
+    }
+
+    testWidgets('Off: never by itself, still by scrolling', (tester) async {
+      await LyricsHiding.instance.setSeconds(0);
+      await _openedPlayer(tester);
+      await wait(tester, 120);
+      expect(_controlsShown(tester), isTrue);
+      await _fingerForward(tester, 90);
+      expect(_controlsShown(tester), isFalse);
+    });
+
+    testWidgets('scrolling leaves them when that is off', (tester) async {
+      await LyricsHiding.instance.setOnScroll(false);
+      await _openedPlayer(tester);
+      await _fingerForward(tester, 90);
+      expect(_controlsShown(tester), isTrue);
+      await wait(tester, 6);
+      expect(_controlsShown(tester), isFalse,
+          reason: 'the time still counts');
+    });
+
+    testWidgets('never while paused, and pausing brings them back',
+        (tester) async {
+      final provider = await _openedPlayer(tester);
+      provider.setPlaying(false);
+      await wait(tester, 12);
+      expect(_controlsShown(tester), isTrue);
+      await _fingerForward(tester, 90);
+      expect(_controlsShown(tester), isTrue);
+
+      provider.setPlaying(true);
+      await wait(tester, 6);
+      expect(_controlsShown(tester), isFalse);
+      provider.setPlaying(false);
+      await tester.pump();
+      expect(_controlsShown(tester), isTrue);
+    });
+
+    testWidgets('a finger holding on stops the count; it starts over after',
+        (tester) async {
+      await _openedPlayer(tester);
+      final finger = await tester.startGesture(const Offset(200, 200));
+      await wait(tester, 12);
+      expect(_controlsShown(tester), isTrue);
+      await finger.up();
+      await tester.pump(const Duration(seconds: 3));
+      expect(_controlsShown(tester), isTrue);
+      await wait(tester, 3);
+      expect(_controlsShown(tester), isFalse);
+    });
+
+    testWidgets('never while a sheet is open', (tester) async {
+      await _openedPlayer(tester);
+      final context = tester.element(find.byType(LyricsScreen));
+      showModalBottomSheet<void>(
+          context: context, builder: (_) => const SizedBox(height: 100));
+      await _settleDeck(tester);
+      await wait(tester, 12);
+      expect(_controlsShown(tester), isTrue);
+      Navigator.of(context).pop();
+      await _settleDeck(tester);
+      await tester.pump(const Duration(seconds: 2));
+      expect(_controlsShown(tester), isTrue);
+      await wait(tester, 4);
+      expect(_controlsShown(tester), isFalse);
+    });
+
+    testWidgets('nor a dialog over the whole app', (tester) async {
+      await _openedPlayer(tester);
+      final tracker = ModalRouteTracker();
+      final dialog = DialogRoute<void>(
+          context: tester.element(find.byType(LyricsScreen)),
+          builder: (_) => const SizedBox());
+      tracker.didPush(dialog, null);
+      await wait(tester, 12);
+      expect(_controlsShown(tester), isTrue);
+      tracker.didPop(dialog, null);
+      await wait(tester, 6);
+      expect(_controlsShown(tester), isFalse);
+    });
+
+    testWidgets('a screen reader keeps them; other services do not',
+        (tester) async {
+      ScreenReader.instance.debugSet(false);
+      addTearDown(() => ScreenReader.instance.debugSet(null));
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _openedPlayer(tester);
+      await wait(tester, 6);
+      expect(_controlsShown(tester), isFalse);
+      ScreenReader.instance.debugSet(true);
+      await _settleDeck(tester);
+      expect(_controlsShown(tester), isTrue);
+      await _fingerForward(tester, 90);
+      await wait(tester, 12);
+      expect(_controlsShown(tester), isTrue);
+    });
+
+    testWidgets('a changed setting applies at once', (tester) async {
+      await _openedPlayer(tester);
+      await wait(tester, 6);
+      expect(_controlsShown(tester), isFalse);
+      await LyricsHiding.instance.setSeconds(30);
+      await _settleDeck(tester);
+      expect(_controlsShown(tester), isTrue);
+      await wait(tester, 20);
+      expect(_controlsShown(tester), isTrue);
+      await wait(tester, 10);
+      expect(_controlsShown(tester), isFalse);
+    });
+
+    testWidgets('the song view never gives anything up', (tester) async {
+      await LyricsHiding.instance.setSeconds(3);
+      await tester.binding.setSurfaceSize(const Size(400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final provider = _Provider(_lyric());
+      addTearDown(provider.closeStreams);
+      await tester.pumpWidget(_player(provider));
+      await tester.pump();
+      await wait(tester, 40);
+      expect(_controlsShown(tester), isTrue);
     });
   });
 

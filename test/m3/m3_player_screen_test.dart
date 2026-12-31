@@ -15,11 +15,14 @@ import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
 import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/core/navigation/root_navigator.dart';
+import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/audio_output_service.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:music_streaming_app/services/screen_reader.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'host.dart';
 import 'm3_host.dart' show frames;
@@ -73,7 +76,10 @@ class _Player extends MusicProvider {
   @override
   bool get hasSyncedLyrics => synced;
   @override
-  List<LyricsEntry>? get currentLyrics => synced ? _lines : null;
+  List<LyricsEntry>? get currentLyrics => synced ? words : null;
+
+  /// One line, or enough to scroll.
+  List<LyricsEntry> words = _lines;
 
   static final List<LyricsEntry> _lines = [
     LyricsEntry(timeMs: 0, endMs: 60000, text: 'it is always around me'),
@@ -486,6 +492,186 @@ void main() {
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         moreOrLessEquals(shown, epsilon: 1));
+  });
+
+  group('when the controls may leave the words', () {
+    setUp(() {
+      LyricsHiding.instance.debugReset();
+      ModalRouteTracker.debugReset();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+    tearDown(LyricsHiding.instance.debugReset);
+
+    late double top;
+
+    Future<_Player> words(WidgetTester tester,
+        {bool playing = true, bool reduced = false}) async {
+      // Enough to scroll.
+      final player = _Player()
+        ..playing = playing
+        ..words = [
+          for (var i = 0; i < 20; i++)
+            LyricsEntry(
+                timeMs: i * 4000, endMs: i * 4000 + 3000, text: 'line $i'),
+        ];
+      await _open(tester, player: player, reduced: reduced);
+      await tester.tap(find.text('Lyrics'));
+      await frames(tester);
+      top = tester.getRect(find.byType(M3PlayPause)).top;
+      return player;
+    }
+
+    /// Short of a time: the whole of [wait] would run past it.
+    Future<void> almost(WidgetTester tester, int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await frames(tester, 50);
+    }
+
+    bool away(WidgetTester tester) =>
+        tester.getRect(find.byType(M3PlayPause)).top > top + 50;
+
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await frames(tester);
+    }
+
+    Future<void> scrollOn(WidgetTester tester) async {
+      await tester.drag(find.byType(M3LyricsView), const Offset(0, -200));
+      await frames(tester);
+    }
+
+    for (final seconds in [3, 5, 10, 30]) {
+      testWidgets('after $seconds s of stillness, not before', (tester) async {
+        await LyricsHiding.instance.setSeconds(seconds);
+        await words(tester);
+        // Some of it went by while the view came in.
+        await almost(tester, seconds - 2);
+        expect(away(tester), isFalse);
+        await wait(tester, 1);
+        expect(away(tester), isTrue);
+        await tester.tapAt(const Offset(180, 200));
+        await frames(tester);
+        expect(away(tester), isFalse);
+      });
+    }
+
+    testWidgets('Off: never by itself, still by scrolling', (tester) async {
+      await LyricsHiding.instance.setSeconds(0);
+      await words(tester);
+      await wait(tester, 120);
+      expect(away(tester), isFalse);
+      await scrollOn(tester);
+      expect(away(tester), isTrue);
+    });
+
+    testWidgets('scrolling leaves them when that is off', (tester) async {
+      await LyricsHiding.instance.setOnScroll(false);
+      await words(tester);
+      await scrollOn(tester);
+      expect(away(tester), isFalse);
+      await wait(tester, 6);
+      expect(away(tester), isTrue, reason: 'the time still counts');
+    });
+
+    testWidgets('never while paused, and pausing brings them back',
+        (tester) async {
+      final player = await words(tester, playing: false);
+      await wait(tester, 6);
+      await scrollOn(tester);
+      expect(away(tester), isFalse);
+      player
+        ..playing = true
+        ..change();
+      await wait(tester, 6);
+      expect(away(tester), isTrue);
+      player
+        ..playing = false
+        ..change();
+      await frames(tester);
+      expect(away(tester), isFalse);
+    });
+
+    testWidgets('a finger holding on stops the count; it starts over after',
+        (tester) async {
+      await words(tester);
+      final finger = await tester
+          .startGesture(tester.getCenter(find.byType(M3WavySeekBar).last));
+      await wait(tester, 12);
+      expect(away(tester), isFalse);
+      await finger.up();
+      await wait(tester, 3);
+      expect(away(tester), isFalse);
+      await wait(tester, 3);
+      expect(away(tester), isTrue);
+    });
+
+    testWidgets('never while a sheet of the player is open', (tester) async {
+      await words(tester);
+      showModalBottomSheet<void>(
+          context: tester.element(find.byType(M3LyricsView)),
+          builder: (_) => const SizedBox(height: 100));
+      await frames(tester);
+      await wait(tester, 12);
+      expect(away(tester), isFalse);
+      _navigator(tester).pop();
+      await frames(tester);
+      await almost(tester, 3);
+      expect(away(tester), isFalse);
+      await wait(tester, 3);
+      expect(away(tester), isTrue);
+    });
+
+    testWidgets('nor a dialog over the whole app', (tester) async {
+      await words(tester);
+      final tracker = ModalRouteTracker();
+      final dialog = DialogRoute<void>(
+          context: tester.element(find.byType(M3LyricsView)),
+          builder: (_) => const SizedBox());
+      tracker.didPush(dialog, null);
+      await wait(tester, 12);
+      expect(away(tester), isFalse);
+      tracker.didPop(dialog, null);
+      await wait(tester, 6);
+      expect(away(tester), isTrue);
+    });
+
+    testWidgets('a screen reader keeps them when scrolling too', (tester) async {
+      ScreenReader.instance.debugSet(true);
+      addTearDown(() => ScreenReader.instance.debugSet(null));
+      await words(tester);
+      await scrollOn(tester);
+      await wait(tester, 12);
+      expect(away(tester), isFalse);
+    });
+
+    testWidgets('a changed setting applies at once', (tester) async {
+      await words(tester);
+      await wait(tester, 6);
+      expect(away(tester), isTrue);
+      await LyricsHiding.instance.setSeconds(30);
+      await frames(tester);
+      expect(away(tester), isFalse);
+      await wait(tester, 20);
+      expect(away(tester), isFalse);
+      await wait(tester, 10);
+      expect(away(tester), isTrue);
+    });
+
+    testWidgets('the song and Up next never give anything up', (tester) async {
+      await LyricsHiding.instance.setSeconds(3);
+      final player = _Player()..playing = true;
+      await _open(tester, player: player);
+      await frames(tester);
+      final song = tester.getRect(find.byType(M3PlayPause)).top;
+      await wait(tester, 40);
+      expect(tester.getRect(find.byType(M3PlayPause)).top, song);
+      await tester.tap(find.text('Up next'));
+      await frames(tester);
+      final queue = tester.getRect(find.byType(M3PlayPause)).top;
+      await tester.drag(find.byType(M3QueueView), const Offset(0, -200));
+      await wait(tester, 40);
+      expect(tester.getRect(find.byType(M3PlayPause)).top, queue);
+    });
   });
 
   testWidgets('reduced motion changes views at once', (tester) async {
