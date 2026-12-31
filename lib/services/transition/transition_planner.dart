@@ -787,6 +787,12 @@ class MixPlanner {
   /// A shelved low band: deep enough that two kicks are never heard as two.
   static const double lowCutDb = -30.0;
 
+  /// The low bands change hands over the [bassCrossMs] before the swap, in [bassCrossSteps] steps of
+  /// an equal-power crossfade (cos / sin, floored at the shelved depth), so the low end neither
+  /// drops out nor doubles.
+  static const double bassCrossMs = 80;
+  static const int bassCrossSteps = 8;
+
   /// The outgoing mids ease back once the incoming ones arrive.
   static const double midOutCutDb = -5.0;
   static const double midOutFrom = 0.25;
@@ -838,13 +844,13 @@ class MixPlanner {
   static const double filterHpOutStartHz = 20;
   static const double filterHpOutMidHz = 400;
   static const double filterHpOutEndHz = 2500;
-  static const double filterHpOutFrom = 0.32;
   static const double filterHpInStartHz = 800;
   static const double filterHpOpenHz = 20;
   static const double filterSwapFraction = 0.5;
 
-  /// The incoming high-pass waits for the outgoing voice, at most to here.
-  static const double filterHoldMaxFraction = 0.8;
+  /// How long (share of the overlap) the outgoing high-pass takes to [filterHpOutMidHz] once the
+  /// bass starts to change hands.
+  static const double filterHpOutRamp = 0.18;
 
   /// A side "has music at the join" when the overlap's window is within this many dB of the song's
   /// own loudness (a faded-out or silent end is no music to filter).
@@ -1453,26 +1459,27 @@ class MixPlanner {
     var outMid = MixEnvelope.empty, inMid = MixEnvelope.empty, inHigh = MixEnvelope.empty;
     var outWidth = MixEnvelope.empty;
     MixEnvelope outHigh;
+    // The bass crossfade ends on the swap: the new kick lands there on a full low end.
+    final cross = _round1(swap - bassCrossMs);
+    List<(double, double)> bass(double Function(double angle) side, double floorDb) => [
+          for (var j = 0; j <= bassCrossSteps; j++)
+            (
+              j == bassCrossSteps ? swap : cross + bassCrossMs * j / bassCrossSteps,
+              _round(math.max(floorDb, 20 * math.log(math.max(1e-6, side(math.pi / 2 * j / bassCrossSteps))) / math.ln10), 1000),
+            ),
+        ];
     if (filter) {
+      // The incoming high-pass is open when the low ends start to change hands, and only then does
+      // the outgoing one start to take the bass away.
       outHpHz = MixEnvelope(<MixPoint>[
         const MixPoint(0, filterHpOutStartHz),
-        MixPoint(_round1(filterHpOutFrom * d), filterHpOutStartHz),
-        MixPoint(_round1(filterSwapFraction * d), filterHpOutMidHz, MixCurve.exp),
+        MixPoint(cross, filterHpOutStartHz),
+        MixPoint(_round1(cross + filterHpOutRamp * d), filterHpOutMidHz, MixCurve.exp),
         MixPoint(d, filterHpOutEndHz, MixCurve.exp),
       ]);
-      // Both songs sing: the incoming high-pass waits until the outgoing voice is done, so two
-      // voices never share the midrange.
-      var wait = 0.0;
-      final end = o.startMs + d.round();
-      if (out!.vocalDense(o.startMs, end) && inc!.vocalDense(o.cueMs, o.cueMs + d.round())) {
-        final last = out.lastVocalMs(o.startMs, end);
-        if (last != null) wait = math.min((last - o.startMs).toDouble(), filterHoldMaxFraction * d);
-      }
-      final open = math.min(d, math.max(wait + 0.2 * d, filterSwapFraction * d));
       inHpHz = MixEnvelope(<MixPoint>[
         const MixPoint(0, filterHpInStartHz),
-        if (wait > 0) MixPoint(_round1(wait), filterHpInStartHz),
-        MixPoint(_round1(open), filterHpOpenHz, MixCurve.exp),
+        MixPoint(cross, filterHpOpenHz, MixCurve.exp),
       ]);
       // The renderer holds the loudness of the sum only for a plan with a mid or high band.
       outHigh = _env([(0, 0), (d, 0)]);
@@ -1514,9 +1521,9 @@ class MixPlanner {
       handoffMs: swap.round(),
       outGain: _env(outGain),
       inGain: MixEnvelope(List<MixPoint>.unmodifiable(inGain)),
-      // One band of bass at a time, complete on the swap's bar line: the new kick lands there.
-      outLowDb: _env([(0, 0), (swap - ramp, 0), (swap, ride ? rideLowDb : lowCutDb)]),
-      inLowDb: _env([(0, lowCutDb), (swap - ramp, lowCutDb), (swap, 0)]),
+      // One band of bass at a time, but for the short crossfade that ends on the swap's bar line.
+      outLowDb: _env([(0, 0), ...bass(math.cos, ride ? rideLowDb : lowCutDb)]),
+      inLowDb: _env([(0, lowCutDb), ...bass(math.sin, lowCutDb)]),
       outMidDb: outMid,
       inMidDb: inMid,
       outHighDb: outHigh,

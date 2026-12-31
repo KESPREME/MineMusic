@@ -184,6 +184,58 @@ void main() {
     expect(r.stdout, contains('self-test: ok'));
   }, skip: _skip.isEmpty ? false : _skip);
 
+  group('the bass changes hands without a hole', () {
+    Float32List tone(double freq, double ms) {
+      final n = (ms * _rate / 1000).round();
+      final out = Float32List(2 * n);
+      for (var i = 0; i < n; i++) {
+        out[2 * i] = out[2 * i + 1] = 0.2 * math.sin(2 * math.pi * freq * i / _rate);
+      }
+      return out;
+    }
+
+    // Over one period of the 23 Hz between 60 and 83 Hz their cross term averages out.
+    double powerDb(_Wav w, double atMs) {
+      final n = (_rate / 23).round();
+      final from = (atMs * _rate / 1000).round() - n ~/ 2;
+      var sum = 0.0;
+      for (var i = from; i < from + n; i++) {
+        sum += w.samples[2 * i] * w.samples[2 * i];
+      }
+      return 10 * math.log(sum / n) / math.ln10;
+    }
+
+    for (final c in <(String, double, MixType)>[('B', 120, MixType.beat), ('F', 145, MixType.filter)]) {
+      test('type ${c.$1}: equal tones at 60 and 83 Hz hold their power through the handoff', () async {
+        final plan = MixPlanner.plan(fixtureRequest(
+          outgoing: outgoingSong(lufs: -14),
+          incoming: incomingSong(bpm: c.$2, lufs: -14),
+        ))!;
+        expect(plan.type, c.$3);
+        final swap = plan.handoffMs.toDouble();
+        final ms = plan.mixEndMs + 4000;
+        // Each song alone, their powers added: the gains do not depend on the signal, and two tones
+        // whose levels move within a window would not average out of each other's power.
+        final silence = Float32List(tone(60, ms).length);
+        final runA = await _render(dir, plan, tone(60, ms), silence, name: 'a_alone');
+        expect(runA.exit, 0, reason: runA.stderr);
+        final runB = await _render(dir, plan, silence, tone(83, ms), name: 'b_alone');
+        expect(runB.exit, 0, reason: runB.stderr);
+        final a = _readWav(runA.out), b = _readWav(runB.out);
+        double both(double atMs) =>
+            10 * math.log(math.pow(10, powerDb(a, atMs) / 10) + math.pow(10, powerDb(b, atMs) / 10)) / math.ln10;
+        final before = both(swap - 900);
+        for (var t = swap - 700; t <= swap + 200; t += 5) {
+          expect(both(t), closeTo(before, 1.5), reason: '${t - swap} ms from the swap');
+        }
+        for (var t = 0.0; t <= plan.outGain.endMs; t += 1) {
+          if (t >= swap - 81 && t <= swap + 1) continue;
+          expect(plan.outLowDb.valueAt(t) > -12 && plan.inLowDb.valueAt(t) > -12, isFalse, reason: 'two basses at $t');
+        }
+      }, skip: _skip.isEmpty ? false : _skip);
+    }
+  });
+
   group('plans from the Dart planner render to the planned length', () {
     final aSong = _song(220, 120, 24000);
     final bSong = _song(330, 126, 30000, amp: 0.2);
@@ -222,10 +274,10 @@ void main() {
       expect(peak, lessThan(0.9), reason: 'the -1 dBTP limiter ceiling');
     });
 
-    test('type F (the planner\'s choice for a pair without a grid) with a level release renders the 8 s release too', () async {
+    test('type F (tempos too far apart to lock) with a level release renders the 8 s release too', () async {
       final plan = MixPlanner.plan(fixtureRequest(
-        outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14),
-        incoming: incomingSong(bpm: 0, confidence: 0, lufs: -20),
+        outgoing: outgoingSong(lufs: -14),
+        incoming: incomingSong(bpm: 145, lufs: -20),
       ))!;
       expect(plan.type, MixType.filter);
       expect(plan.levelDb, 3.0, reason: 'a quiet intro is lifted by 3 dB at most');
@@ -233,7 +285,7 @@ void main() {
       final run = await _render(dir, plan, aSong, bSong);
       expect(run.exit, 0, reason: run.stderr);
       expect(_readWav(run.out).frames, (plan.mixEndMs * _rate / 1000).round());
-      expect(plan.mixMs, 18000 + MixPlanner.levelReleaseMs, reason: 'no grid: the middle of the Balanced rails, then the release');
+      expect(plan.mixMs, 16000 + MixPlanner.levelReleaseMs, reason: '8 bars of 120 BPM, then the release');
     });
 
     test('the real 32-beat B (8 bars = 16 s) renders: planned length, both songs on one tempo curve, finite, under the ceiling', () async {
@@ -264,8 +316,8 @@ void main() {
 
     test('the real 8-bar F (110 BPM = 17.5 s, no beat match) renders: planned length, sweeps over all of it, finite', () async {
       final plan = MixPlanner.plan(fixtureRequest(
-        outgoing: outgoingSong(bpm: 110, confidence: 0.4),
-        incoming: incomingSong(bpm: 110),
+        outgoing: outgoingSong(bpm: 110, confidence: 0.4, lufs: -14),
+        incoming: incomingSong(bpm: 110, lufs: -14),
       ))!;
       expect(plan.type, MixType.filter);
       expect(plan.outEndMs! - plan.takeoverMs, closeTo(17455, 1));

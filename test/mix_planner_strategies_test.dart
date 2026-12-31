@@ -75,27 +75,27 @@ void main() {
     List<(double, double, MixCurve)> points(MixEnvelope e) =>
         [for (final q in e.points) (q.tMs, q.value, q.curve)];
 
-    test('the outgoing high-pass rises 20 -> 400 -> 2500 Hz from 0.32, exponential, no low-pass', () {
+    test('the outgoing high-pass rises 20 -> 400 -> 2500 Hz once the bass changes hands, exponential, no low-pass', () {
       final p = lowConf();
       expect(points(p.outHpHz), <(double, double, MixCurve)>[
         (0, 20, MixCurve.linear),
-        (5120, 20, MixCurve.linear),
-        (8000, 400, MixCurve.exp),
+        (7920, 20, MixCurve.linear),
+        (10800, 400, MixCurve.exp),
         (16000, 2500, MixCurve.exp),
       ]);
       expect(p.outLpHz.isEmpty, isTrue);
     });
 
-    test('the incoming high-pass opens 800 Hz -> off by the middle', () {
+    test('the incoming high-pass opens 800 Hz -> off before the bass changes hands', () {
       expect(points(lowConf().inHpHz), <(double, double, MixCurve)>[
         (0, 800, MixCurve.linear),
-        (8000, 20, MixCurve.exp),
+        (7920, 20, MixCurve.exp),
       ]);
     });
 
-    test('the bass swap completes at 0.5, one beat wide, -30 dB; both songs at their own tempo', () {
+    test('the bass swap completes at 0.5, 80 ms wide, -30 dB; both songs at their own tempo', () {
       final p = lowConf();
-      expect(p.outLowDb.points[1].tMs, 7500);
+      expect(p.outLowDb.points[1].tMs, 7920);
       expect(p.outLowDb.points.last.tMs, 8000);
       expect(p.outLowDb.points.last.value, -30);
       expect(p.inLowDb.points.first.value, -30);
@@ -258,7 +258,7 @@ void main() {
       expect(clash.outEndMs! - clash.takeoverMs, 8000);
     });
 
-    test('F: both sing -> the incoming high-pass holds at 800 Hz until the outgoing voice is done', () {
+    test('F: both sing -> the mids cross on the swap; the high-pass no longer waits', () {
       // The outgoing voice ends at 190 s; the overlap is 180-196 s, the later one sharing less of it.
       final out = [for (var s = 0; s < 200; s++) s < 190 ? 80 : 0];
       final p = _plan(fixtureRequest(
@@ -266,18 +266,16 @@ void main() {
           incoming: incomingSong(vocal: sung, lufs: -14)));
       expect(p.type, MixType.filter);
       expect(p.takeoverMs, 180000);
-      expect(p.inHpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
-        (0, 800, MixCurve.linear),
-        (10000, 800, MixCurve.linear),
-        (13200, 20, MixCurve.exp),
-      ]);
+      expect(p.inHpHz.points.map((e) => (e.tMs, e.value)).toList(), [(0.0, 800.0), (7920.0, 20.0)]);
+      expect(p.outMidDb.points.last.value, -12);
+      expect(p.inMidDb.points.first.value, -12);
       expect(p.validate(), isEmpty);
     });
 
     test('F: only one voice -> the normal opening by the middle', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(confidence: 0.5, vocal: sung, lufs: -14), incoming: incomingSong(lufs: -14)));
-      expect(p.inHpHz.points.map((e) => (e.tMs, e.value)).toList(), [(0.0, 800.0), (8000.0, 20.0)]);
+      expect(p.inHpHz.points.map((e) => (e.tMs, e.value)).toList(), [(0.0, 800.0), (7920.0, 20.0)]);
     });
 
     test('a song with no curve (analysed before it existed) never counts as vocal', () {

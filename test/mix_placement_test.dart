@@ -83,18 +83,18 @@ void main() {
         // 11 s are skipped, inside the 45 s cap). Swap: bar nearest 0.55 * 16 s = 4 bars.
         'Balanced: 8 bars from the cue',
         _beatPair(),
-        'B take=168000 cue=3000 outEnd=184000 mix=16000 swap=7500.0 level=0.0 handoff=8000'
+        'B take=168000 cue=3000 outEnd=184000 mix=16000 swap=7920.0 level=0.0 handoff=8000'
       ),
       (
         'Quick: 4 bars = 8 s',
         _beatPair(length: MixLength.quick),
-        'B take=168000 cue=3000 outEnd=176000 mix=8000 swap=3500.0 level=0.0 handoff=4000'
+        'B take=168000 cue=3000 outEnd=176000 mix=8000 swap=3920.0 level=0.0 handoff=4000'
       ),
       (
         // Long needs both sides instrumental enough, and nothing here is measured: Balanced.
         'Long with no loudness to say the songs are instrumental: Balanced',
         _beatPair(length: MixLength.long),
-        'B take=168000 cue=3000 outEnd=184000 mix=16000 swap=7500.0 level=0.0 handoff=8000'
+        'B take=168000 cue=3000 outEnd=184000 mix=16000 swap=7920.0 level=0.0 handoff=8000'
       ),
       (
         // The cue is 192 s: 192 + 16 passes the last audible moment (197 s), so the cue is not
@@ -104,12 +104,12 @@ void main() {
           outgoing: outgoingSong(mixOutMs: 192000),
           incoming: incomingSong(bpm: 120),
         ),
-        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=7500.0 level=0.0 handoff=8000'
+        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=7920.0 level=0.0 handoff=8000'
       ),
       (
         'mixEarly off (analysis too late to use) is the phrase placement',
         _beatPair(early: false),
-        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=7500.0 level=0.0 handoff=8000'
+        'B take=176000 cue=3000 outEnd=192000 mix=16000 swap=7920.0 level=0.0 handoff=8000'
       ),
       (
         // v4: the 8-bar phrase at 176 s (13 s skipped) scores over the 4-bar one at 184 s.
@@ -119,7 +119,7 @@ void main() {
           outgoing: outgoingSong(),
           incoming: incomingSong(bpm: 120),
         ),
-        'B take=176000 cue=3000 outEnd=184000 mix=8000 swap=3500.0 level=0.0 handoff=4000'
+        'B take=176000 cue=3000 outEnd=184000 mix=8000 swap=3920.0 level=0.0 handoff=4000'
       ),
     ];
     for (final c in cases) {
@@ -139,7 +139,7 @@ void main() {
       // 160 s is the 8-bar boundary under the latest start (165 s); the cue (170 s) is later, so
       // it does not shorten the mix. The 8 s level release (-2.2 dB) follows the overlap.
       expect(_summary(MixPlanner.plan(r)),
-          'B take=160000 cue=3000 outEnd=192000 mix=36000 swap=15500.0 level=0.0 handoff=16000');
+          'B take=160000 cue=3000 outEnd=192000 mix=36000 swap=15920.0 level=0.0 handoff=16000');
     });
 
     test('Long falls back to Balanced when the incoming song opens at full voice', () {
@@ -162,34 +162,34 @@ void main() {
         // No grid: Balanced is 12-24 s, the middle, 18 s. Before AM5-B: 10 s (8-12 s).
         'Balanced, no grid: 18 s from the cue',
         _plainPair(),
-        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=8500.0 level=0.0 handoff=9000'
+        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=8920.0 level=0.0 handoff=9000'
       ),
       (
         'Quick, no grid: 8 s (the middle of 6-10 s)',
         _plainPair(length: MixLength.quick),
-        'X take=170000 cue=1200 outEnd=178000 mix=8000 swap=3500.0 level=0.0 handoff=4000'
+        'X take=170000 cue=1200 outEnd=178000 mix=8000 swap=3920.0 level=0.0 handoff=4000'
       ),
       (
         'Long, no grid and nothing known about the voice: Balanced',
         _plainPair(length: MixLength.long),
-        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=8500.0 level=0.0 handoff=9000'
+        'X take=170000 cue=1200 outEnd=188000 mix=18000 swap=8920.0 level=0.0 handoff=9000'
       ),
       (
         'a cue so late that the overlap would pass the music: it ends at the last audible ms',
         _plainPair(mixOutMs: 192000),
-        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=8500.0 level=0.0 handoff=9000'
+        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=8920.0 level=0.0 handoff=9000'
       ),
       (
         // Before AM4-B the fade here was the outro's own length (190 s -> 197 s = 7 s); the
         // length is the Mix length (10 s, 18 s since AM5-B) whether or not the song has a cue.
         'mixEarly off: the Mix length, ending at the last audible ms (18 s)',
         _plainPair(early: false),
-        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=8500.0 level=0.0 handoff=9000'
+        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=8920.0 level=0.0 handoff=9000'
       ),
       (
         'the incoming song enters at its mix-in cue when the analysis has one',
         _plainPair(mixInMs: 2500),
-        'X take=170000 cue=2500 outEnd=188000 mix=18000 swap=8500.0 level=0.0 handoff=9000'
+        'X take=170000 cue=2500 outEnd=188000 mix=18000 swap=8920.0 level=0.0 handoff=9000'
       ),
     ];
     for (final c in cases) {
@@ -205,7 +205,7 @@ void main() {
       );
       // v4: bar 84 as above; mix= includes the echo tail, 8 beats of the incoming 126 BPM.
       expect(_summary(MixPlanner.plan(r)),
-          'F take=168000 cue=2905 outEnd=184000 mix=19810 swap=7500.0 level=0.0 handoff=8000');
+          'F take=168000 cue=2905 outEnd=184000 mix=19810 swap=7920.0 level=0.0 handoff=8000');
     });
 
     test('Long: 30 s when the outro and the intro are both quiet', () {
@@ -218,7 +218,7 @@ void main() {
         inLevels: _introLevels(-14, 40, -30),
       );
       expect(_summary(MixPlanner.plan(r)),
-          'X take=167000 cue=1200 outEnd=197000 mix=30000 swap=14500.0 level=0.0 handoff=15000');
+          'X take=167000 cue=1200 outEnd=197000 mix=30000 swap=14920.0 level=0.0 handoff=15000');
     });
   });
 

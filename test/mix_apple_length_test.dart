@@ -162,18 +162,18 @@ void main() {
       expect(p.takeoverMs % bar, anyOf(lessThan(1.5), greaterThan(bar - 1.5)), reason: 'a bar line');
     });
 
-    test('F: the sweeps stretch over the long overlap; the incoming high-pass is open by the middle', () {
+    test('F: the sweeps stretch over the long overlap; the incoming high-pass is open before the bass changes hands', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(bpm: 110, confidence: 0.4, lufs: -14), incoming: incomingSong(bpm: 110, lufs: -14)));
       final f = _overlap(p).toDouble();
       final out = p.outHpHz.points;
       expect([for (final q in out) q.value], [20, 20, 400, 2500]);
-      expect(out[1].tMs, closeTo(MixPlanner.filterHpOutFrom * f, 1));
-      expect(out[2].tMs, closeTo(0.5 * f, 1));
+      expect(out[1].tMs, closeTo(0.5 * f - MixPlanner.bassCrossMs, 1));
+      expect(out[2].tMs, closeTo(0.5 * f - MixPlanner.bassCrossMs + MixPlanner.filterHpOutRamp * f, 1));
       expect(out.last.tMs, closeTo(f, 1));
       final hp = p.inHpHz.points;
       expect([hp.first.value, hp.last.value], [800, 20]);
-      expect(hp.last.tMs, closeTo(0.5 * f, 1));
+      expect(hp.last.tMs, closeTo(0.5 * f - MixPlanner.bassCrossMs, 1));
     });
 
     test('X with no grid, Balanced: 18 s, ending at the last audible ms', () {
@@ -256,12 +256,12 @@ void main() {
       expect(n.valueAt(0), 0);
     });
 
-    test('the bass swap completes on the bar line at the middle, one beat wide', () {
+    test('the bass swap completes on the bar line at the middle, 80 ms wide', () {
       final swapAt = p.outLowDb.points.last.tMs;
       final f = _overlap(p).toDouble();
       expect(swapAt / f, inInclusiveRange(0.5, 0.6));
       expect(swapAt % 2000, 0, reason: 'a bar line of the 120 BPM grid');
-      expect(swapAt - p.outLowDb.points[1].tMs, closeTo(500, 0.2));
+      expect(swapAt - p.outLowDb.points[1].tMs, closeTo(MixPlanner.bassCrossMs, 0.2));
     });
 
     test('the plan stays valid, small and survives JSON for every length', () {

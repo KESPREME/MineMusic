@@ -344,8 +344,14 @@ void main() {
     test('bass, mids and highs change hands separately; the handoff is the swap', () {
       final p = b();
       expect(p.handoffMs, 8000);
-      expect(_points(p.outLowDb), [(0.0, 0.0), (7500.0, 0.0), (8000.0, -30.0)]);
-      expect(_points(p.inLowDb), [(0.0, -30.0), (7500.0, -30.0), (8000.0, 0.0)]);
+      // 80 ms of equal power ending on the swap, floored at the shelved depth.
+      expect(_points(p.outLowDb).take(2), [(0.0, 0.0), (7920.0, 0.0)]);
+      expect(_points(p.inLowDb).take(2), [(0.0, -30.0), (7920.0, -30.0)]);
+      expect(p.outLowDb.valueAt(7960), closeTo(-3.01, 0.01));
+      expect(p.inLowDb.valueAt(7960), closeTo(-3.01, 0.01));
+      expect(_points(p.outLowDb).last, (8000.0, -30.0));
+      expect(_points(p.inLowDb).last, (8000.0, 0.0));
+      expect(p.outLowDb.points.length, 2 + MixPlanner.bassCrossSteps);
       expect(_points(p.outMidDb), [(0.0, 0.0), (4000.0, 0.0), (8000.0, -5.0)]);
       expect(_points(p.inMidDb), [(0.0, -6.0), (3200.0, -6.0), (8000.0, 0.0)]);
       expect(_points(p.inHighDb), [(0.0, -4.0), (4000.0, 0.0)]);
@@ -407,9 +413,10 @@ void main() {
       final p = f();
       expect(p.type, MixType.filter);
       final d = _d(p);
-      expect(_points(p.outHpHz), [(0.0, 20.0), (0.32 * d, 20.0), (0.5 * d, 400.0), (d, 2500.0)]);
+      final cross = 0.5 * d - 80;
+      expect(_points(p.outHpHz), [(0.0, 20.0), (cross, 20.0), (cross + 0.18 * d, 400.0), (d, 2500.0)]);
       expect(p.outHpHz.points.skip(2).every((e) => e.curve == MixCurve.exp), isTrue);
-      expect(_points(p.inHpHz), [(0.0, 800.0), (0.5 * d, 20.0)]);
+      expect(_points(p.inHpHz), [(0.0, 800.0), (cross, 20.0)]);
       expect(p.outLpHz.isEmpty, isTrue);
       expect(p.outLowDb.points.last.tMs, 0.5 * d);
       expect(p.outLowDb.points.last.value, -30);
@@ -526,7 +533,13 @@ void main() {
       final d = _d(p);
       for (var k = 0; k <= 400; k++) {
         final t = d * k / 400;
+        if (t > p.handoffMs - 81 && t < p.handoffMs + 1) continue;
         expect(p.outLowDb.valueAt(t) > -12 && p.inLowDb.valueAt(t) > -12, isFalse, reason: '$why at $t');
+      }
+      // Inside the crossover the two shelves together never pass one full low end by much.
+      for (var t = p.handoffMs - 80.0; t <= p.handoffMs; t += 1) {
+        final power = math.pow(10, p.outLowDb.valueAt(t) / 10) + math.pow(10, p.inLowDb.valueAt(t) / 10);
+        expect(power, lessThanOrEqualTo(1.05), reason: '$why at $t');
       }
       expect(p.outGain.points.last.value, 0, reason: why);
       expect(p.takeoverMs, greaterThanOrEqualTo((aMs * 0.3).floor()), reason: why);
