@@ -346,8 +346,9 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
     for (final t in _tracks) {
       seconds += ((t.durationMs ?? 0) / 1000).round();
     }
+    // The line is there from the start: nothing moves when it is known.
     final facts = _loading
-        ? null
+        ? ' '
         : releaseMetaLine(
             kind: _page?.kind ?? 'Album',
             year: _page?.year,

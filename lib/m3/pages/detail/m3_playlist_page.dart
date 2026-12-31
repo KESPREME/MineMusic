@@ -269,7 +269,7 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
       byline:
           views == null || views.isEmpty ? curator : '$curator, $views',
       facts: _loading
-          ? null
+          ? ' '
           : releaseMetaLine(
               kind: 'Playlist',
               trackCount: _tracks.length,
