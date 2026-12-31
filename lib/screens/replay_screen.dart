@@ -338,12 +338,15 @@ class _ReplayBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Before the cards: they are a screen and more to scroll by.
-        if (!s.isEmpty)
+        if (!s.isEmpty) ...[
           _ActionRow(
             icon: Icons.play_arrow_rounded,
             label: 'Play your Replay',
             onTap: onPlayStory,
           ),
+          // With the stack's own 4, as far as the cards are from each other.
+          const SizedBox(height: 10),
+        ],
         ReplayCardStack(summary: s, inset: holdAt),
         if (s.isEmpty)
           Padding(
