@@ -96,21 +96,30 @@ void main() {
       for (var i = 0; i < 20; i++) {
         await decode();
       }
-      bool drawn() => find
-          .descendant(
-              of: find.byWidgetPredicate((w) => w is ArtHold<Track>),
-              matching: find.byType(RawImage))
-          .evaluate()
-          .any((e) => (e.widget as RawImage).image != null);
-      expect(drawn(), isTrue);
+      // Which covers are asked of the picture widgets. A link not yet read is
+      // an empty tile with a note in it, so the new one must wait its turn.
+      Set<String> asked() => {
+            for (final image in tester.widgetList<Image>(find.descendant(
+                of: find.byWidgetPredicate((w) => w is ArtHold<Track>),
+                matching: find.byType(Image))))
+              ((image.image as ResizeImage).imageProvider as FileImage)
+                      .file
+                      .path
+                      .endsWith('two.png')
+                  ? 'two'
+                  : 'one',
+          };
+      expect(asked(), {'one'});
 
       stage.handOff();
       await tester.pump();
-      expect(drawn(), isTrue, reason: 'the frame of the handoff');
+      expect(asked(), {'one'}, reason: 'the frame of the handoff');
       for (var i = 0; i < 20; i++) {
         await decode();
-        expect(drawn(), isTrue, reason: 'frame $i');
       }
+      await tester.pump(const Duration(seconds: 1));
+      // The mini player keeps the old one underneath what dissolves in.
+      expect(asked(), contains('two'));
       await _leave(tester, stage);
     });
   }
