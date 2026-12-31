@@ -44,6 +44,7 @@ import 'theme/app_font.dart';
 import 'theme/glass_theme.dart';
 import 'services/auth_service.dart';
 import 'services/equalizer_service.dart'; // Equalizer
+import 'services/image_cache_repair.dart';
 import 'presentation/explore/explore_screen.dart';
 import 'services/explore/explore_controller.dart';
 import 'widgets/themed_nav_bar.dart';
@@ -152,6 +153,9 @@ void main() async {
   unawaited(EqualizerService().initialize().catchError((Object e) {
     debugPrint('EqualizerService init failed (non-fatal): $e');
   }));
+
+  // Before the pictures of the first screen are asked for, if it can.
+  unawaited(repairImageCache());
 
   // Edge to edge, both system bars see-through (design/tokens/system_ui.dart).
   setUpSystemBars();

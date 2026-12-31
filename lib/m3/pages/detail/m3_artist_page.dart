@@ -283,7 +283,8 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
         art: _art,
         onPhoto: _photo.isNotEmpty || _art?.photo != null,
       ),
-      facts: facts.isEmpty ? null : facts,
+      // Its line is kept free, so that the buttons do not move down for it.
+      facts: facts.isEmpty ? (_loading ? ' ' : null) : facts,
       playing: now.playing,
       onPlay: _songs.isEmpty ? null : play,
       // A page that turns out to have no songs keeps only More.
