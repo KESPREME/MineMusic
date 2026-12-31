@@ -341,6 +341,27 @@ void main() {
       expect(biggest, lessThan(0.16), reason: 'no frame jumps');
     });
 
+    test('from the badge the cover never leaves its container', () {
+      const badge = Rect.fromLTWH(248, 700, 56, 56);
+      for (var i = 0; i <= 100; i++) {
+        final now = M3FlightFrame.at(
+          i / 100,
+          fromCorner: 28,
+          from: badge,
+          page: const Size(360, 792),
+          miniCover: badge.deflate(4),
+          openCover: const Rect.fromLTWH(70, 84, 220, 220),
+        );
+        final cover = now.cover!;
+        expect(now.container.left, lessThanOrEqualTo(cover.left + .01));
+        expect(now.container.right, greaterThanOrEqualTo(cover.right - .01));
+        expect(now.container.top, lessThanOrEqualTo(cover.top + .01));
+        expect(now.container.bottom, greaterThanOrEqualTo(cover.bottom - .01));
+        if (i == 0) expect(now.container, badge);
+        if (i == 100) expect(now.container, Offset.zero & const Size(360, 792));
+      }
+    });
+
     testWidgets('folded, it grows from the badge and lands on it',
         (tester) async {
       final music = await mount(tester);

@@ -34,7 +34,7 @@ class M3FlightFrame {
   }) {
     double span(double begin, double end) =>
         ((t - begin) / (end - begin)).clamp(0.0, 1.0);
-    final container = Rect.lerp(from, Offset.zero & page, t)!;
+    var container = Rect.lerp(from, Offset.zero & page, t)!;
 
     // Flat at the open end: there the cover moves with the page, under the
     // finger, and only later turns off to its place in the strip. Quick at the
@@ -47,6 +47,15 @@ class M3FlightFrame {
       // Held in while the container is still too low for it.
       final over = cover.bottom - (container.bottom - 8 * (1 - t));
       if (over > 0) cover = cover.translate(0, -over);
+      // From the badge the container starts no wider than the cover, which
+      // leads: it keeps round it. The strip is wide enough all the way.
+      final rim = 4 * (1 - t);
+      container = Rect.fromLTRB(
+        math.min(container.left, cover.left - rim),
+        container.top,
+        math.max(container.right, cover.right + rim),
+        container.bottom,
+      );
     }
     // The names make way for the edge of the cover that grows towards them.
     var aside = 0.0;
