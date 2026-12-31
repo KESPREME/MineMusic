@@ -189,6 +189,7 @@ class UpdateService extends ChangeNotifier {
 
   /// Bumped when a result in flight must be discarded (channel changed).
   int _epoch = 0;
+  bool _stale(int epoch) => _disposed || epoch != _epoch;
   final Stopwatch _clock = Stopwatch()..start();
   int _lastProgressNotifyMs = -1000;
 
@@ -302,7 +303,7 @@ class UpdateService extends ChangeNotifier {
   /// to back off. Never throws.
   Future<void> check({bool force = false}) async {
     await initialize();
-    if (_disposed) return;
+    if (_disposed || _token?.isCancelled == false) return;
     switch (_state.status) {
       case UpdateStatus.checking ||
             UpdateStatus.downloading ||
@@ -369,15 +370,19 @@ class UpdateService extends ChangeNotifier {
         // Look again soon, and keep whatever was on offer until then.
         _lastChecked = _now();
         await _writeInt(UpdatePrefs.lastCheckMs, _lastChecked!.millisecondsSinceEpoch);
+        if (_stale(epoch)) return;
         _retryAfter = _lastChecked!.add(incompleteRetry);
         await _writeInt(UpdatePrefs.retryAfterMs, _retryAfter!.millisecondsSinceEpoch);
+        if (_stale(epoch)) return;
         await _applyRelease(_cached);
       case Fetched(:final release, :final etag):
         await _onFetched(release, etag);
       case NotModified():
         _lastChecked = _now();
         await _writeInt(UpdatePrefs.lastCheckMs, _lastChecked!.millisecondsSinceEpoch);
+        if (_stale(epoch)) return;
         await _clearBackoff();
+        if (_stale(epoch)) return;
         await _applyRelease(_cached);
       case RateLimited(:final retryAt):
         await _onRateLimited(retryAt, before, force: force);
@@ -392,10 +397,12 @@ class UpdateService extends ChangeNotifier {
   }
 
   Future<void> _onFetched(ReleaseInfo? release, String? etag) async {
+    final epoch = _epoch;
     _lastChecked = _now();
     _cached = release;
     _etag = etag;
     await _writeInt(UpdatePrefs.lastCheckMs, _lastChecked!.millisecondsSinceEpoch);
+    if (_stale(epoch)) return;
     // Cache first, then the ETag: a crash in between leaves a cache without a
     // tag (a full refetch), never a tag without a cache (a 304 with nothing to
     // show).
@@ -404,12 +411,15 @@ class UpdateService extends ChangeNotifier {
     } else {
       await _remove(UpdatePrefs.cachedRelease);
     }
+    if (_stale(epoch)) return;
     if (etag != null && etag.isNotEmpty) {
       await _writeString(UpdatePrefs.etag, etag);
     } else {
       await _remove(UpdatePrefs.etag);
     }
+    if (_stale(epoch)) return;
     await _clearBackoff();
+    if (_stale(epoch)) return;
     await _applyRelease(release);
   }
 
@@ -418,9 +428,11 @@ class UpdateService extends ChangeNotifier {
     UpdateState before, {
     required bool force,
   }) async {
+    final epoch = _epoch;
     final now = _now();
     _retryAfter = retryAt ?? now.add(const Duration(minutes: 15));
     await _writeInt(UpdatePrefs.retryAfterMs, _retryAfter!.millisecondsSinceEpoch);
+    if (_stale(epoch)) return;
     final busy = 'GitHub is limiting requests right now. '
         'Try again ${_waitPhrase(_retryAfter!.difference(now))}.';
     if (force && _cached == null) {
@@ -472,16 +484,19 @@ class UpdateService extends ChangeNotifier {
     if (s != UpdateStatus.available && s != UpdateStatus.failed) return;
     if (_token != null) return;
 
+    final token = _token = CancelToken();
+    final epoch = _epoch;
     // Choosing to download overrides an earlier "skip this version".
     if (_skippedId == r.id) {
       _skippedId = null;
       await _remove(UpdatePrefs.skippedVersion);
     }
 
-    final token = _token = CancelToken();
-    final epoch = _epoch;
     final dir = await _ensureDir();
-    if (_disposed) return;
+    if (_stale(epoch) || token.isCancelled) {
+      if (identical(_token, token)) _token = null;
+      return;
+    }
     if (dir == null) {
       _token = null;
       _state = _state.copyWith(
@@ -494,7 +509,7 @@ class UpdateService extends ChangeNotifier {
       return;
     }
     final short = await _shortOfSpace(asset, dir);
-    if (_disposed || epoch != _epoch) {
+    if (_stale(epoch) || token.isCancelled) {
       if (identical(_token, token)) _token = null;
       return;
     }
@@ -531,14 +546,16 @@ class UpdateService extends ChangeNotifier {
     // A file that arrived whole is still checked against this install: a
     // refusal is worth knowing before the installer says "App not installed".
     var verdict = ApkVerdict.ok;
-    if (outcome is DownloadCompleted && !_disposed && epoch == _epoch) {
+    if (outcome is DownloadCompleted && !_stale(epoch) && !token.isCancelled) {
+      // A cached file can complete without a transfer or a hashing callback.
+      _onVerifying();
       verdict = await _verdictFor(outcome.file.path);
     }
     if (!identical(_token, token)) return;
     _token = null;
     // The channel changed meanwhile: this release is no longer on offer. (A
     // cancel is not heard while the file is being verified.)
-    if (_disposed || epoch != _epoch) return;
+    if (_stale(epoch) || token.isCancelled) return;
 
     switch (outcome) {
       case DownloadCompleted() when verdict != ApkVerdict.ok:
@@ -547,7 +564,7 @@ class UpdateService extends ChangeNotifier {
         _verifiedPath = file.path;
         _verifiedFor = (r.id, asset);
         final bytes = asset.size > 0 ? asset.size : await _lengthOf(file);
-        if (_disposed) return;
+        if (_stale(epoch)) return;
         _state = _state.copyWith(
           status: UpdateStatus.ready,
           progress: 1,
@@ -580,21 +597,15 @@ class UpdateService extends ChangeNotifier {
           reconnecting: false,
         );
       case DownloadFailed(:final message, :final problem):
-        if (token.isCancelled) {
-          // The user cancelled and the dying transfer reported an error on its
-          // way out; that is not a failure.
-          _state = _backToAvailable();
-        } else {
-          _state = _state.copyWith(
-            status: UpdateStatus.failed,
-            bytesPerSecond: 0,
-            etaSeconds: null,
-            error: message,
-            failedDuring: UpdateStatus.downloading,
-            problem: problem,
-            reconnecting: false,
-          );
-        }
+        _state = _state.copyWith(
+          status: UpdateStatus.failed,
+          bytesPerSecond: 0,
+          etaSeconds: null,
+          error: message,
+          failedDuring: UpdateStatus.downloading,
+          problem: problem,
+          reconnecting: false,
+        );
     }
     if (!_disposed) _notify();
   }
@@ -692,12 +703,13 @@ class UpdateService extends ChangeNotifier {
 
   /// Removes a file Android would not install and says why.
   Future<void> _refuse(File file, ApkVerdict verdict) async {
+    final epoch = _epoch;
     _verifiedPath = null;
     _verifiedFor = null;
     try {
       await file.delete();
     } catch (_) {}
-    if (_disposed) return;
+    if (_stale(epoch)) return;
     final damaged = verdict == ApkVerdict.unreadable;
     _state = _state.copyWith(
       status: UpdateStatus.failed,
@@ -723,7 +735,7 @@ class UpdateService extends ChangeNotifier {
   /// partial file is kept, so [download] resumes where this stopped.
   void cancel() {
     final t = _token;
-    if (t == null) return;
+    if (t == null || _state.status == UpdateStatus.verifying) return;
     t.cancel();
     if (_state.status == UpdateStatus.downloading) {
       _state = _backToAvailable();
@@ -940,27 +952,29 @@ class UpdateService extends ChangeNotifier {
   /// other stream) and makes the next [check] run regardless of the throttle.
   Future<void> setChannel(UpdateChannel value) async {
     await initialize();
-    if (value == _channel) return;
+    // Keep the channel and its file together until Android gives control back.
+    if (_disposed || value == _channel || _state.status == UpdateStatus.installing) return;
     _channel = value;
-    _epoch++;
-    final busy = _state.status == UpdateStatus.installing;
-    if (!busy) {
-      _token?.cancel();
-      _cached = null;
-      _etag = null;
-      _lastChecked = null;
-      _retryAfter = null;
-      _verifiedPath = null;
-      _verifiedFor = null;
-      _state = const UpdateState();
-    }
+    final epoch = ++_epoch;
+    _token?.cancel();
+    _cached = null;
+    _etag = null;
+    _lastChecked = null;
+    _retryAfter = null;
+    _verifiedPath = null;
+    _verifiedFor = null;
+    _state = const UpdateState();
+    // Queue all removals before a listener can start a new check.
+    final writes = Future.wait([
+      _writeString(UpdatePrefs.channel, value.name),
+      _remove(UpdatePrefs.cachedRelease),
+      _remove(UpdatePrefs.etag),
+      _remove(UpdatePrefs.lastCheckMs),
+      _remove(UpdatePrefs.retryAfterMs),
+    ]);
     _notify();
-    await _writeString(UpdatePrefs.channel, value.name);
-    await _remove(UpdatePrefs.cachedRelease);
-    await _remove(UpdatePrefs.etag);
-    await _remove(UpdatePrefs.lastCheckMs);
-    await _remove(UpdatePrefs.retryAfterMs);
-    if (!busy) await _sweep();
+    await writes;
+    if (!_stale(epoch) && status == UpdateStatus.idle) await _sweep();
   }
 
   Future<void> dismissWhatsNew() async {
@@ -1044,11 +1058,12 @@ class UpdateService extends ChangeNotifier {
     UpdateProblem? problem,
     bool initial = false,
   }) async {
+    final epoch = _epoch;
     final c = _classify(r);
     var status = c.status;
     final offered = c.release;
     if (offered != null && await _hasVerifiedFile(offered)) status = UpdateStatus.ready;
-    if (_disposed) return;
+    if (_stale(epoch)) return;
 
     final ready = status == UpdateStatus.ready;
     final size = offered?.asset?.size ?? 0;
@@ -1094,17 +1109,21 @@ class UpdateService extends ChangeNotifier {
   /// True when the file for [r] is on disk and passes its checks. A leftover
   /// final-named file that does NOT pass is deleted - it can only be damage.
   Future<bool> _hasVerifiedFile(ReleaseInfo r) async {
+    final epoch = _epoch;
     final asset = r.asset;
     final dir = _dir;
     if (asset == null || dir == null) return false;
     try {
       final known = _verifiedPath;
       if (_verifiedFor == (r.id, asset) && known != null && await File(known).exists()) return true;
+      if (_stale(epoch)) return false;
       _verifiedFor = null;
       _verifiedPath = null;
       final file = File(joinPath(dir, asset.name));
       if (!await file.exists()) return false;
-      if (await _downloader.isVerified(file, asset)) {
+      final verified = await _downloader.isVerified(file, asset);
+      if (_stale(epoch)) return false;
+      if (verified) {
         _verifiedFor = (r.id, asset);
         _verifiedPath = file.path;
         return true;

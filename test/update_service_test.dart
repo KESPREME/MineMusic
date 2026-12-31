@@ -66,6 +66,14 @@ class FakeDownloader extends UpdateDownloader {
   Duration stepDelay = Duration.zero;
   Completer<void>? gate;
   int downloads = 0;
+  Completer<bool>? verification;
+  bool probing = false;
+
+  @override
+  Future<bool> isVerified(File file, ReleaseAsset asset) {
+    probing = true;
+    return verification?.future ?? super.isVerified(file, asset);
+  }
 
   @override
   Future<DownloadOutcome> download(
@@ -870,6 +878,41 @@ void main() {
       expect((await prefs()).getString('update_cached_release'), isNull);
     });
 
+    test('a cached file finishing verification cannot restore the old channel', () async {
+      final s = make();
+      await s.initialize();
+      seedFile(_rel().asset!.name, _apk);
+      repo.next = Fetched(_rel(), '"e"');
+      dl.verification = Completer<bool>();
+      final checking = s.check();
+      await until(() => dl.probing);
+      await s.setChannel(UpdateChannel.beta);
+      dl.verification!.complete(true);
+      await checking;
+      expect(s.status, UpdateStatus.idle);
+      expect(s.release, isNull);
+      expect(s.downloadedPath, isNull);
+    });
+
+    test('a check cannot replace the release while download checks storage', () async {
+      final s = await available();
+      repo.next = Fetched(_rel(build: 200), null);
+      await Future.wait([s.download(), s.check(force: true)]);
+      expect(repo.calls, 1);
+      expect(s.release!.build, 142);
+      expect(s.status, UpdateStatus.ready);
+      expect(s.downloadedPath, endsWith(s.release!.asset!.name));
+    });
+
+    test('cancelling before the folder opens prevents a transfer', () async {
+      final s = await available();
+      final downloading = s.download();
+      s.cancel();
+      await downloading;
+      expect(dl.downloads, 0);
+      expect(s.status, UpdateStatus.available);
+    });
+
     test('does nothing while a download is running', () async {
       final s = await available();
       dl.gate = Completer<void>();
@@ -1136,6 +1179,19 @@ void main() {
       expect(repo.calls, 1);
       expect(installerPaths, [s.downloadedPath]);
       expect(s.status, UpdateStatus.installing);
+    });
+
+    test('the channel and file stay together until the installer returns', () async {
+      final s = await ready();
+      await s.install();
+      await s.setChannel(UpdateChannel.beta);
+      expect(s.channel, UpdateChannel.stable);
+      expect(s.status, UpdateStatus.installing);
+      await s.refreshAfterResume();
+      await s.setChannel(UpdateChannel.beta);
+      expect(s.channel, UpdateChannel.beta);
+      expect(s.release, isNull);
+      expect(s.downloadedPath, isNull);
     });
 
     test('install() works straight from needsPermission too', () async {
