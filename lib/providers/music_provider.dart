@@ -58,6 +58,8 @@ import '../services/transition/transition_engine.dart';
 import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
 import '../services/downloads/download_manager.dart';
+import '../services/explore/music_quality_filter.dart';
+import '../presentation/home/home_presentation.dart' show homeItemToTrack;
 import '../services/home/home_diagnostics.dart';
 import '../services/home/home_models.dart';
 import '../services/home/ytm_home_source.dart';
@@ -562,6 +564,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
               previewUrl: '',
               albumArt: i.artworkUrl,
               source: 'youtube',
+              videoType: i.videoType,
+              artistChannel: i.artistChannel,
             ))
         .toList();
 
@@ -593,9 +597,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       exposure: _quickPicksExposure,
       limit: 8,
     );
-    if (picks.isEmpty) return;
     _quickPickCandidates = picks;
     _quickPicks = picks.map((c) => c.track).toList();
+    if (picks.isEmpty) return;
     // Record what was actually shown so the next generation rotates
     // (spec #35/#38). Without this the ledger stays empty and picks
     // repeat forever.
@@ -1020,11 +1024,13 @@ for (final track in releases)
       }
     },
     removeLocalTrackByPath: (path) {
-      final before = _localTracks.length;
-      _localTracks.removeWhere((t) => t.previewUrl == path);
-      if (_localTracks.length != before) {
-        _localTracks = LocalMusicService.sortTracks(
-            _localTracks, _localTracksSortCriteria);
+      // Taking one out leaves the rest in order.
+      final left = [
+        for (final t in _localTracks)
+          if (t.previewUrl != path) t
+      ];
+      if (left.length != _localTracks.length) {
+        _localTracks = left;
         notifyListeners();
       }
     },
@@ -2016,6 +2022,10 @@ for (final track in releases)
     // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
     // put the outgoing song back on screen, in the history and in the statistics until the splice.
     if (onOutgoing) return;
+    // While a song loads the player still has the window before it, and names an item of it when that
+    // window is taken down. Not a song change either: the song before came back on screen, and went
+    // into the history, until the new one was in.
+    if (_windowIsStale && _loadingCurrent) return;
     unawaited(_onPlayerAdvancedTo(id));
   }
 
@@ -2493,6 +2503,8 @@ for (final track in releases)
   /// the next cold start.
   Future<void> _refreshFeedForNewIdentity() async {
     await _homeRepository.clearHomeCache();
+    _quickPicks = [];
+    _quickPickCandidates = [];
 
     if (_homeFeed != null) {
       // Drop the previous identity's feed instead of showing it under the new
@@ -6777,9 +6789,17 @@ for (final track in releases)
     _isLoadingLocal = true;
     notifyListeners();
     try {
-      _localTracks = await _localMusicService.fetchLocalMusicFromMediaStore();
-      _localTracks =
-          LocalMusicService.sortTracks(_localTracks, _localTracksSortCriteria);
+      final found = await _localMusicService.fetchLocalMusicFromMediaStore();
+      // Published sorted, never in scan order. Sorted again if the choice
+      // changed while this was being done.
+      SortCriteria criteria;
+      List<Track> sorted;
+      do {
+        criteria = _localTracksSortCriteria;
+        sorted =
+            await LocalMusicService.sortTracksInBackground(found, criteria);
+      } while (criteria != _localTracksSortCriteria);
+      _localTracks = sorted;
       _errorMessage = null;
       _localPermissionDenied = false;
       _localLoadedOnce = true;
@@ -6874,9 +6894,29 @@ for (final track in releases)
   void sortLocalTracks(SortCriteria criteria) {
     if (_localTracksSortCriteria == criteria && _localTracks.isNotEmpty) return;
     _localTracksSortCriteria = criteria;
-    _localTracks = LocalMusicService.sortTracks(_localTracks, criteria);
     _saveSettings();
-    notifyListeners();
+    if (_localTracks.length <= LocalMusicService.backgroundSortAbove) {
+      _localTracks = LocalMusicService.sortTracks(_localTracks, criteria);
+      notifyListeners();
+      return;
+    }
+    notifyListeners(); // the menu shows the choice while the songs are sorted
+    unawaited(_sortLocalInBackground(criteria));
+  }
+
+  Future<void> _sortLocalInBackground(SortCriteria criteria) async {
+    while (true) {
+      final from = _localTracks;
+      final sorted =
+          await LocalMusicService.sortTracksInBackground(from, criteria);
+      // Another order picked meanwhile: that one stands.
+      if (criteria != _localTracksSortCriteria) return;
+      // Rescanned, or a song removed: what is left is sorted anew.
+      if (!identical(from, _localTracks)) continue;
+      _localTracks = sorted;
+      notifyListeners();
+      return;
+    }
   }
 
   Future<void> addLocalMusicFolder() async {
@@ -7500,17 +7540,8 @@ for (final track in releases)
       if (feed != null) {
         discoveryTracks = feed.sections
             .expand((s) => s.items)
-            .where((i) => i.videoId != null)
-            .map((i) => Track(
-                  id: i.videoId!,
-                  trackName: i.title,
-                  artistName:
-                      i.artists.isNotEmpty ? i.artists.join(', ') : i.subtitle,
-                  albumName: '',
-                  previewUrl: '',
-                  albumArt: i.artworkUrl,
-                  source: 'youtube',
-                ))
+            .map(homeItemToTrack) // with what tells an upload from a song
+            .nonNulls
             .toList();
       } else {
         discoveryTracks = await _innerTubeService.getHomeTracks(limit: 20);
@@ -7554,10 +7585,11 @@ for (final track in releases)
       if (id.startsWith('PL') || id.startsWith('VL') || id.startsWith('UC'))
         return false;
       if (t.trackName.isEmpty || t.artistName.isEmpty) return false;
-      return true;
+      // A suggestion is a song, not an upload of one or a reworked version.
+      return const MusicQualityFilter(requireCover: false).accepts(t);
     }).toList();
 
-    if (tracks.isEmpty) return raw.take(limit).toList();
+    if (tracks.isEmpty) return const [];
 
     // 2. DIVERSITY: Filter out recently shown tracks first
     final recentSet = _recentlyShownTrackIds.toSet();

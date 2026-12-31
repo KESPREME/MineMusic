@@ -118,9 +118,13 @@ String normalizeForSearch(String s) {
   return b.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
+/// What a song is searched by, folded once per song.
+final Expando<String> _searchText = Expando();
+
 bool _matches(Track t, List<String> words) {
   if (words.isEmpty) return true;
-  final hay = normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName}');
+  final hay = _searchText[t] ??=
+      normalizeForSearch('${t.trackName} ${t.artistName} ${t.albumName}');
   return words.every(hay.contains);
 }
 
@@ -158,8 +162,10 @@ List<Track> applyLikedQuery(
         (i, tracks[i]),
   ];
 
-  int byText(String a, String b) =>
-      normalizeForSearch(a).compareTo(normalizeForSearch(b));
+  // Each name is folded once, not once per comparison.
+  final folded = <String, String>{};
+  String fold(String s) => folded[s] ??= normalizeForSearch(s);
+  int byText(String a, String b) => fold(a).compareTo(fold(b));
 
   switch (query.sort) {
     case LikedSort.recentlyAdded:
@@ -204,11 +210,12 @@ List<LikedFilter> likedFilterChips(
     chips.add(const LikedFilter.downloaded());
   }
 
+  final folded = <String, String>{};
   List<String> top(Iterable<String> names, int max) {
     final counts = <String, int>{};
     final display = <String, String>{};
     for (final n in names) {
-      final key = normalizeForSearch(n);
+      final key = folded[n] ??= normalizeForSearch(n);
       if (key.isEmpty) continue;
       counts[key] = (counts[key] ?? 0) + 1;
       display.putIfAbsent(key, () => n.trim());

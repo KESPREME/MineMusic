@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/auth_models.dart';
 import 'package:music_streaming_app/services/auth_service.dart';
+import 'package:music_streaming_app/services/explore/explore_memory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_lyrics_world.dart';
@@ -253,6 +254,24 @@ void main() {
 
     await launch();
     expect(auth.accounts, isEmpty);
+  });
+
+  test('what Explore showed an account goes with it', () async {
+    final p = await launch(_oldPrefs());
+    final memory = ExploreMemory.instance..enable();
+    for (final identity in ['one_page_one_a', 'two_page_two_b', 'anon']) {
+      memory.record('song1111111', 'song|a', identity);
+    }
+    await memory.flush();
+    String key(String identity) => ExploreMemory.keyFor(identity);
+    await auth.removeAccount('two');
+    await pumpEventQueue();
+    expect(p.getKeys(), isNot(contains(key('two_page_two_b'))));
+    expect(p.getKeys(), contains(key('one_page_one_a')));
+    await auth.logout();
+    await pumpEventQueue();
+    expect(p.getKeys(), isNot(contains(key('one_page_one_a'))));
+    expect(p.getKeys(), contains(key('anon')));
   });
 
   test('signing out removes every copy and the WebView jar', () async {

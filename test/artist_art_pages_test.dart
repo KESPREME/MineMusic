@@ -58,10 +58,10 @@ class _Gated extends ImageProvider<_Gated> {
       }));
 }
 
-Future<Uint8List> _png(int w, int h, Color color) async {
+Future<Uint8List> _png(int w, int h, Color color, {double filled = 1}) async {
   final recorder = ui.PictureRecorder();
   Canvas(recorder).drawRect(
-      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = color);
+      Rect.fromLTWH(0, 0, w * filled, h.toDouble()), Paint()..color = color);
   final image = await recorder.endRecording().toImage(w, h);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   return data!.buffer.asUint8List();
@@ -87,7 +87,7 @@ final _name = find.byKey(const ValueKey('artist_name'));
 void main() {
   late _Music music;
   late AppleFake apple;
-  late Uint8List portrait, white, black;
+  late Uint8List portrait, white, black, deepRed;
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -108,6 +108,8 @@ void main() {
     portrait = await _png(90, 60, _portrait);
     white = await _png(80, 20, const Color(0xFFFFFFFF));
     black = await _png(80, 20, const Color(0xFF000000));
+    // Lana Del Rey's red, over part of the box as lettering is.
+    deepRed = await _png(80, 20, const Color(0xFFAD000A), filled: .3);
   });
 
   setUp(() {
@@ -361,7 +363,26 @@ void main() {
   }
 
   for (final (theme, page) in const [('Material You', _m3), ('glass', _glass)]) {
-    testWidgets('$theme: a black logo on a dark picture is not used',
+    testWidgets('$theme: dark lettering on a dark picture is drawn light',
+        (tester) async {
+      ArtistArtImages.debugProvider =
+          (url) => MemoryImage(url.contains('logo') ? deepRed : portrait);
+      await open(tester, page);
+      await answer(tester);
+      expect(_name, findsNothing);
+      final ink = tester.widget<Image>(_logo).color;
+      expect(ink!.computeLuminance(), greaterThan(.7));
+      await close(tester);
+    });
+
+    testWidgets('$theme: a white logo keeps its own colours', (tester) async {
+      await open(tester, page);
+      await answer(tester);
+      expect(tester.widget<Image>(_logo).color, isNull);
+      await close(tester);
+    });
+
+    testWidgets('$theme: a black box on a dark picture is not used',
         (tester) async {
       ArtistArtImages.debugProvider =
           (url) => MemoryImage(url.contains('logo') ? black : portrait);

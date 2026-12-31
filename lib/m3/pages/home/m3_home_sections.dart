@@ -61,8 +61,12 @@ void m3PlayInList(BuildContext context, Track track, List<Track> list,
         i.videoId!.startsWith(RegExp(r'(MPREb|OLAK|VL|PL|UC)')))) {
       continue;
     }
-    final picks =
-        section.items.map(homeItemToTrack).whereType<Track>().take(8).toList();
+    final picks = section.items
+        .map(homeItemToTrack)
+        .whereType<Track>()
+        .where(isSuggestion)
+        .take(8)
+        .toList();
     if (picks.length >= 3) shelves.add((section, picks));
   }
   if (shelves.isEmpty) return null;
@@ -127,6 +131,8 @@ String? _reasonFor(MusicProvider provider, Track track) {
       CandidateReason.nativeRecommendation => 'Picked for you',
       CandidateReason.genreAffinity => 'Your kind of music',
       CandidateReason.exploration => 'Something new',
+      CandidateReason.curatedPlaylist => 'From a playlist',
+      CandidateReason.playingNow => 'Playing now',
     };
   }
   return null;

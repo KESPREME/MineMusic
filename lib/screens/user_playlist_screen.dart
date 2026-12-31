@@ -27,10 +27,14 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../models/playlist.dart';
 import '../models/track.dart';
+import '../presentation/playlists/offline_status.dart';
 import '../presentation/playlists/playlist_query.dart';
 import '../providers/music_provider.dart';
+import '../services/downloads/download_manager.dart';
 import '../services/innertube/library_playlists_parser.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/app_image_cache.dart';
+import '../utils/last_result.dart';
 import '../widgets/collection/collection_kit.dart';
 import '../widgets/glass_circle_button.dart';
 import '../widgets/global_music_overlay.dart';
@@ -61,8 +65,17 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
-  PlaylistQuery _query = const PlaylistQuery();
-  bool _grid = false;
+  /// The remembered sort and view as last seen, so that a later visit is right
+  /// from its first frame instead of sorting twice during the entrance.
+  static PlaylistSort _savedSort = PlaylistSort.recentlyUpdated;
+  static bool _savedGrid = false;
+
+  PlaylistQuery _query = PlaylistQuery(sort: _savedSort);
+  bool _grid = _savedGrid;
+
+  final _matches = LastResult<List<PlaylistMatch>>();
+  final _ytShown = LastResult<List<YouTubeLibraryPlaylist>>();
+  final _offline = PlaylistOfflineCache();
 
   /// The "YouTube Music" chip: show only the playlists from the signed-in
   /// YouTube account.
@@ -80,6 +93,8 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
       if (!mounted) return;
       final sort = PlaylistSort.fromName(p.getString(kPlaylistSortPref));
       final grid = p.getString(kPlaylistViewPref) == 'grid';
+      _savedSort = sort;
+      _savedGrid = grid;
       if (sort != _query.sort || grid != _grid) {
         setState(() {
           _query = _query.copyWith(sort: sort);
@@ -101,6 +116,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
 
   void _setSort(PlaylistSort sort) {
     HapticFeedback.selectionClick();
+    _savedSort = sort;
     setState(() => _query = _query.copyWith(sort: sort));
     SharedPreferences.getInstance()
         .then((p) => p.setString(kPlaylistSortPref, sort.name))
@@ -110,6 +126,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
   void _setGrid(bool grid) {
     if (grid == _grid) return;
     HapticFeedback.selectionClick();
+    _savedGrid = grid;
     setState(() => _grid = grid);
     SharedPreferences.getInstance()
         .then((p) => p.setString(kPlaylistViewPref, grid ? 'grid' : 'list'))
@@ -345,14 +362,23 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
     final currentPlaylist = context.select<MusicProvider, String?>((p) => p.currentPlaylistId);
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
     final likedCount = context.select<MusicProvider, int>((p) => p.likedSongs.length);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final provider = context.read<MusicProvider>();
     bool downloaded(String id) => provider.isTrackDownloadedSync(id);
     final playedAt = <String, int>{
-      for (final p in all)
-        if (provider.playlistLastPlayedMs(p.id) != null) p.id: provider.playlistLastPlayedMs(p.id)!,
+      if (_query.sort == PlaylistSort.recentlyPlayed)
+        for (final p in all)
+          if (provider.playlistLastPlayedMs(p.id) != null) p.id: provider.playlistLastPlayedMs(p.id)!,
     };
 
-    final matches = applyPlaylistQuery(all, _query, playedAt: playedAt, isDownloaded: downloaded);
+    final matches = _matches.of(all, [
+      _query.sort,
+      _query.filter,
+      _query.search,
+      if (_query.filter == PlaylistFilter.downloaded) DownloadManager.libraryRevision,
+      for (final e in playedAt.entries) ...[e.key, e.value],
+    ], () => applyPlaylistQuery(all, _query, playedAt: playedAt, isDownloaded: downloaded));
     final hasImported = all.any((p) => !p.isUserCreated);
     final top = MediaQuery.paddingOf(context).top;
     final amoled = AmoledTheme.isOn(context);
@@ -366,7 +392,8 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
     final ytWords = normalizeName(_query.search).split(' ').where((w) => w.isNotEmpty).toList();
     final ytShown = ytWords.isEmpty
         ? ytAll
-        : ytAll.where((y) => ytWords.every(normalizeName(y.title).contains)).toList();
+        : _ytShown.of(ytAll, [_query.search],
+            () => ytAll.where((y) => ytWords.every(normalizeName(y.title).contains)).toList());
     final hasYouTube = ytStatus != YouTubeLibraryStatus.signedOut && ytStatus != YouTubeLibraryStatus.idle;
     // The section belongs to "All" and to its own chip; the other chips are
     // about your playlists.
@@ -388,7 +415,7 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
           last: i == matches.length - 1 && !showLiked,
           current: currentPlaylist == m.playlist.id,
           playing: playing,
-          allDownloaded: m.playlist.tracks.isNotEmpty && m.playlist.tracks.every((t) => downloaded(t.id)),
+          allDownloaded: _offline.of(m.playlist, downloaded),
           swipe: handle == null,
           onTap: () => openUserPlaylist(context, m.playlist),
           onMenu: () => _openMenu(m.playlist),
@@ -583,15 +610,13 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
                   ),
                 ],
                 if (!emptyLibrary && showYouTube)
-                  SliverToBoxAdapter(
-                    child: _YouTubeSection(
-                      status: ytStatus,
-                      playlists: ytShown,
-                      searching: ytWords.isNotEmpty,
-                      onRetry: () => context.read<MusicProvider>().loadYouTubeLibraryPlaylists(force: true),
-                      onOpen: _openYouTube,
-                      onMenu: _openYouTubeMenu,
-                    ),
+                  _YouTubeSection(
+                    status: ytStatus,
+                    playlists: ytShown,
+                    searching: ytWords.isNotEmpty,
+                    onRetry: () => context.read<MusicProvider>().loadYouTubeLibraryPlaylists(force: true),
+                    onOpen: _openYouTube,
+                    onMenu: _openYouTubeMenu,
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: clearance)),
               ],
@@ -1010,6 +1035,8 @@ class _YouTubeCover extends StatelessWidget {
                     width: size,
                     height: size,
                     fit: BoxFit.cover,
+                    // Height only: a 16:9 picture stays sharp when cropped.
+                    memCacheHeight: AppImageCache.thumbnailMemCache,
                     placeholder: (_, __) => ph,
                     errorWidget: (_, __, ___) => ph,
                   ),
@@ -1092,10 +1119,9 @@ class _YouTubeSection extends StatelessWidget {
       case YouTubeLibraryStatus.signedOut:
         break;
     }
-    for (var i = 0; i < playlists.length; i++) {
-      final y = playlists[i];
+    Widget row(YouTubeLibraryPlaylist y) {
       final meta = y.subtitle.isEmpty ? 'YouTube Music' : y.subtitle;
-      children.add(Semantics(
+      return Semantics(
         button: true,
         label: '${y.title}, $meta, from YouTube Music',
         onTap: () => onOpen(y),
@@ -1132,11 +1158,10 @@ class _YouTubeSection extends StatelessWidget {
             ),
           ),
         ),
-      ));
+      );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+
+    final head = <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(CollectionStyle.gutter, 28, CollectionStyle.gutter, 6),
           child: Row(
@@ -1161,7 +1186,14 @@ class _YouTubeSection extends StatelessWidget {
               style: CollectionStyle.meta(size: 13, alpha: 0.5)),
         ),
         ...children,
-      ],
+    ];
+    // Lazy: a large account's rows are built (and their covers fetched) only
+    // as they come into view.
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) => i < head.length ? head[i] : row(playlists[i - head.length]),
+        childCount: head.length + playlists.length,
+      ),
     );
   }
 }

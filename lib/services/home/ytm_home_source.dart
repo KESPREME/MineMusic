@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/track.dart';
 import '../auth_service.dart';
 import '../innertube/innertube_service.dart';
+import '../innertube/music_video_kind.dart';
 import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
@@ -552,6 +553,20 @@ class YouTubeMusicHomeSource {
       }
       if (title.isEmpty) return null;
 
+      final titleRuns = flexColumns[0]
+          ?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'];
+      final kind = videoTypeOf(r['overlay']
+                  ?['musicItemThumbnailOverlayRenderer']?['content']
+              ?['musicPlayButtonRenderer']?['playNavigationEndpoint']) ??
+          videoTypeOf(titleRuns is List && titleRuns.isNotEmpty
+              ? titleRuns[0]['navigationEndpoint']
+              : null) ??
+          videoTypeOf(r['navigationEndpoint']);
+      final byArtist = flexColumns.length > 1
+          ? artistChannelOf(flexColumns[1]
+              ?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'])
+          : null;
+
       String subtitle = '';
       if (flexColumns.length > 1) {
         subtitle = _runsText(flexColumns[1]
@@ -576,6 +591,8 @@ class YouTubeMusicHomeSource {
           artists: meta.artists,
           publishedText: meta.publishedText,
           supportLevel: SupportLevel.partiallySupported,
+          videoType: kind,
+          artistChannel: byArtist,
         );
       }
 
@@ -596,6 +613,8 @@ class YouTubeMusicHomeSource {
             : Playability.unknown,
         supportLevel: SupportLevel.fullySupported,
         thumbnails: thumbs,
+        videoType: kind,
+        artistChannel: byArtist,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: responsive item failed: $e');
@@ -616,6 +635,8 @@ class YouTubeMusicHomeSource {
       final title = _runsText(r['title']);
       if (title.isEmpty) return null;
       final subtitle = _runsText(r['subtitle']);
+      final kind = videoTypeOf(nav);
+      final byArtist = artistChannelOf(r['subtitle']?['runs']);
 
       final thumbs = _thumbsFrom(r['thumbnailRenderer']
               ?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] ??
@@ -649,6 +670,8 @@ class YouTubeMusicHomeSource {
           artists: meta.artists,
           publishedText: meta.publishedText,
           supportLevel: SupportLevel.partiallySupported,
+          videoType: kind,
+          artistChannel: byArtist,
         );
       }
 
@@ -686,6 +709,8 @@ class YouTubeMusicHomeSource {
                 : Playability.unknown),
         supportLevel: SupportLevel.fullySupported,
         thumbnails: thumbs,
+        videoType: kind,
+        artistChannel: byArtist,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: two-row item failed: $e');
@@ -916,7 +941,7 @@ class HomeRepository {
   final YouTubeMusicHomeSource _primary;
   final FallbackHomeSource _fallback;
 
-  static const _cachePrefix = 'home_feed_snapshot_v5';
+  static const _cachePrefix = 'home_feed_snapshot_v6';
   static const _freshTtl = Duration(minutes: 45);
   static const _maxBackoff = Duration(hours: 2);
 
@@ -964,6 +989,8 @@ class HomeRepository {
   /// restored from disk and merged into the new account's feed - Quick picks and
   /// Listen again from somebody else's history, standing in for shelves the new
   /// feed had not sent. The unscoped v1 key is deleted on first load.
+  /// 2: songs carry their video kind (see [kHomeFeedSchemaVersion]).
+  static const _memorySchema = 2;
   static const _memoryPrefix = 'home_section_memory';
   static const _legacyMemoryKey = 'home_section_memory_v1';
 
@@ -974,7 +1001,7 @@ class HomeRepository {
     try {
       final prefs = await SharedPreferences.getInstance();
       final json = <String, dynamic>{
-        'schema': 1,
+        'schema': _memorySchema,
         'entries': _sectionMemory.entries
             .map((e) => {
                   'id': e.key,
@@ -999,7 +1026,7 @@ class HomeRepository {
       final raw = prefs.getString(memoryKeyFor(_identityTag()));
       if (raw == null) return;
       final json = jsonDecode(raw);
-      if (json is! Map<String, dynamic> || json['schema'] != 1) return;
+      if (json is! Map<String, dynamic> || json['schema'] != _memorySchema) return;
       final entries = json['entries'] as List? ?? [];
       for (final e in entries) {
         if (e is! Map<String, dynamic>) continue;

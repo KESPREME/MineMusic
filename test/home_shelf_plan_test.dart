@@ -63,6 +63,45 @@ HomeShelfPlan plan({
     );
 
 void main() {
+  group('the feed\'s Quick picks are songs', () {
+    HomeItem upload(int n) => HomeItem(
+          id: vid(n),
+          videoId: vid(n),
+          title: 'Song $n (Remix)',
+          subtitle: 'Someone',
+          artworkUrl: 'https://example.com/$n.jpg',
+          contentType: HomeContentType.song,
+          videoType: 'MUSIC_VIDEO_TYPE_UGC',
+          artistChannel: false,
+        );
+    HomeSection picks(List<HomeItem> items) => HomeSection(
+          id: 'qp',
+          title: 'Quick picks',
+          items: items,
+          presentation: HomePresentation.artworkRail,
+        );
+
+    test('uploads are left out, except the ones the listener played', () {
+      final got = plan(
+        feed: [picks([item(vid(1)), upload(2), item(vid(3)), upload(4)])],
+        recents: [track(vid(4))],
+      );
+      expect([for (final i in got.quickPicksSection!.items) i.id],
+          [vid(1), vid(3), vid(4)]);
+      expect(got.feedSections.single, same(got.quickPicksSection));
+    });
+
+    test('with nothing left the app\'s own shelf does the job', () {
+      final got = plan(
+        feed: [picks([upload(1), upload(2)])],
+        quick: [track(vid(7)), track(vid(8)), track(vid(9))],
+        renders: (s) => s.items.isNotEmpty,
+      );
+      expect(got.quickPicksSection, isNull);
+      expect(got.localQuickPicks, hasLength(3));
+    });
+  });
+
   group('roles', () {
     test('Quick picks and every history title are recognised', () {
       expect(shelfRoleOf(shelf('Quick picks', [vid(1), vid(2)])),

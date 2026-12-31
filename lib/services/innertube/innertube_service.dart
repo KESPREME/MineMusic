@@ -7,6 +7,7 @@ import 'package:http/io_client.dart' show IOClient;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
+import 'music_video_kind.dart';
 import '../auth_service.dart';
 import '../auth_models.dart';
 import '../../models/track.dart';
@@ -15,6 +16,7 @@ import '../potoken/po_token_webview.dart';
 import '../resolve_failure.dart';
 import '../../models/album.dart';
 import '../metadata/track_metadata_enricher.dart';
+import '../explore/music_quality_filter.dart';
 import '../../models/bitchord_page_models.dart';
 import 'account_parser.dart';
 import 'search_filter_params.dart';
@@ -551,6 +553,7 @@ class InnerTubeService {
                 : null;
 
             if (videoId != null && !tracks.any((t) => t.id == videoId)) {
+              final onTap = cardShelf['onTap'];
               if (allowBrowseIds ||
                   (!videoId.startsWith('UC') &&
                       !videoId.startsWith('VL') &&
@@ -566,6 +569,8 @@ class InnerTubeService {
                   albumArt: thumbnail ?? '',
                   source: 'youtube',
                   durationMs: 0,
+                  videoType: videoTypeOf(onTap),
+                  artistChannel: artistChannelOf(subtitleRuns),
                 ));
               }
             }
@@ -749,6 +754,18 @@ class InnerTubeService {
         source: 'youtube',
         durationMs: durationMs,
         isExplicit: isExplicit,
+        videoType: videoTypeOf(renderer['overlay']
+                    ?['musicItemThumbnailOverlayRenderer']?['content']
+                ?['musicPlayButtonRenderer']?['playNavigationEndpoint']) ??
+            videoTypeOf(flexColumns[0]
+                    ?['musicResponsiveListItemFlexColumnRenderer']?['text']
+                ?['runs']?[0]?['navigationEndpoint']) ??
+            videoTypeOf(renderer['navigationEndpoint']),
+        artistChannel: flexColumns.length > 1
+            ? artistChannelOf(flexColumns[1]
+                    ?['musicResponsiveListItemFlexColumnRenderer']?['text']
+                ?['runs'])
+            : null,
       );
 
       return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -2845,6 +2862,11 @@ class InnerTubeService {
         albumArt: thumbnail ?? '',
         previewUrl: '',
         source: 'youtube',
+        videoType: videoTypeOf(navEndpoint) ??
+            videoTypeOf(renderer['thumbnailOverlay']
+                        ?['musicItemThumbnailOverlayRenderer']?['content']
+                    ?['musicPlayButtonRenderer']?['playNavigationEndpoint']),
+        artistChannel: artistChannelOf(subtitleRuns),
       );
 
       return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -3034,6 +3056,106 @@ class InnerTubeService {
     }
   }
 
+  /// The songs of a mix or other automatic playlist ("RD..." ids).
+  Future<List<Track>> getMixTracks(String playlistId, {int limit = 40}) async {
+    final response = await _httpClient.post(
+      Uri.parse('$_apiUrl/next?prettyPrint=false'),
+      headers: _buildHeaders(),
+      body: jsonEncode({
+        'context': _buildContext(),
+        'playlistId': playlistId,
+        'isAudioOnly': true,
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Mix failed: ${response.statusCode}');
+    }
+    return _parseNextResults(jsonDecode(response.body), limit);
+  }
+
+  /// The signed-in home feed: the songs on its shelves and the account's own
+  /// mixes, the first page and the one after it.
+  Future<AccountHome> getAccountHome() async {
+    final first = await browseJson('FEmusic_home');
+    final songs = <Track>[];
+    final mixes = <String>{};
+    void read(Map<String, dynamic> page) {
+      final home = parseAccountHome(page);
+      songs.addAll(home.songs);
+      mixes.addAll(home.mixIds);
+    }
+
+    read(first);
+    final token = _collectRenderers(first, 'nextContinuationData')
+        .firstOrNull?['continuation'];
+    if (token is String && token.isNotEmpty) {
+      try {
+        read(await browseContinuationJson(token));
+      } catch (_) {} // the first page is enough to go on with
+    }
+    return AccountHome(songs: songs, mixIds: mixes.toList());
+  }
+
+  /// Every song card and personal mix anywhere in a page of the home feed.
+  @visibleForTesting
+  AccountHome parseAccountHome(Map<String, dynamic> data) {
+    final songs = <Track>[];
+    final seen = <String>{};
+    final mixes = <String>{};
+    void addSong(Track? track) {
+      if (track != null && track.id.length == 11 && seen.add(track.id)) {
+        songs.add(track);
+      }
+    }
+
+    void addMix(dynamic id) {
+      if (id is! String) return;
+      final list = id.startsWith('VL') ? id.substring(2) : id;
+      // RDCLAK is an editorial playlist, RDAMVM one song's radio.
+      if (list.startsWith('RD') &&
+          !list.startsWith('RDCLAK') &&
+          !list.startsWith('RDAMVM')) {
+        mixes.add(list);
+      }
+    }
+
+    void walk(dynamic node) {
+      if (node is List) {
+        node.forEach(walk);
+        return;
+      }
+      if (node is! Map<String, dynamic>) return;
+      final row = node['musicResponsiveListItemRenderer'];
+      if (row is Map<String, dynamic>) {
+        addSong(_parseTrackFromRenderer(row));
+        return;
+      }
+      final card = node['musicTwoRowItemRenderer'];
+      if (card is Map<String, dynamic>) {
+        final nav = card['navigationEndpoint'];
+        if (nav?['watchEndpoint']?['videoId'] != null) {
+          addSong(_parseTrackFromTwoRowRenderer(card));
+        } else {
+          addMix(nav?['watchPlaylistEndpoint']?['playlistId']);
+          addMix(nav?['browseEndpoint']?['browseId']);
+        }
+        return;
+      }
+      node.values.forEach(walk);
+    }
+
+    walk(data);
+    return AccountHome(songs: songs, mixIds: mixes.toList());
+  }
+
+  @visibleForTesting
+  Track? parsePanelRendererForTest(Map<String, dynamic> renderer) =>
+      _parsePlaylistPanelVideoRenderer(renderer);
+
+  @visibleForTesting
+  Track? parseTwoRowRendererForTest(Map<String, dynamic> renderer) =>
+      _parseTrackFromTwoRowRenderer(renderer);
+
   /// Parses watch queue entries from [data] using recursive renderer scanning.
   List<Track> _parseNextResults(Map<String, dynamic> data, int limit) {
     final tracks = <Track>[];
@@ -3104,6 +3226,8 @@ class InnerTubeService {
       previewUrl: '',
       source: 'youtube',
       durationMs: durationMs,
+      videoType: videoTypeOf(renderer['navigationEndpoint']),
+      artistChannel: artistChannelOf(bylineRuns),
     );
 
     return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -3285,14 +3409,24 @@ class InnerTubeService {
         throw Exception('Charts browse failed: ${response.statusCode}');
       }
 
+      // The charts carry film teasers, user uploads and hour-long videos
+      // among the songs: what Home and Explore would not pick is left out.
+      List<Track> songs(Iterable<Track> found) =>
+          found.where(const MusicQualityFilter(requireCover: false).accepts).toList();
+
       final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final tracks = _parseHomeResults(data, limit);
+      // Every row is read and filtered before counting, or a teaser near the
+      // top would cost a song.
+      const all = 1000;
+      final tracks =
+          songs(_parseHomeResults(data, all)).take(limit).toList();
       if (tracks.isNotEmpty) return tracks;
       // Charts sometimes serve music-video/playlist shelves first (all
       // VL/UC ids → skipped by _parseHomeResults). Walk every shelf and
       // keep real songs (11-char videoId) from anywhere in the payload
       // before giving up — "Trending" must not silently be empty.
-      final loose = _songsFromAllShelves(data, limit);
+      final loose =
+          songs(_songsFromAllShelves(data, all)).take(limit).toList();
       if (loose.isNotEmpty) return loose;
       // Or it lists no song at all, only its charts as playlists. The first
       // is the country's own.
@@ -3300,7 +3434,7 @@ class InnerTubeService {
           .where((t) => t.id.startsWith('VL'))
           .firstOrNull;
       if (chart == null) return const [];
-      return (await getPlaylistDetails(chart.id)).take(limit).toList();
+      return songs(await getPlaylistDetails(chart.id)).take(limit).toList();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Trending error: $e');
@@ -3361,6 +3495,16 @@ class InnerTubeService {
     }
     return tracks;
   }
+}
+
+/// What the account's home feed offers Explore.
+class AccountHome {
+  const AccountHome({this.songs = const [], this.mixIds = const []});
+
+  final List<Track> songs;
+
+  /// Playlist ids of the personal mixes (Supermix, My Mix, Discover Mix, ...).
+  final List<String> mixIds;
 }
 
 class _CachedBrowseEntry {

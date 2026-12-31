@@ -219,6 +219,75 @@ Map<String, dynamic> _homeResponseFixture({
 
 void main() {
   group('YouTubeMusicHomeSource parser', () {
+    test('a song says what kind of video it is and whose channel it is on',
+        () async {
+      final feed = (await _source().parseResponse(_homeResponseFixture(
+        extraSections: [
+          {
+            'musicCarouselShelfRenderer': {
+              'header': {
+                'musicCarouselShelfBasicHeaderRenderer': {
+                  'title': {
+                    'runs': [
+                      {'text': 'Uploads'}
+                    ]
+                  }
+                }
+              },
+              'contents': [
+                for (final id in ['uploaded001', 'uploaded002'])
+                {
+                  'musicTwoRowItemRenderer': {
+                    'title': {
+                      'runs': [
+                        {'text': 'Love Me Not (Remix)'}
+                      ]
+                    },
+                    'subtitle': {
+                      'runs': [
+                        {
+                          'text': 'Someone',
+                          'navigationEndpoint': {
+                            'browseEndpoint': {
+                              'browseId': 'UCsomeone',
+                              'browseEndpointContextSupportedConfigs': {
+                                'browseEndpointContextMusicConfig': {
+                                  'pageType': 'MUSIC_PAGE_TYPE_USER_CHANNEL'
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    'navigationEndpoint': {
+                      'watchEndpoint': {
+                        'videoId': id,
+                        'watchEndpointMusicSupportedConfigs': {
+                          'watchEndpointMusicConfig': {
+                            'musicVideoType': 'MUSIC_VIDEO_TYPE_UGC'
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+      )))!;
+      final item = feed.sections
+          .expand((s) => s.items)
+          .firstWhere((i) => i.id == 'uploaded001');
+      expect(item.videoType, 'MUSIC_VIDEO_TYPE_UGC');
+      expect(item.artistChannel, isFalse);
+      // Kept with the feed on the phone, too.
+      final kept = HomeItem.fromJson(item.toJson());
+      expect(kept.videoType, item.videoType);
+      expect(kept.artistChannel, isFalse);
+    });
+
     test('parses shelves with real titles preserved, in source order',
         () async {
       final source = YouTubeMusicHomeSource(InnerTubeService.instance);

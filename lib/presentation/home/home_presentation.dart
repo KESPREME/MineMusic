@@ -273,6 +273,8 @@ Track? homeItemToTrack(HomeItem item) {
     previewUrl: '',
     albumArt: item.artworkUrl,
     source: 'youtube',
+    videoType: item.videoType,
+    artistChannel: item.artistChannel,
   );
 }
 

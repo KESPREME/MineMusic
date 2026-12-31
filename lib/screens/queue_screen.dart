@@ -58,6 +58,9 @@ class QueueScreen extends StatelessWidget {
   /// when it is closed from the queue.
   final Widget Function(Widget art, WidgetBuilder image)? headerArtWrapper;
 
+  /// The same for the title and artist beside it.
+  final Widget Function(Widget words)? headerTitleWrapper;
+
   const QueueScreen({
     super.key,
     this.onMinimize,
@@ -65,6 +68,7 @@ class QueueScreen extends StatelessWidget {
     this.isEmbedded = false,
     this.showPlayingNow = true,
     this.headerArtWrapper,
+    this.headerTitleWrapper,
     this.showMiniHeader = false,
   });
 
@@ -483,11 +487,13 @@ class QueueScreen extends StatelessWidget {
                 onTap: toArtwork,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: MorphTitleBlock(
-                    t: 1,
-                    identity: track.id,
-                    title: track.trackName,
-                    artist: track.artistName,
+                  child: _wrapHeaderTitle(
+                    MorphTitleBlock(
+                      t: 1,
+                      identity: track.id,
+                      title: track.trackName,
+                      artist: track.artistName,
+                    ),
                   ),
                 ),
               ),
@@ -555,6 +561,7 @@ class QueueScreen extends StatelessWidget {
     final collection = musicProvider.upcomingCollection;
     final station = musicProvider.autoplayQueue;
 
+    final stationKeys = _rowKeys('auto', station);
     final nothingQueued = userPicks.isEmpty &&
         collection.isEmpty &&
         station.isEmpty &&
@@ -647,7 +654,7 @@ class QueueScreen extends StatelessWidget {
               itemBuilder: (context, index) {
                 final track = station[index];
                 return Dismissible(
-                  key: ValueKey(_rowKey('auto', station, index)),
+                  key: ValueKey(stationKeys[index]),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     margin: const EdgeInsets.symmetric(vertical: 4),
@@ -710,11 +717,17 @@ class QueueScreen extends StatelessWidget {
   /// never leaves the section, but the section is not read-only either. Rows
   /// that cannot move (no context, or only one left) fall back to plain rows
   /// so no handle is offered for a move that cannot happen.
-  /// A row's key. The same song can be coming up twice.
-  static String _rowKey(String section, List<Track> tracks, int index) {
-    final id = tracks[index].id;
-    final before = tracks.take(index).where((t) => t.id == id).length;
-    return before == 0 ? '${section}_$id' : '${section}_$id#$before';
+  /// The rows' keys, in one pass. The same song can be coming up twice.
+  static List<String> _rowKeys(String section, List<Track> tracks) {
+    final seen = <String, int>{};
+    final keys = <String>[];
+    for (final t in tracks) {
+      final id = t.id;
+      final before = seen[id] ?? 0;
+      seen[id] = before + 1;
+      keys.add(before == 0 ? '${section}_$id' : '${section}_$id#$before');
+    }
+    return keys;
   }
 
   Widget _buildCollectionSection(
@@ -725,10 +738,11 @@ class QueueScreen extends StatelessWidget {
     Color accentColor,
   ) {
     final reorderable = collection.length > 1;
+    final keys = _rowKeys('ctx', collection);
 
     Widget row(Track t, int index) {
       return Dismissible(
-        key: ValueKey(_rowKey('ctx', collection, index)),
+        key: ValueKey(keys[index]),
         direction: DismissDirection.endToStart,
         background: Container(
           margin: const EdgeInsets.symmetric(vertical: 3),
@@ -791,6 +805,7 @@ class QueueScreen extends StatelessWidget {
     MusicProvider musicProvider,
     Color accentColor,
   ) {
+    final keys = _rowKeys('user', userPicks);
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       sliver: SliverReorderableList(
@@ -804,7 +819,7 @@ class QueueScreen extends StatelessWidget {
         itemBuilder: (context, index) {
           final track = userPicks[index];
           return Dismissible(
-            key: ValueKey(_rowKey('user', userPicks, index)),
+            key: ValueKey(keys[index]),
             direction: DismissDirection.endToStart,
             background: Container(
               margin: const EdgeInsets.symmetric(vertical: 4),
@@ -1103,6 +1118,9 @@ class QueueScreen extends StatelessWidget {
       ),
     );
   }
+
+  Widget _wrapHeaderTitle(Widget words) =>
+      headerTitleWrapper?.call(words) ?? words;
 
   Widget _wrapHeaderArt(Widget art, Track track) {
     final wrap = headerArtWrapper;

@@ -21,11 +21,13 @@ import 'package:permission_handler/permission_handler.dart' show openAppSettings
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
+import '../presentation/detail/detail_page_loader.dart' show RouteEntrance;
 import '../presentation/liked/liked_songs_query.dart' show formatCollectionDuration;
 import '../presentation/local/local_library.dart';
 import '../providers/music_provider.dart';
 import '../services/local_music_service.dart' show SortCriteria;
 import '../theme/amoled_theme.dart';
+import '../utils/last_result.dart';
 import '../widgets/collection/collection_kit.dart';
 import '../widgets/global_music_overlay.dart';
 import '../widgets/home_sections.dart' show PressableScale;
@@ -53,10 +55,18 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
 
   bool get _selecting => _selected.isNotEmpty;
 
+  final _entrance = RouteEntrance();
+  final _matching = LastResult<List<Track>>();
+  final _groups = LastResult<List<LocalGroup>>();
+  final _duration = LastResult<String?>();
+  final _openDuration = LastResult<String?>();
+  final _rowIndex = LastResult<Map<String, int>>();
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // A first scan (and the permission question) waits for the page to arrive.
+    _entrance.done.then((_) {
       if (!mounted) return;
       final p = context.read<MusicProvider>();
       if (p.localTracks.isEmpty && !p.isLoadingLocal) p.loadLocalMusicFiles();
@@ -64,7 +74,14 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance.attach(context);
+  }
+
+  @override
   void dispose() {
+    _entrance.dispose();
     _scroll.dispose();
     _search.dispose();
     _searchFocus.dispose();
@@ -181,11 +198,15 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
     final currentId = context.select<MusicProvider, String?>((p) => p.currentTrack?.id);
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
 
-    final ids = {for (final t in all) t.id};
-    _selected.removeWhere((id) => !ids.contains(id));
+    if (_selected.isNotEmpty) {
+      final ids = {for (final t in all) t.id};
+      _selected.removeWhere((id) => !ids.contains(id));
+    }
 
-    final matching = searchLocal(all, _query);
-    final groups = _view == LocalView.songs ? const <LocalGroup>[] : groupLocal(matching, _view);
+    final matching = _matching.of(all, [_query], () => searchLocal(all, _query));
+    final groups = _view == LocalView.songs
+        ? const <LocalGroup>[]
+        : _groups.of(matching, [_view], () => groupLocal(matching, _view));
     // An open group is re-read from the current data, so a rescan updates it.
     final open = _open == null ? null : groups.where((g) => g.key == _open!.key).firstOrNull;
     final songs = _view == LocalView.songs ? matching : (open?.tracks ?? const <Track>[]);
@@ -193,13 +214,20 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
     final top = MediaQuery.paddingOf(context).top;
     final amoled = AmoledTheme.isOn(context);
     final clearance = collectionBottomClearance(context);
-    final duration = formatCollectionDuration(all);
+    final duration = _duration.of(all, const [], () => formatCollectionDuration(all));
+    final openTracks = open?.tracks;
+    final openDuration = openTracks == null
+        ? null
+        : _openDuration.of(openTracks, const [], () => formatCollectionDuration(openTracks));
     final hasMusic = all.isNotEmpty;
+    // Also the moment before a first scan, which waits for the page to arrive.
+    final looking = loading || (!loadedOnce && !hasMusic);
+    Map<String, int>? rowIndex;
     final title = open?.label ?? 'Local Files';
     List<Track> picked() => songs.where((t) => _selected.contains(t.id)).toList();
 
     Widget body;
-    if (loading && !hasMusic) {
+    if (looking && !hasMusic) {
       body = SliverList(
         delegate: SliverChildBuilderDelegate((_, __) => const _SkeletonRow(), childCount: 8),
       );
@@ -277,8 +305,9 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
           childCount: songs.length,
           findChildIndexCallback: (key) {
             if (key is! ValueKey<String>) return null;
-            final i = songs.indexWhere((t) => 'local_${t.id}' == key.value);
-            return i < 0 ? null : i;
+            rowIndex ??= _rowIndex.of(songs, const [],
+                () => {for (var i = songs.length - 1; i >= 0; i--) 'local_${songs[i].id}': i});
+            return rowIndex![key.value];
           },
         ),
       );
@@ -378,9 +407,9 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                                     ? [
                                         if (open.subtitle.isNotEmpty && _view == LocalView.albums) open.subtitle,
                                         open.tracks.length == 1 ? '1 song' : '${open.tracks.length} songs',
-                                        if (formatCollectionDuration(open.tracks) != null) formatCollectionDuration(open.tracks)!,
+                                        if (openDuration != null) openDuration,
                                       ].join(' · ')
-                                    : loading && !hasMusic
+                                    : looking && !hasMusic
                                         ? 'Looking for music on this device…'
                                         : [
                                             all.length == 1 ? '1 song' : '${all.length} songs',
@@ -454,7 +483,7 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                       ],
                     ],
                     FadeInSliver(
-                      key: ValueKey('${_view.name}|${open?.key}|$_query|${sort.name}|${all.length}|$loading|$denied'),
+                      key: ValueKey('${_view.name}|${open?.key}|$_query|${sort.name}|${all.length}|$looking|$denied'),
                       sliver: body,
                     ),
                     SliverToBoxAdapter(child: SizedBox(height: clearance + (_selecting ? 76 : 0))),

@@ -100,6 +100,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   bool _dragging = false;
   bool _resumed = true;
 
+  /// The app was out of sight, and a page of ours was over this one.
+  bool _wentAway = false;
+  bool _covered = false;
+  Listenable? _identityChanges;
+
   /// No page or screen of ours above this one. Sheets and the player are not
   /// routes of the shell, so the feed goes on under them.
   bool get _onTop => _route?.isCurrent ?? true;
@@ -110,13 +115,14 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     _music = context.read<MusicProvider>();
     _feed = widget.controller ?? bootstrapExploreController(context);
     _playingId = _music.currentTrack?.id;
+    _identityChanges = _feed.identityChanges?..addListener(_onIdentityChanged);
     WidgetsBinding.instance.addObserver(this);
     _completed = _music.audioService.playerStateStream
         .map((s) => s.processingState)
         .distinct()
         .where((s) => s == ProcessingState.completed)
-        .listen((_) => _advance());
-    _skips = _music.audioService.onSkipToNext.listen((_) => _advance());
+        .listen((_) => _ended());
+    _skips = _music.audioService.onSkipToNext.listen((_) => _ended());
     _music.addListener(_onMusic);
   }
 
@@ -124,20 +130,45 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    final back = _covered && _onTop;
+    _covered = !_onTop;
     _afterFrame(() {
       if (!mounted) return;
       M3ClearForDiscover._covering.value = _onTop;
       if (_onTop) _music.setHideMiniPlayer(true);
+      if (back) _renew(returning: true);
     });
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _resumed = state == AppLifecycleState.resumed;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wentAway = true;
+    }
+    if (_resumed) {
+      _renew(returning: _wentAway, quietly: true);
+      _wentAway = false;
+    }
+  }
+
+  /// A new session if this one is another account's or, [returning], too old.
+  /// Never under a finger, or behind another page.
+  void _renew({bool returning = false, bool quietly = false}) {
+    if (!mounted || !_onTop || _dragging) return;
+    unawaited(_feed.renew(
+        seed: _music.currentTrack, returning: returning, quietly: quietly));
+  }
+
+  void _onIdentityChanged() {
+    if (_resumed) _renew();
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _identityChanges?.removeListener(_onIdentityChanged);
     _completed?.cancel();
     _skips?.cancel();
     _music.removeListener(_onMusic);
@@ -145,7 +176,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     // A load still on its way must not start a song once the page has gone.
     // The controller is left to the collector for the same reason: it may
     // still tell its (no) listeners.
-    _feed.autoplayEnabled = false;
+    _feed.close();
     final music = _music;
     // After the frame: telling listeners while the tree is locked throws.
     _afterFrame(() {
@@ -182,7 +213,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     if (next < session.items.length && session.items[next].id == id) _advance();
   }
 
-  /// The song ended, or was skipped: the feed moves on with it.
+  /// The song ended, or was skipped: the feed moves on, if the song was its.
+  void _ended() {
+    if (mounted && _feed.leadsPlayback) _advance();
+  }
+
   void _advance() {
     if (!mounted || !_onTop || _dragging) return;
     final session = _feed.session;
@@ -202,7 +237,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void _togglePlay(ExploreItem item) {
     final track = item.track;
     if (_music.currentTrack?.id == track.id) {
-      _music.isPlaying ? _music.pauseTrack() : _music.resumeTrack();
+      _music.isPlaying || _music.isLoadingTrack
+          ? _music.pauseTrack()
+          : _music.resumeTrack();
+    } else if (_feed.startingId == track.id) {
+      _music.pauseTrack(); // on its way to the player
     } else {
       _music.playTrack(
         track,
@@ -273,7 +312,10 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
         if (index != _landed) M3Haptics.tap();
         _landed = index;
         // A relayout can end a scroll, and nothing may be told of it then.
-        if (SchedulerBinding.instance.schedulerPhase ==
+        if (_feed.outdated) {
+          // The account changed under the finger.
+          _afterFrame(_renew);
+        } else if (SchedulerBinding.instance.schedulerPhase ==
             SchedulerPhase.persistentCallbacks) {
           _afterFrame(() => _settle(index));
         } else {
@@ -311,6 +353,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void _preload(int index) {
     if (!mounted || !_resumed) return;
     final items = _feed.session?.items ?? const <ExploreItem>[];
+    // The page takes its colours from the song that plays: the next one's are
+    // read before it does.
+    if (index + 1 < items.length) {
+      unawaited(_music.paletteService.prepare(items[index + 1].track));
+    }
     for (var i = math.max(0, index);
         i <= index + ExplorePolicy.prefetchAhead && i < items.length;
         i++) {
@@ -343,6 +390,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     });
     return false;
   }
+
+  /// How many cards there were when covers were last read ahead.
+  int _seen = 0;
 
   PageController _pagesFor(ExploreSession session) {
     if (session.sessionId != _sessionId) {
@@ -470,15 +520,26 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   Widget _feedView(BuildContext context, ExploreSession session) {
     final items = session.items;
     final pages = _pagesFor(session);
+    // Songs that came after the page opened: the next covers are among them.
+    if (items.length != _seen) {
+      _seen = items.length;
+      _afterFrame(() => _preload(math.max(0, session.currentIndex)));
+    }
     final active = session.active;
     final now =
         context.select<MusicProvider, ({String? id, bool playing, bool liked})>(
       (p) => (
         id: p.currentTrack?.id,
-        playing: p.isPlaying,
+        // A song on its way counts: the button does not turn to "play" and
+        // back while it loads.
+        playing: p.isPlaying || p.isLoadingTrack,
         liked: active != null && p.isSongLiked(active.id),
       ),
     );
+    // From the landing on a card until the player has its song, too.
+    bool playing(ExploreItem item) => now.id == item.id
+        ? now.playing
+        : active?.id == item.id && _feed.startingId == item.track.id;
     final spring = M3Motion.of(context).spatialDefault;
 
     return LayoutBuilder(
@@ -496,7 +557,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                   key: ValueKey(session.sessionId),
                   controller: pages,
                   scrollDirection: Axis.vertical,
-                  physics: _Landing(spring),
+                  // The landing is the physics' own (see [_Landing]).
+                  pageSnapping: false,
+                  physics: _Landing(spring, () => _landed),
                   // The neighbours are built, so that they are ready.
                   allowImplicitScrolling: true,
                   onPageChanged: _crossed,
@@ -508,7 +571,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                       item: item,
                       pages: pages,
                       index: i,
-                      playing: now.playing && now.id == item.id,
+                      playing: playing(item),
                       current: now.id == item.id,
                       wide: wide,
                       reserved: band,
@@ -533,7 +596,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                 child: Center(
                   child: M3DiscoverActions(
                     height: height,
-                    playing: now.playing && now.id == active.id,
+                    playing: playing(active),
                     liked: now.liked,
                     onLike: () => _music.toggleLike(active.track),
                     onTogglePlay: () => _togglePlay(active),
@@ -559,15 +622,40 @@ class _Turn extends BallisticScrollActivity {
 }
 
 /// Pages that land on the theme's spring.
-class _Landing extends ScrollPhysics {
-  const _Landing(this.landing, {super.parent});
+class _Landing extends PageScrollPhysics {
+  const _Landing(this.landing, this.settled, {super.parent});
 
   final SpringDescription landing;
+
+  /// The page the feed rests on. A finger that stops before it lifts leaves no
+  /// speed to go by; then having moved that page by [_turn] is enough to leave
+  /// it, instead of half of it.
+  final int Function() settled;
+
+  static const double _turn = 0.2;
+
+  @override
+  Simulation? createBallisticSimulation(
+      ScrollMetrics position, double velocity) {
+    final tolerance = toleranceFor(position);
+    final extent = position.viewportDimension;
+    final moved = extent <= 0 ? 0.0 : position.pixels / extent - settled();
+    if (velocity.abs() > tolerance.velocity ||
+        moved.abs() < _turn - 1e-6 || // (a quotient is not exact)
+        moved.abs() >= 0.5 ||
+        position.outOfRange) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final target = ((settled() + moved.sign) * extent)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    return ScrollSpringSimulation(spring, position.pixels, target, velocity,
+        tolerance: tolerance);
+  }
 
   @override
   SpringDescription get spring => landing;
 
   @override
   _Landing applyTo(ScrollPhysics? ancestor) =>
-      _Landing(landing, parent: buildParent(ancestor));
+      _Landing(landing, settled, parent: buildParent(ancestor));
 }

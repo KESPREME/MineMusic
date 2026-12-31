@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show Uint8List, compute;
 import 'package:flutter/material.dart';
@@ -31,12 +32,14 @@ ImageProvider? m3CardImage(String url,
 }
 
 /// The sharper picture of a header, where the link can be asked for one.
-ImageProvider? m3SharpImage(String url) =>
+ImageProvider? m3SharpImage(String url, {int width = _sharpWidth}) =>
     url.isEmpty || isLocalImagePath(url)
         ? null
         : FallbackNetworkImage.providerFor(
             ImageQualityUtils.getHighResArtwork(url),
-            memCacheWidth: 1080);
+            memCacheWidth: width);
+
+const int _sharpWidth = 1080;
 
 /// The picture of the tile that opened this page, if one did: a header lies
 /// it under its own, so that it has a picture from the moment of landing.
@@ -56,10 +59,15 @@ class M3CoverImage extends StatelessWidget {
       this.large = false,
       this.icon = Icons.album_rounded,
       this.alignment = Alignment.center,
-      this.under});
+      this.under,
+      this.sharpWidth = _sharpWidth});
 
   final String url;
   final bool large;
+
+  /// The pixels across the box of a [large] cover; at card size or under, the
+  /// card's picture is all there is to show.
+  final int sharpWidth;
   final IconData icon;
   final Alignment alignment;
 
@@ -84,7 +92,9 @@ class M3CoverImage extends StatelessWidget {
         icon: icon,
         alignment: alignment,
         bare: under != null && url.isNotEmpty);
-    final sharp = large ? m3SharpImage(url) : null;
+    final sharp = large && sharpWidth > AppImageCache.cardMemCache
+        ? m3SharpImage(url, width: sharpWidth)
+        : null;
     if (under == null && sharp == null) return card;
     return Stack(
       fit: StackFit.expand,
@@ -122,19 +132,32 @@ class M3Mosaic extends StatelessWidget {
       return M3CoverImage(urls.isEmpty ? '' : urls.first,
           large: large, icon: Icons.queue_music_rounded, under: under);
     }
+    // Each quarter is decoded for its own size, not for the whole header's.
+    final grid = !large
+        ? _grid(_sharpWidth)
+        : LayoutBuilder(builder: (context, box) {
+            final side = math.max(box.maxWidth, box.maxHeight) /
+                2 *
+                MediaQuery.devicePixelRatioOf(context);
+            return _grid(side < _sharpWidth ? side.ceil() : _sharpWidth);
+          });
+    return under == null
+        ? grid
+        : Stack(fit: StackFit.expand, children: [under, grid]);
+  }
+
+  Widget _grid(int sharpWidth) {
     final bare = under == null ? null : const SizedBox.shrink();
-    Widget cell(int i) =>
-        Expanded(child: M3CoverImage(urls[i], large: large, under: bare));
+    Widget cell(int i) => Expanded(
+        child: M3CoverImage(urls[i],
+            large: large, under: bare, sharpWidth: sharpWidth));
     Widget row(int a, int b) => Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [cell(a), cell(b)],
           ),
         );
-    final grid = Column(children: [row(0, 1), row(2, 3)]);
-    return under == null
-        ? grid
-        : Stack(fit: StackFit.expand, children: [under, grid]);
+    return Column(children: [row(0, 1), row(2, 3)]);
   }
 }
 

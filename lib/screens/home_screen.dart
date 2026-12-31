@@ -37,6 +37,7 @@ import '../widgets/section_view_toggle.dart';
 import '../widgets/home_layout_switch.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_sign_in_prompt.dart';
+import '../widgets/build_ahead.dart';
 import '../widgets/home_skeleton.dart';
 import '../widgets/track_list_column.dart';
 import '../widgets/themed_all_genres_screen.dart';
@@ -136,9 +137,7 @@ class _HomeScreenState extends State<HomeScreen>
           },
           child: NotificationListener<Notification>(
             onNotification: _maybeLoadMoreHome,
-            child: CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
+            child: _aheadOfScroll([
               SliverToBoxAdapter(
                   child: SizedBox(height: MediaQuery.viewPaddingOf(context).top)),
               SliverToBoxAdapter(child: _buildHeader(context)),
@@ -168,19 +167,26 @@ class _HomeScreenState extends State<HomeScreen>
               // sections, or the retry. Keeping them in one sliver is what lets
               // the placeholder reserve exactly the space the real content will,
               // so the swap does not shift the header or the scroll extent.
-              SliverToBoxAdapter(
-                child: _HomeBody(
-                  entryController: _entry,
-                  heroBuilder: _buildTopPicks,
-                ),
+              _HomeBody(
+                entryController: _entry,
+                heroBuilder: _buildTopPicks,
               ),
-            ],
-            ),
+            ]),
           ),
         ),
       ),
     );
   }
+
+  /// The page as a scroll view that builds its shelves before they are reached.
+  /// [slivers] are made outside the builder: a longer reach rebuilds none.
+  Widget _aheadOfScroll(List<Widget> slivers) => BuildAhead(
+        builder: (context, reach) => CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          scrollCacheExtent: reach,
+          slivers: slivers,
+        ),
+      );
 
   /// Within a screen and a half of the end, ask for the feed's next page of
   /// shelves. Scroll and metrics notifications both count: a page that lands
@@ -268,6 +274,7 @@ class _HomeScreenState extends State<HomeScreen>
       final picks = section.items
           .map(homeItemToTrack)
           .whereType<Track>()
+          .where(isSuggestion)
           .take(8)
           .toList();
       if (picks.length >= 3) shelves.add((section, picks));
@@ -403,6 +410,8 @@ static bool _hasHero(MusicProvider provider) =>
         CandidateReason.nativeRecommendation => 'Picked for you',
         CandidateReason.genreAffinity => 'Your kind of music',
         CandidateReason.exploration => 'Something new',
+        CandidateReason.curatedPlaylist => 'From a playlist',
+        CandidateReason.playingNow => 'Playing now',
       };
     }
     return null;
@@ -1097,6 +1106,8 @@ ReadSignature _heroRead(MusicProvider p) => ReadSignature([
       List.of(p.trendingTracks),
       p.homeFeed,
       p.quickPicksGeneration,
+      // A song of the listener's own is not filtered.
+      p.likedSongs.length,
     ]);
 
 /// Everything [_LowerSections] reads, each as a copy so a list or set changed in
@@ -1114,6 +1125,7 @@ ReadSignature _lowerRead(MusicProvider p) => ReadSignature([
       p.isLoadingMoreHome,
       p.currentTrack?.id,
       p.homeFeed == null && p.isPlaying,
+      p.likedSongs.length,
     ]);
 
 /// Data-driven lower-Home renderer. Observes only [homeContentVersion], so
@@ -1228,10 +1240,12 @@ class _HomeBodyState extends State<_HomeBody> {
     if (showSkeleton) {
       // A Builder, so the skeleton alone follows the bottom inset (see
       // [_homeBottomInset]).
-      return Builder(
-        builder: (context) => HomeSkeleton(
-          bottomInset: _homeBottomInset(context),
-          withHero: hasHero,
+      return SliverToBoxAdapter(
+        child: Builder(
+          builder: (context) => HomeSkeleton(
+            bottomInset: _homeBottomInset(context),
+            withHero: hasHero,
+          ),
         ),
       );
     }
@@ -1240,12 +1254,14 @@ class _HomeBodyState extends State<_HomeBody> {
     // local-signal sections on screen, and covering those with an error takes
     // away content the listener could actually use.
     if (exhausted || _gaveUp) {
-      return _HomeRetry(
-        onRetry: () {
-          setState(() => _gaveUp = false);
-          _armGiveUpTimer();
-          context.read<MusicProvider>().refreshHomeFeed();
-        },
+      return SliverToBoxAdapter(
+        child: _HomeRetry(
+          onRetry: () {
+            setState(() => _gaveUp = false);
+            _armGiveUpTimer();
+            context.read<MusicProvider>().refreshHomeFeed();
+          },
+        ),
       );
     }
 
@@ -1296,16 +1312,23 @@ class _RealHomeBody extends StatelessWidget {
         for (final t in promoted.$2) t.id,
     };
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(height: hasHero ? 12.0 : t.HomeTokens.headerToContent),
-        if (hasHero)
-          StaggerIn(
-            controller: entryController,
-            interval: const Interval(0.0, 0.5, curve: Curves.easeOutCubic),
-            child: heroBuilder(context),
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: hasHero ? 12.0 : t.HomeTokens.headerToContent),
+              if (hasHero)
+                StaggerIn(
+                  controller: entryController,
+                  interval:
+                      const Interval(0.0, 0.5, curve: Curves.easeOutCubic),
+                  child: heroBuilder(context),
+                ),
+            ],
           ),
+        ),
         Selector<MusicProvider, int>(
           selector: (_, p) => p.homeContentVersion,
           child: _LowerSections(
@@ -1425,6 +1448,7 @@ const _LowerSections({
       recents: recents,
       quickPicks: provider.quickPicks,
       renders: _feedSectionRenders,
+      own: {for (final t in provider.likedSongs) t.id},
     );
     final playingId = provider.currentTrack?.id;
 
@@ -1602,23 +1626,53 @@ const _LowerSections({
           'profileVersion=${provider.tasteProfileVersion} rankerVersion=$kRankerVersion candidateVersion=$kCandidateVersion');
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (topGap > 0) SizedBox(height: topGap),
-        for (var i = 0; i < sections.length; i++) ...[
-          if (i > 0) const SizedBox(height: t.HomeTokens.sectionGap),
-          sections[i],
+    // Built as they come into view. Each is keyed, so that a shelf arriving
+    // above another leaves that one's rail where it was scrolled to.
+    final keys = <Key>[];
+    final at = <Key, int>{};
+    for (final section in sections) {
+      final name = _sectionName(section);
+      var key = ValueKey<String>(name);
+      for (var n = 2; at.containsKey(key); n++) {
+        key = ValueKey<String>('$name#$n');
+      }
+      at[key] = keys.length;
+      keys.add(key);
+    }
+    return ShelfCount(
+      count: sections.length,
+      child: SliverMainAxisGroup(
+        slivers: [
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => _KeptSection(
+                key: keys[i],
+                gap: i == 0 ? topGap : t.HomeTokens.sectionGap,
+                child: sections[i],
+              ),
+              childCount: sections.length,
+              findChildIndexCallback: (key) => at[key],
+            ),
+          ),
+          // A sliver of its own, so the page's length counts it before it is
+          // reached; and a Builder, so it alone follows the bottom inset (see
+          // [_homeBottomInset]).
+          SliverToBoxAdapter(
+            child: Builder(
+              builder: (context) =>
+                  SizedBox(height: _homeBottomInset(context) - 88 + 28),
+            ),
+          ),
         ],
-        // A Builder, so the space under the last shelf alone follows the bottom
-        // inset (see [_homeBottomInset]).
-        Builder(
-          builder: (context) =>
-              SizedBox(height: _homeBottomInset(context) - 88 + 28),
-        ),
-      ],
+      ),
     );
   }
+
+  static String _sectionName(Widget section) => switch (section) {
+        _FeedSection(:final section) => 'feed:${section.id}',
+        _FeedQuickPicks(:final section) => 'feed:${section.id}',
+        _ => '${section.runtimeType}',
+      };
 
   List<Track> _dedupeArtists(MusicProvider provider) {
     final seen = <String>{};
@@ -1642,6 +1696,24 @@ const _LowerSections({
 }
 
 // ── Lower sections ───────────────────────────────────────────────────────────
+
+/// One section and the space above it. Once built it stays, so a rail scrolled
+/// sideways is still there after the page is scrolled away and back.
+class _KeptSection extends StatelessWidget {
+  const _KeptSection({super.key, required this.gap, required this.child});
+
+  final double gap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => KeptShelf(
+        child: Padding(
+          padding: EdgeInsets.only(top: gap),
+          // The width a column gives its children: as much as they ask for.
+          child: Align(alignment: AlignmentDirectional.topStart, child: child),
+        ),
+      );
+}
 
 class _JumpBackInSection extends StatelessWidget {
   const _JumpBackInSection({

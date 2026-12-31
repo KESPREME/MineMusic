@@ -3,13 +3,24 @@ import 'package:flutter/widgets.dart';
 /// Magnetic snap-to-row physics over a uniform itemExtent.
 /// Parent with a ClampingScrollPhysics at the use site (Android).
 class SnapScrollPhysics extends ScrollPhysics {
-  const SnapScrollPhysics({super.parent, required this.itemExtent});
+  const SnapScrollPhysics(
+      {super.parent, required this.itemExtent, this.settledRow});
 
   final double itemExtent;
 
+  /// The row the feed rests on. A finger that stops before it lifts leaves no
+  /// speed to go by; then having moved this row by [turn] is enough to leave
+  /// it, instead of the half a plain rounding asks for.
+  final int Function()? settledRow;
+
+  static const turn = 0.2;
+
   @override
   SnapScrollPhysics applyTo(ScrollPhysics? ancestor) =>
-      SnapScrollPhysics(parent: buildParent(ancestor), itemExtent: itemExtent);
+      SnapScrollPhysics(
+          parent: buildParent(ancestor),
+          itemExtent: itemExtent,
+          settledRow: settledRow);
 
   @visibleForTesting
   static double snapTarget(double pixels, double extent) =>
@@ -41,7 +52,12 @@ class SnapScrollPhysics extends ScrollPhysics {
     } else if (velocity > flickVelocity) {
       target = (page + 0.1).ceilToDouble() * itemExtent;
     } else {
-      target = page.roundToDouble() * itemExtent;
+      final row = settledRow?.call();
+      final moved = row == null ? 0.0 : page - row;
+      target = (moved.abs() >= turn && moved.abs() < 1
+              ? row! + moved.sign
+              : page.roundToDouble()) *
+          itemExtent;
     }
 
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);

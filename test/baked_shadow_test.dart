@@ -43,6 +43,34 @@ void main() {
     expect(cache.image, isNull, reason: 'the image goes with the widget');
   });
 
+  test('a line that does not quite fit its own width again stays one line', () {
+    ShadowPainter painter(TextAlign align) => ShadowPainter(
+          cache: ShadowImage(),
+          span: const TextSpan(text: 'two words', style: _style),
+          textAlign: align,
+          textDirection: TextDirection.ltr,
+          textScaler: TextScaler.noScaling,
+          devicePixelRatio: 1,
+          maxLines: 2,
+        );
+    final (whole, _) = painter(TextAlign.start).lines(const Size(1000, 100));
+    final tight = Size(whole.maxIntrinsicWidth - 0.5, whole.height);
+    for (final (align, left) in [
+      (TextAlign.start, 0.0),
+      (TextAlign.center, 0.5),
+      (TextAlign.end, 1.0),
+    ]) {
+      final (text, moved) = painter(align).lines(tight);
+      expect(text.computeLineMetrics(), hasLength(1));
+      expect(moved, left);
+    }
+    // A text of two lines keeps them where they are.
+    final (two, moved) =
+        painter(TextAlign.end).lines(Size(tight.width - 20, whole.height * 2));
+    expect(two.computeLineMetrics(), hasLength(2));
+    expect(moved, 0);
+  });
+
   testWidgets('a shadowed icon draws the icon and no live shadow', (tester) async {
     await tester.pumpWidget(_app(const BakedShadowIcon(Icons.favorite, size: 40, shadows: _shadows)));
     expect(tester.widget<Icon>(find.byType(Icon)).shadows, isNull);

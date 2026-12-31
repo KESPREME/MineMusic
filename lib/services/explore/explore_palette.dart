@@ -3,6 +3,8 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/foundation.dart';
 import 'package:palette_generator/palette_generator.dart';
 
+import '../../utils/color_utils.dart';
+
 /// Tone-mapped ambient colors for one Explore item (spec #29–#31).
 class ExplorePalette {
   const ExplorePalette({
@@ -111,7 +113,7 @@ class ExplorePaletteCache {
     final luminance = background.computeLuminance();
     return ExplorePalette(
       background: background,
-      accent: vibrant,
+      accent: ColorUtils.onDark(vibrant),
       vibrant: vibrant,
       deep: deep,
       isBright: luminance > 0.18,

@@ -71,6 +71,12 @@ class PlaylistMatch {
   final String? containsSong;
 }
 
+/// Every song of [p] is on the device: downloaded, or a file that already was.
+/// An empty playlist is not.
+bool playlistIsOffline(Playlist p, bool Function(String trackId) isDownloaded) =>
+    p.tracks.isNotEmpty &&
+    p.tracks.every((t) => t.source == 'local' || isDownloaded(t.id));
+
 int _updatedMs(Playlist p) => p.updated?.millisecondsSinceEpoch ?? 0;
 
 /// [playlists] ordered by [sort], pinned first. [playedAt] is playlist id ->
@@ -127,7 +133,7 @@ List<PlaylistMatch> applyPlaylistQuery(
 
   bool passes(Playlist p) => switch (query.filter) {
         PlaylistFilter.all => true,
-        PlaylistFilter.downloaded => p.tracks.isNotEmpty && p.tracks.every((t) => downloaded(t.id)),
+        PlaylistFilter.downloaded => playlistIsOffline(p, downloaded),
         PlaylistFilter.created => p.isUserCreated,
         PlaylistFilter.imported => !p.isUserCreated,
       };

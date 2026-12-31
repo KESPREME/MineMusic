@@ -80,6 +80,8 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
 
   bool get _isVisuallyActive => widget.isActive && widget.isCurrentTrack;
 
+  static const _raised = 56.0;
+
   bool get _canvasActive => _wasCanvasActive(widget);
 
   static bool _wasCanvasActive(ExploreFeedCard w) =>
@@ -252,8 +254,11 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
           ),
 
           // 4. Center Column: Cover Art + Animated Soundwave Equalizer (smoothly fades out when canvas is active)
-          Center(
-            child: AnimatedOpacity(
+          // Raised a little, so that a title of two lines clears the bars.
+          Padding(
+            padding: const EdgeInsets.only(bottom: _raised),
+            child: Center(
+              child: AnimatedOpacity(
               opacity: showingCanvas ? 0.0 : 1.0,
               duration: const Duration(milliseconds: 400),
               curve: Curves.easeInOut,
@@ -285,12 +290,16 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                   ),
                 ),
               ),
+              ),
             ),
           ),
 
           // 4. Centered Frosted Glass Play Button (visible when paused, matches 00:00, 00:26, 01:14)
+          // Over the middle of the cover, which has the bars (76) below it.
           if (widget.isCurrentTrack)
-            Center(
+            Padding(
+              padding: const EdgeInsets.only(bottom: _raised + 76),
+              child: Center(
               child: IgnorePointer(
                 ignoring: activePlaying,
                 child: AnimatedOpacity(
@@ -347,6 +356,7 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                     ),
                   ),
                 ),
+              ),
               ),
             ),
 
@@ -418,6 +428,27 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    // Why this song is here, when there is something to say.
+                    if (widget.item.reasonText case final reason?) ...[
+                      const SizedBox(height: 4),
+                      BakedShadowText(
+                        reason,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.86),
+                          shadows: const [
+                            Shadow(
+                              color: Color.fromRGBO(0, 0, 0, 0.55),
+                              blurRadius: 8,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ],
                 ),
               ),

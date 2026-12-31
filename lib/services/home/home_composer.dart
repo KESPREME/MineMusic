@@ -214,6 +214,8 @@ class HomeComposer {
         playability: item.playability,
         supportLevel: SupportLevel.partiallySupported,
         thumbnails: item.thumbnails,
+        videoType: item.videoType,
+        artistChannel: item.artistChannel,
       );
     }
     return item;

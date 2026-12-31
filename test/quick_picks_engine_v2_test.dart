@@ -49,6 +49,48 @@ TasteProfile _goldenProfile() => TasteProfile.build(
     );
 
 void main() {
+  group('suggestions are songs', () {
+    Track upload(String id, String title) => Track(
+          id: id,
+          trackName: title,
+          artistName: 'Someone $id',
+          albumName: '',
+          previewUrl: '',
+          albumArt: '',
+          source: 'youtube',
+          videoType: 'MUSIC_VIDEO_TYPE_UGC',
+        );
+    List<String> ids(List<QuickPickCandidate> picks) =>
+        [for (final p in picks) p.trackId];
+
+    test('uploads on the home shelves are left out, songs stay', () {
+      final picks = QuickPicksEngine().generate(
+        nativeTracks: [
+          upload('uploaded001', 'Love Me Not (Remix)'),
+          _t('slowedsong1', 'Blinding Lights (Slowed + Reverb)', 'Moods'),
+          for (var i = 0; i < 4; i++) _t('realsong00$i', 'Song $i', 'Band $i'),
+        ],
+        chartTracks: const [],
+        newReleases: const [],
+        favorites: const [],
+        recentlyPlayed: const [],
+      );
+      expect(ids(picks),
+          unorderedEquals([for (var i = 0; i < 4; i++) 'realsong00$i']));
+    });
+
+    test('an upload the listener likes is still theirs', () {
+      final picks = QuickPicksEngine().generate(
+        nativeTracks: const [],
+        chartTracks: const [],
+        newReleases: const [],
+        favorites: [upload('uploaded001', 'Love Me Not (Remix)')],
+        recentlyPlayed: const [],
+      );
+      expect(ids(picks), ['uploaded001']);
+    });
+  });
+
   group('QuickPicksEngine v2 — native-origin demotion (#31)', () {
     test('native-only candidate loses to chart candidate of equal obscurity',
         () {

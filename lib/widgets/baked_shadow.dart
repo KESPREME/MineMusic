@@ -211,7 +211,12 @@ class ShadowPainter extends CustomPainter {
     );
   }
 
-  ui.Image _bake(Size size, double reach) {
+  /// The shadow's own lines for a text of [size], and how far left of it they
+  /// start. A text is as wide as its longest line, and in some scripts that line
+  /// does not quite fit in its own width a second time: it is given a little more
+  /// room until it breaks where the text does.
+  @visibleForTesting
+  (TextPainter, double) lines(Size size) {
     final text = TextPainter(
       text: span,
       textAlign: textAlign,
@@ -219,12 +224,31 @@ class ShadowPainter extends CustomPainter {
       textScaler: textScaler,
       maxLines: maxLines,
       ellipsis: ellipsis,
-    )..layout(minWidth: size.width, maxWidth: size.width);
+    );
+    for (final room in [0.0, 1.0, 4.0, size.width * 0.05, 0.0]) {
+      final width = size.width + room;
+      text.layout(minWidth: width, maxWidth: width);
+      if (text.height > size.height + 0.5) continue;
+      final rtl = textDirection == TextDirection.rtl;
+      final share = switch (textAlign) {
+        TextAlign.center => 0.5,
+        TextAlign.right => 1.0,
+        TextAlign.left => 0.0,
+        TextAlign.end => rtl ? 0.0 : 1.0,
+        TextAlign.start || TextAlign.justify => rtl ? 1.0 : 0.0,
+      };
+      return (text, room * share);
+    }
+    return (text, 0.0);
+  }
+
+  ui.Image _bake(Size size, double reach) {
+    final (text, left) = lines(size);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)
       ..scale(devicePixelRatio)
       ..translate(reach, reach);
-    text.paint(canvas, Offset(0, (size.height - text.height) / 2));
+    text.paint(canvas, Offset(-left, (size.height - text.height) / 2));
     final picture = recorder.endRecording();
     final image = picture.toImageSync(
       ((size.width + reach * 2) * devicePixelRatio).ceil(),

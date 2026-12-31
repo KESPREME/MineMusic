@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
 
 import '../core/morph_freeze.dart';
@@ -19,52 +21,67 @@ import '../m3/tokens/m3_motion.dart';
 import '../models/track.dart';
 import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
+import '../design/glass/chrome_glass.dart';
 import '../providers/theme_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
 import '../theme/glass_tokens.dart';
 import '../utils/app_image_cache.dart';
+import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import '../widgets/covered_gate.dart';
+import '../widgets/dock_flight.dart';
 import '../widgets/edge_scrim.dart';
 import '../widgets/fallback_network_image.dart';
 import '../widgets/glass_snackbar.dart';
 import '../widgets/mini_player.dart';
 import 'player_dock.dart';
 
+/// One frame of the slide and the ends it was drawn from.
+typedef _Dock = ({
+  DockFrame frame,
+  Rect pill,
+  Rect mini,
+  Rect open,
+  WidgetBuilder sleeve,
+  List<DockText> playerWords,
+  List<DockText> miniWords,
+  List<DockText> miniControls,
+});
+
 /// The mini-pill <-> Now Playing transition.
 ///
 /// ## What this is
 ///
-/// A full-screen player that translates over the page, and - when both ends
-/// are on screen - BitChord's dock: the player's artwork flies between its
-/// place in the player and the mini player's cover while the rest of the
-/// player fades (`player_dock.dart`). Without a cover or an artwork to meet
-/// (pill hidden, lyrics or queue open, reduce motion, Material You) it is the
-/// plain translate it always was.
+/// A full-screen player that slides over the page, and - when both ends are on
+/// screen - becomes the pill: one sheet shrinks from the screen to the pill's
+/// bounds while the artwork, the title and artist and the pill's controls fly to
+/// their places on it (`player_dock.dart`, `dock_flight.dart`). Without both ends
+/// (pill hidden, a player subroute, reduce motion, a canvas video, Material You)
+/// it is the plain translate it always was.
 ///
 /// ## Where the two ends come from
 ///
 /// The pill has two hosts (the nav bar's `bottomAccessory` and the floating
-/// fallback here) and the nav bar's copy moves when the bar minimizes. So the
-/// cover's rect is not assumed: the cover reports its render box and it is read
-/// every frame of a flight, from the previous frame's layout, through every
-/// transform above it. A stale rect for one frame is a fraction of a pixel at
-/// flight speeds; a guessed one was the old "doubled pill".
+/// fallback here) and the nav bar's copy moves when the bar minimizes. So no
+/// rect is assumed: the pill and the player report their render boxes and they
+/// are read every frame of a flight, from the previous frame's layout, through
+/// every transform above them. A stale rect for one frame is a fraction of a
+/// pixel at flight speeds; a guessed one was the old "doubled pill".
 ///
 /// ## What that costs per frame
 ///
 /// The plain slide: one matrix on one cached layer and the alpha of one flat
 /// scrim (the page sits outside the animated subtree; the player is hoisted
-/// into `AnimatedBuilder.child`). The dock adds the player's alpha (one
-/// composite of its cached layer) and a small positioned image, laid out per
-/// frame. The page and the player are never rebuilt for a tick.
+/// into `AnimatedBuilder.child`). The dock adds a clip on that layer and the
+/// repaint of two small render objects: nothing is rebuilt below them, laid out
+/// or put under an opacity. The page and the player are never rebuilt for a tick.
 ///
-/// What the dock leaves out, because nothing of it can be seen: the player is drawn
-/// opaque for the last 2% of its fade (no full-screen opacity layer), the page is
-/// painted only above the player's top edge from there and not at all from the
-/// frame the player lands (CoveredGate.visibleTop), and the deck's glass capsule
-/// is drawn flat while the copy flies (LiquidGlassSegmented.flatWhileDocking).
-/// 	est/player_flight_cost_test.dart counts the offscreen passes a frame asks for.
+/// What the dock leaves out, because nothing of it can be seen: the player is not
+/// painted once the wash over it is opaque, the page is painted only above the
+/// sheet's top edge in the last hair of an opening and not at all from the frame
+/// the player lands (CoveredGate.visibleTop), and the deck's glass capsule is
+/// drawn flat while the copies fly (LiquidGlassSegmented.flatWhileDocking).
+/// `test/player_flight_cost_test.dart` counts the offscreen passes a frame asks for.
 class GlobalMusicOverlay extends StatefulWidget {
   final Widget child;
 
@@ -205,6 +222,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // The nav-bar-hosted pill reports its pulls here (see player_dock.dart).
     _dock.onPull = _onDockPull;
     _dock.onPullEnd = _onDockPullEnd;
+    _dock.onPullCancel = _onDockPullCancel;
 
     // The harness parks the flight so a frame can be captured and compared.
     // Applied after the listener so the provider still learns the state.
@@ -235,6 +253,21 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// A finger is on the panel (or on the pill pulling it up).
   bool _dragging = false;
 
+  /// Where the panel was going, or resting, when the finger took hold: a drag
+  /// the system takes away goes back there.
+  double _grabOrigin = 0.0;
+
+  /// The finger's whole trip for this drag, so a tab bar that moves under it
+  /// does not change the mapping half way.
+  double? _grabTravel;
+
+  /// The system took the finger away, which the drag reports as its end.
+  bool _pointerLost = false;
+
+  /// The stretch at the open end of the slide where the sheet covers all below
+  /// its top edge, so the page there need not be painted.
+  static const double _kDockTail = 0.02;
+
   @override
   void dispose() {
     // Removed before the controller: the provider outlives this widget, so a
@@ -245,8 +278,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     if (_dock.onPull == _onDockPull) {
       _dock.onPull = null;
       _dock.onPullEnd = null;
+      _dock.onPullCancel = null;
     }
     _dock.setDocking(false);
+    _dock.showDetails(1);
+    _remeasure.dispose();
     _cover.dispose();
     _pageTop.dispose();
     _panelController.dispose();
@@ -293,19 +329,36 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
   bool get _isMaterialYou => context.read<ThemeProvider>().isMaterialYou;
 
-  /// How far the finger goes to open the player: from the bottom of the page, or
-  /// from the strip that grows in Material You.
+  /// How far the finger goes to open the player: the distance from the top of
+  /// the page to the pill, so the sheet's top edge stays under it; the whole
+  /// page for the plain slide; in Material You, from the strip that grows.
   double _travel(double pageHeight) {
-    if (!_isMaterialYou || MediaQuery.disableAnimationsOf(context)) {
-      return pageHeight;
-    }
+    if (!_isMaterialYou) return _grabTravel ?? _dockTravel() ?? pageHeight;
+    if (MediaQuery.disableAnimationsOf(context)) return pageHeight;
     final strip = M3Flight.instance.rect(M3FlightEnd.mini, M3FlightPart.strip);
     return strip == null || strip.top < pageHeight / 2 ? pageHeight : strip.top;
+  }
+
+  /// The top of the pill, when the slide from here ends on it.
+  double? _dockTravel() {
+    if (_isMaterialYou || MediaQuery.disableAnimationsOf(context)) return null;
+    if (_playerNavHasSubroute) return null;
+    // Before the player is mounted there is no artwork to ask for yet.
+    if (_dock.artRect() == null &&
+        (_panelController.value > 0.001 && _lastCardOffset != null ||
+            _provider.animatedCanvasEnabled)) {
+      return null;
+    }
+    final pill = _dock.pillRect();
+    return pill == null || pill.top < screenHeight / 2 ? null : pill.top;
   }
 
   /// A finger takes hold of the panel, wherever it is on its way.
   void _grab() {
     if (_playerNavHasSubroute) return;
+    _grabOrigin = _desiredTarget ?? (_panelController.value > 0.5 ? 1.0 : 0.0);
+    _grabTravel = _dockTravel();
+    _pointerLost = false;
     _dragging = true;
     _desiredTarget = null;
     _flight++;
@@ -326,17 +379,30 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   }
 
   void _handleVerticalDragEnd(DragEndDetails details, double pageHeight) {
+    final travel = _travel(pageHeight);
+    final lost = _dragging && _pointerLost && !_isMaterialYou;
     _dragging = false;
+    _grabTravel = null;
+    _pointerLost = false;
     if (_playerNavHasSubroute) return;
+    if (lost) return _animatePanelTo(_grabOrigin);
     // The drag runs 1:1, so the finger's velocity converts straight into the
     // controller's units - upward finger, increasing value - and seeds the
     // spring, which continues the gesture instead of restarting it.
     final dpPerSecond = details.primaryVelocity ?? 0.0;
-    final velocity = -dpPerSecond / _travel(pageHeight);
+    final velocity = -dpPerSecond / travel;
     final open = dpPerSecond.abs() >= _kFlingVelocity
         ? dpPerSecond < 0
         : _panelController.value > 0.5;
     _animatePanelTo(open ? 1.0 : 0.0, velocity: velocity);
+  }
+
+  /// A drag under way that ends without a release goes back where it came from.
+  void _handleVerticalDragCancel() {
+    if (!_dragging || _isMaterialYou) return;
+    _dragging = false;
+    _grabTravel = null;
+    _animatePanelTo(_grabOrigin);
   }
 
   // --- Flight ----------------------------------------------------------------
@@ -357,7 +423,10 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     if (_panelController.value != target) _animatePanelTo(target);
   }
 
-  void _animatePanelTo(double target, {double velocity = 0.0}) {
+  /// [velocity] is the release's, in panel units a second. Without one a flight
+  /// already under way hands its own on, so a reversal turns round rather than
+  /// stopping dead first.
+  void _animatePanelTo(double target, {double? velocity}) {
     if (MorphFreeze.enabled) return;
     if (!_panelController.isAnimating && _panelController.value == target) {
       _desiredTarget = null;
@@ -367,32 +436,44 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     final label = target > 0.5 ? 'pill-to-player' : 'player-to-pill';
     PerfTrace.mark(label);
 
+    final from = _panelController.value;
+    final Simulation simulation;
+    if (_isMaterialYou) {
+      simulation = _Landing(
+          M3Motion.of(context).spatialSlow, from, target, velocity ?? 0.0);
+    } else {
+      // Read before anything stops the flight under way.
+      var v = velocity ??
+          (_panelController.isAnimating ? _panelController.velocity : 0.0);
+      // A critically damped spring faster than this towards an end crosses it
+      // (and, cut off there, stops dead); the same bound keeps a turn-round
+      // from running into the other end.
+      final rate = math.sqrt(Motion.panelSpring.stiffness / Motion.panelSpring.mass);
+      v = v.clamp(-rate * from, rate * (1.0 - from));
+      simulation = SpringSimulation(
+        Motion.panelSpring,
+        from,
+        target,
+        v,
+        // Under half a pixel of the slide, so the last frame lands unseen.
+        tolerance: const Tolerance(distance: 0.0002, velocity: 0.01),
+      );
+    }
+
     final generation = ++_flight;
     _desiredTarget = target;
     _provider.setPlayerExpanded(target > 0.5);
 
-    _panelController
-        .animateWith(
-          _isMaterialYou
-              ? _Landing(M3Motion.of(context).spatialSlow,
-                  _panelController.value, target, velocity)
-              : SpringSimulation(
-                  Motion.panelSpring,
-                  _panelController.value,
-                  target,
-                  velocity,
-                ),
-        )
-        .then((_) {
-          // A superseded flight lands here too, so anything below belongs only
-          // to the flight that is still current.
-          if (!mounted || generation != _flight) return;
-          // The spring settles a hair short of its target; pin the exact rest
-          // value so "at rest" is a fact and not a tolerance.
-          _panelController.value = target;
-          _desiredTarget = null;
-          PerfTrace.summary(label);
-        });
+    _panelController.animateWith(simulation).then((_) {
+      // A superseded flight lands here too, so anything below belongs only
+      // to the flight that is still current.
+      if (!mounted || generation != _flight) return;
+      // The spring settles a hair short of its target; pin the exact rest
+      // value so "at rest" is a fact and not a tolerance.
+      _panelController.value = target;
+      _desiredTarget = null;
+      PerfTrace.summary(label);
+    });
     // The flight is live from here: uncover now, not on its first tick.
     _cover.sync();
   }
@@ -411,10 +492,22 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // what is on screen (the track, its extracted palette, and whether a sheet
     // has claimed the pill) rebuild it. The player subtree does its own
     // listening, so nothing inside it lost an update.
-    final gate = context.select<MusicProvider, ({Track? track, bool hideMini})>(
-      (p) => (track: p.currentTrack, hideMini: p.hideMiniPlayer),
-    );
     final isGlassTheme = Provider.of<ThemeProvider>(context).isGlassmorphism;
+    final gate = context.select<MusicProvider,
+        ({Track? track, bool hideMini, PaletteGenerator? palette})>(
+      (p) => (
+        track: p.currentTrack,
+        hideMini: p.hideMiniPlayer,
+        // Colours the sheet on its way to the pill.
+        palette: isGlassTheme ? p.paletteGenerator : null,
+      ),
+    );
+    // The player's own backdrop, and the pill's glow.
+    final tone = ColorUtils.playerBackdrop(gate.palette,
+        ColorUtils.getVibrantAccent(gate.palette, const Color(0xFFE89838)));
+    final accent = ColorUtils.getVibrantAccent(
+        gate.palette, Theme.of(context).colorScheme.primary);
+    final tint = ChromeGlassSpec.of(context).lensTint;
 
     _precacheHeroArtwork(gate.track);
     // No player to stand over the page: nothing of it is covered.
@@ -422,6 +515,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       _pageTop.value = null;
       // Nor a finger on it: its detector has gone, and will not say so.
       _dragging = false;
+      _grabTravel = null;
     }
 
     // Page metrics resolved once per build, outside the animation, so a tick
@@ -430,6 +524,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       child: LayoutBuilder(
         builder: (context, page) {
           final pageHeight = page.maxHeight;
+          final pageSize = Size(page.maxWidth, pageHeight);
           final player = _buildPlayerNavigator(gate.track);
 
           return CoveredScope(
@@ -475,7 +570,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
               // Scrim then card, above the pill so the pill dims with the page.
               if (gate.track != null)
                 AnimatedBuilder(
-                  animation: _panelController,
+                  animation: Listenable.merge([_panelController, _remeasure]),
                   child: player,
                   builder: (context, playerChild) {
                     final t = _panelController.value;
@@ -485,6 +580,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // the pill's glass, plus a duplicate row.
                     if (t <= 0.0) {
                       _dock.setDocking(false);
+                      _dock.showDetails(1);
                       M3Flight.instance.flying = false;
                       _lastCardOffset = null;
                       _pageTop.value = null;
@@ -511,44 +607,100 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // instead of sliding over the whole screen.
                     final cardOffset =
                         isGlassTheme ? (1.0 - t) * pageHeight : 0.0;
-                    final frame = t < 1.0 ? _dockFrameFor(t, pageHeight) : null;
-                    // Both real artworks stand aside only while the copy flies.
-                    _dock.setDocking(frame != null);
-                    _lastCardOffset = cardOffset;
-                    _pageTop.value = _pageTopFor(t, cardOffset, frame);
-                    final sleeve = _dock.sleeve;
+                    final dock =
+                        t < 1.0 && isGlassTheme ? _dockFor(t, pageSize) : null;
+                    final frame = dock?.frame;
+                    // The real cover, words and controls stand aside only while
+                    // the copies fly.
+                    _dock.setDocking(dock != null);
+                    _dock.controlsInPlace =
+                        frame != null && frame.controlsInPlace(dock!.mini);
+                    _dock.showDetails(frame == null
+                        ? 1
+                        : 1 - dockRamp(frame.c, 0, kDockDetailsTo));
+                    // Opening onto a pill, the first frame only measures the
+                    // player: off the screen, or the plain slide's sliver would
+                    // show under the pill and jump up a frame later.
+                    final measuring = isGlassTheme &&
+                        t < 1.0 &&
+                        dock == null &&
+                        _lastCardOffset == null &&
+                        !MorphFreeze.enabled &&
+                        !_provider.animatedCanvasEnabled &&
+                        _dockTravel() != null;
+                    final drop = frame?.surface.top ??
+                        (measuring ? pageHeight : cardOffset);
+                    _lastCardOffset = drop;
+                    _builtDock = dock;
+                    _builtSize = pageSize;
+                    if (isGlassTheme && t < 1.0) _watchEnds();
+                    _pageTop.value = _pageTopFor(t, drop, frame);
 
                     return Stack(
                       children: [
                         // Flat scrim, own layer. Only its alpha moves.
                         _buildScrim(t),
 
-                        // The card: one translate on a cached layer. The
-                        // structure never changes between the plain slide and
-                        // the dock (only the alpha does), so the player's
-                        // navigator is never remounted mid-flight. Alpha 1 is
-                        // free: Opacity paints straight through at 255.
-                        //
-                        // Square corners on purpose: the reference passes
-                        // `RectangleShape` for exactly this surface.
+                        // The card: one translate (and, docking, one clip) on a
+                        // cached layer. The structure never changes between the
+                        // plain slide and the dock, so the player's navigator
+                        // is never remounted mid-flight. Alpha 1 is free:
+                        // Opacity paints straight through at 255.
                         Positioned.fill(
-                          child: Opacity(
-                            opacity: frame?.playerAlpha ??
-                                (isGlassTheme ? 1.0 : t.clamp(0.0, 1.0)),
-                            child: Transform.translate(
-                              offset: Offset(0, cardOffset),
-                              child: RepaintBoundary(
-                                child: isGlassTheme
-                                    ? playerChild
-                                    : M3AlbumScope(child: playerChild!),
+                          // Catches a finger on the sheet once the player under
+                          // it has stopped taking touches.
+                          child: Listener(
+                            onPointerCancel: (_) => _pointerLost = true,
+                            child: GestureDetector(
+                              excludeFromSemantics: true,
+                              onVerticalDragStart: (_) => _grab(),
+                              onVerticalDragUpdate: (d) =>
+                                  _handleVerticalDragUpdate(d, screenHeight),
+                              onVerticalDragEnd: (d) =>
+                                  _handleVerticalDragEnd(d, screenHeight),
+                              onVerticalDragCancel: _handleVerticalDragCancel,
+                              child: Opacity(
+                                opacity:
+                                    isGlassTheme ? 1.0 : t.clamp(0.0, 1.0),
+                                child: DockSurface(
+                                  drop: drop,
+                                  frame: frame,
+                                  pill: dock?.pill,
+                                  tone: frame == null
+                                      ? tone
+                                      : Color.lerp(
+                                          tone,
+                                          Color.alphaBlend(
+                                              const Color(0x59000000), tone),
+                                          dockRamp(
+                                              frame.c, kDockFadeFrom, 0.85))!,
+                                  accent: accent,
+                                  tint: tint,
+                                  child: RepaintBoundary(
+                                    child: isGlassTheme
+                                        ? playerChild!
+                                        : M3AlbumScope(child: playerChild!),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
 
-                        // The artwork flying between the player and the cover,
-                        // over the fading player (see player_dock.dart).
-                        if (frame != null && sleeve != null) _buildSleeve(frame, sleeve),
+                        // What travels over the sheet (see dock_flight.dart).
+                        if (dock != null)
+                          Positioned.fill(
+                            child: DockFlight(
+                              frame: dock.frame,
+                              sleeve: dock.sleeve,
+                              open: dock.open,
+                              mini: dock.mini,
+                              pill: dock.pill,
+                              playerWords: dock.playerWords,
+                              miniWords: dock.miniWords,
+                              miniControls: dock.miniControls,
+                            ),
+                          ),
                       ],
                     );
                   },
@@ -564,15 +716,17 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// Where the player's opaque top edge is at progress [t], or null when the page
   /// can still show beneath the player.
   ///
-  /// Below that edge the page is under an opaque card, from the frame the dock
-  /// draws the player opaque (see [kDockOpaqueAt]) and from the frame it lands. The
-  /// page is not painted there, which is the frames its glass would be redrawn for
-  /// nothing; [PanelCover] switches its tickers off later, once it has been still.
-  double? _pageTopFor(double t, double cardOffset, DockFrame? frame) {
+  /// Below that edge the page is under an opaque sheet, in the last hair of an
+  /// opening and from the frame it lands. The page is not painted there, which is
+  /// the frames its glass would be redrawn for nothing; [PanelCover] switches its
+  /// tickers off later, once it has been still.
+  double? _pageTopFor(double t, double drop, DockFrame? frame) {
     // The harness parks a frame to compare it, page and all.
     if (MorphFreeze.enabled) return null;
     if (t >= 1.0) return 0.0;
-    if (frame != null && frame.playerAlpha >= 1.0) return cardOffset + _kPageSeam;
+    if (frame != null && frame.c <= _kDockTail) {
+      return drop + frame.radius + _kPageSeam;
+    }
     return null;
   }
 
@@ -598,59 +752,95 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
   final PlayerDock _dock = PlayerDock.instance;
 
-  /// The card's offset in the last built frame: the player's artwork was laid
-  /// out (and measured) under it, so subtracting it gives the open position.
+  /// The card's offset in the last built frame: the player's artwork and words
+  /// were laid out (and measured) under it, so subtracting it gives the open
+  /// position.
   double? _lastCardOffset;
 
-  /// This frame of the artwork's trip, or null for the plain slide: reduce
-  /// motion, Material You, no cover on screen (pill hidden), no artwork
-  /// attached in the player, a player subroute, or the first frame of an open
-  /// before the player has been laid out.
-  DockFrame? _dockFrameFor(double t, double pageHeight) {
+  /// What the last build drew the slide from, for [_watchEnds].
+  _Dock? _builtDock;
+  Size _builtSize = Size.zero;
+
+  /// Asks the slide to be drawn again from the same place.
+  final ValueNotifier<int> _remeasure = ValueNotifier<int>(0);
+  bool _watching = false;
+
+  /// A panel held or parked part way gets no ticks, yet an end can change under
+  /// it: a new song's words or cover, a rotation. After each frame that has one, the ends
+  /// are read again, and the slide is drawn once more if they moved.
+  void _watchEnds() {
+    if (_watching || _panelController.isAnimating) return;
+    _watching = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _watching = false;
+      if (!mounted || _panelController.isAnimating) return;
+      final t = _panelController.value;
+      if (t <= 0.0 || t >= 1.0) return;
+      if (_sameEnds(_builtDock, _dockFor(t, _builtSize))) {
+        _watchEnds();
+      } else {
+        _remeasure.value++;
+      }
+    });
+  }
+
+  static bool _sameEnds(_Dock? a, _Dock? b) {
+    if (a == null || b == null) return a == b;
+    bool same(List<DockText> x, List<DockText> y) {
+      if (x.length != y.length) return false;
+      for (var i = 0; i < x.length; i++) {
+        if (!x[i].sameAs(y[i])) return false;
+      }
+      return true;
+    }
+
+    return dockNear(a.pill, b.pill) &&
+        dockNear(a.mini, b.mini) &&
+        dockNear(a.open, b.open) &&
+        identical(a.sleeve, b.sleeve) &&
+        same(a.playerWords, b.playerWords) &&
+        same(a.miniWords, b.miniWords) &&
+        same(a.miniControls, b.miniControls);
+  }
+
+  /// This frame of the slide into the pill, or null for the plain slide: reduce
+  /// motion, no pill on screen (hidden), no artwork attached in the player, a
+  /// player subroute, or the first frame of an open before the player has been
+  /// laid out.
+  _Dock? _dockFor(double t, Size screen) {
     if (MediaQuery.disableAnimationsOf(context)) return null;
-    if (!Provider.of<ThemeProvider>(context, listen: false).isGlassmorphism) return null;
     if (_playerNavHasSubroute) return null;
     final lastOffset = _lastCardOffset;
     if (lastOffset == null) return null;
+    final pill = _dock.pillRect();
     final mini = _dock.miniRect();
     final art = _dock.artRect();
-    if (mini == null || art == null) return null;
-    return dockFrame(
-      t: t,
-      mini: mini,
-      open: art.shift(Offset(0, -lastOffset)),
-      travel: pageHeight,
-      miniCorner: _dock.miniCorner,
-      openCorner: _dock.artCorner,
-      softEdge: _dock.artSoftEdge,
-    );
-  }
-
-  /// The travelling artwork: the player's own image (same cache entry), its
-  /// soft bottom edge firming into the cover's hard one as it lands.
-  Widget _buildSleeve(DockFrame f, WidgetBuilder sleeve) {
-    final fade = f.edgeFade;
-    Widget art = SizedBox.expand(child: sleeve(context));
-    if (fade > 0.02) {
-      art = ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) => LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Colors.white, Colors.white, Colors.white.withValues(alpha: 1 - fade)],
-          stops: const [0.0, 0.58, 1.0],
-        ).createShader(bounds),
-        child: art,
-      );
-    }
-    return Positioned.fromRect(
-      rect: f.rect,
-      child: IgnorePointer(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(f.corner),
-          child: art,
-        ),
+    final sleeve = _dock.sleeve;
+    if (pill == null || mini == null || art == null || sleeve == null) return null;
+    // Two pills swapping hosts: not this frame.
+    if (!pill.inflate(1).contains(mini.center)) return null;
+    final back = Offset(0, -lastOffset);
+    final open = art.shift(back);
+    return (
+      frame: dockFrame(
+        t: t,
+        screen: screen,
+        pill: pill,
+        mini: mini,
+        open: open,
+        miniCorner: _dock.miniCorner,
+        openCorner: _dock.artCorner,
+        softEdge: _dock.artSoftEdge,
       ),
+      pill: pill,
+      mini: mini,
+      open: open,
+      sleeve: sleeve,
+      playerWords: [
+        for (final line in _dock.texts(DockSlot.playerWords)) line.shift(back),
+      ],
+      miniWords: _dock.texts(DockSlot.miniWords),
+      miniControls: _dock.texts(DockSlot.miniControls),
     );
   }
 
@@ -668,7 +858,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
   void _onDockPullEnd(double velocity) {
     if (!mounted || !_dragging) return;
+    final travel = _travel(screenHeight);
     _dragging = false;
+    _grabTravel = null;
     // As generous as the old fling-to-open on the pill (200 dp/s up opens);
     // otherwise the same flick-or-halfway rule as the player.
     final open = velocity <= -200
@@ -676,8 +868,12 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         : velocity >= _kFlingVelocity
             ? false
             : _panelController.value > 0.5;
-    _animatePanelTo(open ? 1.0 : 0.0,
-        velocity: -velocity / _travel(screenHeight));
+    _animatePanelTo(open ? 1.0 : 0.0, velocity: -velocity / travel);
+  }
+
+  void _onDockPullCancel() {
+    if (!mounted) return;
+    _handleVerticalDragCancel();
   }
 
   /// The player, built once per overlay build and hoisted into

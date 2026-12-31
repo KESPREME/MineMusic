@@ -12,6 +12,7 @@ import '../../../services/auth_service.dart';
 import '../../../services/home/home_models.dart';
 import '../../../services/innertube/innertube_service.dart';
 import '../../../utils/read_signature.dart';
+import '../../../widgets/build_ahead.dart';
 import '../../../widgets/themed_all_genres_screen.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_chip.dart';
@@ -58,6 +59,8 @@ ReadSignature _read(MusicProvider p) => ReadSignature([
       p.isOfflineMode,
       p.quickPicksGeneration,
       p.currentTrack?.id,
+      // A song of the listener's own is not filtered.
+      p.likedSongs.length,
     ]);
 
 class _M3HomePageState extends State<M3HomePage> {
@@ -188,6 +191,7 @@ class _M3HomePageState extends State<M3HomePage> {
           .toList(),
       quickPicks: music.quickPicks,
       renders: m3SectionRenders,
+      own: {for (final t in music.likedSongs) t.id},
     );
 
     final sections = <Widget>[];
@@ -382,11 +386,15 @@ class _M3HomePageState extends State<M3HomePage> {
     return [
       M3FadeIn.sliver(
         key: const ValueKey('feed'),
-        // Built as they come near.
-        child: SliverList.builder(
-          itemCount: sections.length,
-          findChildIndexCallback: (key) => keys[key],
-          itemBuilder: (context, i) => sections[i],
+        // Built as they come near, or before that while nothing moves.
+        child: ShelfCount(
+          count: sections.length,
+          child: SliverList.builder(
+            itemCount: sections.length,
+            findChildIndexCallback: (key) => keys[key],
+            itemBuilder: (context, i) =>
+                KeptShelf(key: sections[i].key, child: sections[i]),
+          ),
         ),
       ),
       if (more)
@@ -414,6 +422,7 @@ class _M3HomePageState extends State<M3HomePage> {
       onNotification: _loadMore,
       child: M3Page(
         title: 'Home',
+        buildAhead: true,
         onRefresh: _refresh,
         actions: [
           M3IconButton(

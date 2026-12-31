@@ -76,7 +76,7 @@ class _Manager extends _ManagerBase with ImageCacheManager {
 class _Provider extends MusicProvider {
   _Provider(this._track);
 
-  final Track _track;
+  Track _track;
   final ValueNotifier<TransitionUiState> mix =
       ValueNotifier<TransitionUiState>(TransitionUiState.idle);
 
@@ -108,6 +108,21 @@ class _Provider extends MusicProvider {
 
   @override
   bool get isLoadingLyrics => false;
+
+  /// What the transport buttons asked for, by name.
+  final List<String> asked = [];
+
+  @override
+  Future<void> skipToNext({bool byListener = true}) async => asked.add('next');
+
+  @override
+  Future<void> skipToPrevious() async => asked.add('previous');
+
+  @override
+  Future<void> pauseTrack() async => asked.add('pause');
+
+  @override
+  Future<void> resumeTrack() async => asked.add('resume');
 }
 
 class _Shell extends StatelessWidget {
@@ -171,9 +186,27 @@ void tearDownFlightScene(io.Directory dir) {
 
 /// A mounted scene and the hand that parks its panel.
 class FlightScene {
-  FlightScene._(this._tester, this._boundary);
+  FlightScene._(this._tester, this._boundary, this._provider);
 
   final WidgetTester _tester;
+  final _Provider _provider;
+
+  MusicProvider get provider => _provider;
+
+  List<String> get asked => _provider.asked;
+
+  /// The next song starts, wherever the panel is.
+  void changeTrack(String name) {
+    _provider._track = Track(
+      id: 'next$name',
+      trackName: name,
+      artistName: _provider._track.artistName,
+      albumName: _provider._track.albumName,
+      previewUrl: '',
+      albumArtUrl: _art,
+    );
+    _provider.restore();
+  }
   final GlobalKey _boundary;
   double _at = 0.0;
 
@@ -188,8 +221,13 @@ class FlightScene {
   /// The panel's progress: 0 closed, 1 open.
   double get at => _at;
 
+  /// The finger's whole trip: the sheet's top edge goes from the top of the
+  /// screen to the top of the pill, under it.
+  double get travel => PlayerDock.instance.pillRect()!.top;
+
   void _pull(double to) {
-    PlayerDock.instance.onPull!((_at - to) * flightSceneSize.height);
+    // A hair past the end, so rounding never leaves the panel short of open.
+    PlayerDock.instance.onPull!((_at - to) * travel - (to >= 1 ? 1 : 0));
     _at = to;
   }
 
@@ -208,8 +246,8 @@ class FlightScene {
 }
 
 Future<FlightScene> mountFlightScene(WidgetTester tester,
-    {bool aboveTheNavigator = false}) async {
-  tester.view.physicalSize = flightSceneSize;
+    {bool aboveTheNavigator = false, Size size = flightSceneSize}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   addTearDown(PlayerDock.instance.debugReset);
@@ -268,7 +306,7 @@ Future<FlightScene> mountFlightScene(WidgetTester tester,
     provider.dispose();
     theme.dispose();
   });
-  return FlightScene._(tester, boundary);
+  return FlightScene._(tester, boundary, provider);
 }
 
 /// The mean of |a - b| over the red, green and blue bytes, in 0..255.

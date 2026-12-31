@@ -13,10 +13,12 @@ import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../services/explore/explore_controller.dart';
 import '../../services/explore/explore_engine.dart';
+import '../../services/explore/explore_memory.dart';
 import '../../services/explore/explore_palette.dart';
 import '../../services/explore/explore_policy.dart';
+import '../../services/explore/explore_source_loader.dart';
+import '../../services/auth_service.dart';
 import '../../services/recommendation/taste_profile.dart';
-import '../../services/innertube/innertube_service.dart';
 import '../../widgets/artist_picker_sheet.dart';
 import '../../widgets/glass_circle_button.dart';
 import '../../widgets/glass_surface.dart';
@@ -66,49 +68,11 @@ class ExploreScreen extends StatefulWidget {
   State<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-/// Verified, official YouTube-curated playlists covering English global hits,
-/// US/UK charts, Top India, pop, hip-hop, rock, chill, jazz, and electronic hits.
-const List<String> _officialYouTubeCuratedPlaylists = [
-  'RDCLAK5uy_k8QSlZPzi4R3781ftLrAKefTJJ6x7JrVA', // Pop's Biggest Hits (English Global)
-  'PL4fGSI1pDJn40WjZ6utkIuj2rNg-7iGsq', // Top 100 Music Videos India
-  'PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI', // TOP 100 Songs America (English)
-  'PL4fGSI1pDJn6_f5P3MnzXg9l3GDfnSlXa', // Top 100 Songs Britain (English)
-  'RDCLAK5uy_mGYde2Wyx9INZd6GbPcMWkxDOu6Utmedw', // Last Decade Hits (10's)
-  'RDCLAK5uy_nHSqCJjDrW9HBhCNdF6tWPdnOMngOv0wA', // Pop Gold (English)
-  'RDCLAK5uy_mVRuj5egfh21e-pXyA3ymx_0p4Xlg-c0I', // Hip Hop Essentials (English)
-  'RDCLAK5uy_khs3a0YMI9WYs2k1Oqb2ukWX3dA3-lnwI', // Relaxing Soft Pop (English)
-  'RDCLAK5uy_l3PeyHeqJh1dR78WjfsMJwRHJx9ofMvvc', // Modern Rock (English)
-  'RDCLAK5uy_mPolD_J22gS1SKxufARWcTZd1UrAH_0ZI', // Deep Chill (English)
-  'RDCLAK5uy_np_soSTj6w3-N7Dh_xmdDpQINJ8LsVpa8', // Unwind (English)
-  'RDCLAK5uy_nOha9Uq4l7E2r4ZjujKFFlBfbFevTQ048', // Electronic Bliss (English)
-  'RDCLAK5uy_k16Jz1rrCopbgWM2ajYI8KFyLHgbBVVMk', // Left Brain, Right Beat (English)
-  'RDCLAK5uy_mVvnZOzJPD1C1SqIu44Hwl9AT00fafKNs', // Deep House Pure (English)
-  'RDCLAK5uy_nm4NA8cldZNPqj1D0ayZxfySeY89qedRs', // Smoothestest Jazz (English)
-  'RDCLAK5uy_n9hGvSNdO2TpX8jJuiThvnfrfIi1qNRnY', // Classical Focus (English)
-  'RDCLAK5uy_kb7EBi6y3GrtJri4_ZH56Ms786DFEimbM', // Lofi Loft (English)
-  'PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i', // TOP 100 Songs Global (English)
-];
-int _chartRotationIndex = 0;
+/// One for the app: its cache and its spent seeds outlast a feed.
+final ExploreSourceLoader _sourceLoader = ExploreSourceLoader();
 
-/// In-memory cache for static/slow-moving Explore charts and shelves
-/// to prevent unthrottled continuous network requests during browsing/refills.
-class _ExploreSourceCache {
-  static List<Track> cachedTrending = const [];
-  static DateTime? trendingCachedAt;
-
-  static List<Track> cachedHomeShelves = const [];
-  static DateTime? homeCachedAt;
-
-  static final Map<String, (List<Track>, DateTime)> cachedPlaylists = {};
-  static final Map<String, (List<Track>, DateTime)> cachedSuggestions = {};
-
-  static const Duration cacheTtl = Duration(minutes: 30);
-
-  static bool isFresh(DateTime? timestamp) {
-    if (timestamp == null) return false;
-    return DateTime.now().difference(timestamp) < cacheTtl;
-  }
-}
+/// Where a closed feed was left; both themes' feeds take it up.
+final ExplorePlace _place = ExplorePlace();
 
 /// Wires the controller to the app's existing services. Kept here (not
 /// in MusicProvider) so the god-object stays untouched; session
@@ -118,144 +82,49 @@ ExploreController bootstrapExploreController(BuildContext context,
   final provider = context.read<MusicProvider>();
   final controller = ExploreController(
     engine: ExploreEngine(),
+    memory: ExploreMemory.instance,
+    // A feed asked to start from a song is not come back to.
+    place: seed == null ? _place : null,
+    // A song on its way counts, or opening the feed would cut it off.
+    nowPlaying: () => provider.isPlaying || provider.isLoadingTrack
+        ? provider.currentTrack
+        : null,
+    identity: () => AuthService().identityKey,
+    identityChanges: AuthService(),
     fetchSources: (anchor) async {
-      // Source ladder: related → quick picks → favorites →
-      // recents → charts → home shelves → official YouTube real-time charts.
-      //
-      // Every network source is fetched in ONE parallel wave. They used to be
-      // three sequential round trips (related, then the charts/home/playlist
-      // wave, then new releases), which is what made the first card slow.
-      final futures = <Future<void>>[];
-
-      List<Track> related = const [];
-      final relatedSeed = anchor ?? seed;
-      if (relatedSeed != null &&
-          relatedSeed.id.length == 11 &&
-          !relatedSeed.id.startsWith('MPREb')) {
-        final cached = _ExploreSourceCache.cachedSuggestions[relatedSeed.id];
-        if (cached != null && _ExploreSourceCache.isFresh(cached.$2)) {
-          related = cached.$1;
-        } else {
-          futures.add(() async {
-            try {
-              related = await InnerTubeService.instance
-                  .getSuggestions(relatedSeed.id, limit: 30);
-              if (related.isNotEmpty) {
-                _ExploreSourceCache.cachedSuggestions[relatedSeed.id] =
-                    (related, DateTime.now());
-              }
-            } catch (_) {}
-          }());
-        }
-      }
-
-      List<Track> releases = provider.newReleases;
-      if (releases.isEmpty) {
-        futures.add(() async {
-          try {
-            releases = await InnerTubeService.instance.getNewReleases(limit: 15);
-          } catch (_) {}
-        }());
-      }
-
-      List<Track> charts = provider.fullTrendingTracks;
-      if (charts.isEmpty &&
-          _ExploreSourceCache.isFresh(_ExploreSourceCache.trendingCachedAt)) {
-        charts = _ExploreSourceCache.cachedTrending;
-      }
-
-      List<Track> homeShelves = const [];
-      if (_ExploreSourceCache.isFresh(_ExploreSourceCache.homeCachedAt)) {
-        homeShelves = _ExploreSourceCache.cachedHomeShelves;
-      }
-
-      List<Track> officialChartTracks = const [];
-
-      final playlistId = _officialYouTubeCuratedPlaylists[
-          _chartRotationIndex % _officialYouTubeCuratedPlaylists.length];
-      _chartRotationIndex++;
-
-      final cachedPl = _ExploreSourceCache.cachedPlaylists[playlistId];
-      if (cachedPl != null && _ExploreSourceCache.isFresh(cachedPl.$2)) {
-        officialChartTracks = cachedPl.$1;
-      }
-
-      // Only fetch trending tracks if we have nothing in provider and nothing fresh in cache
-      final needTrending = charts.isEmpty &&
-          !_ExploreSourceCache.isFresh(_ExploreSourceCache.trendingCachedAt);
-      if (needTrending) {
-        futures.add(() async {
-          try {
-            final trending =
-                await InnerTubeService.instance.getTrendingTracks(limit: 30);
-            if (trending.isNotEmpty) {
-              charts = [...charts, ...trending];
-              _ExploreSourceCache.cachedTrending = trending;
-              _ExploreSourceCache.trendingCachedAt = DateTime.now();
-            }
-          } catch (_) {}
-        }());
-      }
-
-      // Only fetch home shelves if empty and not fresh in cache
-      final needHome = homeShelves.isEmpty &&
-          !_ExploreSourceCache.isFresh(_ExploreSourceCache.homeCachedAt);
-      if (needHome) {
-        futures.add(() async {
-          try {
-            final fetched =
-                await InnerTubeService.instance.getHomeTracks(limit: 30);
-            if (fetched.isNotEmpty) {
-              homeShelves = fetched;
-              _ExploreSourceCache.cachedHomeShelves = fetched;
-              _ExploreSourceCache.homeCachedAt = DateTime.now();
-            }
-          } catch (_) {}
-        }());
-      }
-
-      // Official YouTube real-time chart playlist
-      if (officialChartTracks.isEmpty) {
-        futures.add(() async {
-          try {
-            final fetched = await InnerTubeService.instance
-                .getPlaylistDetails(playlistId);
-            if (fetched.isNotEmpty) {
-              officialChartTracks = fetched;
-              _ExploreSourceCache.cachedPlaylists[playlistId] =
-                  (fetched, DateTime.now());
-            }
-          } catch (_) {}
-        }());
-      }
-
-      if (futures.isNotEmpty) {
-        await Future.wait(futures);
-      }
-
-      List<Track> quickPicks = provider.quickPicks;
+      var quickPicks = provider.quickPicks;
       if (quickPicks.isEmpty) {
         quickPicks = provider.tracks.isNotEmpty
             ? provider.tracks
             : provider.recommendedTracks;
       }
-      if (kDebugMode) {
-        debugPrint('EXPLORE_LOAD seed=${(anchor ?? seed)?.trackName ?? 'none'} '
-            'related=${related.length} quickPicks=${quickPicks.length} '
-            'favorites=${provider.likedSongs.length} '
-            'recents=${provider.recentlyPlayed.length} '
-            'charts=${charts.length} home=${homeShelves.length} '
-            'officialCharts=${officialChartTracks.length} releases=${releases.length}');
-      }
-      return ExploreSources(
-        seedRelated: related,
-        quickPicks: quickPicks,
-        favorites: provider.likedSongs,
-        recentlyPlayed: provider.recentlyPlayed,
-        regionalChart: [...charts, ...homeShelves],
-        globalChart: officialChartTracks,
-        newReleases: releases.where((t) => t.id.length == 11).toList(),
+      final auth = AuthService();
+      final sources = await _sourceLoader.load(
+        anchor: anchor ?? seed,
+        listening: ExploreListening(
+          liked: provider.likedSongs,
+          recent: provider.recentlyPlayed,
+          quickPicks: quickPicks,
+          newReleases: provider.newReleases,
+          trending: provider.fullTrendingTracks,
+          playCounts: {
+            for (final e in provider.recommendationService.eventViews())
+              e.trackId: e.playCount,
+          },
+        ),
+        account: auth.isLoggedIn ? auth.identityKey : null,
+        lowData: provider.isLowDataMode,
+        offline: provider.isOfflineMode,
       );
+      if (kDebugMode) {
+        debugPrint('EXPLORE_LOAD signedIn=${auth.isLoggedIn} '
+            'radios=${[for (final r in sources.radios) r.tracks.length]} '
+            'account=${sources.account.length} '
+            'charts=${sources.regionalChart.length} '
+            'releases=${sources.newReleases.length} '
+            'curated=${sources.curated.length}');
+      }
+      return sources;
     },
     play: (track, upcoming) => provider.playTrack(track,
         playlistTracks: [track, ...upcoming],
@@ -292,12 +161,20 @@ class _ExploreScreenState extends State<ExploreScreen>
   StreamSubscription<PlayerState>? _playerStateSub;
   StreamSubscription<void>? _skipToNextSub;
   Timer? _snapTimer;
+
+  /// How many cards there were when covers were last read ahead.
+  int _seen = 0;
   int _snappedIndex = -1;
   int _lastTickIndex = -1;
   bool _restored = false;
   bool _isUserDragging = false;
   bool _isAppResumed = true;
   double _viewportH = 600;
+
+  /// The app was out of sight, not merely under a shade or a dialog.
+  bool _wentAway = false;
+  Listenable? _identityChanges;
+  int? _sessionId;
 
   /// The card whose palette has been asked for (see build).
   String? _paletteRequestedFor;
@@ -307,6 +184,8 @@ class _ExploreScreenState extends State<ExploreScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final controller = context.read<ExploreController>();
+    _identityChanges = controller.identityChanges
+      ?..addListener(_onIdentityChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _provider = context.read<MusicProvider>();
@@ -318,11 +197,11 @@ class _ExploreScreenState extends State<ExploreScreen>
       _playerStateSub =
           _provider!.audioService.playerStateStream.listen((state) {
         if (state.processingState == ProcessingState.completed) {
-          _onTrackCompleted();
+          _onTrackEnded();
         }
       });
       _skipToNextSub = _provider!.audioService.onSkipToNext.listen((_) {
-        _onTrackCompleted();
+        _onTrackEnded();
       });
       _provider!.addListener(_onProviderNotification);
     });
@@ -331,11 +210,33 @@ class _ExploreScreenState extends State<ExploreScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final resumed = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wentAway = true;
+    }
     if (_isAppResumed != resumed) {
       setState(() {
         _isAppResumed = resumed;
       });
     }
+    if (resumed && widget.isActive) {
+      _renew(returning: _wentAway, quietly: true);
+      _wentAway = false;
+    }
+  }
+
+  /// A new session if this one is another account's or, [returning], too old.
+  /// Never under a finger.
+  void _renew({bool returning = false, bool quietly = false}) {
+    if (!mounted || !widget.isActive || _isUserDragging) return;
+    unawaited(context.read<ExploreController>().renew(
+        seed: context.read<MusicProvider>().currentTrack,
+        returning: returning,
+        quietly: quietly));
+  }
+
+  void _onIdentityChanged() {
+    if (_isAppResumed) _renew();
   }
 
   void _onProviderNotification() {
@@ -348,7 +249,7 @@ class _ExploreScreenState extends State<ExploreScreen>
       final nextTrack = session.items[nextIdx].track;
       if (_provider?.currentTrack?.id == nextTrack.id &&
           _snappedIndex != nextIdx) {
-        _onTrackCompleted();
+        _advance();
       }
     }
   }
@@ -372,6 +273,9 @@ class _ExploreScreenState extends State<ExploreScreen>
     if (widget.isActive != oldWidget.isActive) {
       if (widget.isActive) {
         _handleActivation();
+        // After the frame: the feed may not tell of a change while it builds.
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _renew(returning: true));
       } else {
         _handleDeactivation();
       }
@@ -381,7 +285,13 @@ class _ExploreScreenState extends State<ExploreScreen>
     }
   }
 
-  void _onTrackCompleted() {
+  /// The song ended or was skipped: the feed moves on, if the song was its.
+  void _onTrackEnded() {
+    if (!mounted || !context.read<ExploreController>().leadsPlayback) return;
+    _advance();
+  }
+
+  void _advance() {
     if (!mounted || !widget.isActive || _isUserDragging) return;
     final controller = context.read<ExploreController>();
     final session = controller.session;
@@ -417,6 +327,7 @@ class _ExploreScreenState extends State<ExploreScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _identityChanges?.removeListener(_onIdentityChanged);
     _playerStateSub?.cancel();
     _skipToNextSub?.cancel();
     _provider?.removeListener(_onProviderNotification);
@@ -533,8 +444,10 @@ class _ExploreScreenState extends State<ExploreScreen>
     final currentPlayingTrackId = context.select<MusicProvider, String?>(
       (p) => p.currentTrack?.id,
     );
+    // A song on its way counts: the buttons do not turn to "play" and back
+    // while it loads.
     final isAudioPlaying = context.select<MusicProvider, bool>(
-      (p) => p.isPlaying,
+      (p) => p.isPlaying || p.isLoadingTrack,
     );
     final items = controller.session?.items ?? const <ExploreItem>[];
     final active = controller.session?.active;
@@ -542,6 +455,34 @@ class _ExploreScreenState extends State<ExploreScreen>
       (p) => active != null ? p.isSongLiked(active.track.id) : false,
     );
     final provider = context.read<MusicProvider>();
+    // The card's own song, not whatever is playing: a feed renewed quietly
+    // rests on one that is not. From the landing until the player has it, too.
+    bool isPlaying(ExploreItem item) => currentPlayingTrackId == item.track.id
+        ? isAudioPlaying
+        : active?.id == item.id && controller.startingId == item.track.id;
+
+    // Songs that came after the feed opened: the next covers are among them.
+    if (items.length != _seen) {
+      _seen = items.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final s = controller.session;
+        if (mounted && s != null) {
+          _preloadNext(controller, s.items, max(0, s.currentIndex));
+        }
+      });
+    }
+
+    // A new session starts at its own card, not where the old one was.
+    final sessionId = controller.session?.sessionId;
+    if (sessionId != _sessionId) {
+      if (_sessionId != null) {
+        _restored = false;
+        _invalidateSnap();
+        _paletteRequestedFor = null;
+        _lastTickIndex = -1;
+      }
+      _sessionId = sessionId;
+    }
 
     // Hysteresis: palette only re-resolves on settle (spec #33). A card that
     // became active without a settle here (the controller's own first settle,
@@ -568,7 +509,8 @@ class _ExploreScreenState extends State<ExploreScreen>
         children: [
           // 1. Full-Screen Vertical Discovery Feed (matches video)
           Positioned.fill(
-            child: controller.isLoading || controller.session == null
+            child: controller.isLoading ||
+                    (controller.session == null && controller.error == null)
                 ? const _ExploreSkeleton()
                 : items.isEmpty
                     ? _EmptyState(controller: controller)
@@ -577,7 +519,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                         controller,
                         items,
                         currentPlayingTrackId,
-                        isAudioPlaying,
+                        isPlaying,
                       ),
           ),
 
@@ -593,7 +535,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                 child: Center(
                   child: ExploreTopPill(
                     track: active?.track,
-                    isPlaying: isAudioPlaying,
+                    isPlaying: active != null && isPlaying(active),
                     isLiked: activeLiked,
                     accent: _palette.accent,
                     onTogglePlay: () {
@@ -664,7 +606,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     ExploreController controller,
     List<ExploreItem> items,
     String? currentPlayingTrackId,
-    bool isAudioPlaying,
+    bool Function(ExploreItem item) isPlaying,
   ) {
     return LayoutBuilder(builder: (context, constraints) {
       _viewportH = constraints.maxHeight;
@@ -695,7 +637,14 @@ class _ExploreScreenState extends State<ExploreScreen>
             }
           } else if (n is ScrollEndNotification) {
             _isUserDragging = false;
-            _snapToCurrent();
+            if (controller.outdated) {
+              // The account changed under the finger.
+              WidgetsBinding.instance
+                ..addPostFrameCallback((_) => _renew())
+                ..ensureVisualUpdate();
+            } else {
+              _snapToCurrent();
+            }
           }
           return false;
         },
@@ -704,6 +653,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           physics: SnapScrollPhysics(
             parent: const ClampingScrollPhysics(),
             itemExtent: _itemExtent,
+            settledRow: _settledRow,
           ),
           itemExtent: _itemExtent,
           itemCount: items.length,
@@ -719,7 +669,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               item: item,
               palette: _palette,
               isCurrentTrack: isCurrent,
-              isPlaying: isAudioPlaying,
+              isPlaying: isPlaying(item),
               isLiked: isItemLiked,
               embedded: widget.embedded,
               isActive: isVisuallyActive,
@@ -729,7 +679,10 @@ class _ExploreScreenState extends State<ExploreScreen>
                 if (session != null && session.currentIndex != index) {
                   _jumpTo(index);
                 } else {
-                  _toggleFeedPlay(context, provider, controller, item, isCurrent);
+                  // By the song in the player: a card laid out quietly is the
+                  // active one without ever having been played.
+                  _toggleFeedPlay(context, provider, controller, item,
+                      provider.currentTrack?.id == item.track.id);
                 }
               },
               onOpenPlayer: () => provider.setPlayerExpanded(true),
@@ -744,6 +697,9 @@ class _ExploreScreenState extends State<ExploreScreen>
       );
     });
   }
+
+  int _settledRow() =>
+      max(0, context.read<ExploreController>().session?.currentIndex ?? 0);
 
   /// Fire-and-forget haptic: never awaited (platform futures can hang
   /// in tests) with async errors swallowed.
@@ -776,7 +732,11 @@ class _ExploreScreenState extends State<ExploreScreen>
     _invalidateSnap();
     final track = item.track;
     if (isCurrent) {
-      provider.isPlaying ? provider.pauseTrack() : provider.resumeTrack();
+      provider.isPlaying || provider.isLoadingTrack
+          ? provider.pauseTrack()
+          : provider.resumeTrack();
+    } else if (controller.startingId == track.id) {
+      provider.pauseTrack(); // on its way to the player
     } else {
       provider.playTrack(track,
           playlistTracks: [track, ...controller.upcomingTracks()],
@@ -788,6 +748,10 @@ class _ExploreScreenState extends State<ExploreScreen>
   void _preloadNext(ExploreController controller, List<ExploreItem> items,
       int index) {
     if (_isTesting || !widget.isActive || !_isAppResumed) return;
+    // What the nav bar and the player take their colours from.
+    if (index + 1 < items.length) {
+      unawaited(_provider?.paletteService.prepare(items[index + 1].track));
+    }
     // The current card too (a restore lands on it cold), then the next few:
     // the exact image entries the cards read, and their palettes, so a swipe
     // shows a finished card instead of one that fills in.

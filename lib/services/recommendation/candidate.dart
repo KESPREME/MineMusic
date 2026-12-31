@@ -15,4 +15,6 @@ enum CandidateReason {
   nativeRecommendation,
   genreAffinity,
   exploration,
+  curatedPlaylist,
+  playingNow,
 }

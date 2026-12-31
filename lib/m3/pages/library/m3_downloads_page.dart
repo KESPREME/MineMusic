@@ -8,7 +8,9 @@ import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart'
     show normalizeForSearch;
 import '../../../providers/music_provider.dart';
+import '../../../utils/last_result.dart';
 import '../../../utils/update_format.dart' show formatBytes;
+import '../../../widgets/follow_value.dart';
 import '../../../widgets/song_sheet_plan.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
@@ -37,14 +39,20 @@ enum M3DownloadSort {
 /// [tracks] as stored, ordered by [sort]; ties keep their order.
 List<Track> m3SortDownloads(List<Track> tracks, M3DownloadSort sort) {
   if (sort == M3DownloadSort.recent) return tracks;
-  String key(Track t) => normalizeForSearch(
-      sort == M3DownloadSort.title ? t.trackName : t.artistName);
-  final rows = [for (var i = 0; i < tracks.length; i++) (i, tracks[i])]
-    ..sort((a, b) {
-      final c = key(a.$2).compareTo(key(b.$2));
-      return c != 0 ? c : a.$1.compareTo(b.$1);
+  // Each name is folded once, not once per comparison.
+  final rows = [
+    for (var i = 0; i < tracks.length; i++)
+      (
+        normalizeForSearch(sort == M3DownloadSort.title
+            ? tracks[i].trackName
+            : tracks[i].artistName),
+        i,
+      ),
+  ]..sort((a, b) {
+      final c = a.$1.compareTo(b.$1);
+      return c != 0 ? c : a.$2.compareTo(b.$2);
     });
-  return [for (final r in rows) r.$2];
+  return [for (final r in rows) tracks[r.$2]];
 }
 
 /// What is on this phone to play with no connection, and what is on its way.
@@ -65,6 +73,11 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
   String _query = '';
   M3DownloadSort _sort = M3DownloadSort.recent;
   String? _seen;
+  final _visible = LastResult<List<Track>>();
+
+  /// File sizes already read, by path, stamped with when it was downloaded.
+  static final Map<String, (Object?, int)> _sizes = {};
+  int _sizing = 0;
 
   @override
   void initState() {
@@ -83,23 +96,13 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
     try {
       final list = await music.getDownloadedTracks();
       if (!mounted) return;
-      var bytes = 0;
-      for (final t in list) {
-        final path = music.downloads.metadata[t.id]?['filePath'];
-        if (path is! String) continue;
-        try {
-          bytes += File(path).lengthSync();
-        } on FileSystemException {
-          // Gone: the next read drops it.
-        }
-      }
       setState(() {
         _tracks = list;
-        _bytes = bytes;
         _loaded = true;
         _failed = false;
         _selected.removeWhere((id) => !list.any((t) => t.id == id));
       });
+      unawaited(_size(music, list));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -108,6 +111,38 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
         });
       }
     }
+  }
+
+  /// The space [list] takes. Only files not measured before are read.
+  Future<void> _size(MusicProvider music, List<Track> list) async {
+    final run = ++_sizing;
+    var total = 0;
+    final unread = <(String, Object?)>[];
+    for (final t in list) {
+      final meta = music.downloads.metadata[t.id];
+      final path = meta?['filePath'];
+      if (path is! String) continue;
+      final known = _sizes[path];
+      if (known != null && known.$1 == meta!['downloadDate']) {
+        total += known.$2;
+      } else {
+        unread.add((path, meta!['downloadDate']));
+      }
+    }
+    final read = await Future.wait([
+      for (final (path, date) in unread)
+        File(path).length().then((n) {
+          _sizes[path] = (date, n);
+          return n;
+        })
+            // Gone: the next read drops it.
+            .catchError((_) => 0, test: (e) => e is FileSystemException),
+    ]);
+    if (!mounted || run != _sizing) return;
+    for (final n in read) {
+      total += n;
+    }
+    if (total != _bytes) setState(() => _bytes = total);
   }
 
   void _play(List<Track> list, [int index = 0]) {
@@ -245,18 +280,22 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
     ];
     final busy = running.isNotEmpty || waiting.isNotEmpty;
 
-    final words = normalizeForSearch(_query)
-        .split(' ')
-        .where((w) => w.isNotEmpty)
-        .toList();
-    final matching = [
-      for (final t in _tracks)
-        if (words.every(normalizeForSearch(
-                '${t.trackName} ${t.artistName} ${t.albumName}')
-            .contains))
-          t,
-    ];
-    final visible = m3SortDownloads(matching, _sort);
+    final visible = _visible.of(_tracks, [_sort, _query], () {
+      final words = normalizeForSearch(_query)
+          .split(' ')
+          .where((w) => w.isNotEmpty)
+          .toList();
+      final matching = words.isEmpty
+          ? _tracks
+          : [
+              for (final t in _tracks)
+                if (words.every(normalizeForSearch(
+                        '${t.trackName} ${t.artistName} ${t.albumName}')
+                    .contains))
+                  t,
+            ];
+      return m3SortDownloads(matching, _sort);
+    });
     final selecting = _selected.isNotEmpty;
     List<Track> picked() =>
         [for (final t in _tracks) if (_selected.contains(t.id)) t];
@@ -324,31 +363,32 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
                 const SliverToBoxAdapter(
                     child: M3SectionHeading('Downloading')),
               if (busy)
-                SliverToBoxAdapter(
-                  // Only these follow the bytes arriving.
-                  child: ListenableBuilder(
-                    listenable: music.downloadProgressChanges,
-                    builder: (context, _) {
-                      final progress = music.downloadProgress;
-                      return Column(
-                        children: [
-                          for (final t in running)
-                            _Running(
-                              track: t,
-                              value: progress[t.id] ?? 0,
-                              onCancel: () => music.cancelDownload(t.id),
-                            ),
-                          for (final t in waiting)
-                            _Running(
-                              track: t,
-                              value: null,
-                              onRetry: () => music.downloadTrack(t),
-                              onCancel: () => music.cancelDownload(t.id),
-                            ),
-                        ],
+                SliverList.builder(
+                  itemCount: running.length + waiting.length,
+                  itemBuilder: (context, i) {
+                    if (i < running.length) {
+                      final t = running[i];
+                      // Only a row whose bytes arrived follows them.
+                      return FollowValue<double>(
+                        key: ValueKey('running_${t.id}'),
+                        listenable: music.downloadProgressChanges,
+                        value: () => music.downloadProgress[t.id] ?? 0,
+                        builder: (context, value) => _Running(
+                          track: t,
+                          value: value,
+                          onCancel: () => music.cancelDownload(t.id),
+                        ),
                       );
-                    },
-                  ),
+                    }
+                    final t = waiting[i - running.length];
+                    return _Running(
+                      key: ValueKey('waiting_${t.id}'),
+                      track: t,
+                      value: null,
+                      onRetry: () => music.downloadTrack(t),
+                      onCancel: () => music.cancelDownload(t.id),
+                    );
+                  },
                 ),
               if (!_loaded)
                 const SliverFillRemaining(
@@ -465,6 +505,7 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
 /// A download under way, or one waiting its turn.
 class _Running extends StatelessWidget {
   const _Running({
+    super.key,
     required this.track,
     required this.value,
     required this.onCancel,

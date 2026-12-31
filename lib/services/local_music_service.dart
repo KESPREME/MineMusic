@@ -278,73 +278,86 @@ class LocalMusicService {
   }
 
   static List<Track> sortTracks(List<Track> tracks, SortCriteria criteria) {
-    final sortedTracks = List<Track>.from(tracks); // Work on a copy
+    final order = _sortOrder((criteria, _sortFields(tracks, criteria)));
+    return [for (final i in order) tracks[i]];
+  }
 
-    int compareStrings(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
-    int compareDurations(Duration? a, Duration? b) => (a ?? Duration.zero).compareTo(b ?? Duration.zero);
+  /// Above this many songs, [sortTracksInBackground] uses another isolate.
+  static const int backgroundSortAbove = 500;
 
-    switch (criteria) {
-      case SortCriteria.nameAsc:
-        sortedTracks.sort((a, b) => compareStrings(a.trackName, b.trackName));
-        break;
-      case SortCriteria.nameDesc:
-        sortedTracks.sort((a, b) => compareStrings(b.trackName, a.trackName));
-        break;
-      case SortCriteria.artistAsc:
-        sortedTracks.sort((a, b) => compareStrings(a.artistName, b.artistName));
-        break;
-      case SortCriteria.artistDesc:
-        sortedTracks.sort((a, b) => compareStrings(b.artistName, a.artistName));
-        break;
-      case SortCriteria.albumAsc:
-        sortedTracks.sort((a, b) => compareStrings(a.albumName, b.albumName));
-        break;
-      case SortCriteria.albumDesc:
-        sortedTracks.sort((a, b) => compareStrings(b.albumName, a.albumName));
-        break;
-      case SortCriteria.durationAsc: // Added Duration sort
-        sortedTracks.sort((a, b) => compareDurations(a.duration, b.duration));
-        break;
-      case SortCriteria.durationDesc: // Added Duration sort
-        sortedTracks.sort((a, b) => compareDurations(b.duration, a.duration));
-        break;
-      case SortCriteria.folderAsc:
-        sortedTracks.sort((a, b) {
-          try {
-            final folderA = File(a.previewUrl).parent.path.split(Platform.pathSeparator).last;
-            final folderB = File(b.previewUrl).parent.path.split(Platform.pathSeparator).last;
-            return compareStrings(folderA, folderB);
-          } catch(_) { return 0; }
-        });
-        break;
-      case SortCriteria.folderDesc:
-        sortedTracks.sort((a, b) {
-          try {
-            final folderA = File(a.previewUrl).parent.path.split(Platform.pathSeparator).last;
-            final folderB = File(b.previewUrl).parent.path.split(Platform.pathSeparator).last;
-            return compareStrings(folderB, folderA);
-          } catch(_) { return 0; }
-        });
-        break;
-    // Note: Sorting by 'Date Added' from file system (lastModified) can be unreliable.
-    // MediaStore often provides a DATE_ADDED column which might be better if accessible.
-    // Keeping file system sort for now.
-      case SortCriteria.dateAddedAsc:
-        sortedTracks.sort((a, b) {
-          try {
-            return File(a.previewUrl).lastModifiedSync().compareTo(File(b.previewUrl).lastModifiedSync());
-          } catch(_) { return 0; }
-        });
-        break;
-      case SortCriteria.dateAddedDesc:
-        sortedTracks.sort((a, b) {
-          try {
-            return File(b.previewUrl).lastModifiedSync().compareTo(File(a.previewUrl).lastModifiedSync());
-          } catch(_) { return 0; }
-        });
-        break;
+  /// [sortTracks] without holding up the screen. Only the fields being sorted
+  /// on cross to the other isolate, and the songs themselves stay the same
+  /// objects.
+  static Future<List<Track>> sortTracksInBackground(
+      List<Track> tracks, SortCriteria criteria) async {
+    if (tracks.length <= backgroundSortAbove) {
+      return sortTracks(tracks, criteria);
     }
-    return sortedTracks;
+    final from = List<Track>.of(tracks);
+    final order =
+        await compute(_sortOrder, (criteria, _sortFields(from, criteria)));
+    return [for (final i in order) from[i]];
+  }
+
+  static List<Object> _sortFields(List<Track> tracks, SortCriteria criteria) =>
+      [
+        for (final t in tracks)
+          switch (criteria) {
+            SortCriteria.nameAsc || SortCriteria.nameDesc => t.trackName,
+            SortCriteria.artistAsc || SortCriteria.artistDesc => t.artistName,
+            SortCriteria.albumAsc || SortCriteria.albumDesc => t.albumName,
+            SortCriteria.durationAsc ||
+            SortCriteria.durationDesc =>
+              (t.duration ?? Duration.zero).inMicroseconds,
+            SortCriteria.folderAsc ||
+            SortCriteria.folderDesc ||
+            SortCriteria.dateAddedAsc ||
+            SortCriteria.dateAddedDesc =>
+              t.previewUrl,
+          }
+      ];
+
+  /// The positions of [job]'s fields in sorted order. Each key is worked out
+  /// once: a folded name, a folder, or a file's modification time.
+  static List<int> _sortOrder((SortCriteria, List<Object>) job) {
+    final (criteria, fields) = job;
+    Comparable<Object>? key(Object field) {
+      try {
+        return switch (criteria) {
+          SortCriteria.durationAsc || SortCriteria.durationDesc => field as num,
+          SortCriteria.folderAsc || SortCriteria.folderDesc => File(field as String)
+              .parent
+              .path
+              .split(Platform.pathSeparator)
+              .last
+              .toLowerCase(),
+          // MediaStore has a DATE_ADDED column the scanner does not hand over;
+          // the file's own time stands in.
+          SortCriteria.dateAddedAsc || SortCriteria.dateAddedDesc =>
+            File(field as String).lastModifiedSync().microsecondsSinceEpoch
+                as num,
+          _ => (field as String).toLowerCase(),
+        } as Comparable<Object>;
+      } catch (_) {
+        return null; // ties with everything, as an unreadable file did
+      }
+    }
+
+    final keys = [for (final field in fields) key(field)];
+    final descending = switch (criteria) {
+      SortCriteria.nameDesc ||
+      SortCriteria.artistDesc ||
+      SortCriteria.albumDesc ||
+      SortCriteria.durationDesc ||
+      SortCriteria.folderDesc ||
+      SortCriteria.dateAddedDesc =>
+        true,
+      _ => false,
+    };
+    return [for (var i = 0; i < fields.length; i++) i]..sort((a, b) {
+        final x = keys[descending ? b : a], y = keys[descending ? a : b];
+        return x == null || y == null ? 0 : Comparable.compare(x, y);
+      });
   }
 
   // --- Artwork Resolution ---

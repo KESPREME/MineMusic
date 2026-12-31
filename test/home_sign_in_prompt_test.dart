@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:music_streaming_app/services/google_cookie_cleaner.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/widgets/home_sign_in_prompt.dart';
 
@@ -64,38 +63,6 @@ void main() {
       expect(matches, hasLength(1),
           reason: 'the row is the target, so the row must announce as a button');
       expect(matches.single.properties.button, isTrue);
-    });
-  });
-
-  group('GoogleCookieCleaner.plan', () {
-    test('covers all three domain forms for every cookie', () {
-      final plan = GoogleCookieCleaner.plan();
-      final expected = GoogleCookieCleaner.origins.length *
-          GoogleCookieCleaner.names.length *
-          3;
-      expect(plan, hasLength(expected));
-    });
-
-    test('expires host-only, Domain=host and Domain=.host', () {
-      // The original cookie's scope is not recorded, so expiring only one form
-      // leaves the other two alive - which is how "I signed out and it was
-      // still signed in" happens.
-      final forSapisid =
-          GoogleCookieCleaner.plan().where((s) => s.name == 'SAPISID').toList();
-      final domains = forSapisid.map((s) => s.domain).toSet();
-      expect(domains, containsAll(<String?>[null, 'youtube.com', '.youtube.com']));
-      expect(domains, containsAll(<String?>['music.youtube.com', '.music.youtube.com']));
-    });
-
-    test('clears the session pair, not only the signing cookie', () {
-      // deriveAccountId reads SSID/SID/HSID. Clearing only SAPISID leaves a jar
-      // that still hashes to a different "account".
-      expect(GoogleCookieCleaner.names, containsAll(['SSID', 'SID', 'HSID']));
-    });
-
-    test('clears the partitioned SAPISID forms too', () {
-      expect(GoogleCookieCleaner.names,
-          containsAll(['__Secure-3PAPISID', '__Secure-1PAPISID']));
     });
   });
 }

@@ -108,7 +108,7 @@ class AccountIdentityService {
     return AccountSignInOutcome.success(
       identity: identity,
       channels: channels,
-      profiles: _profilesFrom(channels, pageProfile),
+      profiles: profilesFrom(channels, pageProfile),
     );
   }
 
@@ -146,35 +146,48 @@ class AccountIdentityService {
 
   /// Build profiles from the channels the API reported.
   ///
-  /// The channel the page identified wins when the two disagree: it is the one
-  /// the user actually chose in the WebView. A channel with neither token is
+  /// The first is the one to use: the channel the page identified, as the user
+  /// chose it in the WebView, else the one YouTube marks as active. A channel with neither token is
   /// skipped, because there is nothing to send for it.
-  static List<YouTubeProfile> _profilesFrom(
+  @visibleForTesting
+  static List<YouTubeProfile> profilesFrom(
     List<AccountChannel> channels,
     YouTubeProfile? pageProfile,
   ) {
     final profiles = <YouTubeProfile>[];
     final seen = <String>{};
+    YouTubeProfile? onPage, active;
 
     for (final channel in channels) {
       if (channel.pageId == null && channel.dataSyncId == null) continue;
       if (!seen.add(channel.key)) continue;
-      profiles.add(YouTubeProfile(
+      final chosen = pageProfile != null &&
+          (pageProfile.pageId != null
+              ? pageProfile.pageId == channel.pageId
+              : pageProfile.dataSyncId != null &&
+                  pageProfile.dataSyncId == channel.dataSyncId);
+      final profile = YouTubeProfile(
         profileId: 'page_${channel.pageId ?? channel.dataSyncId}',
         name: channel.name,
         handle: channel.subtitle.startsWith('@') ? channel.subtitle : '',
         avatarUrl: channel.avatarUrl,
         pageId: channel.pageId,
         dataSyncId: channel.dataSyncId,
+        authUser: chosen ? pageProfile.authUser : null,
         isBrandAccount: channel.isBrandAccount,
-      ));
+      );
+      profiles.add(profile);
+      if (chosen) onPage ??= profile;
+      if (channel.activeOnWeb) active ??= profile;
     }
 
     // Keep whatever the WebView told us if the API list did not cover it. The
     // page saw a real signed-in state; the channel list is best effort.
-    if (pageProfile != null &&
-        !profiles.any((p) => p.profileId == pageProfile.profileId)) {
-      profiles.insert(0, pageProfile);
+    final first = onPage ?? pageProfile ?? active;
+    if (first != null) {
+      profiles
+        ..remove(first)
+        ..insert(0, first);
     }
     return profiles;
   }

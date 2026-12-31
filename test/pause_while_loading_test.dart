@@ -98,6 +98,30 @@ void main() {
     expect(audio.audible, b.id);
   });
 
+  test('the player naming the song before while the next loads changes nothing',
+      () async {
+    await tapA();
+    resolver.finish(a.id);
+    await settle(400);
+    provider.playTrack(b, setContext: false).ignore();
+    await settle();
+    final shown = <String?>[];
+    provider.addListener(() => shown.add(provider.currentTrack?.id));
+
+    audio.reportItem(a.id); // its window is taken down for the new one
+    await settle();
+    resolver.finish(b.id);
+    await settle(400);
+
+    expect(shown, isNotEmpty);
+    expect(shown.toSet(), {b.id});
+    expect(audio.audible, b.id);
+
+    audio.reportItem(a.id); // from then on it is a real change
+    await settle();
+    expect(provider.currentTrack?.id, a.id);
+  });
+
   test('stop while loading: nothing sounds when the link arrives', () async {
     await tapA();
     provider.stopTrack();

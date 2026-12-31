@@ -49,6 +49,7 @@ class ArtistHeaderArt {
     this.photo,
     this.logo,
     this.logoAspect = 1,
+    this.logoInLight = false,
     this.logoShade = 0,
     this.background,
   });
@@ -60,6 +61,10 @@ class ArtistHeaderArt {
   /// The artist's name as Apple draws it; only when it can be seen there.
   final ImageProvider? logo;
   final double logoAspect;
+
+  /// The logo is too dark for the page as it is: drawn as a light outline of
+  /// itself, in the colour of the lettering it stands for.
+  final bool logoInLight;
 
   /// How dark the foot of the photo has to be made under [logo], 0 to 1.
   final double logoShade;
@@ -77,11 +82,13 @@ double artistLogoHeight(double aspect, double width) =>
 /// mean says.
 const double _leastShade = .38;
 
+/// A logo with more of its box filled than this is a picture, not lettering.
+const double _mostSolid = .8;
+
 /// How much black to lay over a picture whose lower part has the luminance
 /// [foot] so that a logo of luminance [logo] stands out three to one; null if
-/// no amount does and the name is better lettered. A dark logo is used only on
-/// a picture light enough as it is, and never on a page that shades its own
-/// foot ([darkPage]).
+/// no amount does. A dark logo is used as it is only on a picture light enough,
+/// and never on a page that shades its own foot ([darkPage]).
 double? logoShade(
     {required double logo, required double foot, required bool darkPage}) {
   double contrast(double a, double b) =>
@@ -120,23 +127,29 @@ Future<ArtistHeaderArt?> loadArtistHeaderArt(
   // The lower third of the picture, where the name stands. Unknown: white.
   var foot = 1.0;
   if (photo != null) {
-    final read = await _luminance(photo, from: 2 / 3);
+    final read = await _read(photo, from: 2 / 3);
     if (read == null) {
       photo = null;
     } else {
-      foot = read;
+      foot = read.luminance;
     }
   }
 
   ImageProvider? logo;
   double? shade;
+  var inLight = false;
   final logoUrl = art.logoUrl(_logoPixels);
   if (logoUrl != null) {
     final provider = ArtistArtImages.of(logoUrl);
     // What is see-through in a logo is not part of its colour.
-    final own = await _luminance(provider);
+    final own = await _read(provider);
     if (own != null) {
-      shade = logoShade(logo: own, foot: foot, darkPage: darkPage);
+      shade = logoShade(logo: own.luminance, foot: foot, darkPage: darkPage);
+      // Lana Del Rey's is a deep red. A box has no outline to draw.
+      if (shade == null && own.solid <= _mostSolid) {
+        inLight = true;
+        shade = logoShade(logo: 1, foot: foot, darkPage: darkPage);
+      }
       if (shade != null) logo = provider;
     }
   }
@@ -147,14 +160,17 @@ Future<ArtistHeaderArt?> loadArtistHeaderArt(
     photo: photo,
     logo: logo,
     logoAspect: art.logoAspect ?? 1,
+    logoInLight: inLight,
     logoShade: shade ?? 0,
     background: art.background == null ? null : Color(art.background!),
   );
 }
 
 /// Decodes [image] and answers the mean luminance of what is solid in it, from
-/// the fraction [from] of its height down. Null if it cannot be had.
-Future<double?> _luminance(ImageProvider image, {double from = 0}) async {
+/// the fraction [from] of its height down, and how much of it that is. Null if
+/// it cannot be had.
+Future<({double luminance, double solid})?> _read(ImageProvider image,
+    {double from = 0}) async {
   final loaded = Completer<ImageInfo>();
   final stream = image.resolve(ImageConfiguration.empty);
   final listener = ImageStreamListener(
@@ -180,11 +196,12 @@ Future<double?> _luminance(ImageProvider image, {double from = 0}) async {
       final width = picture.width, height = picture.height;
       // A few thousand pixels say as much as all of them.
       final step = math.max(1, math.max(width, height) ~/ 64);
-      var sum = 0.0, weight = 0.0;
+      var sum = 0.0, weight = 0.0, all = 0;
       for (var y = (height * from).floor(); y < height; y += step) {
         for (var x = 0; x < width; x += step) {
           final at = (y * width + x) * 4;
           final alpha = data.getUint8(at + 3) / 255;
+          all++;
           if (alpha == 0) continue;
           sum += alpha *
               Color.fromARGB(255, data.getUint8(at), data.getUint8(at + 1),
@@ -193,7 +210,8 @@ Future<double?> _luminance(ImageProvider image, {double from = 0}) async {
           weight += alpha;
         }
       }
-      return weight == 0 ? null : sum / weight;
+      if (weight == 0) return null;
+      return (luminance: sum / weight, solid: weight / all);
     } finally {
       info.dispose();
     }

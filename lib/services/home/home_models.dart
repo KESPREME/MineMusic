@@ -16,9 +16,12 @@ library;
 /// cache key gained that identity as a discriminator. Parser is deliberately
 /// unchanged at v6 - no parsing rule moved - so bumping it would invalidate
 /// good caches for a version that describes identical behaviour.
-const int kHomeFeedSchemaVersion = 5;
-const int kHomeParserVersion = 6;
-const int kHomeRequestContextVersion = 3;
+///
+/// schema v6, parser v7, ctx v4: a song carries its video kind and whether an
+/// artist's page is credited, which a snapshot from before cannot say.
+const int kHomeFeedSchemaVersion = 6;
+const int kHomeParserVersion = 7;
+const int kHomeRequestContextVersion = 4;
 
 enum HomeContentType { song, video, album, artist, playlist, unknown }
 
@@ -309,6 +312,8 @@ class HomeItem {
     this.playability = Playability.unknown,
     this.supportLevel = SupportLevel.fullySupported,
     this.thumbnails = const [],
+    this.videoType,
+    this.artistChannel,
   });
 
   /// Stable identity: videoId when playable, else browseId. Never derived
@@ -340,6 +345,11 @@ class HomeItem {
   /// presentation picks the right one. Empty = none provided (placeholder).
   final List<HomeThumb> thumbnails;
 
+  /// What kind of video a song is, and whether an artist's page is credited
+  /// (as on [Track]). Null when the shelf does not say.
+  final String? videoType;
+  final bool? artistChannel;
+
   bool get isPlayable =>
       playability == Playability.playable ||
       (playability == Playability.unknown &&
@@ -361,6 +371,8 @@ class HomeItem {
         'sup': supportLevel.index,
         if (thumbnails.isNotEmpty)
           'th': thumbnails.map((t) => t.toJson()).toList(),
+        if (videoType != null) 'vt': videoType,
+        if (artistChannel != null) 'ac': artistChannel,
       };
 
   static HomeItem fromJson(Map<String, dynamic> json) => HomeItem(
@@ -392,6 +404,8 @@ class HomeItem {
             .whereType<Map<String, dynamic>>()
             .map(HomeThumb.fromJson)
             .toList(),
+        videoType: json['vt'] as String?,
+        artistChannel: json['ac'] as bool?,
       );
 }
 

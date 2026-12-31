@@ -1,6 +1,7 @@
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
 import 'package:music_streaming_app/services/explore/explore_policy.dart';
+import 'package:music_streaming_app/services/explore/music_quality_filter.dart';
 
 /// One Explore listening session: the served stream, session-level
 /// dedupe, artist-run diversity and navigation position.
@@ -12,7 +13,11 @@ class ExploreSession {
     required this.sessionId,
     required this.startedAt,
     this.seed,
+    this.identity = 'anon',
   });
+
+  /// The account and channel it was drawn for.
+  final String identity;
 
   final int sessionId;
   final DateTime startedAt;
@@ -20,7 +25,7 @@ class ExploreSession {
 
   final List<ExploreItem> items = [];
   final Set<String> shownItemIds = {};
-  final Set<String> shownKeys = {}; // normalized title+artist identity
+  final Set<String> shownKeys = {}; // one per song, whichever upload
   final Set<String> playedItemIds = {};
   final List<ExploreItem> _deferred = [];
 
@@ -46,9 +51,6 @@ class ExploreSession {
     final raw = t.artistName.split(',').first.trim().toLowerCase();
     return raw;
   }
-
-  String _identityKey(Track t) =>
-      '${t.trackName.trim().toLowerCase()}|${_artistKey(t)}';
 
   bool _wouldBreakArtistRun(Track t) {
     final key = _artistKey(t);
@@ -79,7 +81,7 @@ class ExploreSession {
 
     void place(ExploreItem item) {
       shownItemIds.add(item.track.id);
-      shownKeys.add(_identityKey(item.track));
+      shownKeys.add(MusicQualityFilter.songKey(item.track));
       items.add(item);
       placed.add(item);
     }
@@ -87,7 +89,7 @@ class ExploreSession {
     for (final item in incoming) {
       final track = item.track;
       if (shownItemIds.contains(track.id)) continue;
-      if (shownKeys.contains(_identityKey(track))) continue;
+      if (shownKeys.contains(MusicQualityFilter.songKey(track))) continue;
       if (_wouldBreakArtistRun(track)) {
         leftovers.add(item);
         continue;

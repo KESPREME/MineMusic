@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import 'support/no_chance.dart';
 import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/presentation/explore/explore_feed_card.dart';
 import 'package:music_streaming_app/presentation/explore/explore_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
@@ -30,10 +32,14 @@ ExploreController _controller({
   List<List<ExploreItem>> batches = const [],
   bool autoplay = true,
   List<Track>? played,
+  _World? world,
 }) {
   var call = 0;
   return ExploreController(
-    engine: ExploreEngine(),
+    engine: pageTestEngine(),
+    identity: world == null ? null : () => world.who,
+    identityChanges: world?.changes,
+    now: world == null ? null : () => world.now,
     fetchSources: (anchor) async {
       final b = batches[call.clamp(0, batches.length - 1)];
       call++;
@@ -49,6 +55,18 @@ ExploreController _controller({
     onAutoplayChanged: (_) {},
     autoplayEnabled: autoplay,
   );
+}
+
+/// Who is signed in and what time it is.
+class _World {
+  String who = 'me';
+  DateTime now = DateTime(2027, 1, 1, 12);
+  final changes = ValueNotifier(0);
+
+  void sign(String other) {
+    who = other;
+    changes.value++;
+  }
 }
 
 class FakeExploreProvider extends MusicProvider {
@@ -116,7 +134,8 @@ void main() {
     _item('eee11111111'),
   ];
 
-  Widget wrap(ExploreController controller, FakeExploreProvider provider) {
+  Widget wrap(ExploreController controller, FakeExploreProvider provider,
+      {bool isActive = true}) {
     // Providers ABOVE MaterialApp (production shape) so modal routes
     // (options sheet) resolve them too.
     return MultiProvider(
@@ -125,9 +144,86 @@ void main() {
         ChangeNotifierProvider<ExploreController>.value(value: controller),
         ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
       ],
-      child: const MaterialApp(home: ExploreScreen.forTest()),
+      child: MaterialApp(home: ExploreScreen.forTest(isActive: isActive)),
     );
   }
+
+  group('whose feed, and how old', () {
+    Future<void> swipe(WidgetTester tester) async {
+      await tester.drag(find.byType(ListView), const Offset(0, -260));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('another account: a new session at once, from its first card',
+        (tester) async {
+      final world = _World();
+      final controller = _controller(batches: [batch5], world: world);
+      await controller.start();
+      await tester.pumpWidget(wrap(controller, FakeExploreProvider()));
+      await tester.pumpAndSettle();
+      await swipe(tester);
+      final first = controller.session!.sessionId;
+      expect(controller.session!.currentIndex, greaterThan(0));
+
+      world.sign('you');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(controller.session!.sessionId, isNot(first));
+      expect(controller.session!.currentIndex, 0);
+      expect(find.byKey(const ValueKey('explore_row_aaa11111111')),
+          findsOneWidget);
+    });
+
+    testWidgets('not under a finger: after it lifts', (tester) async {
+      final world = _World();
+      final controller = _controller(batches: [batch5], world: world);
+      await controller.start();
+      await tester.pumpWidget(wrap(controller, FakeExploreProvider()));
+      await tester.pumpAndSettle();
+      final first = controller.session!.sessionId;
+
+      final finger =
+          await tester.startGesture(tester.getCenter(find.byType(ListView)));
+      await finger.moveBy(const Offset(0, -60));
+      await finger.moveBy(const Offset(0, -60));
+      world.sign('you');
+      await tester.pump();
+      expect(controller.session!.sessionId, first);
+      await finger.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(controller.session!.sessionId, isNot(first));
+    });
+
+    testWidgets('the tab come back to: kept for ten minutes, then new',
+        (tester) async {
+      final world = _World();
+      final controller = _controller(batches: [batch5], world: world);
+      await controller.start();
+      final provider = FakeExploreProvider();
+      Future<void> tab(bool shown) async {
+        // The shell sets the mini player as it changes tab.
+        provider.setHideMiniPlayer(shown);
+        await tester
+            .pumpWidget(wrap(controller, provider, isActive: shown));
+        await tester.pumpAndSettle();
+      }
+
+      await tab(true);
+      final first = controller.session!.sessionId;
+      await tab(false);
+      world.now = world.now.add(const Duration(minutes: 9));
+      await tab(true);
+      expect(controller.session!.sessionId, first);
+      await tab(false);
+      world.now = world.now.add(const Duration(minutes: 2));
+      expect(controller.session!.sessionId, first);
+      await tab(true);
+      expect(controller.session!.sessionId, isNot(first));
+    });
+  });
 
   group('ExploreWheel rotary', () {
     testWidgets('rows render with stable keys', (tester) async {
@@ -175,6 +271,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(controller.session!.currentIndex, 1);
+    });
+
+    testWidgets('a card laid out while another song is paused plays its own',
+        (tester) async {
+      final provider = FakeExploreProvider()..fakeCurrent = _t('zzz11111111');
+      final controller = _controller(batches: [batch5], autoplay: false);
+      await controller.start();
+      await tester.pumpWidget(wrap(controller, provider));
+      await tester.pump();
+      tester
+          .widget<ExploreFeedCard>(find.byType(ExploreFeedCard).first)
+          .onTogglePlay();
+      expect(provider.resumeCalls, 0);
+      expect(provider.playedTracks.map((t) => t.id), ['aaa11111111']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('playing shows equalizer, paused shows play', (tester) async {
@@ -248,8 +360,12 @@ void main() {
           wrap(controller, FakeExploreProvider()));
       await tester.pumpAndSettle();
       expect(controller.session!.currentIndex, 0);
-      await tester.longPress(
-          find.byKey(const ValueKey('explore_pill_aaa11111111')));
+      // Low in the block: a test's rows are only 200 high, so its top sits
+      // under the header.
+      await tester.longPressAt(tester
+              .getRect(find.byKey(const ValueKey('explore_pill_aaa11111111')))
+              .bottomLeft +
+          const Offset(40, -12));
       await tester.pumpAndSettle();
       expect(find.text('Go to Artist'), findsOneWidget);
       expect(find.text('Not interested'), findsOneWidget);
