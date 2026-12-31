@@ -35,6 +35,23 @@ void main() {
       expect(hsl.lightness, lessThan(0.2));
     });
 
+    test('the accent can be seen on black, and keeps its hue', () {
+      for (final c in const [
+        Color(0xFF0A0A0A),
+        Color(0xFFB00010),
+        Color(0xFF101060),
+      ]) {
+        final accent = ExplorePaletteCache.readable(c);
+        expect(accent.computeLuminance(), greaterThanOrEqualTo(.23));
+        if (HSLColor.fromColor(c).saturation > .1) {
+          expect(HSLColor.fromColor(accent).hue,
+              closeTo(HSLColor.fromColor(c).hue, 3));
+        }
+      }
+      const light = Color(0xFFFFCBA4);
+      expect(ExplorePaletteCache.readable(light).toARGB32(), light.toARGB32());
+    });
+
     test('neutral background is dark', () {
       final hsl = HSLColor.fromColor(ExplorePalette.neutral.background);
       expect(hsl.lightness, inExclusiveRange(0.05, 0.2));

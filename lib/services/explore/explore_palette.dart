@@ -85,6 +85,17 @@ class ExplorePaletteCache {
     _inFlight.clear();
   }
 
+  /// [c], lighter if need be: the active tab and the waveform are drawn in it
+  /// over near black, where a black cover's or a deep red could not be seen.
+  @visibleForTesting
+  static Color readable(Color c) {
+    var hsl = HSLColor.fromColor(c);
+    while (hsl.toColor().computeLuminance() < .24 && hsl.lightness < 1) {
+      hsl = hsl.withLightness((hsl.lightness + .02).clamp(0.0, 1.0));
+    }
+    return hsl.toColor();
+  }
+
   static HSLColor _darken(Color c) {
     final hsl = HSLColor.fromColor(c);
     return hsl.withLightness(hsl.lightness.clamp(0.08, 0.16));
@@ -111,7 +122,7 @@ class ExplorePaletteCache {
     final luminance = background.computeLuminance();
     return ExplorePalette(
       background: background,
-      accent: vibrant,
+      accent: readable(vibrant),
       vibrant: vibrant,
       deep: deep,
       isBright: luminance > 0.18,
