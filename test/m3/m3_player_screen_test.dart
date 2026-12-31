@@ -12,6 +12,7 @@ import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_view.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_controls.dart';
 import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
+import 'package:music_streaming_app/m3/player/m3_player_deck.dart';
 import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
 import 'package:music_streaming_app/models/track.dart';
@@ -438,11 +439,17 @@ void main() {
     await tester.tap(find.text('Lyrics'));
     await frames(tester);
     final shown = tester.getRect(find.byType(M3PlayPause));
+    final views = tester.getRect(find.byType(M3PlayerViews));
 
     await tester.pump(const Duration(seconds: 5));
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         greaterThan(shown.top + 50));
+    // The row of views goes with them, and the words take its place.
+    expect(tester.getRect(find.byType(M3PlayerViews)).top,
+        greaterThan(views.top + 50));
+    expect(tester.getRect(find.byType(M3LyricsView)).bottom,
+        greaterThan(views.bottom));
     double tools() => tester
         .widget<Opacity>(find
             .ancestor(
@@ -452,10 +459,12 @@ void main() {
         .opacity;
     expect(tools(), 0);
 
-    await tester.tapAt(const Offset(180, 300));
+    // Where the row was, a tap only brings them back.
+    await tester.tapAt(views.centerLeft + const Offset(40, 0));
     await frames(tester);
     expect(tester.getRect(find.byType(M3PlayPause)).top,
         moreOrLessEquals(shown.top, epsilon: 1));
+    expect(tester.getRect(find.byType(M3PlayerViews)), views);
 
     // Never while paused.
     player

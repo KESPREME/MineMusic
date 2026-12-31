@@ -505,7 +505,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 left: 0,
                 right: 0,
                 top: 0,
-                bottom: layout.size.height - layout.views.top,
+                // The words go on behind the views, which leave them alone too.
+                bottom: view == M3PlayerView.lyrics ? 0 : _foot(layout),
                 child: _Faded(
                   opacity: view == M3PlayerView.lyrics ? _lyricsIn : _queueIn,
                   // The one is gone before the other comes, and neither is
@@ -553,7 +554,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 opacity: _fade,
                 active: !song,
                 child: _stepsAway(
-                  layout.deck.height,
+                  layout.deck.height + _foot(layout),
                   _SurfaceFill(child: _smallDeck(shown, layout)),
                 ),
               ),
@@ -644,8 +645,11 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
           at(
             layout.views,
             key: const ValueKey('views'),
-            Center(
-              child: M3PlayerViews(view: _view, onChanged: _show),
+            _stepsAway(
+              _foot(layout),
+              Center(
+                child: M3PlayerViews(view: _view, onChanged: _show),
+              ),
             ),
           ),
           at(
@@ -710,17 +714,20 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   static double _transportHeight(Rect row) =>
       math.max(48, math.min(row.height, (row.width - 32) * 3 / 8));
 
+  /// From the views to the bottom.
+  static double _foot(M3PlayerLayout layout) =>
+      layout.size.height - layout.views.top;
+
   Widget _viewOf(M3PlayerView view, M3PlayerLayout layout) {
     final padding =
         EdgeInsets.only(top: layout.header.height, bottom: layout.deck.height);
-    return view == M3PlayerView.lyrics
-        ? M3LyricsView(
-            clock: _clock,
-            padding: padding,
-            onUserScroll: _userScroll,
-            away: _away,
-            awayFade: _awayFade)
-        : M3QueueView(padding: padding);
+    if (view == M3PlayerView.queue) return M3QueueView(padding: padding);
+    return M3LyricsView(
+        clock: _clock,
+        padding: padding + EdgeInsets.only(bottom: _foot(layout)),
+        onUserScroll: _userScroll,
+        away: _away,
+        awayFade: _awayFade);
   }
 
   Widget _seekBar(_Shown shown, M3PlayerLayout layout) => M3PlayerSeek(
