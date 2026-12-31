@@ -1278,6 +1278,9 @@ public class MixPipelineTest {
         assertTrue(sink.isBeforeResume(OFFSET_B + 20_000_000, OFFSET_B));
         assertFalse("the decoder gets a run-up", sink.isBeforeResume(OFFSET_B + resumeUs - 80_000, OFFSET_B));
         assertFalse(sink.isBeforeResume(OFFSET_B + resumeUs, OFFSET_B));
+        final long offsetC = OFFSET_B + 60_000_000;
+        assertFalse("the song after the clip is read from its start", sink.isBeforeResume(offsetC, offsetC));
+        assertTrue("and the clip is still the clip", sink.isBeforeResume(OFFSET_B + 20_000_000, OFFSET_B));
     }
 
     @Test

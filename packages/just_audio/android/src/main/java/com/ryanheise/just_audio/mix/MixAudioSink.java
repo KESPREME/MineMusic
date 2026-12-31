@@ -196,6 +196,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
     private int collected;
     /** Media time of the incoming song before which its frames are not played; TIME_UNSET = play all. */
     private long clipStartUs = C.TIME_UNSET;
+
+    /** The offset of the incoming song's stream, once its first packet has been asked about. */
+    private long nextOffsetUs = C.TIME_UNSET;
     private long prerollFrames;
     private int foundLag;
     private double foundCorrelation;
@@ -369,9 +372,12 @@ public final class MixAudioSink extends ForwardingAudioSink {
      */
     boolean isBeforeResume(long timeUs, long streamOffsetUs) {
         final MixArm a = armed;
-        return a != null && pipe && streamOffsetUs != C.TIME_UNSET
-                && (aEnded || streamOffsetUs != this.streamOffsetUs)
-                && timeUs - streamOffsetUs < resumeUs(a) - DECODE_LEAD_US;
+        if (a == null || !pipe || streamOffsetUs == C.TIME_UNSET) return false;
+        if (!aEnded && streamOffsetUs == this.streamOffsetUs) return false;
+        // The first stream after the outgoing song is the incoming one. With little of it left the song
+        // after it is read before the splice is done, and that one starts from its own beginning.
+        if (nextOffsetUs == C.TIME_UNSET) nextOffsetUs = streamOffsetUs;
+        return streamOffsetUs == nextOffsetUs && timeUs - streamOffsetUs < resumeUs(a) - DECODE_LEAD_US;
     }
 
     /** The rate of the buffers coming in, before any conversion. */
@@ -1121,6 +1127,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
         if (a != null) {
             if (state == State.PASS && pipe) {
                 armed = a;
+                nextOffsetUs = C.TIME_UNSET;
                 takeoverIdx = Long.MIN_VALUE;
                 state = State.ARMED;
                 if (!needBase) resolveTakeover();
@@ -1422,6 +1429,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
         anchorPtsUs = 0;
         writtenEndUs = C.TIME_UNSET;
         clipStartUs = C.TIME_UNSET;
+        nextOffsetUs = C.TIME_UNSET;
         needBase = true;
         endFlushed = false;
         aEnded = false;
