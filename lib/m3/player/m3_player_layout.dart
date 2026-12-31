@@ -35,6 +35,8 @@ class M3PlayerLayout {
     required this.titleLine,
     required this.artistLine,
     required this.timeLine,
+    required this.titleLines,
+    required this.compact,
   });
 
   /// How much the names shrink in the header.
@@ -58,6 +60,10 @@ class M3PlayerLayout {
   static const double _topBar = 48;
   static const double _coverMin = 160;
   static const double _coverFloor = 120;
+
+  /// The smallest the cover gets before the type is made smaller: paused it is
+  /// drawn at 0.92 of this, which is still 140.
+  static const double _coverSmall = 152.2;
   static const double _target = 48;
 
   final Size size;
@@ -103,23 +109,82 @@ class M3PlayerLayout {
   final double artistLine;
   final double timeLine;
 
+  /// How many lines the title's room holds: two, one where rows run short.
+  final int titleLines;
+
+  /// The title and the sung line are set smaller, to fit.
+  final bool compact;
+
+  /// This layout with the lyric row given up to what is over it: the names come
+  /// down to the seek bar, and an upright cover grows into the room.
+  M3PlayerLayout withoutStrip() {
+    final row = strip;
+    if (row == null) return this;
+    final down = Offset(0, row.height);
+    final lower = names.shift(down);
+    var picture = cover;
+    if (!wide) {
+      final side = math.max(
+          cover.width, math.min(size.width - 48, cover.width + row.height));
+      picture = Rect.fromLTWH(
+        (size.width - side) / 2,
+        _topBar + math.max(0, lower.top - _topBar - side) / 2,
+        side,
+        side,
+      );
+    }
+    return M3PlayerLayout._(
+      size: size,
+      wide: wide,
+      top: top,
+      cover: picture,
+      names: lower,
+      like: like.shift(down),
+      strip: row,
+      seek: seek,
+      transport: transport,
+      toggles: toggles,
+      volume: volume,
+      views: views,
+      header: header,
+      back: back,
+      miniCover: miniCover,
+      miniNames: miniNames,
+      miniLike: miniLike,
+      miniNamesWidth: miniNamesWidth,
+      deck: deck,
+      titleHeight: titleHeight,
+      artistHeight: artistHeight,
+      titleLine: titleLine,
+      artistLine: artistLine,
+      timeLine: timeLine,
+      titleLines: titleLines,
+      compact: compact,
+    );
+  }
+
   factory M3PlayerLayout({
     required Size size,
     required TextScaler scaler,
     required bool hasVolume,
   }) {
     final width = size.width, height = size.height;
-    // Sizes of the headline, title, label and time styles.
-    final titleLine = scaler.scale(24) * 32 / 24;
+    // Sizes of the title, artist, sung line and time styles.
+    var titleLine = scaler.scale(24) * 32 / 24;
     final artistLine = scaler.scale(16) * 24 / 16;
+    var sungLine = scaler.scale(16) * 24 / 16;
     final timeLine = scaler.scale(12) * 16 / 12;
     final viewsH = viewsHeight(scaler);
     final seekH = _seekHeight(scaler);
     final wide = width > height && height < 560;
 
-    var titleH = math.max(_target, titleLine);
+    // Two lines each for the title and the sung line, whatever the song, so
+    // that nothing moves when a long one comes.
+    var titleLines = 2;
+    var compact = false;
+    var titleH = math.max(_target, titleLines * titleLine);
     var artistH = math.max(_target, artistLine);
-    var stripH = _target;
+    var stripH = math.max(_target, 2 * sungLine);
     var transportH = 72.0;
     var togglesH = _target;
     var volumeH = hasVolume ? _target : 0.0;
@@ -131,19 +196,51 @@ class M3PlayerLayout {
     double rows() =>
         titleH + artistH + stripH + seekH + transportH + togglesH + volumeH;
     double need() => rows() + (wide ? 0 : coverSide + 4);
+    // Not by a rounding error.
+    bool over() => need() > available + .01;
+    void trim() {
+      if (!wide) {
+        coverSide = (available - rows() - 4).clamp(_coverSmall, _coverMin);
+      }
+    }
 
-    if (need() > available) stripH = 0;
-    if (need() > available) volumeH = 0;
-    if (!wide && need() > available) {
+    // What costs least first: a little of the cover, smaller type, a smaller
+    // play button, and only then a row.
+    if (over()) trim();
+    if (over()) {
+      compact = true;
+      titleLine = scaler.scale(22) * 28 / 22;
+      sungLine = scaler.scale(14) * 20 / 14;
+      titleH = math.max(_target, titleLines * titleLine);
+      stripH = math.max(_target, 2 * sungLine);
+      trim();
+    }
+    if (over()) {
+      transportH = 56;
+      trim();
+    }
+    if (over()) {
+      stripH = 0;
+      trim();
+    }
+    if (over()) {
+      volumeH = 0;
+      trim();
+    }
+    if (over()) {
+      titleLines = 1;
+      titleH = math.max(_target, titleLine);
+      trim();
+    }
+    if (!wide && over()) {
       coverSide = math.max(_coverFloor, available - rows() - 4);
     }
-    if (need() > available) {
-      titleH = titleLine;
+    if (over()) {
+      titleH = titleLines * titleLine;
       artistH = artistLine;
     }
-    if (need() > available) transportH = 56;
-    if (need() > available) togglesH = 0;
-    if (!wide && need() > available) {
+    if (over()) togglesH = 0;
+    if (!wide && over()) {
       coverSide = math.max(0, available - rows() - 4);
     }
 
@@ -251,6 +348,8 @@ class M3PlayerLayout {
       titleLine: titleLine,
       artistLine: artistLine,
       timeLine: timeLine,
+      titleLines: titleLines,
+      compact: compact,
     );
   }
 

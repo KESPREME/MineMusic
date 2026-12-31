@@ -13,6 +13,7 @@ class M3Swap extends StatefulWidget {
     required this.identity,
     this.from = Offset.zero,
     this.animate = true,
+    this.inTurn = false,
     required this.child,
   });
 
@@ -23,6 +24,10 @@ class M3Swap extends StatefulWidget {
 
   /// False changes at once, for a change that has its own picture.
   final bool animate;
+
+  /// The old child has left before the new one shows, for words that lie on
+  /// each other.
+  final bool inTurn;
 
   final Widget child;
 
@@ -55,6 +60,25 @@ class _M3SwapState extends State<M3Swap> with TickerProviderStateMixin {
       return;
     }
     final motion = M3Motion.of(context);
+    var seen = 0.0;
+    if (widget.inTurn && _old != null) {
+      final back = widget.identity == _oldIdentity;
+      // What was on its way in has not shown yet: the old one goes on leaving.
+      if (!back && _fade.value < .5) {
+        _from = widget.from;
+        return;
+      }
+      // Where the one that stays in sight keeps its strength.
+      seen = (1 - _fade.value).clamp(0.0, 1.0);
+      if (back) {
+        _old = null;
+        _move.jumpTo(seen);
+        _fade.jumpTo(seen);
+        _move.drive(1, motion.spatialDefault, motion);
+        _fade.drive(1, motion.effectsDefault, motion);
+        return;
+      }
+    }
     // A second change midway: the one on its way in leaves from where it is.
     _oldAt = _from * (1 - _move.value);
     _old = old.child;
@@ -63,9 +87,15 @@ class _M3SwapState extends State<M3Swap> with TickerProviderStateMixin {
     _oldTo = -widget.from;
     _move.jumpTo(0);
     _move.drive(1, motion.spatialDefault, motion);
-    _fade.jumpTo(0);
+    _fade.jumpTo(seen);
     _fade.drive(1, motion.effectsDefault, motion);
   }
+
+  /// How much of the old and of the new child shows.
+  double get _leaving =>
+      widget.inTurn ? 1 - 2 * _fade.value : 1 - _fade.value;
+  double get _coming =>
+      widget.inTurn ? 2 * _fade.value - 1 : _fade.value;
 
   void _settle() {
     // Jumps made while building need no rebuild of their own.
@@ -110,7 +140,7 @@ class _M3SwapState extends State<M3Swap> with TickerProviderStateMixin {
               child: _place(
                 _oldIdentity!,
                 () => Offset.lerp(_oldAt, _oldTo, _move.value)!,
-                () => 1 - _fade.value,
+                () => _leaving,
                 old,
               ),
             ),
@@ -123,7 +153,7 @@ class _M3SwapState extends State<M3Swap> with TickerProviderStateMixin {
             child: _place(
               widget.identity,
               () => _from * (1 - _move.value),
-              () => _fade.value,
+              () => _coming,
               widget.child,
             ),
           ),

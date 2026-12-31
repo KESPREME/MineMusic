@@ -67,12 +67,19 @@ class M3LyricsView extends StatefulWidget {
 /// Where the sung line sits, as a share of the free height.
 const double _anchorAt = .3;
 
-/// Height of the fade over each end of the list.
-const double _fadeHeight = 32;
+/// Height of the fade over each end of the list: more than a line, so that no
+/// word ends in a hard edge.
+const double _fadeHeight = 56;
 
 /// What the tools over the end of the list take from it, so that no line has
 /// them on top.
-const double _toolsHeight = 68;
+const double _toolsHeight = 72;
+
+/// What stays solid by a system bar when the player's controls are away.
+const double _barClear = 12;
+
+/// What a row keeps empty over and under its words.
+const double _rowPadding = 10;
 
 /// How far the list slides in after a jump to a line it had not built.
 const double _slide = 96;
@@ -301,6 +308,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   /// The list is rebuilt around [_anchor], standing at [pixels].
   void _settleAt(double pixels) {
+    if (pixels == 0 && _synced) _clearSoon();
     _layouts++;
     // Set first: the spring speaks as it jumps, and the rows are not there yet.
     _relaying = _scroll.hasClients;
@@ -309,6 +317,34 @@ class _M3LyricsViewState extends State<M3LyricsView>
     if (!_scroll.hasClients) return;
     _scroll.position.correctPixels(pixels);
     WidgetsBinding.instance.addPostFrameCallback((_) => _relaying = false);
+  }
+
+  /// How far over the anchor row [index] has to stand, so that a tall one
+  /// does not end under the lower fade. Never into the upper one.
+  double _lift(int index) {
+    final box = _rows[index]?.findRenderObject();
+    if (!_synced || box is! RenderBox || !box.hasSize) return 0;
+    final padding = widget.padding;
+    final clear = _scroll.position.viewportDimension -
+        padding.bottom -
+        _toolsHeight -
+        _fadeHeight;
+    final over = _anchorPx + box.size.height - _rowPadding - clear;
+    final most = _anchorPx + _rowPadding - padding.top - _fadeHeight;
+    return over.clamp(0.0, math.max(0.0, most));
+  }
+
+  /// A list just put on a line stands at the anchor: a tall one is moved up.
+  void _clearSoon() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      if (_pointers > 0 || !_followsSong || _travel.isAnimating) return;
+      final top = _rowTop(_target);
+      if (top == null || _lift(_target) == 0) return;
+      final to = _scroll.position.pixels + top - _anchorPx + _lift(_target);
+      _travel.jumpTo(to);
+      _scroll.position.jumpTo(to);
+    });
   }
 
   // ── The clock ──
@@ -380,7 +416,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
       if (from != 0) _travel.animateTo(0, motion.spatialDefault);
       return;
     }
-    final to = position.pixels + top - _anchorPx;
+    final to = position.pixels + top - _anchorPx + _lift(index);
     if (still) {
       _travel.jumpTo(to);
       _trail.value = 0;
@@ -404,7 +440,7 @@ class _M3LyricsViewState extends State<M3LyricsView>
     // Rows between here and there may still be changing height.
     final top = _rowTop(_target);
     if (top != null) {
-      final to = position.pixels + top - _anchorPx;
+      final to = position.pixels + top - _anchorPx + _lift(_target);
       if ((to - _travel.target).abs() > 1) {
         _travel.animateTo(to, M3Motion.of(context).spatialDefault);
       }
@@ -595,41 +631,52 @@ class _M3LyricsViewState extends State<M3LyricsView>
           start: 16,
           end: 16,
           bottom: widget.padding.bottom + 12,
-          // Side by side, so that neither lies on the words.
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: M3LyricsResume(
-                    visible: words && _synced && (!_following || _reader),
-                    label: _reader ? 'Current line' : 'Resume',
-                    onPressed: _resume,
+          // Down with what was under them, when that steps away.
+          child: ValueListenableBuilder<double>(
+            valueListenable: widget.away,
+            builder: (context, away, child) => Transform.translate(
+              offset: Offset(0, widget.padding.bottom * away),
+              child: child,
+            ),
+            // Side by side, so that neither lies on the words.
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: M3LyricsResume(
+                      visible: _resumeShown,
+                      label: _reader ? 'Current line' : 'Resume',
+                      onPressed: _resume,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              ValueListenableBuilder<double>(
-                valueListenable: widget.awayFade,
-                builder: (context, away, child) => IgnorePointer(
-                  ignoring: away > .5,
-                  child: Opacity(
-                      opacity: (1 - away).clamp(0.0, 1.0), child: child),
+                const SizedBox(width: 8),
+                ValueListenableBuilder<double>(
+                  valueListenable: widget.awayFade,
+                  builder: (context, away, child) => IgnorePointer(
+                    ignoring: away > .5,
+                    child: Opacity(
+                        opacity: (1 - away).clamp(0.0, 1.0), child: child),
+                  ),
+                  child: M3LyricsControls(
+                    transforms: words,
+                    mode: _subMode,
+                    loading: _subLoading,
+                    onToggle: _toggle,
+                    onSource: () => showM3LyricsSourceSheet(context),
+                  ),
                 ),
-                child: M3LyricsControls(
-                  transforms: words,
-                  mode: _subMode,
-                  loading: _subLoading,
-                  onToggle: _toggle,
-                  onSource: () => showM3LyricsSourceSheet(context),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
     );
   }
+
+  bool get _resumeShown =>
+      _synced && !_instrumental && (!_following || _reader);
 
   Widget _nothing(bool empty) {
     if (!empty) {
@@ -711,8 +758,11 @@ class _M3LyricsViewState extends State<M3LyricsView>
           ],
         );
 
-        Widget fade(double solid, {required bool fromTop}) {
+        // [solid] of the page's colour from an end, then the fade; only
+        // [keep] of it stays when the controls are away.
+        Widget fade(double solid, double keep, {required bool fromTop}) {
           final h = solid + _fadeHeight;
+          final away = math.max(0.0, solid - keep);
           return Positioned(
             top: fromTop ? 0 : null,
             bottom: fromTop ? null : 0,
@@ -722,8 +772,8 @@ class _M3LyricsViewState extends State<M3LyricsView>
             child: IgnorePointer(
               child: ValueListenableBuilder<double>(
                 valueListenable: widget.away,
-                builder: (context, away, child) => Transform.translate(
-                  offset: Offset(0, (fromTop ? -solid : solid) * away),
+                builder: (context, gone, child) => Transform.translate(
+                  offset: Offset(0, (fromTop ? -away : away) * gone),
                   child: child,
                 ),
                 child: DecoratedBox(
@@ -766,8 +816,12 @@ class _M3LyricsViewState extends State<M3LyricsView>
                 ),
               ),
             ),
-            fade(padding.top, fromTop: true),
-            fade(padding.bottom + _toolsHeight, fromTop: false),
+            fade(padding.top, _barClear, fromTop: true),
+            fade(
+              padding.bottom + _toolsHeight,
+              _resumeShown ? _toolsHeight : _barClear,
+              fromTop: false,
+            ),
           ],
         );
       },

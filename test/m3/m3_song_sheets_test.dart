@@ -15,6 +15,7 @@ import 'package:music_streaming_app/m3/theme/m3_theme.dart';
 import 'package:music_streaming_app/m3/tokens/m3_color.dart';
 import 'package:music_streaming_app/models/playlist.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/providers/lofi_controller.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/services/audio_output_service.dart';
@@ -56,6 +57,22 @@ class _Music extends MusicProvider {
   LyricsProvider? source;
   Track? current;
   int? sleep;
+
+  late final LofiController lofiController =
+      LofiController(onChanged: (_) => notifyListeners());
+  bool canvas = false;
+  @override
+  LofiController get lofi => lofiController;
+  @override
+  bool get isLofiEnabled => lofiController.enabled;
+  @override
+  bool get animatedCanvasEnabled => canvas;
+  @override
+  Future<void> setAnimatedCanvasEnabled(bool value) async {
+    log.add('canvas $value');
+    canvas = value;
+    notifyListeners();
+  }
 
   @override
   Track? get currentTrack => current;
@@ -164,6 +181,8 @@ void main() {
     music.source = null;
     music.current = null;
     music.sleep = null;
+    music.canvas = false;
+    music.lofiController.setEnabled(false);
     music.clearQueue();
     music.setHideMiniPlayer(false);
     music.setPlayerExpanded(false);
@@ -277,6 +296,33 @@ void main() {
   void gone() => expect(find.byType(M3Sheet), findsNothing);
 
   group('the song sheet', () {
+    testWidgets('from the player, lo-fi and the animated cover are switches',
+        (tester) async {
+      music.current = _song();
+      await song(tester, origin: SongSheetOrigin.nowPlaying);
+      List<bool> values() => [
+            for (final s in tester.widgetList<M3Switch>(find.byType(M3Switch)))
+              s.value
+          ];
+      expect(find.text('Lo-fi'), findsOneWidget);
+      expect(find.text('Animated cover art'), findsOneWidget);
+      expect(find.text('Plays a looping video cover when a song has one'),
+          findsOneWidget);
+      expect(values(), [false, false]);
+
+      await tapText(tester, 'Lo-fi');
+      expect(music.lofiController.enabled, isTrue);
+      expect(values(), [true, false]);
+      await tapText(tester, 'Animated cover art');
+      expect(music.log, ['canvas true']);
+      expect(values(), [true, true]);
+
+      // Nowhere else: they are the player's, not the song's.
+      await tester.pumpWidget(const SizedBox());
+      await song(tester, origin: SongSheetOrigin.home);
+      expect(find.byType(M3Switch), findsNothing);
+    });
+
     testWidgets('each place gets the rows the plan gives it', (tester) async {
       for (final origin in SongSheetOrigin.values) {
         if (origin == SongSheetOrigin.auto) continue;

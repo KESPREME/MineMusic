@@ -200,6 +200,80 @@ void main() {
     expect(_top(tester, 5), moreOrLessEquals(_anchor, epsilon: 1));
   });
 
+  /// The view as the player has it, with [away] for its controls.
+  Future<void> underPlayer(
+    WidgetTester tester,
+    _Provider provider, {
+    required ValueNotifier<double> away,
+    required EdgeInsets padding,
+    double textScale = 1,
+  }) async {
+    await pumpHost(
+      tester,
+      ChangeNotifierProvider<MusicProvider>.value(
+        value: provider,
+        child: Scaffold(
+          body: M3LyricsView(
+              clock: clock, padding: padding, away: away, awayFade: away),
+        ),
+      ),
+      textScale: textScale,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The painted fade at the top or the bottom of the words.
+  Rect fade(WidgetTester tester, {required bool top}) => tester.getRect(
+        find.byWidgetPredicate((w) {
+          if (w is! DecoratedBox) return false;
+          final d = w.decoration;
+          if (d is! BoxDecoration) return false;
+          final g = d.gradient;
+          return g is LinearGradient &&
+              g.begin == (top ? Alignment.topCenter : Alignment.bottomCenter);
+        }),
+      );
+
+  testWidgets('with the controls away the words fade out short of the bars',
+      (tester) async {
+    final away = ValueNotifier(0.0);
+    await underPlayer(tester, _Provider(_lines(30)),
+        away: away, padding: const EdgeInsets.only(top: 72, bottom: 200));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -120));
+    await tester.pumpAndSettle();
+    final pill = tester.getRect(find.text('Resume'));
+
+    away.value = 1;
+    await tester.pump();
+    // Resume goes down with what was under it.
+    expect(tester.getRect(find.text('Resume')).bottom,
+        greaterThan(pill.bottom + 150));
+    // Under the status bar there is a fade long enough for a line.
+    expect(fade(tester, top: true).bottom, greaterThanOrEqualTo(64));
+    // Nothing is read behind the pill.
+    expect(fade(tester, top: false).top,
+        lessThan(tester.getRect(find.text('Resume')).top - 40));
+    await tester.pump(M3LyricsView.resumeAfter);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a tall sung line stays clear of the fades', (tester) async {
+    // Three rows of it in the test face.
+    const long = 'forever onward again';
+    final away = ValueNotifier(0.0);
+    const padding = EdgeInsets.only(top: 72, bottom: 190);
+    await underPlayer(tester, _Provider(_lines(12, text: (i) => '$long $i')),
+        away: away, padding: padding, textScale: 1.3);
+    for (final index in [3, 4, 9]) {
+      await _sing(tester, clock, index);
+      final row = tester.getRect(_row(index));
+      // The row has room of its own over and under the words.
+      expect(row.top + 10, greaterThanOrEqualTo(72 + 56 - 1), reason: '$index');
+      expect(row.bottom - 10, lessThanOrEqualTo(640 - 190 - 72 - 56 + 1),
+          reason: '$index $row');
+    }
+  });
+
   testWidgets('a tap seeks', (tester) async {
     final provider = _Provider(_lines(20));
     await _start(tester, provider, clock);

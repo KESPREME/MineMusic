@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../models/track.dart';
@@ -79,6 +80,9 @@ class M3PlayerNames extends StatelessWidget {
     required this.artistHeight,
     required this.titleLine,
     required this.artistLine,
+    required this.titleLines,
+    required this.compact,
+    required this.header,
     required this.onTitle,
     required this.onArtist,
     this.onBack,
@@ -89,6 +93,15 @@ class M3PlayerNames extends StatelessWidget {
   final double artistHeight;
   final double titleLine;
   final double artistLine;
+
+  /// How many lines the title's room holds.
+  final int titleLines;
+
+  /// The smaller title, for a small screen with large text.
+  final bool compact;
+
+  /// True while the names are in the small header, which has one line.
+  final ValueListenable<bool> header;
 
   /// Null where there is no such page.
   final VoidCallback? onTitle;
@@ -114,29 +127,42 @@ class M3PlayerNames extends StatelessWidget {
             builder: (context, _, __) => const SizedBox.expand(),
           );
 
+    final titleRoom = titleLines * titleLine;
+    final titleStyle = (compact
+            ? type.emphasized.titleLarge!
+            : type.emphasized.headlineSmall!)
+        .copyWith(color: scheme.onSurface);
+
     return Stack(
       children: [
         PositionedDirectional(
           start: 0,
           end: 0,
-          top: titleHeight - titleLine,
-          height: titleLine + artistLine,
+          top: titleHeight - titleRoom,
+          height: titleRoom + artistLine,
           child: ExcludeSemantics(
             child: M3Swap(
               identity: track.id,
               from: const Offset(0, 8),
+              inTurn: true,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // A short title sits on the artist, the room over it.
                   SizedBox(
-                    height: titleLine,
-                    child: Text(
-                      track.trackName,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: soft,
-                      style: type.emphasized.headlineSmall!
-                          .copyWith(color: scheme.onSurface),
+                    height: titleRoom,
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: header,
+                        builder: (context, small, _) => Text(
+                          track.trackName,
+                          maxLines: small ? 1 : titleLines,
+                          softWrap: !small && titleLines > 1,
+                          overflow: soft,
+                          style: titleStyle,
+                        ),
+                      ),
                     ),
                   ),
                   SizedBox(

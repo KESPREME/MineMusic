@@ -18,6 +18,7 @@ import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/core/navigation/root_navigator.dart';
+import 'package:music_streaming_app/providers/lofi_controller.dart';
 import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/audio_output_service.dart';
@@ -74,12 +75,24 @@ class _Player extends MusicProvider {
   String get queueSourceLabel => 'Road trip';
   @override
   bool isSongLiked(String trackId) => false;
+  /// False for a restored song whose words were never asked for.
+  bool asked = true;
   @override
-  String? get lyricsTrackId => track.id;
+  String? get lyricsTrackId => asked ? track.id : null;
   @override
-  bool get hasSyncedLyrics => synced;
+  bool get hasSyncedLyrics => asked && synced;
   @override
-  List<LyricsEntry>? get currentLyrics => synced ? words : null;
+  List<LyricsEntry>? get currentLyrics => asked && synced ? words : null;
+
+  bool canvasOn = false;
+  late final LofiController lofiController =
+      LofiController(onChanged: (_) => notifyListeners());
+  @override
+  LofiController get lofi => lofiController;
+  @override
+  bool get isLofiEnabled => lofiController.enabled;
+  @override
+  bool get animatedCanvasEnabled => canvasOn;
 
   /// One line, or enough to scroll.
   List<LyricsEntry> words = _lines;
@@ -155,9 +168,20 @@ const _labels = [
   'Repeat off',
   'Sleep timer',
   'Output, This phone',
-  'Lo-fi',
-  'Animated cover',
 ];
+
+const _longTitle = 'The Less I Know the Better, Extended Version from the Sessions';
+const _longLine = 'and every little thing you said keeps turning round in my head';
+
+/// How much of [finder] can be seen, through every opacity above it.
+double _alpha(Finder finder) {
+  var alpha = 1.0;
+  finder.evaluate().single.visitAncestorElements((element) {
+    if (element.widget case final Opacity o) alpha *= o.opacity;
+    return true;
+  });
+  return alpha;
+}
 
 void main() {
   setUpAll(() async {
@@ -175,7 +199,8 @@ void main() {
         'every row fits 360x640 at text 1.3, ${rtl ? 'right to left' : 'left to right'}',
         (tester) async {
       final semantics = tester.ensureSemantics();
-      await _open(tester, textScale: 1.3, rtl: rtl);
+      final player = _Player()..track = _track('long', _longTitle);
+      await _open(tester, textScale: 1.3, rtl: rtl, player: player);
       await frames(tester);
       expect(tester.takeException(), isNull);
       const page = Rect.fromLTWH(0, 0, 360, 640);
@@ -836,4 +861,141 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('lo-fi and the animated cover have a button only while on',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    final player = await _open(tester, player: _Player()..expanded = false);
+    await frames(tester);
+    const core = ['Shuffle', 'Repeat off', 'Sleep timer', 'Output, This phone'];
+    List<Rect> places() =>
+        [for (final label in core) tester.getRect(labelled(label))];
+    expect(labelled('Lo-fi'), findsNothing);
+    expect(labelled('Animated cover art'), findsNothing);
+    final before = places();
+
+    player.lofiController.setEnabled(true);
+    player
+      ..canvasOn = true
+      ..change();
+    await tester.pump();
+    expect(labelled('Lo-fi'), findsOneWidget);
+    expect(labelled('Animated cover art'), findsOneWidget);
+    // The four that stay do not move, neither now nor later.
+    expect(places(), before);
+    await frames(tester);
+    expect(places(), before);
+
+    // Turned off where it is seen.
+    await tester.tap(labelled('Lo-fi'));
+    await frames(tester);
+    expect(player.lofiController.enabled, isFalse);
+    expect(labelled('Lo-fi'), findsNothing);
+    expect(places(), before);
+    semantics.dispose();
+  });
+
+  testWidgets('a long title has a second line and moves nothing else',
+      (tester) async {
+    final player = await _open(tester, size: const Size(360, 800));
+    await frames(tester);
+    List<Rect> others() => [
+          M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!,
+          tester.getRect(find.text('Tame Impala')),
+          tester.getRect(find.byType(M3PlayPause)),
+          tester.getRect(find.text('it is always around me')),
+          tester.getRect(find.byIcon(Icons.favorite_border_rounded)),
+        ];
+    final before = others();
+    final short = tester.getRect(find.text('Let It Happen'));
+
+    player
+      ..track = _track('long', _longTitle)
+      ..change();
+    await frames(tester);
+    final long = tester.getRect(find.text(_longTitle));
+    expect(long.height, greaterThan(short.height * 1.8));
+    expect(long.bottom, moreOrLessEquals(short.bottom, epsilon: .5));
+    expect(others(), before);
+    expect(tester.getSize(find.text('Tame Impala')).height, lessThan(30));
+
+    // In the header there is room for one line of it.
+    await tester.tap(find.text('Lyrics'));
+    await frames(tester);
+    expect(tester.getSize(find.text(_longTitle)).height, lessThan(short.height + 1));
+  });
+
+  testWidgets('a lyric line that wraps has its room and pushes nothing',
+      (tester) async {
+    final player = await _open(tester, size: const Size(360, 800));
+    await frames(tester);
+    List<Rect> others() => [
+          M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!,
+          tester.getRect(find.text('Let It Happen')),
+          tester.getRect(find.byType(M3PlayPause)),
+          tester.getRect(find.byType(M3WavySeekBar)),
+        ];
+    final before = others();
+    final short = tester.getSize(find.text('it is always around me'));
+
+    player
+      ..words = [LyricsEntry(timeMs: 0, endMs: 60000, text: _longLine)]
+      ..change();
+    await frames(tester);
+    expect(tester.getSize(find.text(_longLine)).height,
+        greaterThan(short.height * 1.8));
+    expect(others(), before);
+  });
+
+  testWidgets('a restored song with no words known leaves no gap for them',
+      (tester) async {
+    final player = await _open(tester, player: _Player()..asked = false);
+    await frames(tester);
+    Rect cover() =>
+        M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!;
+    final quiet = cover();
+    final names = tester.getRect(find.text('Let It Happen'));
+    expect(find.text('it is always around me'), findsNothing);
+
+    // Asked for: the row is back, and nothing jumps into its new place.
+    player
+      ..asked = true
+      ..change();
+    await tester.pump();
+    expect((cover().width - quiet.width).abs(), lessThan(8));
+    expect((tester.getRect(find.text('Let It Happen')).top - names.top).abs(),
+        lessThan(8));
+    await frames(tester);
+    expect(quiet.width, greaterThan(cover().width + 20));
+    expect(tester.getRect(find.text('Let It Happen')).top,
+        lessThan(names.top - 20));
+    expect(find.text('it is always around me'), findsOneWidget);
+  });
+
+  testWidgets('the old title and line are gone before the new ones show',
+      (tester) async {
+    final player = await _open(tester, size: const Size(360, 800));
+    await frames(tester);
+    player
+      ..track = _track('b', 'Nangs')
+      ..words = [LyricsEntry(timeMs: 0, endMs: 60000, text: 'another line')]
+      ..change();
+    const pairs = [
+      ('Let It Happen', 'Nangs'),
+      ('it is always around me', 'another line'),
+    ];
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      for (final (old, next) in pairs) {
+        if (find.text(old).evaluate().isEmpty) continue;
+        final a = _alpha(find.text(old)), b = _alpha(find.text(next));
+        expect(a < .02 || b < .02, isTrue, reason: 'frame $i: $old $a, $next $b');
+      }
+    }
+    await frames(tester);
+    for (final (old, next) in pairs) {
+      expect(find.text(old), findsNothing);
+      expect(_alpha(find.text(next)), 1);
+    }
+  });
 }

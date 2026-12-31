@@ -8,6 +8,7 @@ import '../../models/track.dart';
 import '../../utils/app_image_cache.dart';
 import '../../utils/image_quality_utils.dart';
 import '../components/m3_buttons.dart';
+import '../components/m3_initial_art.dart';
 import '../components/m3_press.dart';
 import '../components/m3_switch.dart';
 import '../components/m3_track_row.dart';
@@ -47,28 +48,17 @@ class M3QueueSizes {
     return 8 + (text < 64 ? 64 : text);
   }
 
-  /// With [detail] as many lines as it takes in [width], up to two.
-  double transition(String? detail, double width) {
-    if (detail == null) return 52;
-    final style = _type.baseline.bodySmall!;
-    final text = TextPainter(
-      text: TextSpan(text: detail, style: style),
-      textScaler: _scaler,
-      textDirection: TextDirection.ltr,
-      maxLines: 2,
-    )..layout(maxWidth: width < 0 ? 0 : width);
-    final height = 52 + text.height.ceilToDouble() + 4;
-    text.dispose();
-    return height;
-  }
+  /// With a line under the chip when it has an [offer] to make.
+  double transition({required bool offer}) =>
+      offer ? 52 + _line(_type.baseline.bodySmall!) + 4 : 52;
 }
 
-/// The picture of a song in a row, or null for the plain note.
-Widget? m3QueueCover(BuildContext context, Track track) {
-  if (track.albumArtUrl.isEmpty) return null;
+/// The picture of a song in a row, its initials where it has none.
+Widget m3QueueCover(BuildContext context, Track track) {
+  if (track.albumArtUrl.isEmpty) return M3InitialArt(text: track.trackName);
   final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
   final scheme = Theme.of(context).colorScheme;
-  Widget blank(BuildContext context, [Object? _, Object? __]) => ColoredBox(
+  Widget blank(BuildContext context) => ColoredBox(
         color: scheme.surfaceContainerHighest,
         child: Icon(Icons.music_note_rounded, color: scheme.onSurfaceVariant),
       );
@@ -77,7 +67,7 @@ Widget? m3QueueCover(BuildContext context, Track track) {
       File(art),
       fit: BoxFit.cover,
       cacheWidth: AppImageCache.thumbnailMemCache,
-      errorBuilder: blank,
+      errorBuilder: (_, __, ___) => M3InitialArt(text: track.trackName),
     );
   }
   return CachedNetworkImage(
@@ -86,7 +76,7 @@ Widget? m3QueueCover(BuildContext context, Track track) {
     memCacheWidth: AppImageCache.thumbnailMemCache,
     memCacheHeight: AppImageCache.thumbnailMemCache,
     placeholder: (context, _) => blank(context),
-    errorWidget: blank,
+    errorWidget: (_, __, ___) => M3InitialArt(text: track.trackName),
   );
 }
 
@@ -330,24 +320,31 @@ class M3QueueAutoplay extends StatelessWidget {
   }
 }
 
-/// How the playing song will meet the next one. A tap steps through off,
-/// crossfade and AutoMix; a long press opens the settings.
+/// How the playing song will meet the next one, in one line. A tap on the chip
+/// steps through off, crossfade and AutoMix, a long press opens the settings,
+/// and the small glyph beside it tells the rest.
 class M3QueueTransition extends StatelessWidget {
   const M3QueueTransition({
     super.key,
     required this.label,
     required this.on,
-    required this.detail,
     required this.onTap,
     required this.onSettings,
+    this.offer,
+    this.onDetails,
     this.onDismiss,
   });
 
   final String label;
   final bool on;
-  final String? detail;
   final VoidCallback onTap;
   final VoidCallback onSettings;
+
+  /// One short line under the chip.
+  final String? offer;
+
+  /// Set where there is more to know than [label] says.
+  final VoidCallback? onDetails;
 
   /// Set while the line is an offer that can be waved away.
   final VoidCallback? onDismiss;
@@ -408,6 +405,12 @@ class M3QueueTransition extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onDetails case final details?)
+                M3IconButton(
+                  icon: Icons.info_outline_rounded,
+                  semanticLabel: 'Transition details',
+                  onPressed: details,
+                ),
               if (onDismiss case final dismiss?)
                 M3IconButton(
                   icon: Icons.close_rounded,
@@ -416,10 +419,10 @@ class M3QueueTransition extends StatelessWidget {
                 ),
             ],
           ),
-          if (detail case final detail?)
+          if (offer case final line?)
             Text(
-              detail,
-              maxLines: 2,
+              line,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type.baseline.bodySmall!
                   .copyWith(color: scheme.onSurfaceVariant),

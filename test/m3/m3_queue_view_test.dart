@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,9 @@ import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/m3/tokens/m3_haptics.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/transition/transition_engine.dart';
+import 'package:music_streaming_app/services/transition/transition_planner.dart';
+import 'package:music_streaming_app/services/transition/transition_settings.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,6 +40,9 @@ class _Fake extends MusicProvider {
   }
 
   Track? now = _song('Now');
+  final mix = ValueNotifier<UpcomingMix?>(null);
+  @override
+  ValueListenable<UpcomingMix?> get upcomingMix => mix;
   List<Track> collection = [];
   List<Track> station = [];
   bool autoplay = true;
@@ -214,6 +221,39 @@ void main() {
         collection: ['C1', 'C2', 'C3'],
         station: ['A1', 'A2', 'A3'],
       );
+
+  testWidgets('the transition is one short line, the rest behind a tap',
+      (tester) async {
+    final music = full();
+    music.transitionSettings
+      ..setStyle(TransitionStyle.automix)
+      ..setEnabled(true);
+    music.mix.value = const UpcomingMix(
+      currentId: 'Now',
+      nextId: 'Q1',
+      durationMs: 200000,
+      kind: PlanKind.beatmatched,
+      reason: '',
+      endAtMs: 8000,
+      incomingRate: 1.02,
+      analysed: true,
+    );
+    await _show(tester, music, size: const Size(360, 640), textScale: 1.3);
+    expect(find.textContaining('Tempo matched'), findsNothing);
+    expect(find.text('AutoMix · on the beat'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.info_outline_rounded));
+    await _settle(tester);
+    expect(find.textContaining('Tempo matched'), findsOneWidget);
+    expect(find.text('Transition settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a song without a cover shows its initials', (tester) async {
+    await _show(tester, _Fake(picks: ['Blue Monday']));
+    expect(
+        find.descendant(of: _row('Blue Monday'), matching: find.text('BM')),
+        findsOneWidget);
+  });
 
   testWidgets('sections in playing order, with their counts', (tester) async {
     await _show(tester, full());

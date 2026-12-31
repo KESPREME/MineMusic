@@ -362,14 +362,17 @@ class RenderM3Group extends RenderBox
         Offset(-width / 2, -_config.height / 2),
       );
       final fill = slot.fill?.value.clamp(0.0, 1.0) ?? 0;
-      context.canvas.drawRRect(
-        rrect.shift(
-            offset + Offset(origin + item.left + slot.inset + moved, top)),
-        Paint()
-          ..color = fill == 0
-              ? slot.color
-              : Color.lerp(slot.color, slot.selectedColor, fill)!,
-      );
+      final color = fill == 0
+          ? slot.color
+          : Color.lerp(slot.color, slot.selectedColor, fill)!;
+      // An empty place has nothing to draw.
+      if (color.a > 0) {
+        context.canvas.drawRRect(
+          rrect.shift(
+              offset + Offset(origin + item.left + slot.inset + moved, top)),
+          Paint()..color = color,
+        );
+      }
       data.shift =
           origin + item.centerX - (data.offset.dx + child.size.width / 2);
       context.paintChild(

@@ -16,6 +16,7 @@ import '../components/m3_dialog.dart';
 import '../components/m3_empty.dart';
 import '../components/m3_snack.dart';
 import '../components/m3_track_row.dart';
+import '../sheets/m3_sheet_parts.dart';
 import '../sheets/m3_song_sheets.dart';
 import '../tokens/m3_haptics.dart';
 import 'm3_queue_list.dart';
@@ -473,6 +474,41 @@ class _M3QueueViewState extends State<M3QueueView> {
     );
   }
 
+  /// What the chip has no room to say, and the way to the settings.
+  void _transitionDetails(
+          TransitionSettings settings, String label, String detail) =>
+      openM3Sheet<void>(
+        context,
+        label: 'Transition details',
+        builder: (sheet, controller) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            M3SheetHeading(label),
+            Flexible(
+              child: M3SheetScroll(
+                controller: controller,
+                children: [
+                  M3SheetGroup(children: [
+                    M3SheetRow(label: detail),
+                    M3SheetRow(
+                      icon: Icons.tune_rounded,
+                      label: 'Transition settings',
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        _openSettings(settings);
+                      },
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+  void _openSettings(TransitionSettings settings) => m3Push<void>(
+      context, M3TransitionsPage(settings: settings));
+
   M3QueueBox _transitionLine(BuildContext context, M3QueueSizes sizes) {
     final music = _music;
     final TransitionSettings settings = music.transitionSettings;
@@ -481,31 +517,25 @@ class _M3QueueViewState extends State<M3QueueView> {
     final described = settings.enabled && upcoming != null
         ? describeUpcoming(upcoming, settings)
         : null;
-    final detail = offer
-        ? 'Crossfade or AutoMix, so one song flows into the next.'
-        : described == null
-            ? null
-            : [described.label, described.detail]
-                .nonNulls
-                .join('. ')
-                .replaceAll('tracks', 'songs');
+    final label = described?.label ?? TransitionChip.label(settings);
+    final detail = described?.detail?.replaceAll('tracks', 'songs');
     return M3QueueBox(
       'transition',
-      // The line's own padding is 20 and 16.
-      height: sizes.transition(
-          detail, MediaQuery.sizeOf(context).width - 36),
+      height: sizes.transition(offer: offer),
       child: M3QueueTransition(
-        label: TransitionChip.label(settings),
+        label: label,
         on: settings.enabled,
-        detail: detail,
+        offer: offer ? 'Let one song flow into the next.' : null,
+        onDetails: detail == null
+            ? null
+            : () => _transitionDetails(settings, label, detail),
         onTap: () {
           final next = TransitionChip.next(settings);
           settings.setStyle(next.style);
           settings.setEnabled(next.enabled);
           if (offer) settings.setTipSeen(true);
         },
-        onSettings: () => m3Push<void>(
-            context, M3TransitionsPage(settings: settings)),
+        onSettings: () => _openSettings(settings),
         onDismiss: offer ? () => settings.setTipSeen(true) : null,
       ),
     );

@@ -33,6 +33,26 @@ class M3GroupButton {
         _squareRadius = null,
         _haptic = M3Haptic.tap;
 
+  /// An empty place of [width]: nothing to see or touch. It keeps the buttons
+  /// around it where they are while one is away.
+  const M3GroupButton.space(double this.width)
+      : icon = null,
+        label = null,
+        semanticLabel = null,
+        onPressed = null,
+        tone = M3Tone.surface,
+        selected = null,
+        inset = 0,
+        shift = null,
+        _face = null,
+        _child = null,
+        _square = null,
+        _squareRadius = null,
+        _haptic = M3Haptic.tap;
+
+  bool get _isSpace =>
+      icon == null && label == null && _face == null && _child == null;
+
   /// A face of its own that also squares up, for the transport row.
   const M3GroupButton._morphing({
     required Widget face,
@@ -221,9 +241,11 @@ class _M3ButtonGroupState extends State<M3ButtonGroup>
           floor: label == null
               ? kMinInteractiveDimension
               : iconSize + M3Corners.small + 2 * side,
-          color: enabled
-              ? button.tone.container(scheme)
-              : m3DisabledContainer(scheme),
+          color: button._isSpace
+              ? Colors.transparent
+              : enabled
+                  ? button.tone.container(scheme)
+                  : m3DisabledContainer(scheme),
           press: _presses[i],
           outline: _outlines[i],
           shape: toggle?.$1 ?? button._square,
@@ -236,6 +258,10 @@ class _M3ButtonGroupState extends State<M3ButtonGroup>
       );
 
       final outline = _outlines[i];
+      if (button._isSpace) {
+        children.add(const SizedBox.shrink());
+        continue;
+      }
       if (button._child case final child?) {
         children.add(child(_presses[i], outline));
         continue;

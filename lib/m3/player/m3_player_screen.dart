@@ -49,6 +49,7 @@ typedef _Shown = ({
   int? sleep,
   String source,
   List<LyricsEntry>? lyrics,
+  bool quiet,
 });
 
 /// The open player. Lives in the player's own navigator, in the colours of the
@@ -109,6 +110,12 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   /// 1 while the song sounds: the cover's shape and size.
   late final M3Spring _play = M3Spring(vsync: this);
 
+  /// 1 while the sung line has its row, 0 while the cover and names have it.
+  late final M3Spring _room = M3Spring(vsync: this);
+
+  /// The names are on the header's side of the way there.
+  final ValueNotifier<bool> _inHeader = ValueNotifier(false);
+
   late final LyricClock _clock = LyricClock(vsync: this);
   LyricClockFeed? _feed;
   final ValueNotifier<Duration> _position = ValueNotifier(Duration.zero);
@@ -131,6 +138,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   @override
   void initState() {
     super.initState();
+    _travel.addListener(() => _inHeader.value = _travel.value >= .5);
     ScreenReader.instance.changes.addListener(_onReader);
     ModalRouteTracker.anyModalOpen.addListener(_onCovered);
     LyricsHiding.instance.addListener(_onHidingSetting);
@@ -177,6 +185,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     _expanded = provider.isPlayerExpanded;
     _position.value = provider.position;
     _play.jumpTo(_sounding(provider) ? 1 : 0);
+    _room.jumpTo(_quiet(provider) ? 0 : 1);
     _feed = LyricClockFeed(clock: _clock, provider: provider)..start();
     _positions = provider.positionStream.listen((at) => _position.value = at);
     _seeks = provider.seekEvents.listen((at) => _position.value = at);
@@ -184,6 +193,13 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   }
 
   static bool _sounding(MusicProvider p) => p.isPlaying || p.isLoadingTrack;
+
+  /// Nothing to say under the names, as for a restored song that was never
+  /// played: no words were asked for, and nothing is about to ask.
+  static bool _quiet(MusicProvider p) =>
+      !_sounding(p) &&
+      !p.isLoadingLyrics &&
+      p.lyricsTrackId != p.currentTrack?.id;
 
   void _onProvider() {
     final provider = _provider!;
@@ -198,6 +214,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     _index = provider.currentIndex;
 
     _play.drive(_sounding(provider) ? 1 : 0, _motion.spatialDefault, _motion);
+    _room.drive(_quiet(provider) ? 0 : 1, _motion.spatialDefault, _motion);
     if (_sounding(provider) != _playing) {
       _playing = _sounding(provider);
       _syncIdle();
@@ -232,9 +249,11 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
       _away,
       _awayFade,
       _play,
+      _room,
     ]) {
       spring.dispose();
     }
+    _inHeader.dispose();
     // The route may outlive this page: take the entry back, after the frame.
     final history = _history, route = _route;
     if (history != null) {
@@ -427,6 +446,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         lyrics: p.lyricsTrackId == track.id && p.hasSyncedLyrics
             ? p.currentLyrics
             : null,
+        quiet: _quiet(p),
       );
     });
     final hasVolume =
@@ -475,7 +495,12 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     );
   }
 
-  Widget _page(BuildContext context, _Shown shown, M3PlayerLayout layout) {
+  Widget _page(BuildContext context, _Shown shown, M3PlayerLayout full) {
+    // Laid out as it will be; what differs is painted over from the other.
+    final bare = full.withoutStrip();
+    final layout = shown.quiet ? bare : full;
+    Rect moving(Rect Function(M3PlayerLayout) of) =>
+        Rect.lerp(of(bare), of(full), _room.value)!;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final song = _view == M3PlayerView.song;
     final sounding = shown.playing || shown.loading;
@@ -587,10 +612,19 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                       rect,
                       _during(
                         (travel) => 1 - travel.abs() * 2,
-                        M3PlayerStrip(
-                          clock: _clock,
-                          lyrics: shown.lyrics,
-                          onTap: () => _show(M3PlayerView.lyrics),
+                        // Once the names are off it.
+                        AnimatedBuilder(
+                          animation: _room,
+                          builder: (context, child) => Opacity(
+                            opacity: ((_room.value - .7) / .3).clamp(0.0, 1.0),
+                            child: child,
+                          ),
+                          child: M3PlayerStrip(
+                            clock: _clock,
+                            lyrics: shown.lyrics,
+                            compact: layout.compact,
+                            onTap: () => _show(M3PlayerView.lyrics),
+                          ),
                         ),
                       ),
                       key: const ValueKey('strip'),
@@ -655,7 +689,8 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
           at(
             layout.cover,
             key: const ValueKey('cover'),
-            _travellingCover(shown, layout, rtl),
+            _travellingCover(
+                shown, layout, rtl, () => moving((l) => l.cover)),
           ),
           at(
             Rect.fromLTWH(
@@ -670,6 +705,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               by: layout.miniNames - layout.names.topLeft,
               scale: M3PlayerLayout.namesScale,
               smallWidth: layout.miniNamesWidth,
+              down: () => moving((l) => l.names).top - layout.names.top,
               rtl: rtl,
               child: M3PlayerNames(
                 track: shown.track,
@@ -677,6 +713,9 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 artistHeight: layout.artistHeight,
                 titleLine: layout.titleLine,
                 artistLine: layout.artistLine,
+                titleLines: layout.titleLines,
+                compact: layout.compact,
+                header: _inHeader,
                 onTitle: shown.track.albumName.isEmpty ||
                         shown.track.albumName == 'Unknown Album'
                     ? null
@@ -695,6 +734,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
             _travelling(
               layout,
               by: layout.miniLike.topLeft - layout.like.topLeft,
+              down: () => moving((l) => l.like).top - layout.like.top,
               rtl: rtl,
               child: M3IconButton(
                 icon: Icons.favorite_border_rounded,
@@ -832,17 +872,19 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   /// it leaves the one with the cover's edge and comes up in the other, so that
   /// it never passes over the cover or the words. With a [smallWidth] it is
   /// text that starts at the cover's edge, and stays clear of that while the
-  /// cover is still larger. Goes away with the header.
+  /// cover is still larger. Goes away with the header. [down] is how far from
+  /// its song place it is painted while the lyric row comes or goes.
   Widget _travelling(
     M3PlayerLayout layout, {
     required Offset by,
     required bool rtl,
     double scale = 1,
     double? smallWidth,
+    required double Function() down,
     required Widget child,
   }) =>
       AnimatedBuilder(
-        animation: Listenable.merge([_travel, _away, _awayFade]),
+        animation: Listenable.merge([_travel, _away, _awayFade, _room]),
         child: child,
         builder: (context, child) {
           final t = _travel.value;
@@ -853,7 +895,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               : (layout.miniCover.bottom - layout.cover.bottom) * t;
           final offset = small
               ? Offset(rtl ? -by.dx : by.dx, by.dy + away)
-              : Offset(0, rise);
+              : Offset(0, rise + down() * (1 - t));
           final shown = small ? (t - .6) / .35 : 1 - t / .35;
           final push = small && t < 1
               ? math.max(
@@ -898,12 +940,15 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
         },
       );
 
-  Widget _travellingCover(_Shown shown, M3PlayerLayout layout, bool rtl) {
+  Widget _travellingCover(_Shown shown, M3PlayerLayout layout, bool rtl,
+      Rect Function() now) {
     final side = math.max(1.0, layout.cover.width);
     final small = layout.miniCover.width / side;
     final by = layout.miniCover.center - layout.cover.center;
-    double scale() =>
-        lerpDouble(0.92 + 0.08 * _play.value, small, _travel.value)!;
+    double scale() => lerpDouble(
+        (0.92 + 0.08 * _play.value) * now().width / side,
+        small,
+        _travel.value)!;
     double corner() => lerpDouble(
           lerpDouble(_pausedCorner, side * _playingCorner, _play.value),
           _smallCorner / small,
@@ -913,14 +958,15 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
     final song = _view == M3PlayerView.song;
 
     return AnimatedBuilder(
-      animation: Listenable.merge([_travel, _play, _away, _awayFade]),
+      animation:
+          Listenable.merge([_travel, _play, _away, _awayFade, _room]),
       child: M3PlayerCover(
         provider: _provider!,
         track: shown.track,
         side: side,
         corner: corner,
         scale: scale,
-        shaping: Listenable.merge([_travel, _play]),
+        shaping: Listenable.merge([_travel, _play, _room]),
         from: (rtl ? -_direction : _direction) * layout.size.width,
         playing: shown.playing,
         canvas: shown.canvas && shown.expanded && song,
@@ -932,8 +978,10 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
       builder: (context, child) {
         final t = _travel.value;
         final away = -layout.header.height * _away.value * t;
+        final off = (now().center - layout.cover.center) * (1 - t);
         return Transform.translate(
-          offset: Offset((rtl ? -by.dx : by.dx) * t, by.dy * t + away),
+          offset: Offset(
+              (rtl ? -by.dx : by.dx) * t + off.dx, by.dy * t + off.dy + away),
           child: Transform.scale(
             scale: scale(),
             child: Opacity(

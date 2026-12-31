@@ -17,6 +17,7 @@ import '../components/m3_dialog.dart';
 import '../components/m3_loading_indicator.dart';
 import '../components/m3_press.dart';
 import '../components/m3_shaped_art.dart';
+import '../components/m3_switch.dart';
 import '../motion/m3_spring_builder.dart';
 import '../shapes/m3_shapes.dart';
 import '../tokens/m3_corners.dart';
@@ -319,6 +320,8 @@ class _M3SongMenuState extends State<M3SongMenu> {
           bool inUpNext,
           _Download download,
           int playlists,
+          bool lofi,
+          bool canvas,
         })>(
       (p) {
         final current = p.currentTrack?.id == track.id;
@@ -330,6 +333,8 @@ class _M3SongMenuState extends State<M3SongMenu> {
               p.upcomingCollection.any((t) => t.id == track.id),
           download: _downloadOf(p, track.id),
           playlists: p.playlistsContaining(track.id).length,
+          lofi: p.isLofiEnabled,
+          canvas: p.animatedCanvasEnabled,
         );
       },
     );
@@ -355,6 +360,8 @@ class _M3SongMenuState extends State<M3SongMenu> {
             controller: widget.controller,
             children: [
               if (plan.tiles.isNotEmpty) _tiles(plan.tiles, watch.download),
+              if (origin == SongSheetOrigin.nowPlaying)
+                _player(watch.lofi, watch.canvas),
               for (final group in [
                 // One group: apart, each is often a single row.
                 [...plan.library, ...plan.navigate],
@@ -374,6 +381,34 @@ class _M3SongMenuState extends State<M3SongMenu> {
         ),
       ],
     );
+  }
+
+  /// How the player plays and looks, offered from the player only.
+  Widget _player(bool lofi, bool canvas) {
+    Widget row(IconData icon, String label, String detail, bool on,
+            void Function(bool) set) =>
+        M3SheetRow(
+          key: ValueKey(label),
+          icon: icon,
+          label: label,
+          subtitle: detail,
+          toggled: on,
+          onTap: () => set(!on),
+          // The row already says it is a switch.
+          trailing: ExcludeSemantics(
+            child: M3Switch(value: on, onChanged: set, semanticLabel: label),
+          ),
+        );
+    return M3SheetGroup(children: [
+      row(Icons.coffee_rounded, 'Lo-fi', 'Slower and a little lower', lofi,
+          (on) => provider.lofi.setEnabled(on)),
+      row(
+          Icons.motion_photos_on_rounded,
+          'Animated cover art',
+          'Plays a looping video cover when a song has one',
+          canvas,
+          (on) => provider.setAnimatedCanvasEnabled(on)),
+    ]);
   }
 
   Widget _header(bool liked, bool playing) {

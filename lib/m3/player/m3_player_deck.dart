@@ -374,7 +374,9 @@ class _Along implements ValueListenable<double> {
   void removeListener(VoidCallback listener) => travel.removeListener(listener);
 }
 
-/// Shuffle, repeat, sleep timer, output, lo-fi and animated cover.
+/// Shuffle, repeat, sleep timer and output; lo-fi and the animated cover too
+/// while they are on, to be turned off where they are seen or heard. Turning
+/// them on is in the song's More sheet.
 class M3PlayerToggles extends StatelessWidget {
   const M3PlayerToggles({
     super.key,
@@ -422,54 +424,68 @@ class M3PlayerToggles extends StatelessWidget {
         );
 
     return LayoutBuilder(
-      builder: (context, box) => M3ButtonGroup(
-        height: M3ButtonSize.small.height,
-        iconSize: M3ButtonSize.small.iconButtonIcon,
-        spread: box.maxWidth,
-        buttons: [
-          toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
-              provider.toggleShuffle),
-          toggle(
-            repeat == RepeatMode.one
-                ? Icons.repeat_one_rounded
-                : Icons.repeat_rounded,
-            switch (repeat) {
-              RepeatMode.off => 'Repeat off',
-              RepeatMode.all => 'Repeat all',
-              RepeatMode.one => 'Repeat one',
-            },
-            repeat != RepeatMode.off,
-            provider.cycleRepeatMode,
-          ),
-          toggle(
-            sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
-            switch (sleep) {
-              null => 'Sleep timer',
-              0 => 'Sleep timer, end of song',
-              final minutes => 'Sleep timer, $minutes minutes',
-            },
-            sleep != null,
-            () => showM3SleepTimerSheet(context),
-          ),
-          // Lit while the sound goes somewhere else than the phone.
-          toggle(
-            _outputIcon(kind),
-            'Output, $name',
-            const {'bluetooth', 'wired', 'usb', 'hdmi'}.contains(kind),
-            () => showM3OutputSheet(context),
-          ),
-          // The two extras leave a very narrow column.
-          if (box.maxWidth >= 6 * kMinInteractiveDimension) ...[
-            toggle(Icons.coffee_rounded, 'Lo-fi', lofi, provider.lofi.toggle),
+      builder: (context, box) {
+        // The extras have a place of their own at each end, empty while off,
+        // so that the other four never move. A very narrow column has no room
+        // to keep them.
+        final keep = box.maxWidth >= 6 * kMinInteractiveDimension;
+        final extra = [
+          if (lofi)
+            toggle(Icons.coffee_rounded, 'Lo-fi', true, provider.lofi.toggle)
+          else if (keep)
+            const M3GroupButton.space(kMinInteractiveDimension),
+          if (canvas)
             toggle(
               Icons.motion_photos_on_rounded,
-              'Animated cover',
-              canvas,
-              () => provider.setAnimatedCanvasEnabled(!canvas),
+              'Animated cover art',
+              true,
+              () => provider.setAnimatedCanvasEnabled(false),
+            )
+          else if (keep)
+            const M3GroupButton.space(kMinInteractiveDimension),
+        ];
+        final first = lofi || keep ? 1 : 0;
+        return M3ButtonGroup(
+          height: M3ButtonSize.small.height,
+          iconSize: M3ButtonSize.small.iconButtonIcon,
+          spread: box.maxWidth,
+          buttons: [
+            ...extra.take(first),
+            toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
+                provider.toggleShuffle),
+            toggle(
+              repeat == RepeatMode.one
+                  ? Icons.repeat_one_rounded
+                  : Icons.repeat_rounded,
+              switch (repeat) {
+                RepeatMode.off => 'Repeat off',
+                RepeatMode.all => 'Repeat all',
+                RepeatMode.one => 'Repeat one',
+              },
+              repeat != RepeatMode.off,
+              provider.cycleRepeatMode,
             ),
+            toggle(
+              sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
+              switch (sleep) {
+                null => 'Sleep timer',
+                0 => 'Sleep timer, end of song',
+                final minutes => 'Sleep timer, $minutes minutes',
+              },
+              sleep != null,
+              () => showM3SleepTimerSheet(context),
+            ),
+            // Lit while the sound goes somewhere else than the phone.
+            toggle(
+              _outputIcon(kind),
+              'Output, $name',
+              const {'bluetooth', 'wired', 'usb', 'hdmi'}.contains(kind),
+              () => showM3OutputSheet(context),
+            ),
+            ...extra.skip(first),
           ],
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -509,8 +525,12 @@ class M3PlayerStrip extends StatefulWidget {
     super.key,
     required this.clock,
     required this.lyrics,
+    required this.compact,
     required this.onTap,
   });
+
+  /// The smaller line, for a small screen with large text.
+  final bool compact;
 
   final LyricClock clock;
 
@@ -591,6 +611,11 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
 
   Widget _row(
       BuildContext context, ColorScheme scheme, String words, String text) {
+    final type = M3Type.of(context).emphasized;
+    final style = (widget.compact ? type.bodyMedium! : type.bodyLarge!)
+        .copyWith(
+            color:
+                words.isEmpty ? scheme.onSurfaceVariant : scheme.primary);
     return M3Press(
       onTap: widget.lyrics == null ? null : widget.onTap,
       semanticLabel: '$text, open lyrics',
@@ -602,17 +627,14 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
           child: M3Swap(
             identity: (_index, text),
             from: const Offset(0, 12),
+            inTurn: true,
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: Text(
                 text,
-                maxLines: 1,
-                softWrap: false,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: M3Type.of(context).emphasized.bodyLarge!.copyWith(
-                    color: words.isEmpty
-                        ? scheme.onSurfaceVariant
-                        : scheme.primary),
+                style: style,
               ),
             ),
           ),
