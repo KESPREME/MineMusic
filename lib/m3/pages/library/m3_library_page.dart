@@ -186,6 +186,7 @@ class _M3LibraryPageState extends State<M3LibraryPage>
         subtitle: 'YouTube Music',
         art: (_) =>
             M3Art(y.thumbnailUrl, icon: Icons.queue_music_rounded),
+        cover: y.thumbnailUrl,
         page: (_) => m3YouTubePlaylistPage(y),
         onMore: () => showM3YouTubeMenu(context, y),
       );
@@ -195,6 +196,7 @@ class _M3LibraryPageState extends State<M3LibraryPage>
         title: t.albumName,
         subtitle: t.artistName,
         art: (_) => M3Art(t.albumArtUrl, icon: Icons.album_rounded),
+        cover: t.albumArtUrl,
         page: (_) => ThemedAlbumDetailScreen(
           albumId: '',
           albumName: t.albumName,
@@ -211,6 +213,7 @@ class _M3LibraryPageState extends State<M3LibraryPage>
       id: 'ar:$name',
       title: name,
       art: (_) => M3Art(image, icon: Icons.person_rounded),
+      cover: image,
       page: (_) => ThemedArtistDetailScreen(
           artistId: '',
           artistName: name,

@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show Uint8List, compute;
 import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import '../../../utils/app_image_cache.dart';
+import '../../../utils/artwork_palette_resolver.dart';
 import '../../../utils/image_quality_utils.dart';
 import '../../../widgets/fallback_network_image.dart';
 import '../../../widgets/picture_flight.dart';
@@ -154,9 +156,22 @@ class M3CoverScope extends StatefulWidget {
   static Future<void> prepare(String url, ImageProvider image) async {
     if (_M3CoverScopeState._seeds.containsKey(url)) return;
     try {
-      await _M3CoverScopeState._readSeed(url, ResizeImage(image, width: 100));
+      await _M3CoverScopeState._readSeed(url, ResizeImage(image, width: _M3CoverScopeState._width));
     } catch (_) {
       // The scope reads it itself, or keeps the colours it has.
+    }
+  }
+
+  @visibleForTesting
+  static bool debugKnows(String url) =>
+      _M3CoverScopeState._seeds.containsKey(url);
+
+  /// Reads the colours of [url] ahead of the page that will take them.
+  static void warm(String url) {
+    if (_M3CoverScopeState._seeds.containsKey(url)) return;
+    final image = m3CardImage(url, width: _M3CoverScopeState._width);
+    if (image != null) {
+      _M3CoverScopeState._readSeed(url, image).ignore();
     }
   }
 
@@ -166,7 +181,11 @@ class M3CoverScope extends StatefulWidget {
 
 class _M3CoverScopeState extends State<M3CoverScope> {
   static final Map<String, _Seed> _seeds = {};
+  static final Map<String, Future<_Seed>> _reading = {};
   static const int _kept = 30;
+
+  /// Small: every pixel is counted.
+  static const int _width = 100;
 
   _Seed? _seed;
   (_Seed, Brightness)? _schemed;
@@ -191,8 +210,7 @@ class _M3CoverScopeState extends State<M3CoverScope> {
       _seed = kept;
       return;
     }
-    // Small: every pixel is counted on the thread that draws.
-    final image = m3CardImage(url, width: 100);
+    final image = m3CardImage(url, width: _width);
     if (image == null) return;
     try {
       final seed = await _readSeed(url, image);
@@ -202,12 +220,29 @@ class _M3CoverScopeState extends State<M3CoverScope> {
     }
   }
 
-  static Future<_Seed> _readSeed(String url, ImageProvider image) async {
-    final palette = await PaletteGenerator.fromImageProvider(image,
-        maximumColorCount: 15);
-    final seed = seedFromPalette(palette.paletteColors);
+  static Future<_Seed> _readSeed(String url, ImageProvider image) =>
+      _reading[url] ??= _count(url, image).whenComplete(() {
+        _reading.remove(url); // block body: must not return a Future
+      });
+
+  // Counted in the background: a page is flying in meanwhile.
+  static Future<_Seed> _count(String url, ImageProvider image) async {
+    final seed = await compute(
+        _seedOf, await ArtworkPaletteResolver.pixelsOf(image));
     if (_seeds.length >= _kept) _seeds.remove(_seeds.keys.first);
     return _seeds[url] = seed;
+  }
+
+  static Future<_Seed> _seedOf((Uint8List, int, int) picture) async {
+    final (rgba, width, height) = picture;
+    final palette = await PaletteGenerator.fromByteData(
+      EncodedImage(
+          rgba.buffer.asByteData(rgba.offsetInBytes, rgba.lengthInBytes),
+          width: width,
+          height: height),
+      maximumColorCount: 15,
+    );
+    return seedFromPalette(palette.paletteColors);
   }
 
   @override

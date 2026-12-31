@@ -232,6 +232,33 @@ void main() {
       entrance.dispose();
     });
 
+    testWidgets('the colours are painted on the way in, and built for after it', (tester) async {
+      late Completer<ArtworkPalette> ask;
+      DetailPalette.debugResolve = (url) => (ask = Completer<ArtworkPalette>()).future;
+      final entrance = RouteEntrance();
+      final palette = DetailPalette(entrance);
+      var painted = 0, built = 0;
+      palette
+        ..addListener(() => painted++)
+        ..built(() => built++);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(navigatorKey: navigator, home: const SizedBox()));
+      navigator.currentState!.push(MaterialPageRoute<void>(builder: (context) {
+        entrance.attach(context);
+        return const SizedBox();
+      }));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      palette.show('cover');
+      ask.complete(ArtworkPaletteResolver.fromColors(Colors.green));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect((painted, built), (1, 0));
+      await tester.pumpAndSettle();
+      expect((painted, built), (1, 1));
+      palette.dispose();
+      entrance.dispose();
+    });
+
     testWidgets('the colours of an older picture never land over a newer one', (tester) async {
       final asks = <String, Completer<ArtworkPalette>>{};
       DetailPalette.debugResolve = (url) => (asks[url] = Completer<ArtworkPalette>()).future;

@@ -19,6 +19,7 @@ class M3Collection {
     required this.title,
     this.subtitle,
     required this.art,
+    this.cover,
     required this.page,
     this.round = false,
     this.current = false,
@@ -33,6 +34,9 @@ class M3Collection {
 
   /// Fills whatever square it is given.
   final WidgetBuilder art;
+
+  /// Where [art] comes from, if the page takes its colours from it.
+  final String? cover;
   final WidgetBuilder page;
 
   /// An artist.
@@ -115,6 +119,7 @@ class _Row extends StatelessWidget {
   Widget build(BuildContext context) => M3Open(
         page: item.page,
         picture: item.art,
+        cover: item.cover,
         corner: _cornerOf(item, 48),
         builder: (context, open) => M3TrackRow(
           title: item.title,
@@ -164,6 +169,7 @@ class M3CollectionCard extends StatelessWidget {
     return M3Open(
       page: item.page,
       picture: item.art,
+      cover: item.cover,
       corner: corner,
       builder: (context, open) => M3Press(
         onTap: open,

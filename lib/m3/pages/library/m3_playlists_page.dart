@@ -172,6 +172,7 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
         title: y.title,
         subtitle: 'YouTube Music',
         art: (_) => M3Art(y.thumbnailUrl, icon: Icons.queue_music_rounded),
+        cover: y.thumbnailUrl,
         page: (_) => m3YouTubePlaylistPage(y),
         onMore: () => showM3YouTubeMenu(context, y),
       );

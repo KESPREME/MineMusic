@@ -624,6 +624,7 @@ class _Latest extends StatelessWidget {
       child: M3Open(
         corner: M3Corners.extraLarge,
         page: (_) => m3ShelfTarget(item, artistName),
+        cover: item.imageUrl,
         picture: item.imageUrl.isEmpty
             ? null
             : (_) => M3CoverImage(item.imageUrl),

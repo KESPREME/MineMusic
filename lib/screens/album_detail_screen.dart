@@ -141,7 +141,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     final cached = widget.cachedTracks;
     _palette.show(widget.albumImage ?? (cached != null && cached.isNotEmpty ? cached.first.albumArtUrl : null));
     _colours = DetailPaletteFade(_palette, this);
-    _palette.addListener(_onPalette);
+    _palette.built(_onPalette);
     _scrollController.addListener(_onScroll);
     _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
 

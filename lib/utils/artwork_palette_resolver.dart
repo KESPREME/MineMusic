@@ -139,11 +139,14 @@ class ArtworkPaletteResolver {
   }
 
   /// The picture's RGBA bytes, [_kDecodeWidth] wide (never scaled up).
-  static Future<(Uint8List, int, int)> _decodeSmall(String imageUrl) async {
-    final provider = ResizeImage(
-      debugProvider?.call(imageUrl) ?? CachedNetworkImageProvider(imageUrl),
-      width: _kDecodeWidth,
-    );
+  static Future<(Uint8List, int, int)> _decodeSmall(String imageUrl) =>
+      pixelsOf(ResizeImage(
+        debugProvider?.call(imageUrl) ?? CachedNetworkImageProvider(imageUrl),
+        width: _kDecodeWidth,
+      ));
+
+  /// The RGBA bytes of [provider]'s picture, for a background isolate to count.
+  static Future<(Uint8List, int, int)> pixelsOf(ImageProvider provider) async {
     final stream = provider.resolve(ImageConfiguration.empty);
     final loaded = Completer<ImageInfo>();
     final listener = ImageStreamListener(
@@ -163,7 +166,7 @@ class ArtworkPaletteResolver {
       final info = await loaded.future.timeout(_kLoadTimeout);
       try {
         final data = await info.image.toByteData();
-        if (data == null) throw StateError('No pixels for $imageUrl');
+        if (data == null) throw StateError('No pixels for $provider');
         return (
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
           info.image.width,

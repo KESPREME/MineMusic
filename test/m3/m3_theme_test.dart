@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/core/navigation/back_gesture.dart';
 import 'package:music_streaming_app/m3/theme/m3_theme.dart';
 import 'package:music_streaming_app/m3/tokens/m3_color.dart';
 import 'package:music_streaming_app/m3/tokens/m3_corners.dart';
@@ -68,7 +69,8 @@ void main() {
     test('predictive back on Android', () {
       final t = M3Theme.build(scheme: red, black: false);
       expect(t.pageTransitionsTheme.builders[TargetPlatform.android],
-          isA<PredictiveBackPageTransitionsBuilder>());
+          isA<OwnedBackTransitionsBuilder>().having((b) => b.inner,
+              'inner', isA<PredictiveBackPageTransitionsBuilder>()));
     });
 
     test('type comes from M3Type', () {

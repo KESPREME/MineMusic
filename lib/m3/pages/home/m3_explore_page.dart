@@ -335,10 +335,39 @@ class _ReleasesState extends State<_Releases> {
 
   Widget _art(Track t) => M3Art(t.albumArtUrl, icon: Icons.album_rounded);
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _label(BuildContext context, Track t) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(M3Corners.medium),
+      ),
+      child: Padding(
+        padding:
+            const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(t.trackName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.emphasized.titleSmall!
+                    .copyWith(color: scheme.onSurface)),
+            Text(t.artistName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.baseline.bodySmall!
+                    .copyWith(color: scheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final releases = widget.releases;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -367,36 +396,19 @@ class _ReleasesState extends State<_Releases> {
                     image: t.albumArtUrl,
                     artist: t.artistName),
                 picture: (_) => _art(t),
+                cover: t.albumArtUrl,
+                caption: (context) => Padding(
+                  padding: const EdgeInsets.all(kM3CarouselLabelInset),
+                  child: Align(
+                    alignment: AlignmentDirectional.bottomStart,
+                    child: _label(context, t),
+                  ),
+                ),
                 corner: M3Corners.extraLarge,
                 builder: (context, open) => art,
               );
             },
-            labelBuilder: (context, i) => DecoratedBox(
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(M3Corners.medium),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(releases[i].trackName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.emphasized.titleSmall!
-                            .copyWith(color: scheme.onSurface)),
-                    Text(releases[i].artistName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.baseline.bodySmall!
-                            .copyWith(color: scheme.onSurfaceVariant)),
-                  ],
-                ),
-              ),
-            ),
+            labelBuilder: (context, i) => _label(context, releases[i]),
           ),
         ),
       ],

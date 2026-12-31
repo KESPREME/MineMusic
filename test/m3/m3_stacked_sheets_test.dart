@@ -299,6 +299,22 @@ void main() {
     expect(_sheet(tester, 0), rest);
   });
 
+  testWidgets('no half title above one a little shorter', (tester) async {
+    for (final (lower, whole) in [(320.0, false), (380.0, false), (430.0, true)]) {
+      await _host(tester, [lower, 300]);
+      final rest = _sheet(tester, 0);
+      await _next(tester, 0);
+      final upper = _sheet(tester, 1).top;
+      expect(_sheet(tester, 0).top,
+          closeTo((whole ? rest.top : upper) - _lift * _w, 0.7),
+          reason: '$lower');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_sheet(tester, 0), rest);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('with no room above the taller one it is simply covered',
       (tester) async {
     await _host(tester, [200, 2000]);
@@ -366,12 +382,13 @@ void main() {
   });
 
   testWidgets('360x640 with large text', (tester) async {
-    await _host(tester, [400, 300],
+    await _host(tester, [380, 300],
         size: const Size(360, 640), textScale: 1.3);
-    final rest = _sheet(tester, 0);
     await _next(tester, 0);
     expect(tester.takeException(), isNull);
-    expect(_sheet(tester, 0).top, closeTo(rest.top - _lift * 360, 0.7));
+    // Taller by less than its own title: down to an edge.
+    expect(_sheet(tester, 0).top,
+        closeTo(_sheet(tester, 1).top - _lift * 360, 0.7));
   });
 
   testWidgets('360x640 with large text, right to left', (tester) async {

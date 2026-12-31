@@ -52,6 +52,7 @@ import '../core/navigation/root_navigator.dart';
 import '../core/navigation/glass_picture_flight.dart';
 import '../widgets/picture_flight.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/artwork_palette_resolver.dart';
 import '../utils/read_signature.dart';
 import '../widgets/art_placeholder.dart';
 
@@ -430,6 +431,10 @@ Widget _pictureSource(
                 memCacheWidth: width,
                 fadeInDuration: Duration.zero,
               ),
+      // The page's colours are read as the finger comes down.
+      onTouch: url.isEmpty
+          ? null
+          : () => ArtworkPaletteResolver.resolve(url).ignore(),
       builder: (context, source) => builder(source),
     );
 

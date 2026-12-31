@@ -146,7 +146,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     _resolvedArtistImage = widget.artistImage;
     _palette.show(widget.artistImage);
     _colours = DetailPaletteFade(_palette, this);
-    _palette.addListener(_onPalette);
+    _palette.built(_onPalette);
     _reconnect = ReconnectListener(context.read<MusicProvider>(), _onReconnect);
     _loader.load();
   }

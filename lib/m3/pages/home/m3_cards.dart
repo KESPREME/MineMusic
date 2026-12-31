@@ -118,6 +118,7 @@ class M3Card extends StatelessWidget {
         ? _body(context, onTap)
         : M3Open(
             page: page,
+            cover: url,
             // Without a picture nothing flies.
             picture: cover == null && url.isEmpty ? null : _picture,
             corner: corner,
@@ -259,6 +260,7 @@ class M3ArtistPortrait extends StatelessWidget {
           ? body(onOpen)
           : M3Open(
               page: page,
+              cover: imageUrl,
               corner: size / 2,
               picture: m3ShapedPicture(image, size),
               builder: (context, open) => body(() => m3OpenOnce(() {

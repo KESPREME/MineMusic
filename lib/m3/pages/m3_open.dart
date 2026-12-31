@@ -10,6 +10,7 @@ import '../motion/m3_spring.dart';
 import '../shapes/m3_shapes.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
+import 'detail/m3_detail_art.dart' show M3CoverScope;
 
 /// A tile that opens its page.
 ///
@@ -32,6 +33,8 @@ class M3Open extends StatefulWidget {
     required this.page,
     required this.builder,
     this.picture,
+    this.cover,
+    this.caption,
     this.corner = M3Corners.large,
   });
 
@@ -40,6 +43,15 @@ class M3Open extends StatefulWidget {
 
   /// What the tile shows, to fill any size, from the same cache entry.
   final WidgetBuilder? picture;
+
+  /// Where the picture comes from, if the page takes its colours from it. They
+  /// are read as the finger comes down, so that the page has them from its
+  /// first frame.
+  final String? cover;
+
+  /// What lies on the tile's picture, laid out over the whole of it. It leaves
+  /// with the picture and is back as that lands.
+  final WidgetBuilder? caption;
 
   /// The picture's corner radius.
   final double corner;
@@ -77,6 +89,11 @@ class M3OpenState extends State<M3Open> {
   Widget build(BuildContext context) => PictureSource(
         picture: widget.picture,
         corner: widget.corner,
+        caption: widget.caption,
+        onTouch: switch (widget.cover) {
+          final url? when url.isNotEmpty => () => M3CoverScope.warm(url),
+          _ => null,
+        },
         builder: (context, source) {
           _source = source;
           return PictureWhole(
@@ -468,14 +485,19 @@ class M3PageFlight extends PictureFlight {
 
   /// Each part sets off the next: the colour under way, the title near the
   /// end of it and once the list is gone from behind, what lies on the picture
-  /// once it has landed.
+  /// as it lands.
   void _advance() {
     if (!_left) {
       final at = travel;
       if (at >= .4) _to(_tone, 1, _route.motion.effectsSlow);
       if (at >= .85 && _dim.value >= .95) _show(kStageTitle);
-      if (_progress.isCompleted) _show(kStageOverPicture);
-      if (_fades[kStageTitle].value >= .3) _show(kStageButtons);
+      // Close enough to landing not to be seen moving over the picture, so
+      // that a name on it comes before the buttons under it.
+      if (at >= .96 && _dim.value >= .95) _show(kStageOverPicture);
+      if (_fades[kStageTitle].value >= .3 &&
+          _fades[kStageOverPicture].value >= .3) {
+        _show(kStageButtons);
+      }
       if (_fades[kStageButtons].value >= .3) _show(kStageRows);
     } else if (_fades.every((fade) => fade.value <= .2)) {
       // Details first: the ground lifts off the list once they are gone, so

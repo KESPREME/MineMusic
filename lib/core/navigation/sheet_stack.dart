@@ -6,6 +6,7 @@
 // screen, so a drag, the back gesture and the spring hold it anywhere.
 
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -14,6 +15,10 @@ import 'package:flutter/scheduler.dart';
 /// One step back: how much smaller, how far up (in screen widths) and how much
 /// darker.
 const double _shrink = 0.064, _rise = 0.033, _darken = 0.31;
+
+/// The head of a sheet: its handle, picture and title. Less of it than this
+/// above a taller sheet would cut a title in half.
+const double _head = 96, _headFade = 16;
 
 /// How strong the shadow round an opaque sheet behind is.
 const double _edgeAlpha = 0.22;
@@ -455,7 +460,15 @@ class _RenderStepBack extends RenderProxyBox {
     final step = _rise *
         _config.screenWidth *
         (_steps - over._depth).clamp(0.0, 1.0);
-    var to = math.min(top, over._raised(over._floor - over._restHeight)) - step;
+    final upper = over._raised(over._floor - over._restHeight);
+    // A sheet only a little taller than the one over it goes down to an edge
+    // like any other, rather than show half a title.
+    final peek = upper - top;
+    var to = peek <= 0 || peek >= _head + _headFade
+        ? math.min(top, upper) - step
+        : lerpDouble(
+            upper, top, ((peek - _head) / _headFade).clamp(0.0, 1.0))! -
+            step;
     if (to < _config.statusBar) to = top - step;
     return top + showing * (to - top);
   }

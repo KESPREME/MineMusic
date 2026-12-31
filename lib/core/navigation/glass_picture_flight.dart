@@ -200,7 +200,8 @@ class GlassPageFlight extends PictureFlight {
       case kStageGround:
         return (_between(.3, .75), 0);
       case kStageOverPicture:
-        return (_between(.55, .85), 0);
+        // The shade is there before the words that need it.
+        return (_between(.5, .78), 0);
       case kStageTitle || kStageButtons:
         final shown = _between(.55, .88);
         return (shown, risen(shown));

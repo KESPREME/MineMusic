@@ -73,6 +73,7 @@ class M3ShelfCard extends StatelessWidget {
           M3Open(
             corner: corner,
             page: (_) => m3ShelfTarget(item, artistName),
+            cover: item.imageUrl,
             picture: item.imageUrl.isEmpty
                 ? null
                 : (_) => M3CoverImage(item.imageUrl),

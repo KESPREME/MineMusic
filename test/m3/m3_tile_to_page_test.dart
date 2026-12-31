@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/m3/pages/detail/m3_detail_art.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_detail_frame.dart';
 import 'package:music_streaming_app/m3/pages/m3_open.dart';
 import 'package:music_streaming_app/m3/theme/m3_theme.dart';
@@ -83,8 +85,14 @@ ImageProvider? _now;
 
 const _caption = Key('caption');
 
+/// What lies on the tile's picture, and where it comes from.
+WidgetBuilder? _over;
+String? _url;
+
 Widget _tile(int i) => M3Open(
       corner: 16,
+      caption: _over,
+      cover: _url,
       page: (_) => const _Page(),
       picture: (_) => _cropped ? _photo : const ColoredBox(color: _paint),
       builder: (context, open) {
@@ -366,6 +374,115 @@ void main() {
     expect(await _spread(tester, button), lessThan(8), reason: 'not yet there');
     await _frames(tester);
     expect(await _spread(tester, button), greaterThan(40), reason: 'there now');
+  });
+
+  testWidgets('a name on a wide picture is there before the buttons',
+      (tester) async {
+    _cropped = true;
+    addTearDown(() => _cropped = false);
+    await _pump(tester);
+    await _open(tester);
+    final flight = _route(tester).flight;
+    var seen = false;
+    for (var i = 0; i < 90; i++) {
+      final over = flight.stage(kStageOverPicture).$1;
+      final buttons = flight.stage(kStageButtons).$1;
+      if (buttons < .9) expect(over, greaterThanOrEqualTo(buttons));
+      if (over > 0 && over < 1) {
+        seen = true;
+        expect(flight.travel, greaterThan(.95));
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(seen, isTrue);
+  });
+
+  testWidgets('what lies on the tile\'s picture fades with it, and is back as '
+      'it lands', (tester) async {
+    const ink = Key('over');
+    _over = (_) => const Align(
+          alignment: Alignment.bottomLeft,
+          child: SizedBox(
+              key: ink,
+              width: 60,
+              height: 20,
+              child: ColoredBox(color: Color(0xFF00FF00))),
+        );
+    addTearDown(() => _over = null);
+    await _pump(tester);
+    final tile = tester.getRect(find.byKey(const Key('art0')));
+    await _open(tester);
+
+    Future<int> green(Offset at) async {
+      late int value;
+      await tester.runAsync(() async {
+        final image = await (_screen.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary)
+            .toImage();
+        final bytes = (await image.toByteData())!;
+        value = bytes.getUint8(
+            (at.dy.floor() * image.width + at.dx.floor()) * 4 + 1);
+        image.dispose();
+      });
+      return value;
+    }
+
+    // From the foot of the picture, wherever that is.
+    Future<int> at(double t) async {
+      await _at(tester, t);
+      return green(
+          _flyer(tester).window!.outerRect.bottomLeft + const Offset(30, -10));
+    }
+
+    await _at(tester, 0.001);
+    expect(_flyer(tester).window!.outerRect.bottomLeft.dy,
+        closeTo(tile.bottom, 1));
+    expect(await at(.001), greaterThan(240));
+    expect(await at(.12), inExclusiveRange(40, 220));
+    expect(await at(.3), lessThan(30));
+    await _frames(tester);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(await at(.3), lessThan(30));
+    expect(await at(.12), inExclusiveRange(40, 220));
+    await _frames(tester);
+  });
+
+  testWidgets('its colours are read as the finger comes down', (tester) async {
+    late File file;
+    await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+          .drawPaint(Paint()..color = const Color(0xFF20A040));
+      final image = await recorder.endRecording().toImage(40, 40);
+      final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      final dir = await Directory.systemTemp.createTemp('m3warm');
+      file = File('${dir.path}/cover.png')
+        ..writeAsBytesSync(png.buffer.asUint8List());
+    });
+    _url = file.path;
+    addTearDown(() {
+      _url = null;
+      try {
+        file.parent.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Windows may still hold it: the system's own folder is cleared.
+      }
+    });
+    await _pump(tester);
+    expect(M3CoverScope.debugKnows(_url!), isFalse);
+
+    final finger = await tester
+        .startGesture(tester.getCenter(find.byKey(const Key('art0'))));
+    // Decoding and counting run outside the test's clock.
+    for (var i = 0; i < 100 && !M3CoverScope.debugKnows(_url!); i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(M3CoverScope.debugKnows(_url!), isTrue);
+    await finger.cancel();
   });
 
   testWidgets('the tile is back in its place afterwards', (tester) async {

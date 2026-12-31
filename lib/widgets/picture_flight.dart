@@ -48,7 +48,8 @@ const int kStageRows = 3;
 /// paint time; [changed] says they may be different.
 abstract class PictureFlight extends ChangeNotifier {
   PictureFlight({required this.source, this.themes})
-      : side = source.place()?.rect.longestSide ?? 0;
+      : side = source.place()?.rect.longestSide ?? 0,
+        tile = source.place()?.window.outerRect.size ?? Size.zero;
 
   /// The tile it started from.
   final PictureSourceState source;
@@ -59,6 +60,10 @@ abstract class PictureFlight extends ChangeNotifier {
   /// The tile's size at the tap. The copy is laid out at it, so that what
   /// stands in for a missing picture looks as it did.
   final double side;
+
+  /// How much of the tile's picture showed at the tap: what its caption is
+  /// laid out over.
+  final Size tile;
 
   /// The header's picture, once the page has built one.
   RenderBox? target;
@@ -165,6 +170,8 @@ class PictureSource extends StatefulWidget {
     super.key,
     this.picture,
     this.corner = 0,
+    this.caption,
+    this.onTouch,
     required this.builder,
   });
 
@@ -173,6 +180,13 @@ class PictureSource extends StatefulWidget {
 
   /// The corner radius of the picture, where no [PictureTile] says otherwise.
   final double corner;
+
+  /// What lies on the picture, laid out over the whole of it. It fades as the
+  /// picture leaves and is there again as it lands.
+  final WidgetBuilder? caption;
+
+  /// A finger has come down on the tile: it may be about to open.
+  final VoidCallback? onTouch;
 
   final Widget Function(BuildContext context, PictureSourceState source)
       builder;
@@ -187,14 +201,17 @@ class PictureSourceState extends State<PictureSource> {
   PictureFlight? _flight;
   TilePlace? _last;
   late WidgetBuilder? _picture = widget.picture;
+  late WidgetBuilder? _caption = widget.caption;
 
   /// Kept once the tile has gone.
   WidgetBuilder? get picture => _picture;
+  WidgetBuilder? get caption => _caption;
 
   @override
   void didUpdateWidget(PictureSource oldWidget) {
     super.didUpdateWidget(oldWidget);
     _picture = widget.picture;
+    _caption = widget.caption;
   }
 
   /// The page this tile opens is [flight]'s; null when it has closed.
@@ -268,7 +285,11 @@ class PictureSourceState extends State<PictureSource> {
   @override
   Widget build(BuildContext context) => _Source(
         state: this,
-        child: Builder(builder: (context) => widget.builder(context, this)),
+        child: Listener(
+          onPointerDown:
+              widget.onTouch == null ? null : (_) => widget.onTouch!(),
+          child: Builder(builder: (context) => widget.builder(context, this)),
+        ),
       );
 }
 
@@ -521,7 +542,8 @@ class FlyingPicture extends StatelessWidget {
               final sharp = flight.sharp;
               Widget child = Builder(builder: picture);
               child = flight.themes?.wrap(child) ?? child;
-              return _Flyer(
+              final caption = flight.source.caption;
+              final copy = _Flyer(
                 flight: flight,
                 child: RepaintBoundary(
                   child: Stack(
@@ -545,10 +567,98 @@ class FlyingPicture extends StatelessWidget {
                   ),
                 ),
               );
+              if (caption == null) return copy;
+              Widget over = Builder(builder: caption);
+              over = flight.themes?.wrap(over) ?? over;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  copy,
+                  _Caption(flight: flight, child: RepaintBoundary(child: over)),
+                ],
+              );
             },
           ),
         ),
       );
+}
+
+/// What lay on the tile's picture, at the foot of the copy.
+class _Caption extends SingleChildRenderObjectWidget {
+  const _Caption({required this.flight, super.child});
+
+  final PictureFlight flight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCaption(flight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderCaption renderObject) =>
+      renderObject.flight = flight;
+}
+
+class _RenderCaption extends RenderProxyBox {
+  _RenderCaption(this._flight);
+
+  PictureFlight _flight;
+  final _fade = LayerHandle<OpacityLayer>();
+
+  set flight(PictureFlight value) {
+    if (identical(value, _flight)) return;
+    if (attached) _flight.removeListener(markNeedsPaint);
+    _flight = value;
+    if (attached) _flight.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _flight.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _flight.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => child != null;
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() => child?.layout(BoxConstraints.tight(_flight.tile));
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final now = _flight.now();
+    final alpha =
+        ((1 - flightSpan(_flight.travel, 0, .25)) * 255).round();
+    if (child == null || now == null || alpha == 0) {
+      _fade.layer = null;
+      return;
+    }
+    final foot = globalToLocal(now.window.outerRect.bottomLeft);
+    _fade.layer = context.pushOpacity(
+        offset + foot - Offset(0, _flight.tile.height), alpha, super.paint,
+        oldLayer: _fade.layer);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) => false;
+
+  @override
+  void dispose() {
+    _fade.layer = null;
+    super.dispose();
+  }
 }
 
 /// The header's photo over the tile's, as much of it as the flight says.

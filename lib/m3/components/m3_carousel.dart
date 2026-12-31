@@ -21,7 +21,9 @@ enum M3CarouselLayout {
 
 const double _gap = 8;
 const double _small = 56;
-const double _labelInset = 12;
+
+/// From the edges of an item to its label.
+const double kM3CarouselLabelInset = 12;
 
 /// How much wider than its largest mask an image is: the room it moves in.
 const double _overscan = 0.08;
@@ -598,8 +600,8 @@ class _RenderMask extends RenderBox
 
   Offset get _labelAt {
     final box = _label!.size;
-    return Offset(_rtl ? width - _labelInset - box.width : _labelInset,
-        size.height - _labelInset - box.height);
+    return Offset(_rtl ? width - kM3CarouselLabelInset - box.width : kM3CarouselLabelInset,
+        size.height - kM3CarouselLabelInset - box.height);
   }
 
   @override
@@ -621,7 +623,7 @@ class _RenderMask extends RenderBox
         parentUsesSize: true);
     _label?.layout(
         BoxConstraints(
-            maxWidth: math.max(0, size.width - 2 * _labelInset),
+            maxWidth: math.max(0, size.width - 2 * kM3CarouselLabelInset),
             maxHeight: size.height),
         parentUsesSize: true);
   }

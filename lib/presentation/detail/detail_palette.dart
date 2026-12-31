@@ -10,8 +10,9 @@ import 'detail_page_loader.dart';
 /// The colours of a detail page: those of the newest picture asked for.
 ///
 /// A palette already in the cache is taken at once. One that has to be read from
-/// the picture waits for the page to arrive, and is dropped if another picture
-/// was asked for meanwhile.
+/// the picture is dropped if another picture was asked for meanwhile. It does
+/// not wait for the page to arrive: what paints by it (the ground, the wash)
+/// takes it on the way in. What has to be built again for it waits, by [built].
 class DetailPalette extends ChangeNotifier {
   DetailPalette(this._entrance);
 
@@ -32,6 +33,24 @@ class DetailPalette extends ChangeNotifier {
   );
 
   final RouteEntrance _entrance;
+
+  /// Calls [rebuild] for new colours: at once, or as the page arrives if it is
+  /// still on its way.
+  void built(VoidCallback rebuild) {
+    addListener(() {
+      if (_entrance.arrived) {
+        rebuild();
+      } else if (!_waiting) {
+        _waiting = true;
+        _entrance.done.then((_) {
+          _waiting = false;
+          if (!_disposed) rebuild();
+        });
+      }
+    });
+  }
+
+  bool _waiting = false;
   ArtworkPalette _value = neutral;
   String? _url;
   int _generation = 0;
@@ -49,8 +68,7 @@ class DetailPalette extends ChangeNotifier {
       _set(cached);
       return;
     }
-    (debugResolve ?? ArtworkPaletteResolver.resolve)(url).then((palette) async {
-      await _entrance.done;
+    (debugResolve ?? ArtworkPaletteResolver.resolve)(url).then((palette) {
       if (_disposed || generation != _generation) return;
       // The resolver's answer for a picture it could not read: keep the colours
       // on screen, and ask again if this picture is shown again.
