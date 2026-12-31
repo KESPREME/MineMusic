@@ -203,6 +203,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('let go at rest, a third of a page turns it and a tenth does not',
+      (tester) async {
+    final music = _Music(FakeAudio());
+    final feed = await open(tester, music);
+    final height = tester.getSize(find.byType(PageView)).height;
+    Future<void> drag(double pages) async {
+      final finger = await tester.startGesture(
+          tester.getCenter(find.byType(PageView)) + Offset(0, height / 4));
+      for (var i = 0; i < 10; i++) {
+        await finger.moveBy(Offset(0, -pages * height / 10));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      await finger.up(timeStamp: const Duration(seconds: 5));
+      await frames(tester);
+    }
+
+    await drag(0.1);
+    expect(at(feed), 0);
+    expect(page(tester), 0);
+    await drag(0.33);
+    expect(at(feed), 1);
+    expect(page(tester), 1);
+    await drag(-0.33);
+    expect(at(feed), 0);
+    expect(page(tester), 0);
+  });
+
   testWidgets('moves on when the song ends, is skipped or the player does',
       (tester) async {
     final music = _Music(FakeAudio());

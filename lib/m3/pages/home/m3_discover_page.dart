@@ -557,7 +557,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                   key: ValueKey(session.sessionId),
                   controller: pages,
                   scrollDirection: Axis.vertical,
-                  physics: _Landing(spring),
+                  // The landing is the physics' own (see [_Landing]).
+                  pageSnapping: false,
+                  physics: _Landing(spring, () => _landed),
                   // The neighbours are built, so that they are ready.
                   allowImplicitScrolling: true,
                   onPageChanged: _crossed,
@@ -620,15 +622,40 @@ class _Turn extends BallisticScrollActivity {
 }
 
 /// Pages that land on the theme's spring.
-class _Landing extends ScrollPhysics {
-  const _Landing(this.landing, {super.parent});
+class _Landing extends PageScrollPhysics {
+  const _Landing(this.landing, this.settled, {super.parent});
 
   final SpringDescription landing;
+
+  /// The page the feed rests on. A finger that stops before it lifts leaves no
+  /// speed to go by; then having moved that page by [_turn] is enough to leave
+  /// it, instead of half of it.
+  final int Function() settled;
+
+  static const double _turn = 0.2;
+
+  @override
+  Simulation? createBallisticSimulation(
+      ScrollMetrics position, double velocity) {
+    final tolerance = toleranceFor(position);
+    final extent = position.viewportDimension;
+    final moved = extent <= 0 ? 0.0 : position.pixels / extent - settled();
+    if (velocity.abs() > tolerance.velocity ||
+        moved.abs() < _turn ||
+        moved.abs() >= 0.5 ||
+        position.outOfRange) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final target = ((settled() + moved.sign) * extent)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    return ScrollSpringSimulation(spring, position.pixels, target, velocity,
+        tolerance: tolerance);
+  }
 
   @override
   SpringDescription get spring => landing;
 
   @override
   _Landing applyTo(ScrollPhysics? ancestor) =>
-      _Landing(landing, parent: buildParent(ancestor));
+      _Landing(landing, settled, parent: buildParent(ancestor));
 }
