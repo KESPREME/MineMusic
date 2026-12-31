@@ -86,6 +86,7 @@ class M3MiniBar extends StatelessWidget {
         spring: motion.spatialDefault,
         reduced: motion.reduced,
         off: fold?.folded,
+        sunk: fold?.sunk,
         onPull: (dy) => PlayerDock.instance.onPull?.call(dy),
         onPullEnd: (v) => PlayerDock.instance.onPullEnd?.call(v),
         onDismissed: () => showM3Snack(

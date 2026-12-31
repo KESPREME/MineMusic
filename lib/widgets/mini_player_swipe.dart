@@ -19,8 +19,12 @@ class MiniPlayerSwipe extends StatefulWidget {
     required this.onPullEnd,
     required this.onDismissed,
     this.off,
+    this.sunk,
     required this.child,
   });
+
+  /// Told how far down the bar is, for what stands behind it.
+  final ValueNotifier<double>? sunk;
 
   /// True while the bar is something a swipe should not move.
   final ValueListenable<bool>? off;
@@ -65,7 +69,11 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
     super.initState();
     MiniPlayerVisibility.instance.addListener(_onBar);
     widget.off?.addListener(_onOff);
+    widget.sunk?.value = 0;
+    _y.addListener(_onSink);
   }
+
+  void _onSink() => widget.sunk?.value = math.max(0, _y.value);
 
   @override
   void didUpdateWidget(MiniPlayerSwipe oldWidget) {

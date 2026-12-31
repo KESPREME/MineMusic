@@ -15,6 +15,9 @@ class M3Fold {
   /// 0 the full strip and bar, 1 folded. Runs a little past both ends.
   final M3Spring t;
 
+  /// How far a swipe has taken the mini player down.
+  final ValueNotifier<double> sunk = ValueNotifier(0);
+
   /// Past the middle: the badge takes the touches and is what is said.
   final ValueNotifier<bool> folded = ValueNotifier(false);
 
@@ -71,7 +74,10 @@ class M3Fold {
   static M3Fold? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<M3FoldScope>()?.fold;
 
-  void dispose() => folded.dispose();
+  void dispose() {
+    folded.dispose();
+    sunk.dispose();
+  }
 }
 
 class M3FoldScope extends InheritedWidget {

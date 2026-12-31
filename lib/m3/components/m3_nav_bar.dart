@@ -129,11 +129,18 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: colors.surfaceContainer,
-      child: FadeTransition(
-        opacity: _sinking,
-        child: _content(context, colors),
+    final scope = context.dependOnInheritedWidgetOfExactType<M3FoldScope>();
+    // Painted by the bar, so that it goes wherever the bar is taken.
+    return CustomPaint(
+      painter: (scope?.hasMini ?? false)
+          ? _Ground(scope!.fold, colors.surfaceContainer)
+          : null,
+      child: Material(
+        color: colors.surfaceContainer,
+        child: FadeTransition(
+          opacity: _sinking,
+          child: _content(context, colors),
+        ),
       ),
     );
   }
@@ -329,6 +336,31 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
         borderRadius: BorderRadius.circular(
             (M3Corners.large + 8 * pressed).clamp(0.0, 24.0)),
       );
+}
+
+/// The bar's ground carried up behind the mini player, so that no strip of the
+/// page shows between the two. It stands above the bar's own box.
+class _Ground extends CustomPainter {
+  _Ground(this.fold, this.color)
+      : super(repaint: Listenable.merge([fold.t, fold.sunk]));
+
+  final M3Fold fold;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final height = M3MiniPlayer.groundUnder(fold);
+    if (height <= 0) return;
+    canvas.drawRect(
+      // Into the bar by a little, so that no seam shows where they meet.
+      Rect.fromLTRB(0, -height, size.width, 1),
+      Paint()
+        ..color = color.withValues(alpha: color.a * fold.miniOpacity),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Ground old) => fold != old.fold || color != old.color;
 }
 
 class _Pill extends CustomPainter {
@@ -788,6 +820,16 @@ class _RenderStack extends RenderBox
       );
       if (hit) return true;
     }
-    return false;
+    return _onGround(position);
+  }
+
+  /// The ground under the mini player is the bar's to the finger too: the page
+  /// behind it cannot be seen, so it is not pressed. A sheet takes the bar and
+  /// its ground away.
+  bool _onGround(Offset position) {
+    if (_mini == null || ModalRouteTracker.anyModalOpen.value) return false;
+    final bar = _at(_nav).dy;
+    return position.dy >= bar - M3MiniPlayer.groundUnder(fold) &&
+        position.dy < bar;
   }
 }

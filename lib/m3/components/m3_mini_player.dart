@@ -55,6 +55,15 @@ class M3MiniPlayer extends StatefulWidget {
   /// Around the container.
   static const EdgeInsets margin = EdgeInsets.fromLTRB(8, 0, 8, 8);
 
+  /// How far up from the bar the ground under the strip reaches: its margin,
+  /// and the rounded corners above that, which would show the page through.
+  static const double _ground = 8 + M3Corners.largeIncreased;
+
+  /// What of that ground is there now: it goes down with a swipe and draws in
+  /// as the strip narrows towards its badge.
+  static double groundUnder(M3Fold fold) =>
+      math.max(0, _ground - fold.sunk.value) * (1 - fold.narrow);
+
   static const double _artSize = 48;
   static const double _nextSize = 48;
   static const double _lineHeight = 3;
