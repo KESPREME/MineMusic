@@ -116,9 +116,15 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
 
   String? get _artist {
     final named = _page?.artist ?? widget.artistName;
-    if (named != null && named.isNotEmpty) return named;
+    if (isUsableArtistName(named)) return named;
     final first = _tracks.firstOrNull?.artistName;
     return isUsableArtistName(first) ? first : null;
+  }
+
+  /// The artist there is a page for: a compilation has none.
+  String? get _linkable {
+    final artist = _artist;
+    return artist?.trim().toLowerCase() == 'various artists' ? null : artist;
   }
 
   String get _cover {
@@ -254,7 +260,7 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
   }
 
   void _openArtist(BuildContext context) {
-    final artist = _artist;
+    final artist = _linkable;
     if (artist == null) return;
     if (ArtistPickerSheet.parseArtists(artist).length > 1) {
       openM3ArtistOrPicker(context, artist);
@@ -280,10 +286,11 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
           () => showM3AddToPlaylistSheet(context, _tracks)),
       M3Choice(Icons.library_add_rounded, 'Save as playlist',
           () => _save(context)),
-      M3Choice(Icons.download_rounded, 'Download album',
-          () => m3Download(context, _tracks)),
+      if (m3CanDownload(_tracks))
+        M3Choice(Icons.download_rounded, 'Download album',
+            () => m3Download(context, _tracks)),
       M3Choice(Icons.ios_share_rounded, 'Share', _share),
-      if (_artist != null)
+      if (_linkable != null)
         M3Choice(Icons.person_rounded, 'Go to artist',
             () => _openArtist(context)),
     ]);
@@ -346,7 +353,7 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
       controller: _scroll,
       title: _title,
       byline: _artist,
-      onByline: _artist == null ? null : () => _openArtist(context),
+      onByline: _linkable == null ? null : () => _openArtist(context),
       facts: facts,
       cover: Stack(
         fit: StackFit.expand,
@@ -363,8 +370,9 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
         waiting: _pending.asked != null,
         onPlay: play,
         onShuffle: () => _play(DetailPlay.shuffled),
+        shuffle: _loading || _tracks.length > 1,
         rest: [
-          M3DownloadButton(_tracks),
+          if (_loading || m3CanDownload(_tracks)) M3DownloadButton(_tracks),
           M3IconButton(
             icon: Icons.more_vert_rounded,
             semanticLabel: 'More',
@@ -431,10 +439,12 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
           searching: _searching,
           controller: _search,
           hint: 'Search in album',
-          onSearch: () => setState(() => _searching = true),
+          onSearch: _tracks.length < 2
+              ? null
+              : () => setState(() => _searching = true),
           onClose: _closeSearch,
           onChanged: (v) => setState(() => _query = v),
-          onSort: () => _sortSheet(context),
+          onSort: _tracks.length < 2 ? null : () => _sortSheet(context),
         ),
       ),
       if (shown.isEmpty)

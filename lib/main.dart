@@ -849,6 +849,7 @@ class _MainScreenState extends State<MainScreen> {
                   currentIndex: _currentIndex,
                   onTap: _onItemTapped,
                   searchMode: searchShown,
+                  searchLit: _searchMode && _searchAway,
                   minimizeController: hasMiniPlayer ? _minimizeController : null,
                   onMinimizedTabTap: _minimizeController.expand,
                   onExpandPlayer: () =>

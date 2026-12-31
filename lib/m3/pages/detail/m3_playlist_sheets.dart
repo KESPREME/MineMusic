@@ -16,7 +16,7 @@ import '../../components/m3_loading_indicator.dart';
 import '../../components/m3_press.dart';
 import '../../components/m3_search_field.dart';
 import '../../components/m3_track_row.dart';
-import '../../player/m3_queue_rows.dart' show m3QueueCover;
+import '../m3_song_cover.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_motion.dart';
@@ -390,7 +390,7 @@ class _AddSongsState extends State<_AddSongs> {
                 return M3TrackRow(
                   title: song.trackName,
                   subtitle: song.artistName,
-                  cover: m3QueueCover(context, song),
+                  cover: m3SongCover(song),
                   explicit: song.isExplicit,
                   onTap: added ? null : add,
                   trailing: M3IconButton(

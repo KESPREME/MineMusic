@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../tokens/m3_type.dart';
 
 /// The picture of something that has none: its initials on a tone of the
-/// scheme, the same for the same [text] every time. Fills its box.
+/// scheme, the same for the same [text] every time. Fills its box, and says
+/// nothing: the name is always beside it.
 class M3InitialArt extends StatelessWidget {
   const M3InitialArt({super.key, required this.text});
 
@@ -38,7 +39,7 @@ class M3InitialArt extends StatelessWidget {
       _ => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
     };
     final letters = _initials(text);
-    return ColoredBox(
+    return ExcludeSemantics(child: ColoredBox(
       color: fill,
       child: LayoutBuilder(
         builder: (context, box) {
@@ -59,6 +60,6 @@ class M3InitialArt extends StatelessWidget {
           );
         },
       ),
-    );
+    ));
   }
 }

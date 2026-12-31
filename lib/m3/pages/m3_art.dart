@@ -4,14 +4,21 @@ import 'package:flutter/material.dart';
 
 import '../../utils/app_image_cache.dart';
 import '../../widgets/fallback_network_image.dart';
+import '../components/m3_initial_art.dart';
 
 /// A cover filling its box, with a plain tonal face until it arrives.
 class M3Art extends StatelessWidget {
   const M3Art(this.url,
-      {super.key, this.icon = Icons.music_note_rounded, this.width = AppImageCache.cardMemCache});
+      {super.key,
+      this.icon = Icons.music_note_rounded,
+      this.initial,
+      this.width = AppImageCache.cardMemCache});
 
   final String url;
   final IconData icon;
+
+  /// Stands in with its first letter instead of [icon].
+  final String? initial;
 
   /// How wide it is decoded, in pixels. At the card size a page that opens
   /// from here has its picture at once.
@@ -20,10 +27,12 @@ class M3Art extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final blank = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(child: Icon(icon, color: scheme.onSurfaceVariant)),
-    );
+    final blank = initial != null
+        ? M3InitialArt(text: initial!)
+        : ColoredBox(
+            color: scheme.surfaceContainerHighest,
+            child: Center(child: Icon(icon, color: scheme.onSurfaceVariant)),
+          );
     if (url.isEmpty) return blank;
     if (url.startsWith('file:') || !url.contains('://')) {
       return Image.file(

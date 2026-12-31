@@ -7,7 +7,7 @@ import '../../../models/track.dart';
 import '../../../providers/music_provider.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_track_row.dart';
-import '../../player/m3_queue_rows.dart' show m3QueueCover;
+import '../m3_song_cover.dart';
 import 'm3_home_items.dart';
 
 /// Height of one row at the reader's text size.
@@ -43,7 +43,7 @@ class M3HomeSongRow extends StatelessWidget {
     return M3TrackRow(
       title: track.trackName,
       subtitle: track.artistName,
-      cover: m3QueueCover(context, track),
+      cover: m3SongCover(track),
       explicit: track.isExplicit,
       current: current,
       playing: playing,

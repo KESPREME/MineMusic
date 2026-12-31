@@ -5,20 +5,30 @@ import 'package:flutter/material.dart';
 /// [child] with its foot melting into the page's colour under the system's
 /// buttons, so that what scrolls there does not run through them.
 class M3FootFade extends StatelessWidget {
-  const M3FootFade({super.key, required this.child});
+  const M3FootFade({super.key, required this.child, this.underMini = false});
 
   final Widget child;
+
+  /// Takes in what floats over the page too: its bottom padding, which counts
+  /// the mini player on a page above the shell. The last row, clear of that by
+  /// the page's end, is left alone.
+  final bool underMini;
 
   static const double _ramp = 24;
 
   @override
   Widget build(BuildContext context) {
-    if (_inset(context) == 0) return child;
+    final system = _inset(context);
+    final covered = underMini
+        ? math.max(system, MediaQuery.paddingOf(context).bottom - 8)
+        : system;
+    if (covered <= 0) return child;
     return Stack(
       fit: StackFit.expand,
       children: [
         child,
-        M3FootShade(color: Theme.of(context).colorScheme.surface),
+        M3FootShade(
+            color: Theme.of(context).colorScheme.surface, cover: covered),
       ],
     );
   }
@@ -36,10 +46,14 @@ class M3FootShade extends StatelessWidget {
       {super.key,
       required this.color,
       this.strength = .9,
-      this.foot});
+      this.foot,
+      this.cover});
 
   final Color color;
   final double strength;
+
+  /// How high the solid part stands; the system's part when null.
+  final double? cover;
 
   /// The lower edge of a sheet that is on its way, from the bottom of the
   /// screen: the shade is at that edge, or at the system's part if that is
@@ -50,7 +64,7 @@ class M3FootShade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final inset = M3FootFade._inset(context);
+    final inset = cover ?? M3FootFade._inset(context);
     final full = color.withValues(alpha: strength);
     final foot = this.foot;
     final solid = foot == null ? inset : math.max(0.0, inset - foot);

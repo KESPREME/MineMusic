@@ -37,15 +37,12 @@ import '../../../widgets/settings/clear_cache_sheet.dart'
     show kClearCacheDeleted, kClearCacheKept;
 import '../../../widgets/themed_downloaded_songs_screen.dart';
 import '../../../widgets/update/update_actions.dart' show maybeUpdateService;
-import '../../components/m3_press.dart';
 import '../../components/m3_snack.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_lyrics_order_sheet.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../theme/m3_theme.dart';
-import '../../tokens/m3_corners.dart';
-import '../../tokens/m3_type.dart';
 import '../more/m3_account_page.dart';
 import '../more/m3_equalizer_page.dart';
 import '../more/m3_route.dart';
@@ -216,7 +213,8 @@ Widget _switch(
       ),
     );
 
-/// The account on top of the first page, the hero of it.
+/// The account on top of the first page: a row like the others, filled so that
+/// it is found first.
 class M3AccountHero extends StatelessWidget {
   const M3AccountHero({super.key});
 
@@ -225,50 +223,26 @@ class M3AccountHero extends StatelessWidget {
     final auth = context.watch<AuthService>();
     final who = describeIdentity(auth);
     final scheme = Theme.of(context).colorScheme;
-    final type = M3Type.of(context);
     final photo = who.photo;
-    final radius = BorderRadius.circular(M3Corners.extraLarge);
-    return M3Press(
-      onTap: () => openM3Account(context),
-      semanticLabel: '${who.name}, ${who.status}',
-      stateLayerShape: (_) => RoundedRectangleBorder(borderRadius: radius),
-      builder: (context, pressed, _) => DecoratedBox(
-        decoration: BoxDecoration(
-            color: scheme.primaryContainer, borderRadius: radius),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Row(
-            children: [
-              M3ShapedArt(
-                image: photo == null ? null : m3CoverProvider(photo),
-                shape: M3Shapes.cookie9Sided,
-                size: 72,
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(who.name,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.emphasized.titleLarge!
-                            .copyWith(color: scheme.onPrimaryContainer)),
-                    const SizedBox(height: 4),
-                    Text(who.status,
-                        style: type.baseline.bodyMedium!
-                            .copyWith(color: scheme.onPrimaryContainer)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+    return M3SettingRow(
+      color: scheme.primaryContainer,
+      ink: scheme.onPrimaryContainer,
+      leading: M3ShapedArt(
+        image: photo == null ? null : m3CoverProvider(photo),
+        shape: M3Shapes.cookie9Sided,
+        size: 40,
       ),
+      title: who.name,
+      // Short enough for one line, so that the row stays two lines high.
+      subtitle: !auth.isLoggedIn
+          ? 'Your library and likes'
+          : auth.accounts.length > 1
+              ? '${auth.accounts.length} accounts, signed in'
+              : who.status,
+      onTap: () => openM3Account(context),
     );
   }
 }
-
 class _EqualizerRow extends StatelessWidget {
   const _EqualizerRow();
 

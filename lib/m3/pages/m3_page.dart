@@ -22,6 +22,7 @@ class M3Page extends StatelessWidget {
     required this.slivers,
     this.controller,
     this.onRefresh,
+    this.fadeUnderMini = false,
   });
 
   final String title;
@@ -33,6 +34,10 @@ class M3Page extends StatelessWidget {
   final List<Widget> slivers;
   final ScrollController? controller;
   final Future<void> Function()? onRefresh;
+
+  /// Rows fade out before they run under the mini player, not only under the
+  /// system's buttons.
+  final bool fadeUnderMini;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +61,7 @@ class M3Page extends StatelessWidget {
         backgroundColor: Theme.of(context).colorScheme.surface,
         resizeToAvoidBottomInset: false,
         body: M3FootFade(
+          underMini: fadeUnderMini,
           child: onRefresh == null
               ? list
               : M3PullRefresh(onRefresh: onRefresh!, child: list),

@@ -16,7 +16,7 @@ import '../../components/m3_empty.dart';
 import '../../components/m3_snack.dart';
 import '../../components/m3_track_row.dart';
 import '../../player/m3_queue_list.dart';
-import '../../player/m3_queue_rows.dart' show m3QueueCover;
+import '../m3_song_cover.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
 import '../../player/m3_mini_host.dart';
@@ -235,7 +235,7 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
         M3TrackRow(
           title: p.tracks[i].trackName,
           subtitle: p.tracks[i].artistName,
-          cover: m3QueueCover(context, p.tracks[i]),
+          cover: m3SongCover(p.tracks[i]),
           dragHandle: handle,
           position: position,
         );

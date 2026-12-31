@@ -237,46 +237,49 @@ class _Discover extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(kM3PageSide, 8, kM3PageSide, 0),
       child: M3Open(
         page: page,
-        corner: M3Corners.extraLarge,
+        corner: M3Corners.largeIncreased,
         builder: (context, open) => M3Press(
           onTap: () => m3OpenOnce(open),
           semanticLabel: 'Discover. Swipe through songs picked for you',
           builder: (context, pressed, states) => DecoratedBox(
             decoration: BoxDecoration(
               color: scheme.tertiaryContainer,
-              borderRadius:
-                  BorderRadius.circular(M3Corners.extraLarge - 12 * pressed),
+              borderRadius: BorderRadius.circular(
+                  M3Corners.largeIncreased - 8 * pressed),
             ),
             child: ExcludeSemantics(
               child: Padding(
-                padding: const EdgeInsets.all(20),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Discover',
-                              style: type.emphasized.headlineSmall!.copyWith(
-                                  color: scheme.onTertiaryContainer)),
-                          const SizedBox(height: 4),
-                          Text('Swipe through songs picked for you',
-                              style: type.baseline.bodyMedium!.copyWith(
-                                  color: scheme.onTertiaryContainer)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
                     DecoratedBox(
                       decoration: ShapeDecoration(
                           color: scheme.tertiary,
                           shape: M3ShapeBorder(M3Shapes.cookie9Sided)),
                       child: SizedBox.square(
-                        dimension: 64,
+                        dimension: 40,
                         child: Icon(Icons.swipe_vertical_rounded,
-                            size: 28, color: scheme.onTertiary),
+                            size: 20, color: scheme.onTertiary),
                       ),
                     ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Discover',
+                              style: type.emphasized.titleMedium!.copyWith(
+                                  color: scheme.onTertiaryContainer)),
+                          Text('Swipe through songs picked for you',
+                              style: type.baseline.bodySmall!.copyWith(
+                                  color: scheme.onTertiaryContainer)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right_rounded,
+                        color: scheme.onTertiaryContainer),
                   ],
                 ),
               ),
@@ -287,8 +290,7 @@ class _Discover extends StatelessWidget {
     );
   }
 }
-
-/// New albums and singles, large and small side by side.
+/// New albums and singles, side by side.
 class _Releases extends StatefulWidget {
   const _Releases({super.key, required this.releases});
 
@@ -345,7 +347,10 @@ class _ReleasesState extends State<_Releases> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
           child: M3Carousel(
-            height: 220,
+            // Cards of one size, so that every release shows its name.
+            layout: M3CarouselLayout.uncontained,
+            itemExtent: 168,
+            height: 184,
             itemCount: releases.length,
             semanticLabel: (i) =>
                 '${releases[i].trackName}, ${releases[i].artistName}',

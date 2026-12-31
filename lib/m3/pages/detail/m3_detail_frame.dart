@@ -16,6 +16,9 @@ import '../m3_page.dart';
 /// Height of the small bar a header collapses into, below the status bar.
 const double kM3DetailBar = 64;
 
+/// The most of the screen's height a square cover takes.
+const double _coverShare = .3;
+
 /// Whether songs of a list are what is playing.
 ({bool here, bool playing}) m3PlayingHere(
     BuildContext context, List<String> ids, String? playlistId) {
@@ -132,12 +135,17 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
             ),
           );
         } else {
+          // Small enough for the names, the buttons and the first songs to
+          // be on the first screen, and narrow enough to stand beside the
+          // back button rather than under it.
           final side = math.max(
               120.0,
-              math.min(math.min(wide - 48, box.maxHeight * .45), 360.0));
-          coverEnd = top + kM3DetailBar + side;
+              math.min(
+                  math.min(wide - 128, media.size.height * _coverShare),
+                  360.0));
+          coverEnd = top + 8 + side;
           cover = Padding(
-            padding: EdgeInsets.only(top: top + kM3DetailBar),
+            padding: EdgeInsets.only(top: top + 8),
             child: Center(
               child: SizedBox.square(
                 dimension: side,
@@ -163,7 +171,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(
-                        kM3PageSide, 16, kM3PageSide, 8),
+                        kM3PageSide, 12, kM3PageSide, 4),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -173,7 +181,9 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                             widget.title,
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
-                            style: type.emphasized.headlineLarge!
+                            style: (widget.wideCover
+                                    ? type.emphasized.headlineLarge!
+                                    : type.emphasized.headlineMedium!)
                                 .copyWith(color: scheme.onSurface),
                           ),
                         ),
@@ -181,7 +191,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                           _Byline(line, onTap: widget.onByline),
                         if (widget.facts case final line?)
                           Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.only(top: 2),
                             child: Text(
                               line,
                               style: type.baseline.bodyMedium!.copyWith(
@@ -190,7 +200,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                           ),
                         if (widget.buttons.isNotEmpty)
                           Padding(
-                            padding: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.only(top: 8),
                             child: Wrap(
                               spacing: 4,
                               runSpacing: 8,
@@ -208,24 +218,33 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                 const M3PageEnd(),
               ],
             ),
-            // The clock stays readable over any cover.
+            // The clock stays readable over any cover, and on a picture that
+            // runs to the top so does the back arrow.
             Positioned(
               top: 0,
               left: 0,
               right: 0,
-              height: top * 1.6,
+              height: widget.wideCover ? top + kM3DetailBar + 32 : top + 8,
               child: IgnorePointer(
                 child: DecoratedBox(
+                  key: const ValueKey('detail_scrim'),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        scheme.surface.withValues(alpha: .8),
-                        scheme.surface.withValues(alpha: .6),
+                        scheme.surface.withValues(alpha: .9),
+                        scheme.surface.withValues(alpha: .65),
                         scheme.surface.withValues(alpha: 0),
                       ],
-                      stops: const [0, .5, 1],
+                      stops: [
+                        0,
+                        widget.wideCover
+                            ? (top + kM3DetailBar / 2) /
+                                (top + kM3DetailBar + 32)
+                            : .5,
+                        1
+                      ],
                     ),
                   ),
                 ),

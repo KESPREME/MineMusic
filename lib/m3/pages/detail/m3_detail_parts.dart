@@ -57,6 +57,10 @@ void m3Download(BuildContext context, List<Track> tracks) {
   showM3Snack(context, message: 'Downloading ${m3Songs(missing.length)}');
 }
 
+/// Whether any of [tracks] is not already a file of the phone's own.
+bool m3CanDownload(List<Track> tracks) =>
+    tracks.any((t) => t.source != 'local');
+
 /// The download button of a header: it says how far the list has got.
 class M3DownloadButton extends StatelessWidget {
   const M3DownloadButton(this.tracks, {super.key});
@@ -93,6 +97,8 @@ List<Widget> m3HeaderButtons({
   bool waiting = false,
   required VoidCallback? onPlay,
   required VoidCallback? onShuffle,
+  /// Off for a list that has one order only.
+  bool shuffle = true,
   List<Widget> rest = const [],
 }) =>
     [
@@ -108,13 +114,14 @@ List<Widget> m3HeaderButtons({
         size: M3ButtonSize.medium,
         onPressed: onPlay,
       ),
-      M3IconButton(
-        icon: Icons.shuffle_rounded,
-        semanticLabel: 'Shuffle',
-        variant: M3IconButtonVariant.tonal,
-        size: M3ButtonSize.medium,
-        onPressed: onShuffle,
-      ),
+      if (shuffle)
+        M3IconButton(
+          icon: Icons.shuffle_rounded,
+          semanticLabel: 'Shuffle',
+          variant: M3IconButtonVariant.tonal,
+          size: M3ButtonSize.medium,
+          onPressed: onShuffle,
+        ),
       ...rest,
     ];
 
@@ -202,7 +209,7 @@ class M3ListTools extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(kM3PageSide, 16, 8, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(kM3PageSide, 4, 8, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

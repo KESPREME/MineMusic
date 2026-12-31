@@ -11,6 +11,7 @@ import '../../../screens/settings/settings_registry.dart';
 import '../../../services/app_platform.dart';
 import '../../../services/storage_usage.dart' show formatStorage;
 import '../../../services/update/update_models.dart';
+import '../../../services/update/update_service.dart';
 import '../../../utils/update_format.dart';
 import '../../../widgets/settings/items/about_items.dart'
     show kCreditName, openCredit;
@@ -53,6 +54,7 @@ class _M3SettingsPageState extends State<M3SettingsPage> {
     final searching = _query.trim().isNotEmpty;
     return M3Page(
       title: 'Settings',
+      fadeUnderMini: true,
       slivers: [
         _all([
           Padding(
@@ -80,11 +82,7 @@ class _Root extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(kM3PageSide, 0, kM3PageSide, 16),
-          child: row('account'),
-        ),
-        const _UpdateNotice(),
+        _Top(account: row('account')),
         M3SettingsGroup(
             children: [row('quick.eq'), row('playback.transitions')]),
         const _Pages(),
@@ -208,42 +206,45 @@ class _UpdatePageRow extends StatelessWidget {
   }
 }
 
-/// An update waiting, with its download in it. Nothing when there is none.
-class _UpdateNotice extends StatelessWidget {
-  const _UpdateNotice();
+/// The account, and under it an update that is waiting.
+class _Top extends StatelessWidget {
+  const _Top({required this.account});
+
+  final Widget account;
 
   @override
   Widget build(BuildContext context) {
     final service = maybeUpdateService(context);
-    if (service == null) return const SizedBox.shrink();
+    if (service == null) return M3SettingsGroup(children: [account]);
     return ListenableBuilder(
       listenable: service,
-      builder: (context, _) {
-        if (!service.hasUpdate) return const SizedBox.shrink();
-        final scheme = Theme.of(context).colorScheme;
-        final r = service.release;
-        final downloading = service.status == UpdateStatus.downloading;
-        return M3SettingsGroup(
-          children: [
-            M3SettingRow(
-              color: scheme.tertiaryContainer,
-              ink: scheme.onTertiaryContainer,
-              title: downloading
-                  ? 'Downloading ${(service.progress * 100).round()}%'
-                  : 'Update available',
-              subtitle: r == null
-                  ? null
-                  : 'Mine Music ${releaseLabel(r.version, r.build, installed: service.installed.versionName)}',
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => m3Push(context, const M3UpdatePage()),
-            ),
-          ],
-        );
-      },
+      builder: (context, _) => M3SettingsGroup(
+        children: [
+          account,
+          if (service.hasUpdate) _update(context, service),
+        ],
+      ),
+    );
+  }
+
+  Widget _update(BuildContext context, UpdateService service) {
+    final scheme = Theme.of(context).colorScheme;
+    final r = service.release;
+    final downloading = service.status == UpdateStatus.downloading;
+    return M3SettingRow(
+      color: scheme.tertiaryContainer,
+      ink: scheme.onTertiaryContainer,
+      title: downloading
+          ? 'Downloading ${(service.progress * 100).round()}%'
+          : 'Update available',
+      subtitle: r == null
+          ? null
+          : 'Mine Music ${releaseLabel(r.version, r.build, installed: service.installed.versionName)}',
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => m3Push(context, const M3UpdatePage()),
     );
   }
 }
-
 class _Footer extends StatelessWidget {
   const _Footer();
 
@@ -365,6 +366,7 @@ class M3SettingsSubPage extends StatelessWidget {
     }
     return M3Page(
       title: page.title,
+      fadeUnderMini: true,
       slivers: [
         _all([
           if (page == SettingsPageId.storage) const _Storage(),

@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:provider/provider.dart';
 
+import '../../../providers/music_provider.dart';
 import '../../../services/explore/explore_engine.dart';
 import '../../../services/explore/explore_policy.dart';
 import '../../../services/recommendation/candidate.dart';
@@ -29,6 +32,7 @@ class M3DiscoverCard extends StatelessWidget {
     required this.pages,
     required this.index,
     required this.playing,
+    required this.current,
     required this.wide,
     required this.reserved,
     required this.onTogglePlay,
@@ -45,6 +49,9 @@ class M3DiscoverCard extends StatelessWidget {
 
   /// This song is the one sounding.
   final bool playing;
+
+  /// This song is the one the player has, sounding or not.
+  final bool current;
   final bool wide;
 
   /// Height at the foot of the words' half that the buttons take, when [wide].
@@ -58,6 +65,11 @@ class M3DiscoverCard extends StatelessWidget {
   /// Null at an end of the feed.
   final VoidCallback? onNext;
   final VoidCallback? onPrevious;
+
+  /// A card is never without a name.
+  String get _name => item.track.trackName.trim().isEmpty
+      ? 'Unknown song'
+      : item.track.trackName;
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +86,7 @@ class M3DiscoverCard extends StatelessWidget {
     return Semantics(
       container: true,
       excludeSemantics: true,
-      label: '${track.trackName}, ${track.artistName}',
+      label: '$_name, ${track.artistName}',
       onTap: onTogglePlay,
       onLongPress: onOptions,
       onScrollUp: onNext,
@@ -159,7 +171,7 @@ class M3DiscoverCard extends StatelessWidget {
           dimension: side,
           child: RepaintBoundary(
             child: M3Art(item.track.albumArtUrl,
-                width: AppImageCache.heroMemCache),
+                initial: _name, width: AppImageCache.heroMemCache),
           ),
         ),
         builder: (context, t, child) => Transform.scale(
@@ -196,7 +208,7 @@ class M3DiscoverCard extends StatelessWidget {
               child: Center(
                 heightFactor: 1,
                 child: Text(
-                  item.track.trackName,
+                  _name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -246,10 +258,124 @@ class M3DiscoverCard extends StatelessWidget {
                 ),
               ),
             ),
+          const SizedBox(height: 12),
+          _Heard(
+            id: item.id,
+            length: item.track.duration,
+            current: current,
+          ),
         ],
       ),
     );
   }
+}
+
+/// How far the song has played, as a line. Only its paint follows the player.
+class _Heard extends StatefulWidget {
+  const _Heard({
+    required this.id,
+    required this.length,
+    required this.current,
+  });
+
+  final String id;
+
+  /// The song's own length, for before the player knows it.
+  final Duration? length;
+  final bool current;
+
+  @override
+  State<_Heard> createState() => _HeardState();
+}
+
+class _HeardState extends State<_Heard> {
+  final ValueNotifier<double> _part = ValueNotifier(0);
+  StreamSubscription<Duration>? _ticks;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(_Heard old) {
+    super.didUpdateWidget(old);
+    if (old.current != widget.current) _follow();
+  }
+
+  @override
+  void dispose() {
+    _ticks?.cancel();
+    _part.dispose();
+    super.dispose();
+  }
+
+  void _follow() {
+    _ticks?.cancel();
+    _ticks = null;
+    _part.value = 0;
+    if (!widget.current) return;
+    final music = context.read<MusicProvider>();
+    void read(Duration at) {
+      final length = music.duration > Duration.zero
+          ? music.duration
+          : widget.length ?? Duration.zero;
+      _part.value = length > Duration.zero
+          ? (at.inMilliseconds / length.inMilliseconds).clamp(0.0, 1.0)
+          : 0;
+    }
+
+    read(music.position);
+    _ticks = music.positionStream.listen(read);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return RepaintBoundary(
+      child: CustomPaint(
+        key: ValueKey('discover_heard_${widget.id}'),
+        size: const Size(240, 4),
+        painter: _Line(
+          _part,
+          scheme.surfaceContainerHighest,
+          scheme.primary,
+          Directionality.of(context),
+        ),
+      ),
+    );
+  }
+}
+
+class _Line extends CustomPainter {
+  _Line(this.part, this.ground, this.fill, this.direction)
+      : super(repaint: part);
+
+  final ValueNotifier<double> part;
+  final Color ground;
+  final Color fill;
+  final TextDirection direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const radius = Radius.circular(2);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, radius),
+        Paint()..color = ground);
+    final wide = size.width * part.value;
+    if (wide <= 0) return;
+    final left = direction == TextDirection.ltr ? 0.0 : size.width - wide;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(left, 0, wide, size.height), radius),
+        Paint()..color = fill);
+  }
+
+  @override
+  bool shouldRepaint(_Line old) =>
+      old.ground != ground ||
+      old.fill != fill ||
+      old.direction != direction;
 }
 
 /// Like, play and more for the song the feed is on.

@@ -27,6 +27,7 @@ import '../../sheets/m3_artist_sheet.dart';
 import '../../tokens/m3_haptics.dart';
 import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
+import '../detail/m3_detail_art.dart' show m3CardImage;
 import 'm3_discover_card.dart';
 
 /// The feed behind the Discover card: a song to a page, playing as it lands,
@@ -86,6 +87,13 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
 
   /// The page last landed on, so that only a new one is felt.
   int _landed = 0;
+
+  /// The session whose first cover is being read, and has been.
+  int? _reading;
+  int? _ready;
+
+  /// How long a card waits for its cover before it shows without.
+  static const Duration _coverWait = Duration(seconds: 2);
 
   /// The song the player had when last looked at.
   String? _playingId;
@@ -286,6 +294,18 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     }
   }
 
+  /// A cover as its card reads it, or null for a song without one.
+  static ImageProvider? _picture(String url) {
+    final urls = ImageQualityUtils.candidates(url);
+    if (urls.isEmpty || !urls.first.contains('://')) {
+      return m3CardImage(url, width: AppImageCache.heroMemCache);
+    }
+    return FallbackNetworkImage.providerFor(
+      urls.first,
+      memCacheWidth: AppImageCache.heroMemCache,
+    );
+  }
+
   /// The covers of this page and the next few, as the cards read them, so that
   /// a swipe lands on a finished one.
   void _preload(int index) {
@@ -294,17 +314,33 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     for (var i = math.max(0, index);
         i <= index + ExplorePolicy.prefetchAhead && i < items.length;
         i++) {
-      final urls = ImageQualityUtils.candidates(items[i].track.albumArtUrl);
-      if (urls.isEmpty || !urls.first.contains('://')) continue;
-      precacheImage(
-        FallbackNetworkImage.providerFor(
-          urls.first,
-          memCacheWidth: AppImageCache.heroMemCache,
-        ),
-        context,
-        onError: (_, __) {},
-      );
+      final picture = _picture(items[i].track.albumArtUrl);
+      if (picture == null) continue;
+      precacheImage(picture, context, onError: (_, __) {});
     }
+  }
+
+  /// Whether the cards of [session] may show: the first one's cover has been
+  /// read, so that it arrives complete.
+  bool _coverRead(ExploreSession session) {
+    final id = session.sessionId;
+    if (_ready == id) return true;
+    if (_reading == id) return false;
+    _reading = id;
+    final at = math.max(0, session.currentIndex);
+    final picture = _picture(session.items[at].track.albumArtUrl);
+    if (picture == null) {
+      _ready = id;
+      return true;
+    }
+    _afterFrame(() async {
+      if (!mounted) return;
+      _preload(at);
+      await precacheImage(picture, context, onError: (_, __) {})
+          .timeout(_coverWait, onTimeout: () {});
+      if (mounted) setState(() => _ready = id);
+    });
+    return false;
   }
 
   PageController _pagesFor(ExploreSession session) {
@@ -409,7 +445,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
 
   Widget _body(BuildContext context) {
     final session = _feed.session;
-    final loading = _feed.isLoading || (session == null && _feed.error == null);
+    final loading = _feed.isLoading ||
+        (session == null && _feed.error == null) ||
+        (session != null &&
+            session.items.isNotEmpty &&
+            !_coverRead(session));
     final Widget child;
     if (loading) {
       child = const SizedBox.shrink();
@@ -468,6 +508,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                       pages: pages,
                       index: i,
                       playing: now.playing && now.id == item.id,
+                      current: now.id == item.id,
                       wide: wide,
                       reserved: band,
                       onTogglePlay: () => _togglePlay(item),

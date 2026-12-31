@@ -13,7 +13,7 @@ import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_snack.dart';
 import '../../components/m3_track_row.dart';
-import '../../player/m3_queue_rows.dart' show m3QueueCover;
+import '../m3_song_cover.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_fade_in.dart';
@@ -190,8 +190,9 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           () => showM3AddToPlaylistSheet(context, _tracks)),
       M3Choice(Icons.library_add_rounded, 'Save as playlist',
           () => _save(context)),
-      M3Choice(Icons.download_rounded, 'Download playlist',
-          () => m3Download(context, _tracks)),
+      if (m3CanDownload(_tracks))
+        M3Choice(Icons.download_rounded, 'Download playlist',
+            () => m3Download(context, _tracks)),
       if (_tracks.isNotEmpty)
         M3Choice(Icons.checklist_rounded, 'Select songs',
             () => setState(() => _selected.add(_tracks.first.id))),
@@ -272,8 +273,9 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
         waiting: _pending.asked != null,
         onPlay: play,
         onShuffle: () => _play(DetailPlay.shuffled),
+        shuffle: _loading || _tracks.length > 1,
         rest: [
-          M3DownloadButton(_tracks),
+          if (_loading || m3CanDownload(_tracks)) M3DownloadButton(_tracks),
           M3IconButton(
             icon: Icons.more_vert_rounded,
             semanticLabel: 'More',
@@ -355,7 +357,9 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           searching: _searching,
           controller: _search,
           hint: 'Search in playlist',
-          onSearch: () => setState(() => _searching = true),
+          onSearch: _tracks.length < 2
+              ? null
+              : () => setState(() => _searching = true),
           onClose: _closeSearch,
           onChanged: (v) => setState(() => _query = v),
         ),
@@ -404,7 +408,7 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
   Widget _suggestedRow(BuildContext context, Track song) => M3TrackRow(
         title: song.trackName,
         subtitle: song.artistName,
-        cover: m3QueueCover(context, song),
+        cover: m3SongCover(song),
         explicit: song.isExplicit,
         onTap: () => context.read<MusicProvider>().playTrackList([song]),
         onLongPress: () => showM3SongSheet(context, track: song),

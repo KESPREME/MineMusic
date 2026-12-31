@@ -212,7 +212,7 @@ class _M3SearchPageState extends State<M3SearchPage> {
                 controller: _words,
                 focusNode: _focus,
                 autofocus: true,
-                hint: 'Search songs, artists and albums',
+                hint: 'Songs, artists, albums',
                 onSubmitted: _commit,
                 onBack: _back,
                 trailing: M3IconButton(

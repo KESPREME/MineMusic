@@ -7,9 +7,9 @@ import '../../widgets/song_sheet_plan.dart';
 import '../components/m3_buttons.dart';
 import '../components/m3_snack.dart';
 import '../components/m3_track_row.dart';
-import '../player/m3_queue_rows.dart' show m3QueueCover;
 import '../sheets/m3_song_sheets.dart';
 import 'm3_page.dart';
+import 'm3_song_cover.dart';
 
 /// Songs as a sliver of grouped rows: a tap plays, a hold or the dots open the
 /// song's sheet, a swipe queues it. The playing song shows by itself.
@@ -83,7 +83,7 @@ class _SongRow extends StatelessWidget {
       title: track.trackName,
       subtitle: list.subtitle?.call(track, index) ?? track.artistName,
       cover: list.leading?.call(context, track, index) ??
-          m3QueueCover(context, track),
+          m3SongCover(track),
       explicit: track.isExplicit,
       current: current,
       playing: playing,

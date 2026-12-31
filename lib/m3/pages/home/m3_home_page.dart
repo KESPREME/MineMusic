@@ -427,15 +427,7 @@ class _M3HomePageState extends State<M3HomePage> {
         slivers: [
           if (!signedIn)
             SliverToBoxAdapter(
-              child: M3NoticeCard(
-                icon: Icons.account_circle_rounded,
-                title: 'Sign in to YouTube Music',
-                message: 'Get picks from your own listening',
-                action: M3Button(
-                  label: 'Sign in',
-                  onPressed: () => openM3SignIn(context),
-                ),
-              ),
+              child: M3SignInRow(onSignIn: () => openM3SignIn(context)),
             ),
           if (music.isOfflineMode && !empty)
             SliverToBoxAdapter(

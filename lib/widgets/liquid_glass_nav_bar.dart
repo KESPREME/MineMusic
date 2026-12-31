@@ -27,6 +27,7 @@ class LiquidGlassNavBar extends StatelessWidget {
     required this.onTap,
     required this.items,
     required this.searchMode,
+    this.searchLit = false,
     this.minimizeController,
     this.onMinimizedTabTap,
     this.onExpandPlayer,
@@ -42,6 +43,9 @@ class LiquidGlassNavBar extends StatelessWidget {
   final List<BottomNavigationBarItem> items;
 
   final bool searchMode;
+
+  /// Search is open behind the page on screen: its button is lit, no tab is.
+  final bool searchLit;
   final lgw.GlassTabBarMinimizeController? minimizeController;
   final VoidCallback? onMinimizedTabTap;
   final VoidCallback? onExpandPlayer;
@@ -227,8 +231,14 @@ class LiquidGlassNavBar extends StatelessWidget {
           quality: spec.quality,
           backgroundQuality: spec.quality,
           indicatorColor: albumAccent.withValues(alpha: 0.24),
-          selectedIconColor: albumAccent,
-          selectedLabelColor: albumAccent,
+          // The bar must have a tab selected; it is just not shown as one.
+          showIndicator: !searchLit,
+          selectedIconColor: searchLit
+              ? Colors.white.withValues(alpha: 0.65)
+              : albumAccent,
+          selectedLabelColor: searchLit
+              ? Colors.white.withValues(alpha: 0.65)
+              : albumAccent,
           unselectedIconColor: Colors.white.withValues(alpha: 0.65),
           unselectedLabelColor: Colors.white.withValues(alpha: 0.65),
           interactionGlowColor: albumAccent.withValues(alpha: 0.38),
@@ -241,7 +251,8 @@ class LiquidGlassNavBar extends StatelessWidget {
           minimizeController: bottomAccessoryEnabled ? minimizeController : null,
           onMinimizedTabTap: onMinimizedTabTap ?? () => minimizeController?.expand(),
           trailingButton: lgw.GlassTabBarTrailingButton(
-            icon: const Icon(Icons.search_rounded, size: 22),
+            icon: Icon(Icons.search_rounded,
+                size: 22, color: searchLit ? albumAccent : null),
             onTap: () => onSearchToggle?.call(true),
           ),
           bottomAccessory: bottomAccessoryEnabled ? accessory : null,

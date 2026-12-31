@@ -21,15 +21,14 @@ import '../../../widgets/themed_user_playlist_screen.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_chip.dart';
 import '../../components/m3_empty.dart';
-import '../../components/m3_fab_menu.dart';
 import '../../components/m3_loading_indicator.dart';
-import '../../components/m3_nav_bar.dart' show M3RidesBar;
 import '../../components/m3_press.dart';
 import '../../components/m3_tone.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../detail/m3_detail_parts.dart' show M3Choice, m3ShowChoices;
 import '../detail/m3_playlist_sheets.dart';
 import '../m3_page.dart';
 import '../more/m3_replay_page.dart';
@@ -159,6 +158,12 @@ class _M3LibraryPageState extends State<M3LibraryPage>
     _push(m3PlaylistPage(made));
   }
 
+  void _add() => m3ShowChoices(context, title: 'Add to library', choices: [
+        M3Choice(Icons.playlist_add_rounded, 'New playlist', _create),
+        M3Choice(Icons.ios_share_rounded, 'Import from Spotify',
+            () => _push(const ThemedPlaylistImportScreen())),
+      ]);
+
   // --- The things themselves ----------------------------------------------
 
   M3Collection _playlist(Playlist p, String? current, bool playing) =>
@@ -239,7 +244,6 @@ class _M3LibraryPageState extends State<M3LibraryPage>
         (p) => p.youtubeLibraryStatus == YouTubeLibraryStatus.error);
     final (current, playing) = context.select<MusicProvider, (String?, bool)>(
         (p) => (p.currentPlaylistId, p.isPlaying));
-    final bottom = MediaQuery.paddingOf(context).bottom;
 
     final content = switch (_filter) {
       'Playlists' => _tab(
@@ -294,75 +298,55 @@ class _M3LibraryPageState extends State<M3LibraryPage>
       _ => _all(playlists, youtube, current, playing),
     };
 
-    return Stack(
-      children: [
-        M3Page(
-          title: 'Library',
-          onRefresh: _refresh,
-          actions: [
-            M3IconButton(
-              icon: Icons.search_rounded,
-              semanticLabel: 'Search your library',
-              onPressed: () => _push(const M3LibrarySearchPage()),
-            ),
-          ],
-          slivers: [
-            SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(
-                    horizontal: kM3PageSide, vertical: 8),
-                child: Row(
-                  children: [
-                    for (final f in _filters) ...[
-                      if (f != _filters.first) const SizedBox(width: 8),
-                      M3Chip(
-                        label: f,
-                        selected: _filter == f,
-                        onSelected: (_) => _show(f),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            ...content,
-            if (ytFailed && (_filter == 'All' || _filter == 'Playlists'))
-              SliverToBoxAdapter(
-                child: M3SectionHeading(
-                  'YouTube Music',
-                  subtitle: 'Your playlists could not be loaded',
-                  actionLabel: 'Retry',
-                  onAction: () => context
-                      .read<MusicProvider>()
-                      .loadYouTubeLibraryPlaylists(force: true),
-                ),
-              ),
-            // Clear of the button that makes things.
-            const SliverToBoxAdapter(child: SizedBox(height: 72)),
-          ],
+    // Making things is in the bar: a floating button lay over the rows' own
+    // actions wherever it stood.
+    return M3Page(
+      title: 'Library',
+      onRefresh: _refresh,
+      actions: [
+        M3IconButton(
+          icon: Icons.add_rounded,
+          semanticLabel: 'Add to library',
+          onPressed: _add,
         ),
-        PositionedDirectional(
-          end: 16,
-          bottom: bottom + 16,
-          child: M3RidesBar(
-            child: M3FabMenu(
-              label: 'Add to library',
-              items: [
-                M3FabMenuItem(
-                  icon: Icons.playlist_add_rounded,
-                  label: 'New playlist',
-                  onTap: _create,
-                ),
-                M3FabMenuItem(
-                  icon: Icons.ios_share_rounded,
-                  label: 'Import from Spotify',
-                  onTap: () => _push(const ThemedPlaylistImportScreen()),
-                ),
+        M3IconButton(
+          icon: Icons.search_rounded,
+          semanticLabel: 'Search your library',
+          onPressed: () => _push(const M3LibrarySearchPage()),
+        ),
+      ],
+      slivers: [
+        SliverToBoxAdapter(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(
+                horizontal: kM3PageSide, vertical: 8),
+            child: Row(
+              children: [
+                for (final f in _filters) ...[
+                  if (f != _filters.first) const SizedBox(width: 8),
+                  M3Chip(
+                    label: f,
+                    selected: _filter == f,
+                    onSelected: (_) => _show(f),
+                  ),
+                ],
               ],
             ),
           ),
         ),
+        ...content,
+        if (ytFailed && (_filter == 'All' || _filter == 'Playlists'))
+          SliverToBoxAdapter(
+            child: M3SectionHeading(
+              'YouTube Music',
+              subtitle: 'Your playlists could not be loaded',
+              actionLabel: 'Retry',
+              onAction: () => context
+                  .read<MusicProvider>()
+                  .loadYouTubeLibraryPlaylists(force: true),
+            ),
+          ),
       ],
     );
   }

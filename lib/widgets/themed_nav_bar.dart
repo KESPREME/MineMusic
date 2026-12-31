@@ -11,6 +11,7 @@ class ThemedNavBar extends StatelessWidget {
   final List<BottomNavigationBarItem> items;
 
   final bool searchMode;
+  final bool searchLit;
   final ValueChanged<bool>? onSearchToggle;
   final TextEditingController? searchController;
   final FocusNode? searchFocusNode;
@@ -27,6 +28,7 @@ class ThemedNavBar extends StatelessWidget {
     required this.onTap,
     required this.items,
     this.searchMode = false,
+    this.searchLit = false,
     this.onSearchToggle,
     this.searchController,
     this.searchFocusNode,
@@ -44,6 +46,7 @@ class ThemedNavBar extends StatelessWidget {
       onTap: onTap,
       items: items,
       searchMode: searchMode,
+      searchLit: searchLit,
       minimizeController: minimizeController,
       onMinimizedTabTap: onMinimizedTabTap,
       onExpandPlayer: onExpandPlayer,
