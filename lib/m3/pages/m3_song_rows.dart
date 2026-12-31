@@ -107,6 +107,7 @@ class _SongRow extends StatelessWidget {
       subtitle: list.subtitle?.call(track, index) ?? track.artistName,
       cover: list.leading?.call(context, track, index) ??
           m3SongCover(track),
+      coverIsPicture: list.leading == null,
       explicit: track.isExplicit,
       current: current,
       playing: playing,

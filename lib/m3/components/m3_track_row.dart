@@ -190,6 +190,7 @@ class M3TrackRow extends StatefulWidget {
     required this.title,
     this.subtitle,
     this.cover,
+    this.coverIsPicture = true,
     this.onTap,
     this.onLongPress,
     this.current = false,
@@ -208,6 +209,10 @@ class M3TrackRow extends StatefulWidget {
 
   /// The artwork, filling a 48 dp square; a note without one.
   final Widget? cover;
+
+  /// False for a track number: the bars of the playing song replace it instead
+  /// of standing over it.
+  final bool coverIsPicture;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -620,6 +625,7 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
   }
 
   Widget _cover(ColorScheme scheme) {
+    final picture = widget.cover != null && widget.coverIsPicture;
     final art = widget.cover ??
         ColoredBox(
           color: scheme.surfaceContainerHighest,
@@ -653,13 +659,11 @@ class _M3TrackRowState extends State<M3TrackRow> with TickerProviderStateMixin {
                 RepaintBoundary(
                   child: M3PlayingBars(
                     playing: widget.playing,
-                    color: widget.cover == null
-                        ? scheme.onPrimary
-                        : scheme.primaryFixed,
+                    color: picture ? scheme.primaryFixed : scheme.onPrimary,
                     // The picture shows through; the placeholder note must not.
-                    scrim: widget.cover == null
-                        ? scheme.primary
-                        : scheme.scrim.withValues(alpha: .5),
+                    scrim: picture
+                        ? scheme.scrim.withValues(alpha: .5)
+                        : scheme.primary,
                   ),
                 ),
             ],

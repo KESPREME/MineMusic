@@ -134,6 +134,21 @@ void main() {
     expect(find.byType(M3PlayingBars), findsOneWidget);
   });
 
+  testWidgets('the bars replace a track number and stand over a picture',
+      (tester) async {
+    double cover(WidgetTester tester) =>
+        tester.widget<M3PlayingBars>(find.byType(M3PlayingBars)).scrim.a;
+    await tester.pumpWidget(_app(const M3TrackRow(
+        title: 'one',
+        current: true,
+        coverIsPicture: false,
+        cover: Text('1'))));
+    expect(cover(tester), 1);
+    await tester.pumpWidget(_app(const M3TrackRow(
+        title: 'one', current: true, cover: ColoredBox(color: Colors.red))));
+    expect(cover(tester), lessThan(1));
+  });
+
   testWidgets('selected shows a tick and says so', (tester) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(
