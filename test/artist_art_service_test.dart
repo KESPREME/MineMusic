@@ -73,6 +73,16 @@ void main() {
       expect(apple.pages, ['/us/artist/x/2']);
     });
 
+    test('same name, one common title: the one with more of the songs',
+        () async {
+      final apple = AppleFake(artists: [
+        const AppleArtist(1, 'Nova', songs: ['Home', 'Other Tune']),
+        const AppleArtist(2, 'Nova', songs: ['Home', 'Night Drive']),
+      ]);
+      await apple.service().find('Nova', titles: ['Home', 'Night Drive']);
+      expect(apple.pages, ['/us/artist/x/2']);
+    });
+
     test('same name, none with a song of theirs: no art', () async {
       final apple = AppleFake(artists: [
         const AppleArtist(1, 'Nova', songs: ['Other Tune']),

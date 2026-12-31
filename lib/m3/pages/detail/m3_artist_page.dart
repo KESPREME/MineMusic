@@ -12,7 +12,6 @@ import '../../../presentation/detail/detail_page_loader.dart';
 import '../../../presentation/detail/fitted_name.dart';
 import '../../../presentation/detail/pending_play.dart';
 import '../../../providers/music_provider.dart';
-import '../../../providers/theme_provider.dart';
 import '../../../services/auth_service.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
@@ -242,21 +241,11 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    // With dynamic colour off the app's colours are wanted, as today.
-    bool dynamicColour;
-    try {
-      dynamicColour = context
-          .select<ThemeProvider, bool>((t) => t.isDynamicColorEnabled);
-    } on ProviderNotFoundException {
-      dynamicColour = true;
-    }
-    return M3CoverScope(
-      url: _art?.photoUrl ?? _photo,
-      hint: dynamicColour ? _art?.background : null,
-      child: Builder(builder: _body),
-    );
-  }
+  Widget build(BuildContext context) => M3CoverScope(
+        url: _art?.photoUrl ?? _photo,
+        hint: _art?.background,
+        child: Builder(builder: _body),
+      );
 
   Widget _body(BuildContext context) {
     final music = context.read<MusicProvider>();

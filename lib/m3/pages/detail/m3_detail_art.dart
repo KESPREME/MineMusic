@@ -7,6 +7,7 @@ import '../../../utils/app_image_cache.dart';
 import '../../../utils/image_quality_utils.dart';
 import '../../../widgets/fallback_network_image.dart';
 import '../../../widgets/playlist/playlist_cover.dart' show isLocalImagePath;
+import '../../player/m3_album_scope.dart' show m3PictureColours;
 import '../../theme/m3_theme.dart';
 import '../../tokens/m3_color.dart';
 import '../m3_art.dart';
@@ -164,7 +165,9 @@ class _M3CoverScopeState extends State<M3CoverScope> {
     final hint = widget.hint;
     final seed = _seed ??
         (hint == null ? null : (seed: hint, monochrome: false));
-    if (seed == null) return M3AlbumTheme(scheme: colors, child: widget.child);
+    if (seed == null || !m3PictureColours(context)) {
+      return M3AlbumTheme(scheme: colors, child: widget.child);
+    }
     if (_schemed != (seed, colors.brightness)) {
       _schemed = (seed, colors.brightness);
       _scheme = schemeFromSeed(seed.seed, colors.brightness,

@@ -1582,3 +1582,12 @@ FAKE one - take turns with `tester.runAsync` and `pump` (see `letItRun` in `upda
 - Full phone (errno 28, or `freeBytes` against the URL's `clen`): the queue PAUSES, says
   "Not enough space on this phone" once, keeps finished ranges. It goes on when a download is asked
   for, or at a connectivity/lifecycle kick that finds room. No services, no WorkManager.
+
+## Artist photos from Apple's public pages
+
+- `lib/services/artist_art/`: search by name, the songs of everyone of that name, then the page of
+  the one who shares the most songs with ours. No shared song, no picture: a wrong face is worse
+  than none. Only the name is sent. Kept 14 days, "none" 2 days, a failed request not at all.
+- Asked for after the page is up, never in Offline or Low data mode or with the switch off
+  (Settings, Artwork & motion). YouTube's photo shows until Apple's is decoded and its colours read.
+- With "Dynamic colours" off no picture colours anything in Material You (`m3PictureColours`).

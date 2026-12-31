@@ -1,8 +1,8 @@
 // Finds an artist's photo, name logo and colours on Apple's public pages.
 //
 // Three requests, none of which carries anything of the listener's: a search
-// for the name, the songs of each artist of that name until one has a song the
-// app knows, and that artist's page.
+// for the name, the songs of each artist of that name, and the page of the one
+// with the most songs the app knows.
 
 import 'dart:async';
 import 'dart:collection';
@@ -157,16 +157,23 @@ class ArtistArtService {
         match = named.single;
       }
     } else {
+      // Of several who share the name, the one with the most of the songs: one
+      // common title proves little.
+      var most = 0;
       for (final r in named.take(3)) {
         final works = await _json(Uri.https('itunes.apple.com', '/lookup', {
           'id': '${r['artistId']}',
           'entity': 'song',
           'limit': '200',
         }));
-        if (works.any((w) => [w['trackName'], w['collectionName']]
-            .any((t) => t is String && titles.contains(titleKey(t))))) {
+        final shared = {
+          for (final w in works)
+            for (final t in [w['trackName'], w['collectionName']])
+              if (t is String && titles.contains(titleKey(t))) titleKey(t),
+        }.length;
+        if (shared > most) {
+          most = shared;
           match = r;
-          break;
         }
       }
     }

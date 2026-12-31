@@ -4,8 +4,14 @@ import 'package:provider/provider.dart';
 
 import '../../models/next_song.dart';
 import '../../providers/music_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../theme/m3_theme.dart';
 import '../tokens/m3_color.dart';
+
+/// Whether pictures colour what they belong to: with "Dynamic colours" off the
+/// accent is used everywhere.
+bool m3PictureColours(BuildContext context) => context
+    .select<ThemeProvider?, bool>((t) => t?.isDynamicColorEnabled ?? true);
 
 /// Colours [child] by the cover of the playing song. Until the cover has been
 /// read, the colours of the app stay.
@@ -51,15 +57,20 @@ class _M3AlbumScopeState extends State<M3AlbumScope> {
     final music = context.read<MusicProvider>();
     final palette = context
         .select<MusicProvider, PaletteGenerator?>((p) => p.paletteGenerator);
+    final coloured = m3PictureColours(context);
     final colors = Theme.of(context).colorScheme;
     return ValueListenableBuilder<NextSong?>(
       valueListenable: music.nextSong,
       child: widget.child,
       builder: (context, next, child) {
         // Worked out ahead, so that the frame of the change does not have to.
-        if (next?.palette case final ahead?) _of(ahead, colors.brightness);
+        if (next?.palette case final ahead? when coloured) {
+          _of(ahead, colors.brightness);
+        }
         return M3AlbumTheme(
-          scheme: palette == null ? colors : _of(palette, colors.brightness),
+          scheme: palette == null || !coloured
+              ? colors
+              : _of(palette, colors.brightness),
           child: child!,
         );
       },
