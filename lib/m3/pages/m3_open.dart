@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 
+import '../../core/navigation/back_gesture.dart';
 import '../../widgets/picture_flight.dart';
 import '../motion/m3_spring.dart';
 import '../shapes/m3_shapes.dart';
@@ -408,6 +409,9 @@ class M3PageFlight extends PictureFlight {
   @override
   (double, double) stage(int index) {
     if (!_staged) return (1, 0);
+    // Glass's bar, should the theme change with the page open: it is no part of
+    // this flight.
+    if (index == kStageBar) return (1, 0);
     if (index == kStageGround) return (_dim.value.clamp(0.0, 1.0), 0);
     return (
       _fades[index].value.clamp(0.0, 1.0),
@@ -597,7 +601,7 @@ class _BackGestureState extends State<_BackGesture>
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     final route = widget.route;
     if (backEvent.isButtonEvent ||
-        !route.isCurrent ||
+        !ownsBackGesture(route) ||
         !route.popGestureEnabled) {
       return false;
     }

@@ -987,6 +987,9 @@ Off by default (Settings > Lock screen). Android only; plain Views, no Flutter e
 
 ## SHELL FACTS THAT COST A BUG EACH (2026-12-28)
 
+- The framework offers a back swipe to every page that is top of ITS navigator. Ask
+  `ownsBackGesture` (`core/navigation/back_gesture.dart`), never `route.isCurrent`: else the
+  page under a root sheet or under the open player leaves with them.
 - The player's navigator stands beside the app's. Its `NavigationNotification`s are
   swallowed in `GlobalMusicOverlay`, or system Back leaves the app.
 - Opening a search result unmounts `SearchScreen`. Its filter, scope and scroll live in

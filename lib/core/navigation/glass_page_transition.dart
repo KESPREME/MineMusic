@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design/tokens/motion.dart';
+import 'back_gesture.dart';
 
 /// Marks a pushed page that is transparent at rest, so it shows the shell's
 /// ambient backdrop through itself. Pass it as the route's arguments:
@@ -195,7 +196,7 @@ class _GlassPageTransitionState extends State<_GlassPageTransition>
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     final route = widget.route;
     if (backEvent.isButtonEvent ||
-        !route.isCurrent ||
+        !ownsBackGesture(route) ||
         !route.popGestureEnabled) {
       return false;
     }

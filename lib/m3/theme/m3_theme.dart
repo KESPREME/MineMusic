@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/navigation/back_gesture.dart';
 import '../motion/m3_spring.dart';
 import '../tokens/m3_color.dart';
 import '../tokens/m3_corners.dart';
@@ -35,7 +36,8 @@ abstract final class M3Theme {
       extensions: [M3Emphasized(type.emphasized)],
       pageTransitionsTheme: PageTransitionsTheme(builders: {
         ...const PageTransitionsTheme().builders,
-        TargetPlatform.android: const PredictiveBackPageTransitionsBuilder(),
+        TargetPlatform.android: const OwnedBackTransitionsBuilder(
+            PredictiveBackPageTransitionsBuilder()),
       }),
       cardTheme: CardThemeData(
         shape: rounded(M3Corners.medium),

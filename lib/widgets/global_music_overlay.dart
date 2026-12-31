@@ -5,6 +5,7 @@ import 'package:flutter/physics.dart';
 import 'package:provider/provider.dart';
 
 import '../core/morph_freeze.dart';
+import '../core/navigation/back_gesture.dart';
 import '../core/navigation/root_navigator.dart';
 import '../core/perf_trace.dart';
 import '../design/tokens/motion.dart';
@@ -451,7 +452,10 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
               CoveredGate(
                 covered: _cover,
                 visibleTop: _pageTop,
-                child: RepaintBoundary(child: widget.child),
+                child: BackGestureScope(
+                  covered: () => _provider.isPlayerExpanded,
+                  child: RepaintBoundary(child: widget.child),
+                ),
               ),
 
               // The mini pill. Deliberately *outside* the animated subtree and

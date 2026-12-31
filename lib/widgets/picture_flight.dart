@@ -114,6 +114,14 @@ abstract class PictureFlight extends ChangeNotifier {
     );
   }
 
+  /// The header has moved on to another photo than the tile's: on the way back
+  /// that one turns into the tile's.
+  bool sharpIsAnother = false;
+
+  /// How much of [sharp] lies over the tile's picture.
+  double get sharpness =>
+      sharpIsAnother ? flightSpan(travel, .1, .7) : 1;
+
   set sharp(ImageProvider? value) {
     if (value == _sharp) return;
     _sharp = value;
@@ -389,6 +397,7 @@ class PictureTarget extends SingleChildRenderObjectWidget {
     this.corners = BorderRadius.zero,
     this.alignment = Alignment.center,
     this.sharp,
+    this.another,
     super.child,
   });
 
@@ -400,10 +409,15 @@ class PictureTarget extends SingleChildRenderObjectWidget {
   /// The picture it shows in the end, for the copy to take on the way.
   final ImageProvider? sharp;
 
+  /// The photo that has taken the place of the tile's since the page arrived,
+  /// for the way back.
+  final ImageProvider? another;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
       _RenderTarget(PictureFlightScope.maybeOf(context), corners, alignment)
-        ..sharp = sharp;
+        ..sharp = sharp
+        ..another = another;
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
@@ -411,7 +425,8 @@ class PictureTarget extends SingleChildRenderObjectWidget {
       ..flight = PictureFlightScope.maybeOf(context)
       ..corners = corners
       ..alignment = alignment
-      ..sharp = sharp;
+      ..sharp = sharp
+      ..another = another;
   }
 }
 
@@ -442,6 +457,14 @@ class _RenderTarget extends RenderProxyBox {
 
   set sharp(ImageProvider? value) {
     if (value != null) _flight?.sharp = value;
+  }
+
+  set another(ImageProvider? value) {
+    final flight = _flight;
+    if (value == null || flight == null || !flight.landed) return;
+    flight
+      ..sharpIsAnother = true
+      ..sharp = value;
   }
 
   void _enter() {
@@ -506,13 +529,17 @@ class FlyingPicture extends StatelessWidget {
                     children: [
                       child,
                       if (sharp != null)
-                        Image(
-                          image: sharp,
-                          fit: BoxFit.cover,
-                          gaplessPlayback: true,
-                          excludeFromSemantics: true,
-                          errorBuilder: (_, __, ___) =>
-                              const SizedBox.shrink(),
+                        _Sharp(
+                          flight: flight,
+                          child: Image(
+                            image: sharp,
+                            fit: BoxFit.cover,
+                            alignment: flight.targetAlignment,
+                            gaplessPlayback: true,
+                            excludeFromSemantics: true,
+                            errorBuilder: (_, __, ___) =>
+                                const SizedBox.shrink(),
+                          ),
                         ),
                     ],
                   ),
@@ -522,6 +549,27 @@ class FlyingPicture extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// The header's photo over the tile's, as much of it as the flight says.
+class _Sharp extends SingleChildRenderObjectWidget {
+  const _Sharp({required this.flight, super.child});
+
+  final PictureFlight flight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSharp(flight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSharp renderObject) =>
+      renderObject.flight = flight;
+}
+
+class _RenderSharp extends _RenderStage {
+  _RenderSharp(PictureFlight flight) : super(flight, kStageOverPicture);
+
+  @override
+  (double, double) get _look => (_flight?.sharpness ?? 1, 0);
 }
 
 /// Tells its listeners only when the sharper picture changes, so that nothing
@@ -689,11 +737,18 @@ class RenderFlyingPicture extends RenderProxyBox {
 
 /// A part of the page that waits its turn: it fades and rises into place as
 /// the flight says. Painted only; it is laid out and takes touches from the
-/// start. Without a flight it is just [child].
+/// moment one can see it. Without a flight it is just [child].
 class PictureStage extends SingleChildRenderObjectWidget {
-  const PictureStage({super.key, required this.index, super.child});
+  const PictureStage(
+      {super.key,
+      required this.index,
+      this.touchable = false,
+      super.child});
 
   final int index;
+
+  /// It takes taps from the start, as the way back must.
+  final bool touchable;
 
   /// The same for a sliver.
   static Widget sliver({Key? key, required int index, required Widget child}) =>
@@ -721,11 +776,13 @@ class PictureStage extends SingleChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderStage(PictureFlightScope.maybeOf(context), index);
+      _RenderStage(PictureFlightScope.maybeOf(context), index)
+        ..always = touchable;
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderStage)
+      ..always = touchable
       ..flight = PictureFlightScope.maybeOf(context)
       ..index = index;
   }
@@ -764,6 +821,14 @@ mixin _Staged on RenderObject {
     markNeedsPaint();
   }
 
+  /// How much of it shows, and how far below its place.
+  (double, double) get _look => _flight?.stage(_index) ?? (1.0, 0.0);
+
+  /// What cannot be seen yet cannot be tapped.
+  bool get _touchable => always || _look.$1 >= .3;
+
+  bool always = false;
+
   /// A fade is a layer of its own, and the clips above must know of it.
   @override
   bool get alwaysNeedsCompositing => _flight != null && _fills;
@@ -788,7 +853,7 @@ mixin _Staged on RenderObject {
 
   void paintStaged(PaintingContext context, Offset offset,
       void Function(PaintingContext, Offset) child) {
-    final (shown, rise) = _flight?.stage(_index) ?? (1.0, 0.0);
+    final (shown, rise) = _look;
     final alpha = (shown * 255).round().clamp(0, 255);
     final at = offset + Offset(0, rise);
     if (alpha == 0) {
@@ -819,6 +884,10 @@ class _RenderStage extends RenderProxyBox with _Staged {
   bool get _fills => child != null;
 
   @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      _touchable && super.hitTest(result, position: position);
+
+  @override
   void paint(PaintingContext context, Offset offset) =>
       paintStaged(context, offset, super.paint);
 }
@@ -831,6 +900,15 @@ class _RenderSliverStage extends RenderProxySliver with _Staged {
 
   @override
   bool get _fills => child != null;
+
+  @override
+  bool hitTest(SliverHitTestResult result,
+          {required double mainAxisPosition,
+          required double crossAxisPosition}) =>
+      _touchable &&
+      super.hitTest(result,
+          mainAxisPosition: mainAxisPosition,
+          crossAxisPosition: crossAxisPosition);
 
   @override
   void paint(PaintingContext context, Offset offset) =>

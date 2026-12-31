@@ -41,6 +41,7 @@ class M3DetailFrame extends StatefulWidget {
     required this.title,
     required this.cover,
     this.coverSharp,
+    this.coverNow,
     this.coverAlignment = Alignment.center,
     this.wideCover = false,
     this.coverFoot,
@@ -64,6 +65,9 @@ class M3DetailFrame extends StatefulWidget {
 
   /// The sharper picture [cover] ends up showing.
   final ImageProvider? coverSharp;
+
+  /// Another photo that [cover] has gone over to since the page arrived.
+  final ImageProvider? coverNow;
 
   /// Where [cover] crops a picture that does not fit its box.
   final Alignment coverAlignment;
@@ -172,6 +176,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               corners: corners,
               alignment: widget.coverAlignment,
               sharp: widget.coverSharp,
+              another: widget.coverNow,
               child: ClipRRect(borderRadius: corners, child: widget.cover),
             ),
           );
@@ -194,6 +199,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                   corners: BorderRadius.circular(M3Corners.extraLarge),
                   alignment: widget.coverAlignment,
                   sharp: widget.coverSharp,
+                  another: widget.coverNow,
                   child: ClipRRect(
                     borderRadius:
                         BorderRadius.circular(M3Corners.extraLarge),
@@ -344,6 +350,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               height: top + kM3DetailBar,
               child: PictureStage(
                 index: kStageOverPicture,
+                touchable: true,
                 child: widget.bar ?? _bar(context, top),
               ),
             ),

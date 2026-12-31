@@ -324,6 +324,8 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
         ],
       ),
       coverSharp: m3SharpImage(_opening),
+      coverNow: _art?.photo ??
+          switch (_later) { final url? => m3SharpImage(url), _ => null },
       coverAlignment: _crop,
       coverFoot: _ArtistName(
         _name,

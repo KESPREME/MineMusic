@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 
+import '../../../core/navigation/back_gesture.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_dialog.dart';
 import '../../sheets/m3_sheet_parts.dart';
@@ -100,7 +101,7 @@ class _BackState extends State<_Back> with WidgetsBindingObserver {
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     final route = widget.route;
     if (backEvent.isButtonEvent ||
-        !route.isCurrent ||
+        !ownsBackGesture(route) ||
         !route.popGestureEnabled) {
       return false;
     }

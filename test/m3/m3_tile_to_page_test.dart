@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ const _photo = Column(children: [
   Expanded(child: SizedBox.expand(child: ColoredBox(color: _paint))),
   Expanded(child: SizedBox.expand(child: ColoredBox(color: Colors.green))),
 ]);
+int _played = 0;
 int _pageBuilds = 0, _tileBuilds = 0;
 
 class _Page extends StatelessWidget {
@@ -39,6 +41,7 @@ class _Page extends StatelessWidget {
         title: 'Record',
         byline: 'The Artist',
         wideCover: _cropped,
+        coverNow: _now,
         coverAlignment: _cropped ? _crop : Alignment.center,
         cover: _cropped
             ? const FittedBox(
@@ -48,7 +51,7 @@ class _Page extends StatelessWidget {
                 child: SizedBox.square(dimension: 200, child: _photo),
               )
             : const ColoredBox(color: _paint),
-        buttons: [TextButton(onPressed: () {}, child: const Text('Play'))],
+        buttons: [TextButton(onPressed: () => _played++, child: const Text('Play'))],
         slivers: [
           SliverList.builder(
             itemCount: rows,
@@ -60,6 +63,23 @@ class _Page extends StatelessWidget {
     );
   }
 }
+
+/// The photo a page has gone over to, decoded.
+class _Decoded extends ImageProvider<_Decoded> {
+  _Decoded(this.image);
+  final ui.Image image;
+
+  @override
+  Future<_Decoded> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_Decoded key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(
+          SynchronousFuture(ImageInfo(image: image.clone())));
+}
+
+ImageProvider? _now;
 
 const _caption = Key('caption');
 
@@ -313,6 +333,31 @@ void main() {
     _near((await _pictures(tester)).single, flying, 1.5, 'landed');
   });
 
+  testWidgets('another photo turns into the tile\'s on the way back',
+      (tester) async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 4, 4),
+        Paint()..color = const Color(0xFF00FF00));
+    final image =
+        await tester.runAsync(() => recorder.endRecording().toImage(4, 4));
+    addTearDown(() => _now = null);
+    await _pump(tester);
+    await _open(tester);
+    await _frames(tester);
+    _now = _Decoded(image!);
+    _rows.value = 29;
+    await tester.pump();
+    Navigator.of(tester.element(find.byType(M3DetailFrame))).pop();
+    await tester.pump();
+    // It leaves as the header's photo: none of the tile's to be seen.
+    await _at(tester, .98);
+    expect(_flyer(tester).painted, isNotNull);
+    expect(await _pictures(tester), isEmpty);
+    // It arrives as the tile's.
+    await _at(tester, .05);
+    expect(await _pictures(tester), hasLength(1));
+  });
+
   testWidgets('what lies on the picture waits for it to land', (tester) async {
     await _pump(tester);
     await _open(tester);
@@ -431,6 +476,25 @@ void main() {
     await _open(tester);
     await _frames(tester);
     expect(find.byType(M3DetailFrame), findsOneWidget, reason: 'and again');
+  });
+
+  testWidgets('what cannot be seen yet takes no taps', (tester) async {
+    _played = 0;
+    await _pump(tester);
+    await _open(tester);
+    final play = tester.getCenter(find.text('Play'));
+    await tester.tapAt(play);
+    expect(_played, 0);
+    await _frames(tester);
+    await tester.tapAt(play);
+    expect(_played, 1);
+  });
+
+  testWidgets('a page of the other theme on the route asks for its bar',
+      (tester) async {
+    await _pump(tester);
+    await _open(tester);
+    expect(_route(tester).flight.stage(kStageBar), (1.0, 0.0));
   });
 
   testWidgets('a tap during the flight reaches the page', (tester) async {

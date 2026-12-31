@@ -682,6 +682,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                   scrollController: _scrollController,
                   photo: PictureTarget(
                     alignment: _crop,
+                    another: _art?.photo,
                     child: _photo(Size(media.size.width, heroH)),
                   ),
                   // A logo gets as much more shade as its picture asks for.

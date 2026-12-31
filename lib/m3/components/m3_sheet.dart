@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/navigation/back_gesture.dart';
 import '../../core/navigation/sheet_stack.dart';
 import '../motion/m3_spring.dart';
 import '../tokens/m3_corners.dart';
@@ -306,7 +307,7 @@ class _M3SheetState extends State<M3Sheet>
   @override
   bool handleStartBackGesture(PredictiveBackEvent backEvent) =>
       !backEvent.isButtonEvent &&
-      _route.isCurrent &&
+      ownsBackGesture(_route) &&
       _route.popDisposition != RoutePopDisposition.doNotPop;
 
   @override
