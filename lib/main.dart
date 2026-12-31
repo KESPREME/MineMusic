@@ -518,7 +518,6 @@ class _MainScreenState extends State<MainScreen> {
   final ValueNotifier<bool> _searchCovered = ValueNotifier(false);
 
   /// Search as a page of the shell's navigator, once its overlay has landed.
-  /// Glass only: Material You keeps its overlay.
   final SearchStage _searchStage = SearchStage();
 
   /// Carries the search screen between the overlay and its page.
@@ -634,24 +633,46 @@ class _MainScreenState extends State<MainScreen> {
   /// frame in which the last tick completes the entry, and must win.
   void _onSearchRevealed() {
     if (!_searchMode || _searchSuspended) return;
-    _searchCovered.value = true;
+    // Material You's overlay is not known to be opaque (see
+    // [dropSearchCoverForMaterialYou]); settling hides the tabs anyway.
+    if (!context.read<ThemeProvider>().isMaterialYou) {
+      _searchCovered.value = true;
+    }
     _settleSearch();
   }
 
   void _settleSearch() {
     final nav = mainNavigatorKey.currentState;
-    if (nav == null || context.read<ThemeProvider>().isMaterialYou) return;
+    if (nav == null) return;
     _searchStage.settle(
       nav,
       (_) => ValueListenableBuilder<bool>(
         valueListenable: _searchStage.settled,
-        builder: (context, here, _) => here ? _glassSearch() : const SizedBox.shrink(),
+        builder: (context, here, _) => here
+            ? context.watch<ThemeProvider>().isMaterialYou
+                // The field's own back button leaves search as back does, and
+                // search fades instead of vanishing with its page.
+                ? PopScope(
+                    canPop: false,
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (!didPop) _exitSearch();
+                    },
+                    child: _m3Search(),
+                  )
+                : _glassSearch()
+            : const SizedBox.shrink(),
       ),
       onRemoved: () {
         if (mounted && _searchMode) _exitSearch();
       },
     );
   }
+
+  Widget _m3Search() => PageStorage(
+        key: _searchScreenKey,
+        bucket: _searchPlace,
+        child: ThemedSearchScreen(onPushDetail: _pushDetailFromSearch),
+      );
 
   Widget _glassSearch() => PageStorage(
         key: _searchScreenKey,
@@ -691,11 +712,10 @@ class _MainScreenState extends State<MainScreen> {
         key: ValueKey(('search_overlay', entry)),
         listenable: Listenable.merge([_searchStage.settled, _searchEntry]),
         builder: (context, _) {
-          if (materialYou) return ThemedSearchScreen(onPushDetail: _pushDetailFromSearch);
           if (_searchStage.settled.value || _searchEntry.value != entry) {
             return const SizedBox.shrink();
           }
-          return _glassSearch();
+          return materialYou ? _m3Search() : _glassSearch();
         },
       );
 
@@ -727,11 +747,6 @@ class _MainScreenState extends State<MainScreen> {
     // to be opaque, so a cover left over from the glass one must go.
     if (themeProvider.isMaterialYou) {
       dropSearchCoverForMaterialYou(context, _searchCovered);
-      if (_searchStage.settled.value) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _searchStage.lift();
-        });
-      }
     }
 
     // Tab switch requested from a pushed route (Explore tab bar).
@@ -772,11 +787,11 @@ class _MainScreenState extends State<MainScreen> {
           isPanelOpen: isPanelOpen,
           playerCanPop: playerNav != null && playerNav.canPop(),
           detailCanPop: shellNav != null && shellNav.canPop(),
-          // Material You's search is never one of the navigator's pages: unless
-          // a result covers it, it is on top.
-          searchOnTop: themeProvider.isMaterialYou
-              ? !_searchSuspended
-              : _searchStage.isOnTop,
+          // Material You's search, still coming in, is over every page.
+          searchOnTop:
+              themeProvider.isMaterialYou && !_searchStage.settled.value
+                  ? !_searchSuspended
+                  : _searchStage.isOnTop,
           searchMode: _searchMode,
           tabIndex: _currentIndex,
         )) {
@@ -921,10 +936,14 @@ class _MainScreenState extends State<MainScreen> {
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, animation) {
               if (materialYou && child.key != const ValueKey('search_gone')) {
-                return M3OverTabs(
+                return SearchRevealProbe(
                   animation: animation,
-                  leavesForTabs: () => !_searchMode,
-                  child: child,
+                  onRevealed: _onSearchRevealed,
+                  child: M3OverTabs(
+                    animation: animation,
+                    leavesForTabs: () => !_searchMode,
+                    child: child,
+                  ),
                 );
               }
               final transition = FadeTransition(
