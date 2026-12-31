@@ -240,6 +240,8 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
       _music.isPlaying || _music.isLoadingTrack
           ? _music.pauseTrack()
           : _music.resumeTrack();
+    } else if (_feed.startingId == track.id) {
+      _music.pauseTrack(); // on its way to the player
     } else {
       _music.playTrack(
         track,

@@ -137,6 +137,23 @@ void main() {
       await start;
       expect(feed.session!.items.length, greaterThan(10));
       expect(app.played, isEmpty);
+      expect(feed.leadsPlayback, isFalse, reason: 'nor is its queue taken');
+    });
+
+    test('a feed that failed is refilled like any once it comes back',
+        () async {
+      final app = _App()
+        ..playing = _mine
+        ..fails = true;
+      final feed = app.feed();
+      await feed.start(seed: _mine);
+      expect(feed.exhausted, isTrue);
+      app.fails = false;
+      await feed.start(seed: _mine);
+      expect(feed.exhausted, isFalse);
+      final before = feed.session!.items.length;
+      await feed.settle(before - 2);
+      expect(feed.session!.items.length, greaterThan(before));
     });
 
     test('a page closed during a refill adds nothing to the feed reopened',

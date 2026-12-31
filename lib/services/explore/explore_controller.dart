@@ -239,6 +239,9 @@ class ExploreController extends ChangeNotifier {
       _session = null;
       _place?.session = null;
       _settledAt = null;
+    }
+    if (_session == null) {
+      // What the feed before ran into says nothing about this one.
       _exhausted = false;
       _emptyStreak = 0;
       _lastRefillAttemptAt = null;
@@ -391,7 +394,8 @@ class ExploreController extends ChangeNotifier {
     _place
       ?..session = s
       ..settledAt = _settledAt;
-    _leads = !opening;
+    // Laid out quietly it rests over what the listener has going, too.
+    _leads = !opening && !quietly;
     final item = s.active!;
     _startingId = opening || quietly || !autoplayEnabled ? null : item.track.id;
     notifyListeners();

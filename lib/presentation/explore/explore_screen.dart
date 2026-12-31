@@ -735,6 +735,8 @@ class _ExploreScreenState extends State<ExploreScreen>
       provider.isPlaying || provider.isLoadingTrack
           ? provider.pauseTrack()
           : provider.resumeTrack();
+    } else if (controller.startingId == track.id) {
+      provider.pauseTrack(); // on its way to the player
     } else {
       provider.playTrack(track,
           playlistTracks: [track, ...controller.upcomingTracks()],
