@@ -172,6 +172,7 @@ class PictureSource extends StatefulWidget {
     this.corner = 0,
     this.caption,
     this.onTouch,
+    this.away,
     required this.builder,
   });
 
@@ -187,6 +188,10 @@ class PictureSource extends StatefulWidget {
 
   /// A finger has come down on the tile: it may be about to open.
   final VoidCallback? onTouch;
+
+  /// Told whether the picture is away, for a [PictureCaption] that stands
+  /// outside this widget. The caller disposes of it.
+  final ValueNotifier<bool>? away;
 
   final Widget Function(BuildContext context, PictureSourceState source)
       builder;
@@ -228,7 +233,9 @@ class PictureSourceState extends State<PictureSource> {
   final ValueNotifier<bool> away = ValueNotifier(false);
 
   void _update() {
-    if (mounted) away.value = _flight?.tileAway ?? false;
+    if (!mounted) return;
+    away.value = _flight?.tileAway ?? false;
+    widget.away?.value = away.value;
   }
 
   RenderBox? get _box {
@@ -357,6 +364,18 @@ class PictureWhole extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Gate(
       hidden: source.away, when: () => source._tile == null, child: child);
+}
+
+/// What lies on a tile's picture but is no part of the tile: hidden while the
+/// picture is away, when the copy carries its own.
+class PictureCaption extends StatelessWidget {
+  const PictureCaption({super.key, required this.away, required this.child});
+
+  final ValueNotifier<bool> away;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _Gate(hidden: away, child: child);
 }
 
 class _Gate extends SingleChildRenderObjectWidget {

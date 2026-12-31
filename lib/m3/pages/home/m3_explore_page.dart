@@ -8,6 +8,7 @@ import '../../../models/track.dart';
 import '../../../presentation/home/home_collections.dart';
 import '../../../providers/music_provider.dart';
 import '../../../utils/read_signature.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../../widgets/themed_all_artists_screen.dart';
 import '../../../widgets/themed_all_genres_screen.dart';
 import '../../../widgets/themed_trending_now_screen.dart';
@@ -302,6 +303,18 @@ class _Releases extends StatefulWidget {
 
 class _ReleasesState extends State<_Releases> {
   final Map<String, GlobalKey<M3OpenState>> _keys = {};
+  final Map<String, ValueNotifier<bool>> _away = {};
+
+  ValueNotifier<bool> _awayOf(Track t) =>
+      _away.putIfAbsent(t.id, () => ValueNotifier(false));
+
+  @override
+  void dispose() {
+    for (final away in _away.values) {
+      away.dispose();
+    }
+    super.dispose();
+  }
 
   /// A video id is a song; anything else is an album or playlist.
   static bool _isSong(Track t) =>
@@ -397,6 +410,7 @@ class _ReleasesState extends State<_Releases> {
                     artist: t.artistName),
                 picture: (_) => _art(t),
                 cover: t.albumArtUrl,
+                away: _awayOf(t),
                 caption: (context) => Padding(
                   padding: const EdgeInsets.all(kM3CarouselLabelInset),
                   child: Align(
@@ -408,7 +422,10 @@ class _ReleasesState extends State<_Releases> {
                 builder: (context, open) => art,
               );
             },
-            labelBuilder: (context, i) => _label(context, releases[i]),
+            labelBuilder: (context, i) => PictureCaption(
+              away: _awayOf(releases[i]),
+              child: _label(context, releases[i]),
+            ),
           ),
         ),
       ],

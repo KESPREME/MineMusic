@@ -35,6 +35,7 @@ class M3Open extends StatefulWidget {
     this.picture,
     this.cover,
     this.caption,
+    this.away,
     this.corner = M3Corners.large,
   });
 
@@ -52,6 +53,10 @@ class M3Open extends StatefulWidget {
   /// What lies on the tile's picture, laid out over the whole of it. It leaves
   /// with the picture and is back as that lands.
   final WidgetBuilder? caption;
+
+  /// Told whether the picture is away, where the tile's own caption stands
+  /// outside of it ([PictureCaption]).
+  final ValueNotifier<bool>? away;
 
   /// The picture's corner radius.
   final double corner;
@@ -90,6 +95,7 @@ class M3OpenState extends State<M3Open> {
         picture: widget.picture,
         corner: widget.corner,
         caption: widget.caption,
+        away: widget.away,
         onTouch: switch (widget.cover) {
           final url? when url.isNotEmpty => () => M3CoverScope.warm(url),
           _ => null,
@@ -189,6 +195,8 @@ class M3OpenRoute<T> extends PageRoute<T> {
   TickerFuture didPush() {
     final pushed = super.didPush();
     flight._arrive();
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => flight._built = true);
     return pushed;
   }
 
@@ -274,7 +282,8 @@ class M3OpenRoute<T> extends PageRoute<T> {
     final size = MediaQuery.sizeOf(context);
     final way = flight.way;
     // The picture is on its way, or about to be: the page stands where it is.
-    final flies = flight.carries && way == M3Way.picture && !flight._held;
+    final waits = flight._waits;
+    final flies = (flight.carries || waits) && way == M3Way.picture && !flight._held;
     // Drawn smaller: with the finger, on its way into the tile, or left so
     // where the finger let go.
     final shrunkAt = open || way == M3Way.fade
@@ -329,7 +338,9 @@ class M3OpenRoute<T> extends PageRoute<T> {
               ),
           ],
           Opacity(
-            opacity: way == M3Way.fade
+            opacity: waits
+                ? 0
+                : way == M3Way.fade
                 ? animation.value.clamp(0.0, 1.0)
                 : box && frame != null
                     ? frame.page
@@ -397,6 +408,16 @@ class M3PageFlight extends PictureFlight {
   /// The page has a header picture for the tile's to fly to.
   bool get carries =>
       !_route.motion.reduced && source.picture != null && target != null;
+
+  /// The page has been laid out once, so a header picture would be known.
+  bool _built = false;
+
+  /// Until then the tile stays as it is, and the page out of sight.
+  bool get _waits =>
+      !_built &&
+      !_route.motion.reduced &&
+      source.picture != null &&
+      target == null;
 
   /// The parts of the page follow the flight.
   bool get _staged => carries && way == M3Way.picture && !_held;

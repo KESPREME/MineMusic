@@ -411,8 +411,6 @@ void main() {
     addTearDown(() => _over = null);
     await _pump(tester);
     final tile = tester.getRect(find.byKey(const Key('art0')));
-    await _open(tester);
-
     Future<int> green(Offset at) async {
       late int value;
       await tester.runAsync(() async {
@@ -426,6 +424,16 @@ void main() {
       });
       return value;
     }
+
+    // Neither gone nor cut off in the very first frame.
+    await tester.tap(find.byKey(const Key('art0')));
+    await tester.pump();
+    final first = await _pictures(tester);
+    expect(first, hasLength(1));
+    _near(first.single, tile, 1);
+    await tester.pump();
+    expect(await green(tile.bottomLeft + const Offset(30, -10)),
+        greaterThan(200));
 
     // From the foot of the picture, wherever that is.
     Future<int> at(double t) async {
