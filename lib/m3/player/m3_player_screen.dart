@@ -509,9 +509,9 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 bottom: view == M3PlayerView.lyrics ? 0 : _foot(layout),
                 child: _Faded(
                   opacity: view == M3PlayerView.lyrics ? _lyricsIn : _queueIn,
-                  // The one is gone before the other comes, and neither is
-                  // there while the cover and the seek bar pass over it.
-                  from: .5,
+                  // The two cross, so that the page is never empty between
+                  // them; neither is there while the cover and the seek bar
+                  // pass over it.
                   clear: _travel,
                   active: _view == view,
                   child: _viewOf(view, layout),
@@ -954,17 +954,12 @@ class _Faded extends StatelessWidget {
     required this.opacity,
     required this.active,
     this.reverse = false,
-    this.from = 0,
     this.clear,
     required this.child,
   });
 
   final M3Spring opacity;
   final bool reverse;
-
-  /// How far [opacity] is before anything shows, coming and going, for what
-  /// takes turns with something else in the same place.
-  final double from;
 
   /// The way of what passes over it: it shows only near the end of that.
   final M3Spring? clear;
@@ -982,9 +977,7 @@ class _Faded extends StatelessWidget {
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
           final way = ((clear?.value ?? 1) - _landing) / (1 - _landing);
-          final own =
-              ((reverse ? 1 - opacity.value : opacity.value) - from) /
-                  (1 - from);
+          final own = reverse ? 1 - opacity.value : opacity.value;
           final shown = math.min(own, way).clamp(0.0, 1.0);
           return Offstage(
             offstage: !active && shown == 0,

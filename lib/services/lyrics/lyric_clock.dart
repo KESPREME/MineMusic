@@ -685,6 +685,9 @@ class LyricClock extends ChangeNotifier {
     final wantFrames = live && _frameDemand.isNotEmpty;
     final wantCoarse = live && !wantFrames;
     final wasLive = _live;
+    // What was last published is from whenever somebody last listened: a listener reads now, not
+    // then, until the first tick.
+    if (!wasLive && live) _positionMs = displayedMs.toInt();
 
     // Frames.
     if (wantFrames) {

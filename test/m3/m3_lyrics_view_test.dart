@@ -548,6 +548,27 @@ void main() {
     expect(_top(tester, 11), moreOrLessEquals(_anchor, epsilon: 1));
   });
 
+  testWidgets('back while playing, the sung line is in place in the first frame',
+      (tester) async {
+    var now = 0.0;
+    final playing = LyricClock(vsync: tester, now: () => now)
+      ..setPlaying(true)
+      ..report(4010);
+    addTearDown(playing.dispose);
+    final provider = _Provider(_lines(60));
+    await pumpHost(tester, _view(provider, playing));
+    await tester.pump(const Duration(milliseconds: 100));
+    await pumpHost(tester, _view(provider, playing, ticking: false));
+    await tester.pump(const Duration(seconds: 1));
+
+    // The song ran on while nobody listened.
+    now = 36000;
+    playing.report(10 * 4000 + 10);
+    await pumpHost(tester, _view(provider, playing));
+    expect(_top(tester, 9), moreOrLessEquals(_anchor, epsilon: 1));
+    await pumpHost(tester, _view(provider, playing, ticking: false));
+  });
+
   testWidgets('reduced motion jumps', (tester) async {
     final provider = _Provider(_lines(40));
     await _start(tester, provider, clock, reduced: true);

@@ -198,8 +198,8 @@ class _M3LyricsViewState extends State<M3LyricsView>
     if (ticking != _ticking) {
       _ticking = ticking;
       _syncClock();
-      // The song moved on unseen: be there, do not travel there.
-      if (ticking && _followsSong) _travelSoon(animate: false);
+      // The song moved on unseen: be there in this frame, not one after it.
+      if (ticking && _followsSong) _restart();
     }
     _syncClock();
   }

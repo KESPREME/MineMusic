@@ -355,7 +355,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('words and queue take turns, clear of the travelling cover',
+  testWidgets('words and queue cross, clear of the travelling cover',
       (tester) async {
     await _open(tester);
     await frames(tester);
@@ -380,7 +380,8 @@ void main() {
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         final words = shown(M3LyricsView), queue = shown(M3QueueView);
-        expect(words == 0 || queue == 0, isTrue, reason: '$tab, frame $i');
+        // Song to a view or back: only one view is in play.
+        if (tab == 'Song') expect(queue, 0, reason: '$tab, frame $i');
         if (cover() > big * .7) expect(words + queue, 0, reason: '$tab $i');
       }
     }
@@ -409,6 +410,32 @@ void main() {
     expect(find.text('it is always around me'), findsOneWidget);
     expect(M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover),
         before);
+  });
+
+  double opacityOf(WidgetTester tester, Type view) => tester
+      .widget<Opacity>(find
+          .ancestor(
+              of: find.byType(view, skipOffstage: false),
+              matching: find.byType(Opacity, skipOffstage: false))
+          .first)
+      .opacity;
+
+  testWidgets('from words to queue and back, the page is never dark',
+      (tester) async {
+    await _open(tester);
+    await frames(tester);
+    await tester.tap(find.text('Lyrics'));
+    await frames(tester);
+    for (final tab in ['Up next', 'Lyrics']) {
+      await tester.tap(find.text(tab));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+            opacityOf(tester, M3LyricsView) + opacityOf(tester, M3QueueView),
+            greaterThan(.8),
+            reason: '$tab, frame $i');
+      }
+    }
   });
 
   testWidgets('words that arrive behind another view show the right line',
