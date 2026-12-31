@@ -1,27 +1,23 @@
 // Software update: where you stand, the one thing to do now, what is in it,
 // and the few settings that govern it.
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../services/update/release_notes.dart' show plainFromMarkdown;
 import '../../../services/update/update_models.dart';
 import '../../../services/update/update_service.dart';
 import '../../../utils/update_format.dart';
-import '../../../widgets/update/release_notes_view.dart' show ReleaseNoteText;
 import '../../../widgets/update/update_actions.dart';
 import '../../../widgets/update/update_copy.dart';
+import '../../../widgets/update/update_view.dart';
 import '../../components/m3_buttons.dart';
-import '../../components/m3_dialog.dart';
-import '../../components/m3_loading_indicator.dart';
-import '../../motion/m3_spring_builder.dart';
-import '../../sheets/m3_sheet_parts.dart';
-import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_page.dart';
 import '../settings/m3_setting_rows.dart';
+import 'm3_release_notes.dart';
+import 'm3_update_hero.dart';
+import 'm3_update_parts.dart';
 
 class M3UpdatePage extends StatefulWidget {
   const M3UpdatePage({super.key, this.service, this.now});
@@ -34,9 +30,12 @@ class M3UpdatePage extends StatefulWidget {
 }
 
 class _M3UpdatePageState extends State<M3UpdatePage>
-    with WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   UpdateService? _service;
   UpdateService get service => _service!;
+  GlidingProgress? _progress;
+
+  DateTime _clock() => (widget.now ?? DateTime.now)();
 
   @override
   void initState() {
@@ -52,6 +51,12 @@ class _M3UpdatePageState extends State<M3UpdatePage>
       // Opening the screen is a reason to look, but a recent look is enough.
       service.initialize().then((_) => service.check());
     }
+    final progress = _progress ??= GlidingProgress(
+      vsync: this,
+      source: service,
+      read: () => updateProgressOf(service.state),
+    );
+    progress.reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   }
 
   @override
@@ -62,25 +67,30 @@ class _M3UpdatePageState extends State<M3UpdatePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _progress?.dispose();
     super.dispose();
   }
 
+  // The page follows the state; the ring and the figures follow the progress.
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => UpdateSelector<UpdatePhase>(
         listenable: service,
-        builder: (context, _) => _page(context),
+        select: () => updatePhase(service),
+        builder: (context, _, __) => _page(context),
       );
 
   Widget _page(BuildContext context) {
     final state = service.state;
-    final now = (widget.now ?? DateTime.now)();
+    final now = _clock();
     final copy = describeUpdate(state, service.installed, now);
     final release = state.release;
+    final look = updateLook(state);
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final beta = service.channel == UpdateChannel.beta;
-    final quiet =
-        type.baseline.bodyMedium!.copyWith(color: scheme.onSurfaceVariant);
+    final skippable = release != null &&
+        (state.status == UpdateStatus.available ||
+            state.status == UpdateStatus.failed);
 
     return M3Page(
       title: 'Software update',
@@ -90,49 +100,62 @@ class _M3UpdatePageState extends State<M3UpdatePage>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
                 child: Column(
                   children: [
-                    _Hero(status: state.status, progress: state.progress),
-                    const SizedBox(height: 24),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(copy.title,
-                          textAlign: TextAlign.center,
-                          style: type.emphasized.headlineSmall!
-                              .copyWith(color: scheme.onSurface)),
+                    UpdateAnnouncer(
+                      service: service,
+                      now: _clock,
+                      child: M3UpdateHero(look: look, progress: _progress!),
                     ),
-                    const SizedBox(height: 8),
-                    Text(copy.subtitle,
-                        textAlign: TextAlign.center, style: quiet),
-                    if (copy.detail != null && copy.detail!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(copy.detail!,
-                          textAlign: TextAlign.center, style: quiet),
-                    ],
-                    const SizedBox(height: 24),
-                    M3Button(
-                      label: copy.actionLabel,
-                      size: M3ButtonSize.medium,
-                      variant: copy.action == UpdateAction.cancel
-                          ? M3ButtonVariant.tonal
-                          : M3ButtonVariant.filled,
-                      onPressed:
-                          copy.busy || copy.action == UpdateAction.none
-                              ? null
-                              : () => runUpdateAction(service, copy.action),
+                    const SizedBox(height: 20),
+                    M3UpdateHeadline(
+                      source: service,
+                      words: () => updatePageWords(
+                          service.state, service.installed, _clock()),
                     ),
-                    if (release != null &&
-                        (state.status == UpdateStatus.available ||
-                            state.status == UpdateStatus.failed))
-                      M3Button(
-                        label: 'Skip this version',
-                        variant: M3ButtonVariant.text,
-                        onPressed: () async {
-                          await service.skipThisVersion();
-                          if (context.mounted) Navigator.maybePop(context);
-                        },
+                    const SizedBox(height: 12),
+                    M3UpdateJourneySlot(
+                      state: state,
+                      installed: service.installed,
+                      now: now,
+                      progress: _progress!,
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      child: M3Button(
+                        label: copy.actionLabel,
+                        size: M3ButtonSize.medium,
+                        // Nothing to press for, when up to date.
+                        variant: copy.action == UpdateAction.cancel ||
+                                look == UpdateLook.upToDate
+                            ? M3ButtonVariant.tonal
+                            : M3ButtonVariant.filled,
+                        onPressed: copy.busy || copy.action == UpdateAction.none
+                            ? null
+                            : () => runUpdateAction(service, copy.action),
                       ),
+                    ),
+                    // Its room is held, so nothing below moves when it goes.
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: !skippable
+                          ? const SizedBox(width: double.infinity)
+                          : Center(
+                              heightFactor: 1,
+                              child: M3Button(
+                                label: 'Skip this version',
+                                variant: M3ButtonVariant.text,
+                                onPressed: () async {
+                                  await service.skipThisVersion();
+                                  if (context.mounted) {
+                                    Navigator.maybePop(context);
+                                  }
+                                },
+                              ),
+                            ),
+                    ),
                   ],
                 ),
               ),
@@ -195,194 +218,6 @@ class _M3UpdatePageState extends State<M3UpdatePage>
             ],
           ),
         ),
-      ],
-    );
-  }
-}
-
-/// The app mark in a ring that is the progress.
-class _Hero extends StatelessWidget {
-  const _Hero({required this.status, required this.progress});
-
-  final UpdateStatus status;
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final busy = status == UpdateStatus.checking ||
-        status == UpdateStatus.verifying ||
-        status == UpdateStatus.installing;
-    final downloading = status == UpdateStatus.downloading;
-    return SizedBox.square(
-      dimension: 144,
-      child: M3SpringBuilder(
-        target: downloading ? progress.clamp(0.0, 1.0) : 0,
-        spring: (m) => m.effectsDefault,
-        builder: (context, value, child) => CustomPaint(
-          painter: _Ring(
-              value, scheme.surfaceContainerHighest, scheme.primary),
-          child: child,
-        ),
-        child: Center(
-          child: busy
-              ? const M3LoadingIndicator(contained: true, size: 96)
-              : DecoratedBox(
-                  decoration: BoxDecoration(
-                      color: scheme.primaryContainer, shape: BoxShape.circle),
-                  child: SizedBox.square(
-                    dimension: 96,
-                    child: Icon(
-                      switch (status) {
-                        UpdateStatus.upToDate => Icons.check_rounded,
-                        UpdateStatus.failed => Icons.error_outline_rounded,
-                        _ => Icons.system_update_alt_rounded,
-                      },
-                      size: 48,
-                      color: scheme.onPrimaryContainer,
-                    ),
-                  ),
-                ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Ring extends CustomPainter {
-  _Ring(this.value, this.track, this.color);
-
-  final double value;
-  final Color track;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-    final rect = (Offset.zero & size).deflate(8);
-    canvas.drawArc(rect, 0, 6.2832, false, paint..color = track);
-    if (value > 0) {
-      canvas.drawArc(
-          rect, -1.5708, 6.2832 * value, false, paint..color = color);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Ring old) =>
-      old.value != value || old.color != color || old.track != track;
-}
-
-/// A release's own notes: banner, headline, grouped changes, screenshots.
-class M3ReleaseNotes extends StatelessWidget {
-  const M3ReleaseNotes({super.key, required this.notes});
-
-  final ReleaseNotes notes;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final type = M3Type.of(context);
-    final body =
-        type.baseline.bodyMedium!.copyWith(color: scheme.onSurfaceVariant);
-    Widget text(String line) =>
-        ReleaseNoteText(line, style: body, accent: scheme.primary);
-    Widget picture(String url, String label, {double? height}) => Semantics(
-          image: true,
-          label: label,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(M3Corners.largeIncreased),
-            child: CachedNetworkImage(
-              imageUrl: url,
-              height: height,
-              width: height == null ? double.infinity : height / 2,
-              fit: BoxFit.cover,
-              errorWidget: (_, __, ___) => const SizedBox.shrink(),
-            ),
-          ),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (notes.bannerUrl != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: picture(notes.bannerUrl!, 'Release banner'),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (notes.title != null && notes.title!.isNotEmpty)
-                Text(plainFromMarkdown(notes.title!),
-                    style: type.emphasized.titleLarge!
-                        .copyWith(color: scheme.onSurface)),
-              if (notes.summary != null && notes.summary!.isNotEmpty)
-                text(notes.summary!),
-              // With no grouped changes, the markdown body line by line.
-              if (notes.sections.isEmpty)
-                for (final line in notes.notesMarkdown.split('\n'))
-                  if (line.trim().isNotEmpty) text(line.trim()),
-            ],
-          ),
-        ),
-        M3SettingsGroup(children: [
-          for (final section in notes.sections)
-            M3SettingBlock(
-              title: plainFromMarkdown(section.title),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final item in section.items)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('•  ', style: body),
-                          Expanded(child: text(item)),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ]),
-        if (notes.gallery.isNotEmpty)
-          SizedBox(
-            height: 320,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              itemCount: notes.gallery.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (context, i) {
-                final shot = notes.gallery[i];
-                final label = shot.caption ?? 'Screenshot ${i + 1}';
-                return GestureDetector(
-                  onTap: () => openM3Dialog<void>(
-                    context,
-                    builder: (dialog) => M3Dialog(
-                      title: plainFromMarkdown(label),
-                      content: InteractiveViewer(
-                        maxScale: 4,
-                        child: CachedNetworkImage(imageUrl: shot.url),
-                      ),
-                      actions: [
-                        M3Button(
-                            label: 'Close',
-                            onPressed: () => Navigator.pop(dialog)),
-                      ],
-                    ),
-                  ),
-                  child: picture(shot.url, label, height: 304),
-                );
-              },
-            ),
-          ),
       ],
     );
   }
