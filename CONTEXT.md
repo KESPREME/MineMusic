@@ -727,9 +727,16 @@ Rebuilt to match the reference app's flow. Read this before touching auth UI.
   channels from `account/accounts_list` (pageId + datasyncIdToken). Parsers scan
   for a RENDERER by name, and find tokens by key name inside `supportedTokens` —
   a positional read of that list would be a guess about an unordered structure.
-- **GoogleCookieCleaner** expires only Google's identity cookies, per origin, in
-  all THREE domain forms (host-only, `Domain=host`, `Domain=.host`). Not
-  `deleteAllCookies()`, not a server logout. Sign-out leaves the WebView jar alone.
+- **Sign-in rules are `SignInFlow`** (pure): it starts with an EMPTY WebView jar
+  (awaited before the first load), never navigates away from a Google page by
+  itself (Google's `continue` URL does), and offers "Use this profile" only on
+  music.youtube.com with `LOGGED_IN` true and a signing cookie. A leftover cookie
+  used to count as a finished sign-in and sent the password page away (2027-01).
+  `SignInBrowser` is the WebView's seam for tests. The phone's own user agent;
+  as Chrome only after Google's `/signin/rejected`. No
+  `useShouldOverrideUrlLoading`: the plugin reloads every redirect with it.
+- **GoogleCookieCleaner** empties the whole WebView jar. The saved accounts live
+  in the secure store and never read it. Not a server logout.
 - **Header avatar replaces the gear** on Home, opening `AccountSwitcherSheet`
   (glass sheet, `useRootNavigator: true`). Signed out it goes to Settings.
   `AccountButton` adds vertical-swipe channel cycling with elastic overshoot, and
@@ -779,10 +786,6 @@ its `YouTubeProfile` channels.
 - **`logout()` notifies before persisting.** Fail-closed: a keystore write that
   never lands must not resurrect a session the user removed. Also stops the UI
   sitting on a stale account for a keystore round trip.
-- **Login never calls `deleteAllCookies()`** — it tore down every saved account
-  on open and made "add another account" impossible. Uses
-  `prompt=select_account`. Visits the music origin once before capturing
-  (ytcfg + music-scoped cookies do not exist on accounts.google.com).
 - **Equalizer tile removed**, not wired: the platform effect is deliberately out
   of the audio pipeline (see playback hazard), so there is no surface to open.
   Do not re-add without a device-support check.
@@ -1241,7 +1244,9 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
 | lib/services/login_session_probe.dart | Pure sign-in rules: cookie construction, coalesce, hasSigningCookie, profileFromYtcfg |
 | lib/services/account_identity_service.dart | validateAndDescribe: account_menu validation + channels BEFORE persisting |
 | lib/services/innertube/account_parser.dart | Pure parsers for account_menu / accounts_list renderers |
-| lib/services/google_cookie_cleaner.dart | Name-scoped Google cookie expiry, 3 domain forms, never deleteAllCookies |
+| lib/services/sign_in_flow.dart | Pure sign-in stages: what may be pressed, what is said, sign-in URL, refusals |
+| lib/presentation/auth/sign_in_browser.dart | The sign-in WebView behind an interface (events, cookies, ytcfg) |
+| lib/services/google_cookie_cleaner.dart | Empties the WebView cookie jar (accounts are in the secure store) |
 | lib/screens/login_screen.dart | WebView sign-in, manual "Use this profile" confirm, honest phases |
 | lib/screens/account_screen.dart | Full account + channel management page |
 | lib/screens/account_switcher_sheet.dart | Header quick-switch sheet (root navigator, no Opacity over glass) |

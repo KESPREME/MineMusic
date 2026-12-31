@@ -1,52 +1,54 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
 
 import '../core/navigation/root_navigator.dart';
 import '../design/tokens/motion.dart';
 import '../design/tokens/space.dart';
+import '../presentation/auth/sign_in_browser.dart';
 import '../providers/music_provider.dart';
 import '../services/account_identity_service.dart';
 import '../services/auth_models.dart';
 import '../services/auth_service.dart';
-import '../services/google_cookie_cleaner.dart';
 import '../services/login_session_probe.dart';
+import '../services/sign_in_flow.dart';
 import '../widgets/glass_circle_button.dart';
 
 /// Google sign-in, captured into [AuthService].
 ///
-/// Two decisions here were not obvious, and both cost a real bug somewhere:
+/// The rules are [SignInFlow]'s and the web view is [SignInBrowser]'s; this
+/// page brings the two together. Three decisions here each cost a real bug:
 ///
+///  * **It starts from nothing.** The web view is emptied, and that waited for,
+///    before Google's first page. A cookie left by an ended session used to
+///    pass for a finished sign-in.
 ///  * **Nothing is captured automatically.** Persisting on page-finish is a
-///    race: the jar settles after the page does, so auto-capture commits
-///    whatever half of the account chooser happened to be showing and closes
-///    the screen, leaving a durable account that cannot sign anything. So the
-///    jar is only READ to decide whether to offer the confirm button, and
-///    nothing is written until the user taps "Use this profile".
+///    race, as the jar settles after the page does. The jar is only read to
+///    decide whether to offer the button; nothing is written until it is tapped.
 ///  * **The session is validated before it is stored.** A jar that can sign a
 ///    cookie header is not proof of a working session; a jar the API will
 ///    describe is. See [AccountIdentityService].
-///
-/// The cookie jar is read per host and handed to [LoginSessionProbe], which
-/// holds the rules. This screen owns no parsing.
-///
-/// Sign-out does NOT clear the WebView jar; a fresh sign-in does, but only the
-/// Google identity cookies (see [GoogleCookieCleaner]) so other saved accounts
-/// keep working.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.addAnotherAccount = false, this.frame});
+  const LoginScreen({
+    super.key,
+    this.addAnotherAccount = false,
+    this.frame,
+    @visibleForTesting this.browser,
+    @visibleForTesting this.validate,
+  });
 
   /// Draws the page round the web view in another theme's look; null for the
   /// one here. Only the look: the sign-in is this screen's for every theme.
   final Widget Function(BuildContext context, LoginView view)? frame;
 
-  /// Ask Google for the account chooser and clear the existing jar, so a
-  /// second account can be added without touching the first.
+  /// Ask Google for its account chooser. The saved accounts stay as they are.
   final bool addAnotherAccount;
+
+  /// A test's own web view, and its own answer from YouTube.
+  final SignInBrowser? browser;
+  final ValidateSignIn? validate;
 
   /// Opens the WebView and returns the saved account id, or null if the user
   /// backed out without completing a sign-in.
@@ -66,65 +68,57 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
+typedef ValidateSignIn = Future<AccountSignInOutcome> Function({
+  required List<AuthCookie> cookies,
+  YouTubeProfile? pageProfile,
+});
+
 /// What a page round the sign-in has to show.
 typedef LoginView = ({
   Widget webView,
 
-  /// The page has not painted: cover it.
-  bool loading,
+  /// The web view has nothing worth seeing: draw over it.
+  bool covered,
 
-  /// Something has painted, so there is an action to offer.
-  bool pageReady,
+  /// 0 to 1 while a page is on its way, else null.
+  double? progress,
+
+  /// Whose page it is, for a listener about to type a password; empty while
+  /// there is none to see.
+  String host,
+
+  /// There is something to say or to press.
+  bool panel,
   bool checking,
   bool failed,
   String hint,
   String actionLabel,
 
-  /// Null while there is nothing to confirm.
-  VoidCallback? onConfirm,
+  /// Null while there is nothing to do.
+  VoidCallback? onAction,
 });
 
-/// Where the capture currently stands. Drives every label on the screen, so the
-/// UI cannot claim more certainty than it has.
-enum _LoginPhase {
-  /// Page has not exposed a signed-in identity yet. Nothing to offer.
-  waiting,
+class _LoginScreenState extends State<LoginScreen>
+    implements SignInBrowserEvents {
+  late final SignInBrowser _browser = widget.browser ?? InAppSignInBrowser();
+  final SignInFlow _flow = SignInFlow();
 
-  /// A jar that can sign is present. Awaiting the user's confirmation.
-  ready,
+  /// The web view, once it may load; a new one for every new start.
+  Widget? _view;
+  int _starts = 0;
+  bool _asChrome = false;
 
-  /// Round-tripping the account endpoint.
-  checking,
+  double? _progress;
 
-  /// The attempt did not take. [LoginScreen] holds the reason.
-  failed,
-}
+  /// Looks at the page now and then: YouTube Music changes without loading,
+  /// and its cookies may come a moment after it.
+  Timer? _poll;
+  static const Duration _pollEvery = Duration(milliseconds: 1500);
+  bool _reading = false;
 
-class _LoginScreenState extends State<LoginScreen> {
-  final CookieManager _cookieManager = CookieManager.instance();
-
-  /// Whether the WebView has finished painting. Drives the close button, which
-  /// is hidden until there is something to close.
-  bool _pageReady = false;
-  bool _isLoading = true;
-
-  _LoginPhase _phase = _LoginPhase.waiting;
-  String? _reason;
-
-  /// Re-arms the read on every navigation and on a slow poll.
-  ///
-  /// Reading is cheap and side-effect free - it only decides whether to OFFER
-  /// the confirm button - so being eager here costs nothing and means the
-  /// button is already there when the user looks for it.
-  Timer? _pollTimer;
-
-  /// Guards against overlapping reads committing twice.
-  bool _busy = false;
-
-  /// A confirmed jar, held between the tap and the validation round trip.
-  List<AuthCookie>? _candidate;
-
-  InAppWebViewController? _controller;
+  /// A page that shows nothing at all for this long is given up on.
+  Timer? _patience;
+  static const Duration _longest = Duration(seconds: 30);
 
   /// The pill floats over every pushed page, and here it lay on the panel with
   /// the one button this page is for.
@@ -143,21 +137,14 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _hidePill());
-
-    if (widget.addAnotherAccount) {
-      // Scoped to the Google identity cookies: enough for Google to offer the
-      // chooser, without touching the cookies holding any other saved account.
-      unawaited(GoogleCookieCleaner(_cookieManager).clear());
-    }
-
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
-      if (mounted) unawaited(_refreshReadiness());
-    });
+    unawaited(_start());
+    _poll = Timer.periodic(_pollEvery, (_) => unawaited(_look()));
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _poll?.cancel();
+    _patience?.cancel();
     final player = _player;
     if (player != null && !_pillWasHidden) {
       // After the frame that removes this page: a provider may not notify in it.
@@ -167,66 +154,156 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  /// Read the jar and decide whether to offer the confirm button.
-  ///
-  /// Never writes anything.
-  Future<void> _refreshReadiness() async {
-    if (_busy || _phase == _LoginPhase.checking) return;
+  /// From an empty web view to Google's first page.
+  Future<void> _start() async {
+    final start = ++_starts;
+    _patience?.cancel();
+    setState(() {
+      _flow.restart();
+      _view = null;
+      _progress = null;
+    });
+    await _browser.empty();
+    final agent =
+        _asChrome ? SignInFlow.asChrome(await _browser.userAgent()) : null;
+    if (!mounted || start != _starts) return;
+    setState(() => _view = _browser.view(
+          SignInFlow.signInUri(chooseAccount: widget.addAnotherAccount),
+          this,
+          key: ValueKey(start),
+          userAgent: agent,
+        ));
+    _wait();
+  }
+
+  void _wait() {
+    _patience?.cancel();
+    _patience = Timer(
+        _longest,
+        () => onUnreachable('This is taking too long. Check your connection '
+            'and try again.'));
+  }
+
+  // --- What the web view tells -----------------------------------------------
+
+  @override
+  void onStarted(Uri? url) {
+    if (!mounted) return;
+    setState(() => _flow.started(url));
+    _wait();
+  }
+
+  @override
+  void onPainted(Uri? url) {
+    if (!mounted) return;
+    _patience?.cancel();
+    setState(() => _flow.painted(url));
+    // YouTube Music knows who is signed in long before its last picture.
+    if (SignInFlow.isMusic(url)) unawaited(_look());
+  }
+
+  @override
+  void onFinished(Uri? url) {
+    if (!mounted) return;
+    _patience?.cancel();
+    setState(() => _progress = null);
+    unawaited(_look(finished: true, at: url));
+  }
+
+  @override
+  void onProgress(double progress) {
+    if (!mounted) return;
+    final next = progress >= 1 ? null : progress;
+    if (next != _progress) setState(() => _progress = next);
+  }
+
+  @override
+  void onUnreachable([String? reason]) {
+    if (!mounted) return;
+    _patience?.cancel();
+    setState(() {
+      _progress = null;
+      _flow.unreachable(reason);
+    });
+  }
+
+  /// Reads the page and its cookies, and lets the rules decide.
+  Future<void> _look({bool finished = false, Uri? at}) async {
+    if (!mounted || _view == null || (_reading && !finished)) return;
+    _reading = true;
+    final start = _starts;
+    var step = SignInStep.none;
     try {
-      final jar = await _readJar();
-      if (!mounted) return;
-      if (jar.isEmpty || !LoginSessionProbe.hasSigningCookie(jar)) {
-        if (_phase != _LoginPhase.failed) {
-          setState(() {
-            _phase = _LoginPhase.waiting;
-            _reason = null;
-          });
-        }
-        return;
+      final url = at ?? await _browser.url();
+      bool? loggedIn;
+      var canSign = false;
+      if (SignInFlow.isMusic(url)) {
+        final said = (await _browser.config())?['LOGGED_IN'];
+        loggedIn = said is bool ? said : null;
+        canSign = LoginSessionProbe.hasSigningCookie(await _browser.cookies());
       }
-      _candidate = jar;
-      if (_phase != _LoginPhase.failed) {
-        setState(() => _phase = _LoginPhase.ready);
-      }
+      if (!mounted || start != _starts) return;
+      // The page went on while it was being read.
+      if (_flow.page?.host != url?.host) return;
+      setState(() => step = finished
+          ? _flow.finished(url, loggedIn: loggedIn, canSign: canSign)
+          : _flow.read(url, loggedIn: loggedIn, canSign: canSign));
     } catch (e) {
-      debugPrint('LoginScreen: readiness read failed: $e');
+      debugPrint('LoginScreen: page not read: $e');
+    } finally {
+      _reading = false;
+    }
+    switch (step) {
+      case SignInStep.none:
+        break;
+      case SignInStep.reload:
+        await _browser.reload();
+      case SignInStep.asChrome:
+        _asChrome = true;
+        await _start();
     }
   }
 
-  /// Confirm the captured profile, validate it, then commit.
-  Future<void> _confirmProfile() async {
-    final jar = _candidate;
-    if (jar == null || _busy) return;
+  // --- What the listener does ------------------------------------------------
 
-    _busy = true;
-    setState(() {
-      _phase = _LoginPhase.checking;
-      _reason = null;
-    });
+  void _retry() {
     HapticFeedback.lightImpact();
+    unawaited(_start());
+  }
 
-    final outcome = await AccountIdentityService.validateAndDescribe(
-      cookies: jar,
-      pageProfile: await _readProfile(),
-    );
+  /// Validates the profile on the page, then keeps it.
+  Future<void> _useProfile() async {
+    if (!_flow.canUse) return;
+    HapticFeedback.lightImpact();
+    setState(_flow.checking);
 
+    AccountSignInOutcome outcome;
+    List<AuthCookie> jar = const [];
+    try {
+      // As it is now: another account may have been picked since the last look.
+      jar = await _browser.cookies();
+      final said = await _browser.config();
+      outcome = await (widget.validate ??
+          AccountIdentityService.validateAndDescribe)(
+        cookies: jar,
+        pageProfile: LoginSessionProbe.profileFromYtcfg(said),
+      );
+    } catch (e) {
+      debugPrint('LoginScreen: profile not checked: $e');
+      outcome = const AccountSignInOutcome.failure(null);
+    }
     if (!mounted) return;
-    _busy = false;
 
     if (!outcome.ok) {
-      // Stay on the screen and say why. Closing here is what strands people:
-      // the account is not saved, and the sheet they came from says signed in.
-      setState(() {
-        _phase = _LoginPhase.failed;
-        _reason = outcome.reason ?? 'That sign-in could not be verified.';
-      });
+      // Stay and say why. Closing here is what strands people: the account is
+      // not saved, and the sheet they came from says signed in.
+      setState(() => _flow.notAccepted(outcome.reason));
       HapticFeedback.heavyImpact();
       return;
     }
 
     final identity = outcome.identity!;
     final profiles = outcome.profiles;
-
     await AuthService().saveSession(
       cookies: jar,
       email: identity.email.isEmpty ? null : identity.email,
@@ -241,325 +318,198 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.of(context).pop(AuthService().activeAccountId);
   }
 
-  /// Merge the per-host jars, music origin first so its values win.
-  ///
-  /// Two platform quirks are handled here and neither is cosmetic:
-  ///
-  ///  * Android reports `domain` and `expiresDate` only when the WebView
-  ///    supports `GET_COOKIE_INFO`, and many builds do not. A null domain
-  ///    therefore falls back to the host the cookie was read from, otherwise
-  ///    every Android cookie looks host-agnostic.
-  ///  * `expiresDate` is milliseconds, while the probe takes seconds. Reading it
-  ///    as seconds would date every cookie 50,000 years in the past and silently
-  ///    drop the whole jar.
-  Future<List<AuthCookie>> _readJar() async {
-    final merged = <AuthCookie>[];
-    for (final host in LoginSessionProbe.sessionHosts) {
-      try {
-        final cookies = await _cookieManager.getCookies(url: WebUri(host));
-        for (final c in cookies) {
-          final name = c.name;
-          final value = c.value?.toString() ?? '';
-          if (name.isEmpty || value.isEmpty) continue;
-          final domain =
-              (c.domain?.isNotEmpty ?? false) ? c.domain! : _hostOf(host);
-          merged.add(LoginSessionProbe.cookie(
-            name: name,
-            value: value,
-            domain: domain,
-            expiresAt: _expiresSeconds(c),
-          ));
-        }
-      } catch (e) {
-        debugPrint('LoginScreen: cookie read failed for $host: $e');
-      }
-    }
-    return LoginSessionProbe.coalesce(merged);
-  }
+  // --- The page --------------------------------------------------------------
 
-  static int? _expiresSeconds(Cookie cookie) {
-    final ms = cookie.expiresDate;
-    if (ms == null || ms <= 0) return null;
-    return ms ~/ 1000;
-  }
-
-  static String _hostOf(String url) => Uri.tryParse(url)?.host ?? '';
-
-  /// Pull the signed-in channel out of the page's ytcfg.
-  ///
-  /// Best effort. A jar that validates is a real session even if the page never
-  /// exposed a profile, and refusing to save over a missing convenience field
-  /// would log the user out for nothing.
-  Future<YouTubeProfile?> _readProfile() async {
-    final controller = _controller;
-    if (controller == null) return null;
-    try {
-      final raw = await controller.evaluateJavascript(
-        source: r'''
-          (function () {
-            if (typeof ytcfg === 'undefined' || !ytcfg.get) return '';
-            var out = {
-              LOGGED_IN: ytcfg.get('LOGGED_IN'),
-              DELEGATED_SESSION_ID: ytcfg.get('DELEGATED_SESSION_ID'),
-              SESSION_INDEX: ytcfg.get('SESSION_INDEX'),
-              PAGE_CL: ytcfg.get('PAGE_CL'),
-              PAGE_ID: ytcfg.get('PAGE_ID')
-            };
-            return JSON.stringify(out);
-          })();
-        ''',
+  LoginView get _state => (
+        webView: _view ?? const SizedBox.expand(),
+        covered: _flow.covered,
+        progress: _flow.covered ? null : _progress,
+        host: _flow.covered ? '' : _flow.page?.host ?? '',
+        panel: _flow.showsPanel,
+        checking: _flow.stage == SignInStage.checking,
+        failed: _flow.failed && _flow.stage != SignInStage.signedOut,
+        hint: _flow.hint,
+        actionLabel: _flow.actionLabel,
+        onAction: _flow.canUse
+            ? _useProfile
+            : _flow.canRetry
+                ? _retry
+                : null,
       );
-      if (raw is! String || raw.isEmpty) return null;
-      return LoginSessionProbe.profileFromYtcfg(_decodeLoose(raw));
-    } catch (e) {
-      debugPrint('LoginScreen: ytcfg read failed: $e');
-      return null;
-    }
-  }
-
-  /// `evaluateJavascript` hands back whatever the page returned, which is a
-  /// JSON string here. Tolerate it arriving already unquoted rather than
-  /// discarding a real identity over one layer of encoding.
-  Map<String, dynamic>? _decodeLoose(String text) {
-    var body = text;
-    if (body.length >= 2 && body.startsWith('"') && body.endsWith('"')) {
-      body = body.substring(1, body.length - 1);
-    }
-    for (final candidate in [body, Uri.decodeComponent(body)]) {
-      try {
-        final decoded = json.decode(candidate);
-        if (decoded is Map<String, dynamic>) return decoded;
-      } catch (_) {
-        // try the next shape
-      }
-    }
-    return null;
-  }
-
-  String get _hint {
-    switch (_phase) {
-      case _LoginPhase.waiting:
-        return widget.addAnotherAccount
-            ? 'Finish signing in, then use this profile.'
-            : 'Sign in with Google, then use this profile.';
-      case _LoginPhase.ready:
-      case _LoginPhase.checking:
-        return 'Switch using the avatar, then use this profile.';
-      case _LoginPhase.failed:
-        return _reason ?? 'No signed-in profile is available on this page yet.';
-    }
-  }
-
-  String get _actionLabel {
-    switch (_phase) {
-      case _LoginPhase.ready:
-        return 'Use this profile';
-      case _LoginPhase.checking:
-        return 'Checking';
-      case _LoginPhase.waiting:
-      case _LoginPhase.failed:
-        return 'Use this profile';
-    }
-  }
-
-  bool get _actionEnabled => _phase == _LoginPhase.ready || _phase == _LoginPhase.failed;
 
   @override
   Widget build(BuildContext context) {
-    if (widget.frame case final frame?) {
-      final checking = _phase == _LoginPhase.checking;
-      return frame(context, (
-        webView: _webView(),
-        loading: _isLoading,
-        pageReady: _pageReady,
-        checking: checking,
-        failed: _phase == _LoginPhase.failed,
-        hint: _hint,
-        actionLabel: _actionLabel,
-        onConfirm: _actionEnabled && !checking ? _confirmProfile : null,
-      ));
-    }
-    final theme = Theme.of(context);
-    // Explicitly opaque, and independent of the theme. This screen is pushed
-    // into the nested detail navigator when it is reached from the frozen
-    // Material You settings screen, and a transparent Scaffold there lets
-    // MainScreen's tab bar, mini-player and FAB show through Google's form.
-    final background = theme.scaffoldBackgroundColor;
+    final view = _state;
+    if (widget.frame case final frame?) return frame(context, view);
 
-    // System insets, read once here and applied to the layers below.
-    //
-    // The status bar inset is not decoration. A full-bleed WebView puts
-    // YouTube's own header - hamburger, logo, "Open App", search, avatar - at
-    // the very top of the viewport, where it renders UNDER the clock and the
-    // notification icons. Two overlapping bars of system chrome is not something
-    // the user can read past. Insetting the page gives YTM's header clear air.
+    final theme = Theme.of(context);
+    // Opaque, or the shell shows through Google's form.
+    final background = theme.scaffoldBackgroundColor;
     final media = MediaQuery.of(context);
-    final topInset = media.padding.top;
-    final bottomInset = media.padding.bottom;
-    // A band of its own for the close button, from the first frame: over the
-    // page it sat on Google's logo.
-    final pageTop = topInset + 56;
+    // A band of its own for the close button and the host, clear of the status
+    // bar and of the page's own header.
+    final pageTop = media.padding.top + 56;
     // The panel rides up on the keyboard and covered the field being typed in.
-    final typing = media.viewInsets.bottom > 0;
+    final panel = view.panel && media.viewInsets.bottom == 0;
 
     return Scaffold(
       backgroundColor: background,
       body: Stack(
         children: [
-          // Opaque base for the whole screen, including the inset bands. A
-          // WebView that has not painted is transparent, and a transparent band
-          // behind the status bar would show the shell again.
           Positioned.fill(child: ColoredBox(color: background)),
-
-          Positioned(
+          Positioned.fill(top: pageTop, child: view.webView),
+          Positioned.fill(
             top: pageTop,
+            child: SignInCover(
+              shown: view.covered,
+              color: background,
+              child: view.failed
+                  ? Icon(Icons.cloud_off_rounded,
+                      size: 56, color: theme.colorScheme.onSurfaceVariant)
+                  : const CircularProgressIndicator(),
+            ),
+          ),
+          if (view.progress case final progress?)
+            Positioned(
+              top: pageTop - 2,
+              left: 0,
+              right: 0,
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 2,
+                backgroundColor: Colors.transparent,
+              ),
+            ),
+          Positioned(
+            top: media.padding.top + Spacing.xs,
+            left: Spacing.md,
+            child: GlassCircleButton(
+              // Over a web page (a platform view), which only a live surface
+              // can frost.
+              placement: GlassPlacement.floating,
+              onTap: () => Navigator.of(context).maybePop(),
+              icon: Icons.close_rounded,
+              semanticLabel: 'Close',
+            ),
+          ),
+          if (view.host.isNotEmpty)
+            Positioned(
+              top: media.padding.top,
+              left: 80,
+              right: 80,
+              height: 56,
+              child: SignInHost(view.host,
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant)),
+            ),
+          Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: _webView(),
-          ),
-
-          // Only over the page area, so the spinner is centred in the content
-          // the user is actually looking at rather than in the padded viewport.
-          if (_isLoading)
-            Positioned(
-              top: pageTop,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: ColoredBox(
-                color: background,
-                child: const Center(child: CircularProgressIndicator()),
-              ),
+            child: SignInPanel(
+              shown: panel,
+              child: _Panel(view: view, bottomInset: media.padding.bottom),
             ),
-
-          Positioned(
-            top: topInset + Spacing.xs,
-            left: Spacing.md,
-            child: _CloseButton(onTap: () => Navigator.of(context).maybePop()),
           ),
-
-          // The panel floats over the page rather than displacing it, so nothing
-          // reflows when it appears or the phase changes.
-          if (_pageReady && !typing)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: _Header(
-                bottomInset: bottomInset,
-                hint: _hint,
-                actionLabel: _actionLabel,
-                enabled: _actionEnabled,
-                busy: _phase == _LoginPhase.checking,
-                failed: _phase == _LoginPhase.failed,
-                onConfirm: _confirmProfile,
-              ),
-            ),
         ],
       ),
     );
   }
-
-  Widget _webView() {
-    return InAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(_signInUrl())),
-      initialSettings: InAppWebViewSettings(
-        userAgent: _userAgent,
-        javaScriptEnabled: true,
-        // The WebView is the sign-in surface only; caching it serves a stale
-        // consent interstitial on the next attempt.
-        cacheEnabled: false,
-        clearCache: true,
-      ),
-      onWebViewCreated: (controller) => _controller = controller,
-      onLoadStart: (controller, url) {
-        if (mounted) setState(() => _isLoading = true);
-      },
-      onLoadStop: (controller, url) async {
-        final onMusicOrigin =
-            url?.host.toLowerCase().contains('music.youtube.com') ?? false;
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _pageReady = true;
-        });
-
-        // ytcfg and the music-scoped cookies do not exist on
-        // accounts.google.com. Visit the music origin once, and let its
-        // load-stop do the reading with a complete jar.
-        if (onMusicOrigin) {
-          await _refreshReadiness();
-        } else if (LoginSessionProbe.hasSigningCookie(await _readJar())) {
-          await _controller?.loadUrl(
-            urlRequest: URLRequest(url: WebUri('https://music.youtube.com')),
-          );
-        }
-      },
-    );
-  }
-
-  /// `prompt=select_account` is what makes "add another account" possible
-  /// without deleting the cookies that hold the existing ones.
-  String _signInUrl() {
-    const base = 'https://accounts.google.com/ServiceLogin?service=youtube';
-    return widget.addAnotherAccount ? '$base&prompt=select_account' : base;
-  }
-
-  static const _userAgent =
-      'Mozilla/5.0 (Linux; Android 13; Pixel 7 Pro) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36';
 }
 
-/// Floating circular close, matching the header affordance on the sign-in
-/// surface it replaces.
-class _CloseButton extends StatelessWidget {
-  const _CloseButton({required this.onTap});
+/// Lies over the web view while it has nothing worth seeing, and fades off it.
+class SignInCover extends StatelessWidget {
+  const SignInCover({
+    super.key,
+    required this.shown,
+    required this.color,
+    required this.child,
+  });
 
-  final VoidCallback onTap;
+  final bool shown;
+  final Color color;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return GlassCircleButton(
-      // Over a web page (a platform view), which only a live surface can frost.
-      placement: GlassPlacement.floating,
-      onTap: onTap,
-      icon: Icons.close_rounded,
-      semanticLabel: 'Close',
-    );
-  }
+  Widget build(BuildContext context) => IgnorePointer(
+        ignoring: !shown,
+        child: ExcludeSemantics(
+          excluding: !shown,
+          child: AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: Motion.resolve(context, Motion.normal),
+            curve: Motion.standard,
+            child: ColoredBox(
+              color: color,
+              // Off the tree when faded: a loader draws every frame.
+              child: Align(
+                alignment: const Alignment(0, -.25),
+                child: shown ? child : null,
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
-/// Title, honest hint, and the one action that commits a session.
-class _Header extends StatelessWidget {
-  const _Header({
-    required this.bottomInset,
-    required this.hint,
-    required this.actionLabel,
-    required this.enabled,
-    required this.busy,
-    required this.failed,
-    required this.onConfirm,
-  });
+/// Whose page this is, as a browser would say.
+class SignInHost extends StatelessWidget {
+  const SignInHost(this.host, {super.key, required this.style});
+
+  final String host;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.lock_rounded, size: 14, color: style.color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(host,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+        ],
+      );
+}
+
+/// Slides the panel in from the edge and out again.
+class SignInPanel extends StatelessWidget {
+  const SignInPanel({super.key, required this.shown, required this.child});
+
+  final bool shown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        ignoring: !shown,
+        child: ExcludeSemantics(
+          excluding: !shown,
+          child: AnimatedSlide(
+            offset: Offset(0, shown ? 0 : 1),
+            duration: Motion.resolve(context, Motion.emphasized),
+            curve: Motion.standard,
+            child: child,
+          ),
+        ),
+      );
+}
+
+/// Title, honest hint, and the one action there is.
+class _Panel extends StatelessWidget {
+  const _Panel({required this.view, required this.bottomInset});
+
+  final LoginView view;
 
   /// The system bar's height: the panel's ground reaches under it, its content
   /// does not. (The page's footer showed in the gap.)
   final double bottomInset;
-  final String hint;
-  final String actionLabel;
-  final bool enabled;
-  final bool busy;
-  final bool failed;
-  final VoidCallback onConfirm;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
     return Container(
-      // Opaque rather than a scrim: this sits over a WebView, and a
-      // translucent panel over a scrolling page is unreadable exactly where the
-      // hint text lands.
+      // Opaque: a hint over a scrolling page cannot be read.
       color: theme.scaffoldBackgroundColor,
       padding: EdgeInsets.fromLTRB(Spacing.screenX, Spacing.lg, Spacing.screenX,
           Spacing.lg + bottomInset),
@@ -573,44 +523,26 @@ class _Header extends StatelessWidget {
                 ?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: Spacing.xs),
-          // Two lines, because the honest version of this sentence does not fit
-          // one on a narrow screen and truncating it to "Switch using the
-          // avat..." tells the user nothing.
-          Text(
-            hint,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              view.hint,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                  color: view.failed
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.onSurfaceVariant),
+            ),
           ),
           const SizedBox(height: Spacing.md),
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: enabled && !busy ? onConfirm : null,
+              onPressed: view.onAction,
               style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-                backgroundColor:
-                    failed ? theme.colorScheme.errorContainer : null,
-                foregroundColor:
-                    failed ? theme.colorScheme.onErrorContainer : null,
-              ),
-              child: AnimatedSwitcher(
-                duration: Motion.fast,
-                switchInCurve: Motion.enter,
-                switchOutCurve: Motion.exit,
-                // Scale rather than a fade: a cross-fade would put two labels
-                // in the tree at once, and the button is the one thing on this
-                // screen that must not say two things at the same time.
-                transitionBuilder: (child, animation) => ScaleTransition(
-                  scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
-                  child: child,
-                ),
-                child: Text(
-                  actionLabel,
-                  key: ValueKey(actionLabel),
-                ),
-              ),
+                  minimumSize: const Size.fromHeight(48)),
+              child: Text(view.actionLabel),
             ),
           ),
         ],
