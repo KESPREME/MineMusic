@@ -1916,8 +1916,20 @@ for (final track in releases)
   );
   LofiController get lofi => _lofi;
   bool get isLofiEnabled => _lofi.enabled;
-  Stream<Duration> get positionStream =>
-      _audioService.onPositionChanged.map(_presentPosition);
+
+  /// Where the song is: as the player reports it, and where the listener put
+  /// it while there was no player to report.
+  Stream<Duration> get positionStream => Stream.multi((out) {
+        final played = _audioService.onPositionChanged
+            .map(_presentPosition)
+            .listen(out.addSync, onError: out.addErrorSync);
+        final placed = _placed.stream.listen(out.addSync);
+        out.onCancel = () {
+          unawaited(played.cancel());
+          unawaited(placed.cancel());
+        };
+      }, isBroadcast: true);
+  final StreamController<Duration> _placed = StreamController.broadcast();
 
   // --- A native mix between its handoff and the player's own splice ---
   //
@@ -5483,6 +5495,7 @@ for (final track in releases)
       // song starts here when it does.
       _resumeStart = (trackId: _currentTrack!.id, at: clamped);
       _position = clamped;
+      if (!_placed.isClosed) _placed.add(clamped);
       if (!_seekEvents.isClosed) _seekEvents.add(clamped);
       notifyListeners();
       return;
@@ -8338,6 +8351,7 @@ for (final track in releases)
     _lyricsDurationTimer?.cancel();
     lyricsProgress.dispose();
     unawaited(_seekEvents.close());
+    unawaited(_placed.close());
 
     _audioService.dispose();
     _lyricsService.dispose();

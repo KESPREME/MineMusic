@@ -486,7 +486,12 @@ void main() {
     test('dragging the bar before play moves where it will start', () async {
       final p = await boot(saved());
       await until(() => p.currentTrack != null);
+      final shown = <Duration>[];
+      final bar = p.positionStream.listen(shown.add);
       await p.seekTo(const Duration(seconds: 20));
+      await pumpEventQueue();
+      expect(shown.last, const Duration(seconds: 20), reason: 'the bar shows it');
+      await bar.cancel();
       expect(p.position, const Duration(seconds: 20));
       expect(p.restoredResumePoint, const Duration(seconds: 20));
       p.dispose();
