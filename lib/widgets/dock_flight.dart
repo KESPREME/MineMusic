@@ -12,8 +12,8 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
 
 import 'player_dock.dart';
 
@@ -27,6 +27,7 @@ class DockSurface extends SingleChildRenderObjectWidget {
     required this.pill,
     required this.tone,
     required this.accent,
+    required this.tint,
     required super.child,
   });
 
@@ -37,40 +38,51 @@ class DockSurface extends SingleChildRenderObjectWidget {
   /// The pill's bounds, whose touches pass through once the player is inert.
   final Rect? pill;
 
-  /// The wash, and the glow the pill has at its cover's end.
+  /// The wash, the glow the pill has at its cover's end, and its glass's tint.
   final Color tone;
   final Color accent;
+  final Color tint;
 
   @override
   RenderDockSurface createRenderObject(BuildContext context) =>
-      RenderDockSurface(drop, frame, pill, tone, accent);
+      RenderDockSurface(drop, frame, pill, tone, accent, tint);
 
   @override
   void updateRenderObject(BuildContext context, RenderDockSurface renderObject) {
-    renderObject.update(drop, frame, pill, tone, accent);
+    renderObject.update(drop, frame, pill, tone, accent, tint);
   }
 }
 
 class RenderDockSurface extends RenderProxyBox {
-  RenderDockSurface(this._drop, this._frame, this._pill, this._tone, this._accent);
+  RenderDockSurface(
+      this._drop, this._frame, this._pill, this._tone, this._accent, this._tint);
 
   double _drop;
   DockFrame? _frame;
   Rect? _pill;
   Color _tone;
   Color _accent;
+  Color _tint;
 
   double get drop => _drop;
   DockFrame? get frame => _frame;
 
-  void update(double drop, DockFrame? frame, Rect? pill, Color tone, Color accent) {
+  void update(
+      double drop, DockFrame? frame, Rect? pill, Color tone, Color accent, Color tint) {
     _pill = pill;
-    if (drop == _drop && identical(frame, _frame) && tone == _tone && accent == _accent) return;
+    if (drop == _drop &&
+        identical(frame, _frame) &&
+        tone == _tone &&
+        accent == _accent &&
+        tint == _tint) {
+      return;
+    }
     if (drop != _drop) markNeedsSemanticsUpdate();
     _drop = drop;
     _frame = frame;
     _tone = tone;
     _accent = accent;
+    _tint = tint;
     markNeedsPaint();
   }
 
@@ -101,7 +113,7 @@ class RenderDockSurface extends RenderProxyBox {
     }
     final origin = localToGlobal(Offset.zero);
     final shape = RRect.fromRectAndRadius(
-        f.wash.shift(offset - origin), Radius.circular(f.washRadius));
+        f.surface.shift(offset - origin), Radius.circular(f.radius));
     _paintShadow(context.canvas, shape, f.shadow);
     if (f.playerHidden) {
       _clip.layer = null;
@@ -120,7 +132,7 @@ class RenderDockSurface extends RenderProxyBox {
   }
 
   /// Around the sheet only: inside it would darken the pill's glass as the wash
-  /// draws back.
+  /// gives way to it.
   void _paintShadow(Canvas canvas, RRect shape, double strength) {
     if (strength <= 0) return;
     canvas.save();
@@ -137,26 +149,66 @@ class RenderDockSurface extends RenderProxyBox {
     canvas.restore();
   }
 
+  /// The whole sheet, until the very end: what rides on it always has a card
+  /// behind it. It takes on the pill's look before it gives way to the pill.
   void _paintWash(Canvas canvas, RRect shape, DockFrame f) {
     if (f.washAlpha <= 0 || shape.outerRect.isEmpty) return;
     canvas.drawRRect(shape, Paint()..color = _tone.withValues(alpha: f.washAlpha));
-    final glow = f.washAlpha * dockRamp(f.c, kDockInertFrom, kDockUncoverFrom);
+    final glow = f.washAlpha * dockRamp(f.c, kDockInertFrom, kDockTintFrom);
     if (glow <= 0) return;
+    _paintGradient(
+      canvas,
+      shape,
+      glow,
+      RadialGradient(
+        center: const Alignment(-0.85, -0.2),
+        radius: 1.45,
+        colors: [
+          _accent.withValues(alpha: 0.28),
+          _accent.withValues(alpha: 0.14),
+          _accent.withValues(alpha: 0.04),
+          _accent.withValues(alpha: 0),
+        ],
+        stops: const [0.0, 0.32, 0.68, 1.0],
+      ),
+    );
+    final look = f.washAlpha * f.pillLook;
+    if (look <= 0) return;
+    // The mini player's own tint, sideways wash and hairline (mini_player.dart).
+    canvas.drawRRect(shape, Paint()..color = _tint.withValues(alpha: _tint.a * look));
+    _paintGradient(
+      canvas,
+      shape,
+      look,
+      LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          _accent.withValues(alpha: 0.12),
+          _accent.withValues(alpha: 0.03),
+          _accent.withValues(alpha: 0),
+        ],
+        stops: const [0.0, 0.40, 0.85],
+      ),
+    );
+    final border = Color.lerp(Colors.white.withValues(alpha: 0.18), _accent, 0.22)!;
+    canvas.drawRRect(
+      shape.deflate(_kHairline / 2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = _kHairline
+        ..color = border.withValues(alpha: border.a * look),
+    );
+  }
+
+  static const double _kHairline = 0.85;
+
+  static void _paintGradient(Canvas canvas, RRect shape, double alpha, Gradient gradient) {
     canvas.drawRRect(
       shape,
       Paint()
-        ..color = Color.fromRGBO(255, 255, 255, glow)
-        ..shader = RadialGradient(
-          center: const Alignment(-0.85, -0.2),
-          radius: 1.45,
-          colors: [
-            _accent.withValues(alpha: 0.28),
-            _accent.withValues(alpha: 0.14),
-            _accent.withValues(alpha: 0.04),
-            _accent.withValues(alpha: 0),
-          ],
-          stops: const [0.0, 0.32, 0.68, 1.0],
-        ).createShader(shape.outerRect),
+        ..color = Color.fromRGBO(255, 255, 255, alpha)
+        ..shader = gradient.createShader(shape.outerRect),
     );
   }
 
@@ -165,7 +217,7 @@ class RenderDockSurface extends RenderProxyBox {
     final f = _frame;
     if (f != null) {
       final global = localToGlobal(position);
-      final shape = RRect.fromRectAndRadius(f.wash, Radius.circular(f.washRadius));
+      final shape = RRect.fromRectAndRadius(f.surface, Radius.circular(f.radius));
       if (f.inert) {
         // The pill is what is meant there; elsewhere the sheet takes the touch
         // itself (a finger may catch it again), and the player none.
@@ -173,9 +225,7 @@ class RenderDockSurface extends RenderProxyBox {
         result.add(BoxHitTestEntry(this, position));
         return true;
       }
-      if (!RRect.fromRectAndRadius(f.surface, Radius.circular(f.radius)).contains(global)) {
-        return false;
-      }
+      if (!shape.contains(global)) return false;
     }
     final c = child;
     if (c == null || !size.contains(position)) return false;
@@ -198,7 +248,9 @@ class DockFlight extends StatefulWidget {
     super.key,
     required this.frame,
     required this.sleeve,
-    required this.openCover,
+    required this.open,
+    required this.mini,
+    required this.pill,
     required this.playerWords,
     required this.miniWords,
     required this.miniControls,
@@ -206,9 +258,13 @@ class DockFlight extends StatefulWidget {
 
   final DockFrame frame;
 
-  /// The player's own image (same cache entry), and the size it has open.
+  /// The player's own image (same cache entry).
   final WidgetBuilder sleeve;
-  final Size openCover;
+
+  /// The resting places: the player's artwork, the pill's cover and the pill.
+  final Rect open;
+  final Rect mini;
+  final Rect pill;
 
   /// Title then artist, at each end, and the pill's glyphs.
   final List<DockText> playerWords;
@@ -225,69 +281,58 @@ class _DockFlightState extends State<DockFlight> {
   Widget? _art;
   WidgetBuilder? _artFrom;
 
-  final List<({DockText setting, TextPainter painter})> _painters = [];
+  final List<({DockText setting, double width, TextPainter painter})> _painters = [];
 
-  TextPainter _painterFor(DockText text) {
+  /// [text] laid out as at its end, or ellipsized into [width].
+  TextPainter _painterFor(DockText text, double width) {
     for (final p in _painters) {
-      if (p.setting.sameSetting(text)) return p.painter;
+      if (p.width == width && p.setting.sameSetting(text)) return p.painter;
     }
-    // A change of song in mid-flight leaves the old settings behind.
-    if (_painters.length >= 24) {
-      for (final p in _painters) {
-        p.painter.dispose();
-      }
-      _painters.clear();
-    }
-    final painter = text.painter();
-    _painters.add((setting: text, painter: painter));
+    final painter = width.isFinite ? text.painter(within: width) : text.painter();
+    _painters.add((setting: text, width: width, painter: painter));
     return painter;
+  }
+
+  void _drop() {
+    for (final p in _painters) {
+      p.painter.dispose();
+    }
+    _painters.clear();
   }
 
   @override
   void dispose() {
-    for (final p in _painters) {
-      p.painter.dispose();
-    }
+    _drop();
     super.dispose();
   }
 
-  /// The title and artist. A line with only one end has nothing to become: the
-  /// player's leaves with its details, the pill's comes in with its controls.
-  Iterable<DockLine> _lines() sync* {
-    final f = widget.frame;
-    final open = widget.playerWords, pill = widget.miniWords;
-    for (var i = 0; i < math.max(open.length, pill.length); i++) {
-      if (i < open.length && i < pill.length) {
-        yield dockLine(f.c, open: open[i], pill: pill[i]);
-      } else if (i < open.length) {
-        final alpha = 1 - dockRamp(f.c, kDockFadeFrom, kDockFadeTo);
-        // Under the title it belongs to, on its way to the pill.
-        final to = pill.isEmpty
-            ? open[i].rect.centerLeft
-            : pill.last.rect.centerLeft + Offset(0, pill.last.rect.height);
-        yield DockLine(
-          form: open[i],
-          anchor: Offset.lerp(open[i].rect.centerLeft, to, f.c)!,
-          scale: open[i].scale * (1 - 0.35 * f.c),
-          alpha: alpha,
-        );
-      } else {
-        yield DockLine(
-          form: pill[i],
-          anchor: pill[i].rect.centerLeft,
-          scale: pill[i].scale,
-          alpha: f.controls,
-        );
+  /// Too little room to say anything in.
+  static const double _kNarrowest = 16;
+
+  List<DockDrawn> _draw() {
+    // Before anything is taken for this frame: a change of song or a long
+    // flight leaves old layouts behind.
+    if (_painters.length >= 96) _drop();
+    final drawn = <DockDrawn>[];
+    final lines = dockLines(
+      widget.frame,
+      open: widget.open,
+      mini: widget.mini,
+      pill: widget.pill,
+      playerWords: widget.playerWords,
+      miniWords: widget.miniWords,
+      miniControls: widget.miniControls,
+    );
+    for (final line in lines) {
+      if (line.alpha <= 0 || line.maxWidth < _kNarrowest) continue;
+      var painter = _painterFor(line.form, double.infinity);
+      if (painter.width * line.scale > line.maxWidth) {
+        // In steps, so a moving edge does not set the words again every frame.
+        painter = _painterFor(line.form, (line.maxWidth / line.scale / 8).floor() * 8.0);
       }
+      drawn.add((line: line, painter: painter));
     }
-    for (final glyph in widget.miniControls) {
-      yield DockLine(
-        form: glyph,
-        anchor: glyph.rect.centerLeft,
-        scale: glyph.scale,
-        alpha: f.controls,
-      );
-    }
+    return drawn;
   }
 
   @override
@@ -300,11 +345,8 @@ class _DockFlightState extends State<DockFlight> {
       frame: widget.frame,
       // A square as large as the longer side: scaled and cut to the window it
       // shows what BoxFit.cover would at both ends (see MorphFixedLayout).
-      side: math.max(widget.openCover.width, widget.openCover.height),
-      drawn: [
-        for (final line in _lines())
-          if (line.alpha > 0) (line: line, painter: _painterFor(line.form)),
-      ],
+      side: math.max(widget.open.width, widget.open.height),
+      drawn: _draw(),
       child: _art,
     );
   }
@@ -393,6 +435,10 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
     _paintCover(context, offset, origin);
     final canvas = context.canvas;
     final shift = offset - origin;
+    // On the sheet and nowhere else.
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(
+        _frame.surface.shift(shift), Radius.circular(_frame.radius)));
     // Lines coming or going at the same strength share one layer: the pill's
     // three glyphs are one pass, not three.
     for (var i = 0; i < _drawn.length;) {
@@ -420,6 +466,7 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
       if (alpha < 1) canvas.restore();
       i = j;
     }
+    canvas.restore();
   }
 
   static Rect _areaOf(DockDrawn d, Offset shift) {
