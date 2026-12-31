@@ -281,6 +281,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       _dock.onPullCancel = null;
     }
     _dock.setDocking(false);
+    _dock.showDetails(1);
     _remeasure.dispose();
     _cover.dispose();
     _pageTop.dispose();
@@ -579,6 +580,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // the pill's glass, plus a duplicate row.
                     if (t <= 0.0) {
                       _dock.setDocking(false);
+                      _dock.showDetails(1);
                       M3Flight.instance.flying = false;
                       _lastCardOffset = null;
                       _pageTop.value = null;
@@ -613,6 +615,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     _dock.setDocking(dock != null);
                     _dock.controlsInPlace =
                         frame != null && frame.controlsInPlace(dock!.mini);
+                    _dock.showDetails(frame == null
+                        ? 1
+                        : 1 - dockRamp(frame.c, 0, kDockDetailsTo));
                     // Opening onto a pill, the first frame only measures the
                     // player: off the screen, or the plain slide's sliver would
                     // show under the pill and jump up a frame later.
@@ -667,8 +672,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                                           tone,
                                           Color.alphaBlend(
                                               const Color(0x59000000), tone),
-                                          dockRamp(frame.c, kDockFadeFrom,
-                                              kDockTintFrom))!,
+                                          dockRamp(
+                                              frame.c, kDockFadeFrom, 0.85))!,
                                   accent: accent,
                                   tint: tint,
                                   child: RepaintBoundary(

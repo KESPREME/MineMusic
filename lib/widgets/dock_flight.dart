@@ -154,7 +154,7 @@ class RenderDockSurface extends RenderProxyBox {
   void _paintWash(Canvas canvas, RRect shape, DockFrame f) {
     if (f.washAlpha <= 0 || shape.outerRect.isEmpty) return;
     canvas.drawRRect(shape, Paint()..color = _tone.withValues(alpha: f.washAlpha));
-    final glow = f.washAlpha * dockRamp(f.c, kDockInertFrom, kDockTintFrom);
+    final glow = f.washAlpha * dockRamp(f.c, kDockInertFrom, 0.85);
     if (glow <= 0) return;
     _paintGradient(
       canvas,
@@ -476,6 +476,10 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
         d.painter.height * scale);
   }
 
+  /// The share of the hero's height its soft lower edge takes when open, and
+  /// the fade below which the edge is simply hard.
+  static const double _kSoftBand = 0.42, _kHard = 0.005;
+
   void _paintCover(PaintingContext context, Offset offset, Offset origin) {
     final art = child;
     if (art == null || _frame.cover.isEmpty) return;
@@ -492,22 +496,20 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
 
     void soft(PaintingContext context, Offset offset) {
       final fade = _frame.edgeFade;
-      if (fade <= 0.02) {
+      if (fade <= _kHard) {
         _mask.layer = null;
         scaled(context, offset);
         return;
       }
       final layer = _mask.layer ??= ShaderMaskLayer();
       layer
+        // Always clear at the very foot, over a band that narrows: a foot left
+        // partly there would be a hard line from the first frame.
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            const Color(0xFFFFFFFF),
-            const Color(0xFFFFFFFF),
-            Color.fromRGBO(255, 255, 255, 1 - fade),
-          ],
-          stops: const [0.0, 0.58, 1.0],
+          colors: const [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+          stops: [0.0, 1.0 - _kSoftBand * fade, 1.0],
         ).createShader(Offset.zero & window.size)
         ..maskRect = window.shift(offset)
         ..blendMode = BlendMode.dstIn;
@@ -517,7 +519,7 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
     _clip.layer = context.pushClipRRect(
       // The soft edge is a layer of its own, which a clip on the canvas would
       // not reach: a picture from the device or a placeholder has none.
-      needsCompositing || _frame.edgeFade > 0.02,
+      needsCompositing || _frame.edgeFade > _kHard,
       offset,
       window,
       RRect.fromRectAndRadius(window, Radius.circular(_frame.coverCorner)),

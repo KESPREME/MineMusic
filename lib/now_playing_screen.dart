@@ -1688,6 +1688,13 @@ child: Transform.scale(
                 //
                 // The lyric list is padded clear of them (see LyricsScreen), so
                 // the two coexist without a line being drawn through a disc.
+                //
+                // On the way into the pill they fade early (DockDetails): the
+                // title leaves them behind.
+                Positioned.fill(
+                  child: DockDetails(
+                    child: Stack(
+                      children: [
                 // Favorite Star
                 Positioned(
                   // Both buttons: 4dp of touch room around the disc, taken
@@ -1748,6 +1755,10 @@ child: Transform.scale(
                           origin: SongSheetOrigin.nowPlaying,
                         );
                       },
+                    ),
+                  ),
+                ),
+                      ],
                     ),
                   ),
                 ),
