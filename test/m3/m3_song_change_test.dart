@@ -72,6 +72,11 @@ void main() {
     await _frames(tester);
     expect(_bar(tester).debugAmplitude, 0);
 
+    // In a plain crossfade as well.
+    stage.mixing(.2, isMix: false);
+    await _frames(tester);
+    expect(_bar(tester).debugAmplitude, 1);
+
     // Mixing: up, and moving.
     stage.mixing(.3);
     await _frames(tester);

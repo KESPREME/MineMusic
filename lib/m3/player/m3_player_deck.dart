@@ -76,6 +76,8 @@ class M3PlayerSeek extends StatelessWidget {
             valueListenable: provider.upcomingMix,
             builder: (context, mix, _) => _WhileMixing(
               state: provider.transitionState,
+              // A plain crossfade too: it is as close to the ends.
+              when: (s) => s.isFading,
               builder: (context, mixing) => M3WavySeekBar(
                 position: position,
                 duration: duration,
@@ -181,12 +183,16 @@ class _TimesState extends State<_Times> {
   }
 }
 
-/// Rebuilds [builder] only when a mix starts or stops being heard: the engine
-/// reports every few milliseconds.
+/// Rebuilds [builder] only when [when] turns, by default a mix that starts or
+/// stops being heard: the engine reports every few milliseconds.
 class _WhileMixing extends StatefulWidget {
-  const _WhileMixing({required this.state, required this.builder});
+  const _WhileMixing(
+      {required this.state, this.when = _isMixing, required this.builder});
+
+  static bool _isMixing(TransitionUiState state) => state.isMixing;
 
   final ValueListenable<TransitionUiState> state;
+  final bool Function(TransitionUiState state) when;
   final Widget Function(BuildContext context, bool mixing) builder;
 
   @override
@@ -194,7 +200,7 @@ class _WhileMixing extends StatefulWidget {
 }
 
 class _WhileMixingState extends State<_WhileMixing> {
-  late bool _on = widget.state.value.isMixing;
+  late bool _on = widget.when(widget.state.value);
 
   @override
   void initState() {
@@ -209,7 +215,7 @@ class _WhileMixingState extends State<_WhileMixing> {
   }
 
   void _onState() {
-    final on = widget.state.value.isMixing;
+    final on = widget.when(widget.state.value);
     if (on != _on) setState(() => _on = on);
   }
 
