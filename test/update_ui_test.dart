@@ -12,6 +12,7 @@ import 'package:music_streaming_app/services/update/update_repository.dart';
 import 'package:music_streaming_app/services/update/update_service.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/utils/update_format.dart';
+import 'package:music_streaming_app/widgets/update/update_actions.dart';
 import 'package:music_streaming_app/widgets/update/update_coordinator.dart';
 import 'package:music_streaming_app/widgets/update/update_copy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -351,7 +352,7 @@ void main() {
       expect(find.text('Ready to install'), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.text('Install'));
+        await tester.tap(find.widgetWithText(UpdateActionButton, 'Install'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump(const Duration(milliseconds: 300));

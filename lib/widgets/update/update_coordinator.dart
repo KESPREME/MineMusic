@@ -7,6 +7,7 @@
 //
 //   * check once the first frame is out, never during start-up;
 //   * what's new (you just updated) comes before update available;
+//   * never while one is already being fetched or installed;
 //   * never over the full player or another open screen - try again a moment
 //     later, a few times, then let it go (Settings will still show the dot);
 //   * once per version: markPrompted() is called as the sheet opens.
@@ -21,6 +22,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/navigation/root_navigator.dart';
 import '../../providers/music_provider.dart';
+import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import 'update_sheets.dart';
 
@@ -86,10 +88,18 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     unawaited(s.check());
   }
 
+  /// A version not yet told about, and nothing already being done with it: a
+  /// download the user started must not be announced over.
+  static bool _worthPrompting(UpdateService s) =>
+      s.shouldPrompt &&
+      (s.status == UpdateStatus.available || s.status == UpdateStatus.ready);
+
   void _onChanged() {
     final s = _service;
     if (s == null) return;
-    if (s.whatsNew != null || s.shouldPrompt) _schedule(widget.retryDelay ~/ 2);
+    if (s.whatsNew != null || _worthPrompting(s)) {
+      _schedule(widget.retryDelay ~/ 2);
+    }
   }
 
   void _schedule(Duration after) {
@@ -112,7 +122,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     final s = _service;
     if (!mounted || s == null || _showing) return;
     final wantsWhatsNew = s.whatsNew != null;
-    final wantsPrompt = !wantsWhatsNew && s.shouldPrompt;
+    final wantsPrompt = !wantsWhatsNew && _worthPrompting(s);
     if (!wantsWhatsNew && !wantsPrompt) return;
 
     final ctx = rootNavigatorKey.currentContext;

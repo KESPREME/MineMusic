@@ -1,24 +1,49 @@
 // lib/widgets/update/update_hero.dart
 //
-// The picture at the top of Software Update: the app mark inside a ring that
-// says what is happening without a word.
+// The picture at the top of Software Update: the app mark on a disc of glass,
+// inside a slim ring that says what is happening without a word.
 //
-//   checking / verifying / installing   an arc circles the mark
+//   checking / verifying / installing   two soft lights go round the ring
 //   downloading                         the ring fills with the real progress
-//   available                           the mark breathes; a dot waits on it
-//   ready                               a full ring and a check
-//   up to date                          a quiet green check
-//   failed                              an amber ring and a mark of warning
+//   connection lost                     the fill holds, the ring dims
+//   available                           a quiet full ring, an arrow on the mark
+//   ready                               a green ring, and a check draws itself
+//   up to date                          a green ring and check
+//   offline, failed                     a grey or amber ring and its sign
 //
-// Reduce Motion: nothing loops or breathes; the ring still shows progress.
+// It is one widget for the whole journey: every state eases into the next, and
+// only the ring repaints while the numbers move. The disc is painted, not a
+// live lens. Reduce Motion: nothing loops and every state is simply there.
 
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../design/motion/ambient_loop.dart';
 import '../../design/tokens/motion.dart';
 import '../../services/update/update_models.dart';
 import 'update_copy.dart';
+import 'update_view.dart';
+
+/// Green for done, amber for trouble: the same two on the whole update screen.
+const Color kUpdateGood = Color(0xFF63D68D);
+const Color kUpdateWarn = Color(0xFFFFB347);
+
+/// The colour of a state's ring, rail and badge.
+Color updateTint(UpdateLook look, UpdateTone tone, Color accent) {
+  if (look == UpdateLook.offline) return const Color(0xFFB9BCC4);
+  return switch (tone) {
+    UpdateTone.good => kUpdateGood,
+    UpdateTone.bad => kUpdateWarn,
+    _ => accent,
+  };
+}
+
+/// One turn of the lights: slow enough that they cross under 2 dp a step of the
+/// ambient clock, and there are two, so one passes every three seconds.
+const Duration _turn = Duration(seconds: 6);
 
 class UpdateHero extends StatefulWidget {
   const UpdateHero({
@@ -28,6 +53,8 @@ class UpdateHero extends StatefulWidget {
     required this.tone,
     this.size = 168,
     this.accent,
+    this.look,
+    this.live,
   });
 
   final UpdateStatus status;
@@ -36,278 +63,363 @@ class UpdateHero extends StatefulWidget {
   final double size;
   final Color? accent;
 
+  /// Says more than [status] does (offline, connection lost). From [status]
+  /// when null.
+  final UpdateLook? look;
+
+  /// The progress as it moves. Takes the place of [progress], and only repaints.
+  final ValueListenable<double>? live;
+
   @override
   State<UpdateHero> createState() => _UpdateHeroState();
 }
 
-class _UpdateHeroState extends State<UpdateHero> with TickerProviderStateMixin {
-  late final AnimationController _spin = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1500),
-  );
-  late final AnimationController _breathe = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  );
-  late final AnimationController _settle = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 520),
-  );
-  double _shownProgress = 0;
-  double _fromProgress = 0;
+/// How the ring stands: what one state eases into the next.
+class _Ring {
+  const _Ring(this.color, this.sweep, this.strength, this.sheen);
 
-  bool get _indeterminate =>
-      widget.status == UpdateStatus.checking ||
-      widget.status == UpdateStatus.verifying ||
-      widget.status == UpdateStatus.installing;
+  final Color color;
+
+  /// Null follows the progress.
+  final double? sweep;
+  final double strength;
+  final double sheen;
+
+  _Ring lerp(_Ring to, double t, double live) => _Ring(
+        Color.lerp(color, to.color, t)!,
+        lerpDouble(sweep ?? live, to.sweep ?? live, t)!,
+        lerpDouble(strength, to.strength, t)!,
+        lerpDouble(sheen, to.sheen, t)!,
+      );
+}
+
+class _UpdateHeroState extends State<UpdateHero>
+    with TickerProviderStateMixin, AmbientLoopStateMixin {
+  @override
+  final AmbientLoop ambientLoop = AmbientLoop(period: _turn);
+
+  /// From the last state to this one.
+  late final AnimationController _shift =
+      AnimationController(vsync: this, duration: Motion.emphasized, value: 1);
+
+  /// The check drawing itself.
+  late final AnimationController _check =
+      AnimationController(vsync: this, duration: Motion.sheet);
+
+  late final ValueNotifier<double> _still = ValueNotifier(widget.progress);
+
+  _Ring? _from;
+  late _Ring _to;
+  bool _drew = false;
+
+  /// The badge keeps its sign while it shrinks away.
+  IconData _sign = Icons.check_rounded;
+  Color? _signColor;
+
+  UpdateLook get _look =>
+      widget.look ?? updateLook(UpdateState(status: widget.status));
+
+  ValueListenable<double> get _progress => widget.live ?? _still;
 
   @override
-  void initState() {
-    super.initState();
-    _shownProgress = widget.progress;
-    _fromProgress = widget.progress;
-    _settle.addListener(() {
-      final t = Curves.easeOutCubic.transform(_settle.value);
-      setState(() => _shownProgress =
-          _fromProgress + (widget.progress - _fromProgress) * t);
-    });
+  bool get ambientWanted => _look.busy;
+
+  _Ring _ringFor(Color accent) {
+    final look = _look;
+    final color = updateTint(look, widget.tone, accent);
+    final (double? sweep, double strength) = switch (look) {
+      UpdateLook.idle || UpdateLook.checking => (0, 0),
+      UpdateLook.available => (1, 0.4),
+      UpdateLook.downloading => (null, 1),
+      UpdateLook.reconnecting => (null, 0.4),
+      UpdateLook.offline => (1, 0.45),
+      _ => (1, 0.92),
+    };
+    return _Ring(color, sweep, strength, look.busy ? 1 : 0);
+  }
+
+  Color get _accent => widget.accent ?? Theme.of(context).colorScheme.primary;
+
+  _Ring get _now => (_from ?? _to).lerp(
+      _to, Motion.standard.transform(_shift.value), _progress.value);
+
+  void _drawCheck() {
+    if (_look != UpdateLook.ready) {
+      _drew = false;
+    } else if (!_drew) {
+      _drew = true;
+      _check.forward(from: 0);
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Needs MediaQuery (Reduce Motion), which initState may not read.
-    _sync();
+    _shift.duration = Motion.resolve(context, Motion.emphasized);
+    _check.duration = Motion.resolve(context, Motion.sheet);
+    _to = _ringFor(_accent);
+    _drawCheck();
   }
 
   @override
   void didUpdateWidget(UpdateHero old) {
     super.didUpdateWidget(old);
-    if (old.progress != widget.progress || old.status != widget.status) {
-      _fromProgress = _shownProgress;
-      _settle
-        ..reset()
-        ..forward();
-    }
-    if (old.status != widget.status) _sync();
-  }
-
-  void _sync() {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (_indeterminate && !reduce) {
-      _spin.repeat();
+    _still.value = widget.progress;
+    final next = _ringFor(_accent);
+    final was = old.look ?? updateLook(UpdateState(status: old.status));
+    if (was != _look || next.color != _to.color) {
+      _from = _now;
+      _to = next;
+      _shift.forward(from: 0);
     } else {
-      _spin.stop();
+      _to = next;
     }
-    if (widget.status == UpdateStatus.available && !reduce) {
-      _breathe.repeat(reverse: true);
-    } else {
-      _breathe
-        ..stop()
-        ..value = 0;
-    }
+    _drawCheck();
   }
 
   @override
   void dispose() {
-    _spin.dispose();
-    _breathe.dispose();
-    _settle.dispose();
+    _shift.dispose();
+    _check.dispose();
+    _still.dispose();
     super.dispose();
   }
 
-  Color _ringColor(Color accent) => switch (widget.tone) {
-        UpdateTone.good => const Color(0xFF63D68D),
-        UpdateTone.bad => const Color(0xFFFFB347),
-        _ => accent,
-      };
-
   @override
   Widget build(BuildContext context) {
-    final accent = widget.accent ?? Theme.of(context).colorScheme.primary;
-    final color = _ringColor(accent);
     final s = widget.size;
-    final iconSize = s * 0.56;
+    final look = _look;
+    final icon = switch (look) {
+      UpdateLook.upToDate || UpdateLook.ready => Icons.check_rounded,
+      UpdateLook.available => Icons.arrow_downward_rounded,
+      UpdateLook.failed => Icons.priority_high_rounded,
+      UpdateLook.blocked => Icons.info_outline_rounded,
+      UpdateLook.permission => Icons.lock_open_rounded,
+      UpdateLook.offline || UpdateLook.reconnecting => Icons.wifi_off_rounded,
+      _ => null,
+    };
+    if (icon != null) {
+      _sign = icon;
+      _signColor = updateTint(look, widget.tone, _accent);
+    }
+    final badge = math.max(28.0, s * 0.215);
+    final mark = s * 0.48;
+    final swap = Motion.resolve(context, Motion.normal);
 
-    return SizedBox(
-      width: s,
-      height: s,
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_spin, _breathe]),
-        builder: (context, _) {
-          final breathe = Curves.easeInOut.transform(_breathe.value);
-          return Stack(
-            alignment: Alignment.center,
-            children: [
-              // A soft halo that follows the state's colour.
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 500),
-                width: s * 0.86 + 10 * breathe,
-                height: s * 0.86 + 10 * breathe,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: color.withValues(alpha: 0.2 + 0.08 * breathe),
-                      blurRadius: 42,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-              ),
-              CustomPaint(
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        dimension: s,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
                 size: Size.square(s),
-                painter: _RingPainter(
-                  color: color,
-                  progress: _shownProgress,
-                  status: widget.status,
-                  spin: _spin.value,
+                painter: _HeroPainter(this),
+              ),
+            ),
+            Container(
+              width: mark,
+              height: mark,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(mark * 0.26),
+                color: const Color(0xFF0C0C0E),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    blurRadius: 16,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+                image: const DecorationImage(
+                  image: AssetImage('assets/images/mine_music_mark.png'),
+                  fit: BoxFit.cover,
                 ),
               ),
-              Transform.scale(
-                scale: 1 + 0.025 * breathe,
-                child: Container(
-                  width: iconSize,
-                  height: iconSize,
+            ),
+            Positioned(
+              right: s * 0.11,
+              bottom: s * 0.11,
+              child: AnimatedScale(
+                duration: Motion.resolve(context, Motion.sheet),
+                curve: Motion.standard,
+                scale: icon == null ? 0 : 1,
+                child: AnimatedContainer(
+                  duration: swap,
+                  curve: Motion.standard,
+                  width: badge,
+                  height: badge,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(iconSize * 0.24),
-                    color: const Color(0xFF0C0C0E),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 18,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                    image: const DecorationImage(
-                      image: AssetImage('assets/images/mine_music_mark.png'),
-                      fit: BoxFit.cover,
-                    ),
+                    shape: BoxShape.circle,
+                    color: _signColor ?? kUpdateGood,
+                    border: Border.all(color: Colors.black, width: 3),
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: swap,
+                    child: look == UpdateLook.ready
+                        ? CustomPaint(
+                            key: const ValueKey('update_check'),
+                            size: Size.square(badge - 6),
+                            painter: _CheckPainter(_check),
+                          )
+                        : Icon(_sign,
+                            key: ValueKey(_sign),
+                            size: badge * 0.56,
+                            color: Colors.black),
                   ),
                 ),
               ),
-              Positioned(
-                right: s * 0.14,
-                bottom: s * 0.14,
-                child: _Badge(status: widget.status, color: color),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge({required this.status, required this.color});
-
-  final UpdateStatus status;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final IconData? icon = switch (status) {
-      UpdateStatus.upToDate => Icons.check_rounded,
-      UpdateStatus.ready => Icons.check_rounded,
-      UpdateStatus.available => Icons.arrow_downward_rounded,
-      UpdateStatus.failed => Icons.priority_high_rounded,
-      UpdateStatus.needsPermission => Icons.lock_open_rounded,
-      _ => null,
-    };
-    return AnimatedScale(
-      duration: const Duration(milliseconds: 380),
-      curve: Motion.standard,
-      scale: icon == null ? 0 : 1,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: color,
-          border: Border.all(color: Colors.black, width: 3),
+            ),
+          ],
         ),
-        child: Icon(icon ?? Icons.check_rounded, size: 20, color: Colors.black),
       ),
     );
   }
 }
 
-class _RingPainter extends CustomPainter {
-  _RingPainter({
-    required this.color,
-    required this.progress,
-    required this.status,
-    required this.spin,
-  });
+class _HeroPainter extends CustomPainter {
+  _HeroPainter(this.hero)
+      : super(
+            repaint: Listenable.merge(
+                [hero._progress, hero._shift, hero.ambientLoop]));
 
-  final Color color;
-  final double progress;
-  final UpdateStatus status;
-  final double spin;
+  final _UpdateHeroState hero;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final ring = hero._now;
+    final color = ring.color;
     final c = size.center(Offset.zero);
-    final r = size.width / 2 - 8;
+    final half = size.width / 2;
+    final r = half - 6;
     final rect = Rect.fromCircle(center: c, radius: r);
+    final whole = Rect.fromCircle(center: c, radius: half);
 
+    // A soft light behind everything, in the state's colour.
     canvas.drawCircle(
       c,
-      r,
+      half,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: 0.10 + 0.14 * ring.strength),
+            color.withValues(alpha: 0.05 * ring.strength),
+            color.withValues(alpha: 0),
+          ],
+          stops: const [0.4, 0.82, 1],
+        ).createShader(whole),
+    );
+
+    // The disc of glass, painted: a fall-off and a rim lit from above.
+    final disc = Rect.fromCircle(center: c, radius: half - 17);
+    canvas.drawCircle(
+      c,
+      disc.width / 2,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x1FFFFFFF), Color(0x08FFFFFF)],
+        ).createShader(disc),
+    );
+    canvas.drawCircle(
+      c,
+      disc.width / 2 - 0.5,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..color = Colors.white.withValues(alpha: 0.08),
+        ..strokeWidth = 1
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x45FFFFFF), Color(0x0AFFFFFF)],
+        ).createShader(disc),
     );
 
     final stroke = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round
-      ..color = color;
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(c, r, stroke..color = Colors.white.withValues(alpha: 0.09));
 
-    switch (status) {
-      case UpdateStatus.checking:
-      case UpdateStatus.verifying:
-      case UpdateStatus.installing:
-        final start = spin * 2 * math.pi - math.pi / 2;
-        // The arc breathes in length as it goes round.
-        final sweep = math.pi * (0.45 + 0.25 * math.sin(spin * 2 * math.pi));
-        canvas.drawArc(rect, start, sweep, false, stroke);
-      case UpdateStatus.downloading:
-        final p = progress.clamp(0.0, 1.0);
-        if (p > 0) {
-          canvas.drawArc(
-            rect,
-            -math.pi / 2,
-            2 * math.pi * p,
-            false,
-            stroke
-              ..shader = SweepGradient(
-                startAngle: -math.pi / 2,
-                endAngle: -math.pi / 2 + 2 * math.pi * p.clamp(0.02, 1.0),
-                colors: [color.withValues(alpha: 0.55), color],
-              ).createShader(rect),
-          );
-        }
-      case UpdateStatus.ready:
-      case UpdateStatus.upToDate:
-      case UpdateStatus.failed:
-      case UpdateStatus.needsPermission:
-        canvas.drawCircle(c, r, stroke..color = color.withValues(alpha: 0.9));
-      case UpdateStatus.available:
-        canvas.drawCircle(c, r, stroke..color = color.withValues(alpha: 0.45));
-      case UpdateStatus.idle:
-        break;
+    final sweep = (ring.sweep ?? 0).clamp(0.0, 1.0);
+    if (sweep > 0 && ring.strength > 0) {
+      final full = sweep >= 0.999;
+      stroke
+        ..color = Colors.white
+        ..shader = SweepGradient(
+          colors: [
+            color.withValues(alpha: 0.55 * ring.strength),
+            color.withValues(alpha: ring.strength),
+            color.withValues(alpha: 0.55 * ring.strength),
+          ],
+          transform: const GradientRotation(-math.pi / 2),
+        ).createShader(rect);
+      if (full) {
+        canvas.drawCircle(c, r, stroke);
+      } else {
+        canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * sweep, false, stroke);
+      }
+    }
+
+    if (ring.sheen > 0 && hero.ambientLoop.isActive) {
+      const length = math.pi / 3;
+      // White over a lit ring, the state's colour over a bare one.
+      final light = Color.lerp(color, Colors.white, ring.strength * 0.75)!;
+      for (var i = 0; i < 2; i++) {
+        final at = hero.ambientLoop.value * 2 * math.pi + i * math.pi;
+        canvas.drawArc(
+          rect,
+          at,
+          length,
+          false,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 4
+            ..shader = SweepGradient(
+              endAngle: length,
+              colors: [
+                light.withValues(alpha: 0),
+                light.withValues(alpha: 0.85 * ring.sheen),
+                light.withValues(alpha: 0),
+              ],
+              transform: GradientRotation(at),
+            ).createShader(rect),
+        );
+      }
     }
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) =>
-      old.color != color ||
-      old.progress != progress ||
-      old.status != status ||
-      old.spin != spin;
+  bool shouldRepaint(_HeroPainter old) => true;
+}
+
+class _CheckPainter extends CustomPainter {
+  _CheckPainter(this.drawn) : super(repaint: drawn);
+
+  final Animation<double> drawn;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final path = Path()
+      ..moveTo(w * 0.24, h * 0.53)
+      ..lineTo(w * 0.43, h * 0.71)
+      ..lineTo(w * 0.77, h * 0.33);
+    final metric = path.computeMetrics().first;
+    final t = Motion.standard.transform(drawn.value);
+    if (t <= 0) return;
+    canvas.drawPath(
+      metric.extractPath(0, metric.length * t),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(2.5, w * 0.11)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = Colors.black,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CheckPainter old) => old.drawn != drawn;
 }

@@ -12,6 +12,7 @@ import '../m3/pages/more/m3_sign_in_page.dart';
 import '../m3/pages/more/m3_song_code_dialog.dart';
 import '../m3/pages/more/m3_transitions_page.dart';
 import '../m3/pages/more/m3_update_page.dart';
+import '../m3/sheets/m3_update_sheets.dart';
 import '../models/track.dart';
 import '../presentation/explore/explore_top_pill.dart' show SongCodeDialog;
 import '../providers/theme_provider.dart';
@@ -23,6 +24,8 @@ import '../screens/replay_screen.dart';
 import '../screens/software_update_screen.dart';
 import '../screens/song_transitions_screen.dart';
 import '../services/transition/transition_settings.dart';
+import '../services/update/update_service.dart';
+import 'update/update_sheets.dart';
 
 /// Whether Material You is chosen. A tree with no theme provider is glass.
 bool isM3Theme(BuildContext context) {
@@ -65,6 +68,19 @@ abstract final class ThemedSoftwareUpdateScreen {
   static Future<void> open(BuildContext context) => _m3(context)
       ? pushAboveShell<void>(context, const M3UpdatePage())
       : SoftwareUpdateScreen.open(context);
+}
+
+/// The update prompt and the what's new sheet.
+abstract final class ThemedUpdateSheets {
+  static Future<void> prompt(BuildContext context, UpdateService service) =>
+      _m3(context)
+          ? openM3UpdatePrompt(context, service)
+          : showGlassUpdatePrompt(context, service);
+
+  static Future<void> whatsNew(BuildContext context, UpdateService service) =>
+      _m3(context)
+          ? openM3WhatsNew(context, service)
+          : showGlassWhatsNew(context, service);
 }
 
 abstract final class ThemedAccountScreen {
