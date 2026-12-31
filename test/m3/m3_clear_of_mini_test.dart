@@ -31,7 +31,7 @@ Widget _app({double scale = 1}) => MaterialApp(
           ValueListenableBuilder<bool>(
             valueListenable: _playing,
             builder: (context, playing, _) => playing
-                ? Positioned(
+                ? const Positioned(
                     left: 0,
                     right: 0,
                     bottom: 0,
@@ -45,7 +45,7 @@ Widget _app({double scale = 1}) => MaterialApp(
                             title: 'Song',
                             artist: 'Artist',
                             playing: false,
-                            cover: const ColoredBox(color: Colors.black),
+                            cover: ColoredBox(color: Colors.black),
                           ),
                         ),
                       ),
@@ -198,11 +198,11 @@ void main() {
     await tester.pumpWidget(_app());
     await _open(
         tester,
-        M3DetailFrame(
+        const M3DetailFrame(
           title: 'Album',
-          cover: const ColoredBox(color: Colors.black),
-          floating: const SizedBox(key: Key('floating'), height: 20),
-          slivers: const [
+          cover: ColoredBox(color: Colors.black),
+          floating: SizedBox(key: Key('floating'), height: 20),
+          slivers: [
             SliverToBoxAdapter(child: SizedBox(height: 900)),
             SliverToBoxAdapter(child: SizedBox(key: _end, height: 20)),
           ],
