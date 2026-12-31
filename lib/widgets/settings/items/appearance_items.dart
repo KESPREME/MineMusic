@@ -127,7 +127,7 @@ class M3ModeItem extends StatelessWidget {
 /// What the choices are called, in both themes.
 const List<(MiniPlayerMode, String)> kMiniPlayerChoices = [
   (MiniPlayerMode.always, 'Always'),
-  (MiniPlayerMode.whilePlaying, 'Only while playing'),
+  (MiniPlayerMode.whilePlaying, 'While playing'),
   (MiniPlayerMode.hidden, 'Hidden'),
 ];
 
