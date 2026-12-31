@@ -5,9 +5,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
+import 'package:music_streaming_app/models/next_song.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -53,6 +55,15 @@ Future<void> _pump(WidgetTester tester, StageProvider stage,
     ),
   ));
   await tester.pump(const Duration(milliseconds: 600));
+}
+
+class _Ahead extends StageProvider {
+  _Ahead({required super.outgoing, required super.incoming});
+
+  final ValueNotifier<NextSong?> next = ValueNotifier<NextSong?>(null);
+
+  @override
+  ValueListenable<NextSong?> get nextSong => next;
 }
 
 /// Takes the screen and the provider down, so that their timers go with them.
@@ -120,6 +131,45 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       // The mini player keeps the old one underneath what dissolves in.
       expect(asked(), contains('two'));
+      await _leave(tester, stage);
+    });
+  }
+
+  for (final (name, home) in [
+    ('the player', null as Widget?),
+    ('the mini player', pill),
+  ]) {
+    testWidgets('$name: the next cover is decoded before its song starts',
+        (tester) async {
+      final folder = Directory.systemTemp.createTempSync('glass_ahead');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final file = File('${folder.path}/two.png')
+        ..writeAsBytesSync(base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='));
+      final stage = _Ahead(
+        outgoing: stageTrack('a', 'One', 'Someone'),
+        incoming: stageTrack('b', 'Two', 'Someone else',
+            art: file.path.replaceAll('\\', '/')),
+      );
+      addTearDown(stage.close);
+      await _pump(tester, stage, home);
+      stage.next.value = NextSong(stage.incoming);
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      stage.handOff();
+      await tester.pump();
+      final shown = tester.widgetList<Image>(find.descendant(
+          of: find.byWidgetPredicate((w) => w is ArtHold<Track>),
+          matching: find.byType(Image)));
+      expect(
+          shown.map((i) => i.image).whereType<ResizeImage>().map(
+              (i) => (i.imageProvider as FileImage).file.path),
+          contains(endsWith('two.png')),
+          reason: 'the frame of the handoff');
       await _leave(tester, stage);
     });
   }

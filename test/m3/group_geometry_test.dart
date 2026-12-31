@@ -148,4 +148,21 @@ void main() {
       expect(rtl.last.left, 0);
     }
   });
+
+  test('a button with its own ratio grows by that, the others by the row\'s', () {
+    List<double> widths(List<double> pressed) => [
+          for (final item in M3GroupGeometry(
+            slotWidths: [48, 96, 48],
+            minContentWidths: [24, 48, 24],
+            gap: 8,
+            height: 96,
+            ratios: [null, .1, null],
+          ).update(pressed: pressed, selected: [0, 0, 0]))
+            item.width,
+        ];
+    final middle = widths([0, 1, 0]);
+    expect(middle[1], closeTo(105.6, 1e-9));
+    expect(middle[0], closeTo(43.2, 1e-9));
+    expect(widths([1, 0, 0])[0], closeTo(55.2, 1e-9));
+  });
 }

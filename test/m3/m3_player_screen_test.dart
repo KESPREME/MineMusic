@@ -249,7 +249,8 @@ void main() {
       await frames(tester);
       final (rest, held) = await press(tester, find.byType(M3PlayPause));
       expect(rest, hasLength(3));
-      expect(held[1], greaterThan(rest[1] * 1.1));
+      // The big one asks for less, so that its neighbours keep their shape.
+      expect(held[1], inInclusiveRange(rest[1] * 1.09, rest[1] * 1.11));
       expect(held[0], lessThan(rest[0] - 3));
       expect(held[2], lessThan(rest[2] - 3));
       final (_, side) = await press(tester, labelled('Next'));

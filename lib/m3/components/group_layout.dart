@@ -35,6 +35,7 @@ class M3GroupSlot {
     this.squareRadius,
     this.inset = 0,
     this.shift,
+    this.expandedRatio,
   });
 
   final double width;
@@ -73,6 +74,9 @@ class M3GroupSlot {
 
   /// A painted sideways offset. Touches stay with the slot.
   final ValueListenable<double>? shift;
+
+  /// How much of its width a press adds, where that is not the group's.
+  final double? expandedRatio;
 
   final M3GroupOutline outline;
 }
@@ -151,7 +155,8 @@ class RenderM3Group extends RenderBox
       if (a[i].width != b[i].width ||
           a[i].minContent != b[i].minContent ||
           a[i].compactWidth != b[i].compactWidth ||
-          a[i].floor != b[i].floor) {
+          a[i].floor != b[i].floor ||
+          a[i].expandedRatio != b[i].expandedRatio) {
         return true;
       }
     }
@@ -294,6 +299,7 @@ class RenderM3Group extends RenderBox
       restRadii: List.filled(slots.length, _config.height / 2),
       pressedRadius: _config.pressedRadius,
       expandedRatio: _config.expandedRatio,
+      ratios: [for (final slot in slots) slot.expandedRatio],
       connected: _config.connected,
       rtl: _direction == TextDirection.rtl,
     );

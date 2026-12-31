@@ -38,6 +38,9 @@ abstract final class M3Color {
   static const double _warmHue = 45, _warmFull = 25, _warmNone = 60;
   static const double _darkQuietMax = 0.064, _lightQuietMax = 0.047;
 
+  /// In the light those reds and oranges go grey sooner, so they keep more.
+  static const double _lightWarmShare = 0.475, _lightWarmMax = 0.058;
+
   /// The most chroma a surface under a cover may have.
   static const double _darkSurfaceMax = 0.012, _lightSurfaceMax = 0.008;
 }
@@ -76,10 +79,14 @@ ColorScheme _calmCover(ColorScheme s) {
   final warm = ((M3Color._warmNone - away) /
           (M3Color._warmNone - M3Color._warmFull))
       .clamp(0.0, 1.0);
-  final share =
-      M3Color._quietShare + (M3Color._warmShare - M3Color._quietShare) * warm;
-  final most = math.min(primary.c * share,
-      dark ? M3Color._darkQuietMax : M3Color._lightQuietMax);
+  double towards(double cool, double hot) => cool + (hot - cool) * warm;
+  final most = dark
+      ? math.min(
+          primary.c * towards(M3Color._quietShare, M3Color._warmShare),
+          M3Color._darkQuietMax)
+      : math.min(
+          primary.c * towards(M3Color._quietShare, M3Color._lightWarmShare),
+          towards(M3Color._lightQuietMax, M3Color._lightWarmMax));
   Color quiet(Color color) => _Lch.withChroma(color, most);
 
   Color flat(Color color) => _Lch.withChroma(

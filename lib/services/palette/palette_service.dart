@@ -68,6 +68,14 @@ class PaletteService extends ChangeNotifier {
   /// Overridden by the owner when accent feeding must reset to null.
   void Function()? clearAlbumAccentOnEmptyArt;
 
+  /// Songs whose cover was read from the network and not yet offered to
+  /// [backfillArtwork]: one read ahead is offered when its turn comes.
+  final Set<String> _unsaved = {};
+
+  void _offerArtwork(Track track) {
+    if (_unsaved.remove(track.id)) unawaited(backfillArtwork(track));
+  }
+
   /// Colours being read, so that one asked for twice is read once.
   final Map<String, Future<_Read>> _reading = {};
 
@@ -103,9 +111,14 @@ class PaletteService extends ChangeNotifier {
             maximumColorCount: 15,
           );
           if (_cache.length > _cacheLimit) {
-            _cache.remove(_cache.keys.first);
+            final oldest = _cache.keys.first;
+            _cache.remove(oldest);
+            _unsaved.remove(oldest);
           }
           _cache[track.id] = gen;
+          source.isLocalFile
+              ? _unsaved.remove(track.id)
+              : _unsaved.add(track.id);
           return (palette: gen, local: source.isLocalFile);
         } finally {
           unawaited(_reading.remove(track.id));
@@ -137,6 +150,7 @@ class PaletteService extends ChangeNotifier {
       _paletteGenerator = cached;
       feedAlbumAccent(cached);
       notifyListeners();
+      _offerArtwork(track);
       return;
     }
 
@@ -157,9 +171,7 @@ class PaletteService extends ChangeNotifier {
         }
 
         // PROACTIVE: backfill local artwork for downloaded tracks.
-        if (!local) {
-          unawaited(backfillArtwork(track));
-        }
+        _offerArtwork(track);
       }
     } catch (e) {
       if (kDebugMode) debugPrint('PaletteService: Error generating palette for ${track.trackName}: $e');

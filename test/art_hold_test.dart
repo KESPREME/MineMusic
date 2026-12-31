@@ -107,6 +107,40 @@ void main() {
     tester.takeException();
   });
 
+  testWidgets('a better link that failed is asked again later', (tester) async {
+    var now = DateTime(2026);
+    artHoldNow = () => now;
+    addTearDown(() => artHoldNow = DateTime.now);
+    Future<void> change(String song) async {
+      await tester.pumpWidget(cover(song));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await change('x');
+    await change('y');
+    of('y').first.arrival.completeError(StateError('offline'));
+    await tester.pump();
+    arrive(of('y').last);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('y 1'), findsOneWidget);
+    tester.takeException();
+
+    // The link is back. Straight away the one that worked is still used.
+    arrive(of('x').first);
+    await change('x');
+    pictures['y'] = [_Picture('y-large'), _Picture('y-plain')];
+    of('y').forEach(arrive);
+    await change('y');
+    expect(find.text('y 1'), findsOneWidget);
+
+    await change('x');
+    now = now.add(const Duration(minutes: 3));
+    await change('y');
+    expect(find.text('y 0'), findsOneWidget);
+  });
+
   test('the colours are not dropped between one song and the next', () async {
     SharedPreferences.setMockInitialValues({});
     mockPlaybackChannels();

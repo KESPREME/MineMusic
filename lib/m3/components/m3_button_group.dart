@@ -132,6 +132,10 @@ class M3ButtonGroup extends StatefulWidget {
   State<M3ButtonGroup> createState() => _M3ButtonGroupState();
 }
 
+/// The play button is twice as wide as its neighbours: the same share of its
+/// width would take twice as much from them.
+const double _bigButtonRatio = 0.10;
+
 class _M3ButtonGroupState extends State<M3ButtonGroup>
     with TickerProviderStateMixin {
   final List<M3PressController> _presses = [];
@@ -211,6 +215,9 @@ class _M3ButtonGroupState extends State<M3ButtonGroup>
               : math.max(least, math.min(width, kMinInteractiveDimension)),
           inset: button.inset,
           shift: button.shift,
+          expandedRatio: squeeze && button._child != null
+              ? _bigButtonRatio
+              : null,
           floor: label == null
               ? kMinInteractiveDimension
               : iconSize + M3Corners.small + 2 * side,

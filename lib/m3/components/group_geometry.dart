@@ -35,6 +35,7 @@ final class M3GroupGeometry {
     List<double>? restRadii,
     this.pressedRadius = M3Corners.extraSmall,
     this.expandedRatio = .15,
+    this.ratios,
     this.connected = false,
     this.rtl = false,
   })  : assert(slotWidths.length == minContentWidths.length),
@@ -57,6 +58,9 @@ final class M3GroupGeometry {
   final double height;
   final double pressedRadius;
   final double expandedRatio;
+
+  /// Where a button has its own in place of [expandedRatio].
+  final List<double?>? ratios;
   final bool connected;
   final bool rtl;
   final double totalWidth;
@@ -71,7 +75,7 @@ final class M3GroupGeometry {
     assert(pressed.length == n && selected.length == n);
     for (var i = 0; i < n; i++) {
       final item = _items[i];
-      final request = item._slot * expandedRatio * pressed[i];
+      final request = item._slot * (ratios?[i] ?? expandedRatio) * pressed[i];
       item._share = n == 1 ? 0 : (i == 0 || i == n - 1 ? request : request / 2);
       item._load = math.max(0.0, -request);
     }

@@ -11,6 +11,7 @@ import 'package:palette_generator/palette_generator.dart';
 import 'design/tokens/motion.dart';
 import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
 import '../core/navigation/root_navigator.dart';
@@ -1404,19 +1405,25 @@ child: Transform.scale(
           children: [
             SizedBox.expand(
               // The cover before stays until this one can be drawn, under the
-              // one MixOutgoingArt fades away after a mix's handoff.
-              child: ArtHold<Track>(
-                value: currentTrack,
-                identity: currentTrack.albumArtUrl,
-                providers: _artProviders,
-                builder: (context, shown, skip) => _buildAlbumArtImage(
-                  shown,
-                  // One decode for the whole flight. Another size is another
-                  // ImageCache key: a second decode on an animated frame, and
-                  // the placeholder until it lands. That costs more than
-                  // resampling 800px into a 46dp box.
-                  cacheSize: AppImageCache.heroMemCache,
-                  skip: skip,
+              // one MixOutgoingArt fades away after a mix's handoff. The next
+              // song's is read in good time, so the wait is seldom needed.
+              child: ArtAhead<NextSong>(
+                next: musicProvider.nextSong,
+                identity: (next) => next.track.albumArtUrl,
+                providers: (next) => _artProviders(next.track),
+                child: ArtHold<Track>(
+                  value: currentTrack,
+                  identity: currentTrack.albumArtUrl,
+                  providers: _artProviders,
+                  builder: (context, shown, skip) => _buildAlbumArtImage(
+                    shown,
+                    // One decode for the whole flight. Another size is another
+                    // ImageCache key: a second decode on an animated frame, and
+                    // the placeholder until it lands. That costs more than
+                    // resampling 800px into a 46dp box.
+                    cacheSize: AppImageCache.heroMemCache,
+                    skip: skip,
+                  ),
                 ),
               ),
             ),

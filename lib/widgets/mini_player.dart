@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../design/glass/chrome_glass.dart';
 import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
 import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
@@ -468,15 +469,21 @@ class _PillBody extends StatelessWidget {
   Widget _cover(Track track, MusicProvider musicProvider, double size) {
     final handover = musicProvider.sessionHandover.value;
     final handedOver = handover?.toId == track.id;
-    return ArtHold<Track>(
-      value: track,
-      identity: track.albumArtUrl,
-      providers: (track) => _pillArtProviders(track.albumArtUrl),
-      builder: (context, shown, _) => CoverDissolve(
-        // The song too, so that a picture that comes late dissolves in as well.
-        identity: (handover?.serial, shown.id),
-        animate: handedOver,
-        child: _pillArt(shown.albumArtUrl, size),
+    return ArtAhead<NextSong>(
+      next: musicProvider.nextSong,
+      identity: (next) => next.track.albumArtUrl,
+      providers: (next) => _pillArtProviders(next.track.albumArtUrl),
+      child: ArtHold<Track>(
+        value: track,
+        identity: track.albumArtUrl,
+        providers: (track) => _pillArtProviders(track.albumArtUrl),
+        builder: (context, shown, _) => CoverDissolve(
+          // The song too, so that a picture that comes late dissolves in as
+          // well.
+          identity: (handover?.serial, shown.id),
+          animate: handedOver,
+          child: _pillArt(shown.albumArtUrl, size),
+        ),
       ),
     );
   }

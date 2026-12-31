@@ -203,11 +203,21 @@ void main() {
         final warm = name == 'red' || name == 'orange';
         for (final c in [s.secondaryContainer, s.tertiaryContainer]) {
           final why = '$name ${s.brightness.name} $c';
-          expect(lch(c).c, lessThanOrEqualTo(most * (warm ? .42 : .6) + .004),
-              reason: why);
-          expect(lch(c).c, lessThanOrEqualTo(dark ? .065 : .05), reason: why);
+          final share = !warm ? .6 : (dark ? .42 : .5);
+          expect(lch(c).c, lessThanOrEqualTo(most * share + .004), reason: why);
+          final cap = dark ? .065 : (warm ? .06 : .053);
+          expect(lch(c).c, lessThanOrEqualTo(cap), reason: why);
         }
       });
+    });
+
+    test('a red or orange cover keeps warm buttons in light mode', () {
+      for (final name in ['red', 'orange']) {
+        final s = schemeFromSeed(Color(seeds[name]!), Brightness.light);
+        expect(lch(s.secondaryContainer).c,
+            greaterThan(lch(s.primaryContainer).c * .43),
+            reason: name);
+      }
     });
 
     test('surfaces stay close to neutral, softest in light mode', () {

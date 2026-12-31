@@ -194,6 +194,10 @@ class _ArtAheadState<T> extends State<ArtAhead<T>> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// The time, for a test to move.
+@visibleForTesting
+DateTime Function() artHoldNow = DateTime.now;
+
 /// One reading of a picture, through [_providers], best first.
 class _ArtRead {
   _ArtRead(this._configuration, this._identity, this._providers, this._onRead);
@@ -205,16 +209,25 @@ class _ArtRead {
   /// How many providers failed on the way; 0 too when all of them did.
   final void Function(int skip) _onRead;
 
-  /// Where the answer was found for a picture whose first links fail, so that
-  /// the next reading of it does not wait for them to fail again.
-  static final Map<String, int> _answered = {};
+  /// Where the answer was found for a picture whose first links fail, and
+  /// when, so that the next reading of it does not wait for them to fail again.
+  /// Not for long: the better link may only have been out of reach.
+  static final Map<String, (int, DateTime)> _answered = {};
   static const int _remembered = 50;
+  static const Duration _trusted = Duration(minutes: 2);
 
   ImageStream? _stream;
   ImageStreamListener? _listener;
 
   void start() {
-    final known = _answered[_identity] ?? 0;
+    var known = 0;
+    if (_answered[_identity] case (final at, final since)?) {
+      if (artHoldNow().difference(since) < _trusted) {
+        known = at;
+      } else {
+        _answered.remove(_identity);
+      }
+    }
     _read(known < _providers.length ? known : 0);
   }
 
@@ -225,7 +238,7 @@ class _ArtRead {
       (info, _) {
         info.dispose();
         if (at > 0) {
-          _answered[_identity] = at;
+          _answered.putIfAbsent(_identity, () => (at, artHoldNow()));
           if (_answered.length > _remembered) {
             _answered.remove(_answered.keys.first);
           }
