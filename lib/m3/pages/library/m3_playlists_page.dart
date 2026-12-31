@@ -5,9 +5,12 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/playlist.dart';
+import '../../../presentation/playlists/offline_status.dart';
 import '../../../presentation/playlists/playlist_query.dart';
 import '../../../providers/music_provider.dart';
+import '../../../services/downloads/download_manager.dart';
 import '../../../services/innertube/library_playlists_parser.dart';
+import '../../../utils/last_result.dart';
 import '../../../widgets/themed_liked_songs_screen.dart';
 import '../../../widgets/themed_playlist_import_screen.dart';
 import '../../components/m3_buttons.dart';
@@ -52,9 +55,18 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
     with SingleTickerProviderStateMixin {
   late final M3Shifter _shifter = M3Shifter(this);
   final _search = TextEditingController();
-  PlaylistQuery _query = const PlaylistQuery();
-  bool _grid = false;
+  /// The remembered sort and view as last seen, so that a later visit is right
+  /// from its first frame instead of sorting twice during the entrance.
+  static PlaylistSort _savedSort = PlaylistSort.recentlyUpdated;
+  static bool _savedGrid = false;
+
+  PlaylistQuery _query = PlaylistQuery(sort: _savedSort);
+  bool _grid = _savedGrid;
   bool _youtubeOnly = false;
+
+  final _matches = LastResult<List<PlaylistMatch>>();
+  final _ytShown = LastResult<List<YouTubeLibraryPlaylist>>();
+  final _offline = PlaylistOfflineCache();
 
   @override
   void initState() {
@@ -64,10 +76,14 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
     });
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
+      final sort = PlaylistSort.fromName(p.getString(_sortPref));
+      final grid = p.getString(_viewPref) == 'grid';
+      _savedSort = sort;
+      _savedGrid = grid;
+      if (sort == _query.sort && grid == _grid) return;
       setState(() {
-        _query = _query.copyWith(
-            sort: PlaylistSort.fromName(p.getString(_sortPref)));
-        _grid = p.getString(_viewPref) == 'grid';
+        _query = _query.copyWith(sort: sort);
+        _grid = grid;
       });
     }).catchError((_) {});
   }
@@ -87,6 +103,7 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
   void _setGrid(bool grid) {
     if (grid == _grid) return;
     _shifter.shift(M3Motion.of(context), reverse: true);
+    _savedGrid = grid;
     setState(() => _grid = grid);
     _save(_viewPref, grid ? 'grid' : 'list');
   }
@@ -100,6 +117,7 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
         icon: _sortIcon);
     if (picked == null || !mounted) return;
     _shifter.shift(M3Motion.of(context), reverse: false);
+    _savedSort = picked;
     setState(() => _query = _query.copyWith(sort: picked));
     _save(_sortPref, picked.name);
   }
@@ -139,8 +157,7 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
       bool Function(String) downloaded) {
     final p = m.playlist;
     final hit = m.containsSong;
-    final offline =
-        p.tracks.isNotEmpty && p.tracks.every((t) => downloaded(t.id));
+    final offline = _offline.of(p, downloaded);
     return M3Collection(
       id: p.id,
       title: p.name,
@@ -195,20 +212,36 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
     final music = context.read<MusicProvider>();
     bool downloaded(String id) => music.isTrackDownloadedSync(id);
 
-    final matches = applyPlaylistQuery(all, _query,
-        playedAt: {
-          for (final p in all)
-            if (music.playlistLastPlayedMs(p.id) case final ms?) p.id: ms,
-        },
-        isDownloaded: downloaded);
+    final playedAt = <String, int>{
+      if (_query.sort == PlaylistSort.recentlyPlayed)
+        for (final p in all)
+          if (music.playlistLastPlayedMs(p.id) case final ms?) p.id: ms,
+    };
+    final matches = _matches.of(
+        all,
+        [
+          _query.sort,
+          _query.filter,
+          _query.search,
+          if (_query.filter == PlaylistFilter.downloaded)
+            DownloadManager.libraryRevision,
+          for (final e in playedAt.entries) ...[e.key, e.value],
+        ],
+        () => applyPlaylistQuery(all, _query,
+            playedAt: playedAt, isDownloaded: downloaded));
     final words = normalizeName(_query.search)
         .split(' ')
         .where((w) => w.isNotEmpty)
         .toList();
-    final ytShown = [
-      for (final y in ytAll)
-        if (words.every(normalizeName(y.title).contains)) y,
-    ];
+    final ytShown = words.isEmpty
+        ? ytAll
+        : _ytShown.of(
+            ytAll,
+            [_query.search],
+            () => [
+                  for (final y in ytAll)
+                    if (words.every(normalizeName(y.title).contains)) y,
+                ]);
     final showLiked = !_youtubeOnly &&
         _query.filter == PlaylistFilter.all &&
         words.every(normalizeName('Liked Songs').contains);
@@ -398,14 +431,14 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
               ),
             ),
           ] else if (!_youtubeOnly)
-            M3CollectionSliver(
+            M3CollectionSliver.builder(
               grid: _grid,
               shifter: _shifter,
-              items: [
-                if (showLiked) _liked(likedCount),
-                for (final m in matches)
-                  _item(m, current, playing, downloaded),
-              ],
+              count: matches.length + (showLiked ? 1 : 0),
+              itemAt: (i) => showLiked && i == 0
+                  ? _liked(likedCount)
+                  : _item(matches[i - (showLiked ? 1 : 0)], current, playing,
+                      downloaded),
             ),
         ],
         if (!empty && showYouTube) ...[
@@ -421,10 +454,11 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
               ),
             )
           else if (ytShown.isNotEmpty)
-            M3CollectionSliver(
+            M3CollectionSliver.builder(
                 grid: _grid,
                 shifter: _shifter,
-                items: [for (final y in ytShown) _youtube(y)])
+                count: ytShown.length,
+                itemAt: (i) => _youtube(ytShown[i]))
           else if (status == YouTubeLibraryStatus.loading)
             const SliverToBoxAdapter(
               child: SizedBox(

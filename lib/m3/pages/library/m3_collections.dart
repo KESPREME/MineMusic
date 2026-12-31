@@ -54,14 +54,25 @@ double _cornerOf(M3Collection item, double side) =>
 
 /// Rows or a grid of [items], each card moving to its new place on a switch.
 class M3CollectionSliver extends StatelessWidget {
-  const M3CollectionSliver({
+  M3CollectionSliver({
     super.key,
-    required this.items,
+    required List<M3Collection> items,
+    required this.grid,
+    required this.shifter,
+  })  : count = items.length,
+        itemAt = ((i) => items[i]);
+
+  /// For long lists: an item is made only when its row or card is built.
+  const M3CollectionSliver.builder({
+    super.key,
+    required this.count,
+    required this.itemAt,
     required this.grid,
     required this.shifter,
   });
 
-  final List<M3Collection> items;
+  final int count;
+  final M3Collection Function(int index) itemAt;
   final bool grid;
   final M3Shifter shifter;
 
@@ -74,14 +85,17 @@ class M3CollectionSliver extends StatelessWidget {
       );
 
   Widget _list() => SliverList.separated(
-        itemCount: items.length,
+        itemCount: count,
         separatorBuilder: (_, __) => const SizedBox(height: 4),
-        itemBuilder: (context, i) => M3Shift(
-          key: ValueKey(items[i].id),
-          shifter: shifter,
-          id: items[i].id,
-          child: _Row(items[i], M3RowPosition.of(i, items.length)),
-        ),
+        itemBuilder: (context, i) {
+          final item = itemAt(i);
+          return M3Shift(
+            key: ValueKey(item.id),
+            shifter: shifter,
+            id: item.id,
+            child: _Row(item, M3RowPosition.of(i, count)),
+          );
+        },
       );
 
   Widget _grid(BuildContext context) => SliverLayoutBuilder(
@@ -97,13 +111,16 @@ class M3CollectionSliver extends StatelessWidget {
               mainAxisSpacing: 16,
               mainAxisExtent: side + 8 + scaler.scale(24) + scaler.scale(20) + 4,
             ),
-            itemCount: items.length,
-            itemBuilder: (context, i) => M3Shift(
-              key: ValueKey(items[i].id),
-              shifter: shifter,
-              id: items[i].id,
-              child: M3CollectionCard(items[i], side: side),
-            ),
+            itemCount: count,
+            itemBuilder: (context, i) {
+              final item = itemAt(i);
+              return M3Shift(
+                key: ValueKey(item.id),
+                shifter: shifter,
+                id: item.id,
+                child: M3CollectionCard(item, side: side),
+              );
+            },
           );
         },
       );

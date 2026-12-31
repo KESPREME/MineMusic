@@ -22,13 +22,23 @@ import '../../utils/image_quality_utils.dart';
 bool isLocalImagePath(String s) =>
     s.startsWith('/') || s.startsWith('file:') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(s);
 
+/// Per playlist instance (an edit makes a new one), with its length as a stamp.
+final Expando<(int, List<String>)> _collage = Expando();
+
 /// The covers (distinct, non-empty) a playlist would collage, first four.
-List<String> playlistCollageCovers(Playlist p) => p.tracks
-    .map((t) => t.albumArtUrl)
-    .where((u) => u.isNotEmpty)
-    .toSet()
-    .take(4)
-    .toList(growable: false);
+List<String> playlistCollageCovers(Playlist p) {
+  final known = _collage[p];
+  if (known != null && known.$1 == p.tracks.length) return known.$2;
+  final covers = <String>{};
+  for (final t in p.tracks) {
+    if (t.albumArtUrl.isEmpty) continue;
+    covers.add(t.albumArtUrl);
+    if (covers.length == 4) break;
+  }
+  final out = List<String>.unmodifiable(covers);
+  _collage[p] = (p.tracks.length, out);
+  return out;
+}
 
 /// A stable, pleasant hue for [name].
 Color playlistHue(String name) {

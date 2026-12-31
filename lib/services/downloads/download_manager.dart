@@ -389,7 +389,14 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  void _invalidateCache() => _downloadedTracksCache = null;
+  /// Moves on whenever which songs are downloaded changes, so that a list can
+  /// keep what it worked out from that.
+  static int libraryRevision = 0;
+
+  void _invalidateCache() {
+    _downloadedTracksCache = null;
+    libraryRevision++;
+  }
 
   /// Pieces of downloads that never finished (the app was closed and the song
   /// was not downloaded again) are kept for a resume, but not forever.
