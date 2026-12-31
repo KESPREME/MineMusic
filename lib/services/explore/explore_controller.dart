@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import 'package:music_streaming_app/services/explore/explore_memory.dart';
 import 'package:music_streaming_app/services/explore/explore_policy.dart';
 import 'package:music_streaming_app/services/explore/explore_session.dart';
+import 'package:music_streaming_app/services/explore/music_quality_filter.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
 /// Fetches one batch of candidate sources. [anchor] is the track the user
@@ -35,6 +37,7 @@ class ExploreController extends ChangeNotifier {
     required void Function(bool enabled) onAutoplayChanged,
     this.autoplayEnabled = true,
     ExploreSession? existingSession,
+    ExploreMemory? memory,
   })  : _engine = engine,
         _fetchSources = fetchSources,
         _play = play,
@@ -43,6 +46,7 @@ class ExploreController extends ChangeNotifier {
         _isCurrentTrack = isCurrentTrack,
         _isPlayingTrack = isPlayingTrack,
         _onAutoplayChanged = onAutoplayChanged,
+        _memory = memory,
         _session = existingSession {
     _settledAt = _session?.active == null ? null : DateTime.now();
   }
@@ -55,6 +59,9 @@ class ExploreController extends ChangeNotifier {
   final bool Function(String trackId) _isCurrentTrack;
   final bool Function(String trackId)? _isPlayingTrack;
   final void Function(bool enabled) _onAutoplayChanged;
+
+  /// What was shown lately, over launches; null remembers nothing.
+  final ExploreMemory? _memory;
 
   ExploreSession? _session;
   bool autoplayEnabled = true;
@@ -102,6 +109,9 @@ class ExploreController extends ChangeNotifier {
         !forceNew) {
       return;
     }
+    // A refresh asks for other songs than the ones it replaces.
+    final replaced =
+        forceNew ? {...?_session?.shownItemIds} : const <String>{};
     if (forceNew) {
       _session = null;
       _exhausted = false;
@@ -115,21 +125,27 @@ class ExploreController extends ChangeNotifier {
     notifyListeners();
     try {
       final sources = await _fetchSources(seed);
+      await _memory?.load();
       if (run != _sessionRun) return;
       _session ??= ExploreSession(
         sessionId: _nextSessionId(),
         startedAt: DateTime.now(),
         seed: seed,
       );
-      final items = await _engine.generate(
-        profile: _profileProvider(),
-        sources: sources,
-        seed: seed,
-        exclude: _session!.shownItemIds,
-        limit: ExplorePolicy.initialBatch,
-        generation: _session!.generation,
-      );
-      if (run != _sessionRun) return;
+      List<ExploreItem> draw(Set<String> exclude) => _engine.generate(
+            profile: _profileProvider(),
+            sources: sources,
+            exclude: {
+              ..._session!.shownItemIds,
+              if (seed != null) seed.id,
+              ...exclude,
+            },
+            recent: _memory?.recentAges() ?? const {},
+            limit: ExplorePolicy.initialBatch,
+            generation: _session!.generation,
+          );
+      var items = draw(replaced);
+      if (items.isEmpty && replaced.isNotEmpty) items = draw(const {});
       _session!.appendBatch(items);
       if (_session!.items.isEmpty) {
         _exhausted = true;
@@ -174,6 +190,8 @@ class ExploreController extends ChangeNotifier {
     }
 
     s.advanceTo(index);
+    final shown = s.active!.track;
+    _memory?.record(shown.id, MusicQualityFilter.songKey(shown));
     _settledAt = DateTime.now();
     _lastSettledAt = _settledAt;
     notifyListeners();
@@ -243,36 +261,16 @@ class ExploreController extends ChangeNotifier {
       }
       anchor ??= s.seed;
 
-      var sources = await _fetchSources(anchor);
-      // Sliding exclusion window: keep recent 60 items so very long sessions (e.g. 50+ songs)
-      // do not permanently starve due to candidate pool exhaustion.
-      final excludeSet = s.shownItemIds.length > 60
-          ? s.shownItemIds.skip(s.shownItemIds.length - 60).toSet()
-          : s.shownItemIds;
-
-      var items = await _engine.generate(
+      final sources = await _fetchSources(anchor);
+      final items = _engine.generate(
         profile: _profileProvider(),
         sources: sources,
-        seed: null,
-        exclude: excludeSet,
+        // The session itself never takes a song twice.
+        exclude: {...s.shownItemIds, ...s.shownKeys},
+        recent: _memory?.recentAges() ?? const {},
         limit: ExplorePolicy.refillBatch,
         generation: s.generation,
       );
-
-      // If initial exclusion window yielded 0 items, relax exclusion to only currently
-      // visible/upcoming items before giving up, so rotating sources can replenish.
-      if (items.isEmpty && excludeSet.length > 10) {
-        final minimalExclude = s.remaining.map((i) => i.track.id).toSet();
-        if (s.active != null) minimalExclude.add(s.active!.track.id);
-        items = await _engine.generate(
-          profile: _profileProvider(),
-          sources: sources,
-          seed: null,
-          exclude: minimalExclude,
-          limit: ExplorePolicy.refillBatch,
-          generation: s.generation,
-        );
-      }
 
       // Refreshed meanwhile: these belong to the session before.
       if (!identical(s, _session)) return;

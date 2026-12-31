@@ -1,30 +1,51 @@
+import 'dart:math' as math;
+
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/explore/explore_policy.dart';
+import 'package:music_streaming_app/services/explore/music_quality_filter.dart';
 import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/services/recommendation/candidate_metadata.dart';
 import 'package:music_streaming_app/services/recommendation/ranker.dart';
-import 'package:music_streaming_app/services/recommendation/search_followup_graph.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
-/// Source pools for one Explore batch. Order matters: first-wins dedupe
-/// walks pools from strongest provenance to weakest.
+/// The radio of one of the listener's songs.
+class ExploreRadio {
+  const ExploreRadio({
+    required this.seedId,
+    required this.name,
+    required this.tracks,
+  });
+
+  /// The song it grew from. Never a pick itself.
+  final String seedId;
+
+  /// The song or artist it is called after.
+  final String name;
+  final List<Track> tracks;
+}
+
+/// Source pools for one Explore batch.
 class ExploreSources {
   const ExploreSources({
-    this.seedRelated = const [],
+    this.radios = const [],
+    this.account = const [],
     this.quickPicks = const [],
     this.favorites = const [],
     this.recentlyPlayed = const [],
     this.regionalChart = const [],
-    this.globalChart = const [],
+    this.curated = const [],
     this.newReleases = const [],
   });
 
-  final List<Track> seedRelated;
+  final List<ExploreRadio> radios;
+
+  /// The signed-in account's home shelves and personal mixes.
+  final List<Track> account;
   final List<Track> quickPicks;
   final List<Track> favorites;
   final List<Track> recentlyPlayed;
   final List<Track> regionalChart;
-  final List<Track> globalChart;
+  final List<Track> curated;
   final List<Track> newReleases;
 }
 
@@ -35,6 +56,7 @@ class ExploreItem {
     required this.reason,
     required this.score,
     required this.source,
+    this.radioName,
     this.secondaryReasons = const [],
     this.isExploration = false,
     this.confidence = 0,
@@ -45,243 +67,298 @@ class ExploreItem {
   final List<CandidateReason> secondaryReasons;
   final double score;
   final String source;
+  final String? radioName;
   final bool isExploration;
   final double confidence;
 
   String get id => track.id;
+
+  /// What the card says of why it is here. Exploration is what is left when
+  /// there is no reason to give.
+  String? get reasonText => reason == CandidateReason.exploration
+      ? null
+      : ExplorePolicy.reasonLabel(reason, radioName: radioName);
+}
+
+class _Candidate {
+  _Candidate(this.track, this.tag, this.key, this.radioName);
+
+  Track track;
+  final String tag;
+  final String key;
+  final String? radioName;
+  ScoredCandidate? scored;
+
+  String get artist =>
+      MusicQualityFilter.primaryArtist(track.artistName).toLowerCase();
 }
 
 /// Explore candidate generation on top of the SHARED recommendation
-/// stack (DeterministicRanker + TasteProfile). No second engine —
-/// this is a thin pool-mapping + policy layer (spec #96/#117).
+/// stack (DeterministicRanker + TasteProfile). No second engine: the ranker
+/// scores, and the batch is drawn from those scores by chance, so that the same
+/// pools do not give the same list twice.
 class ExploreEngine {
-  ExploreEngine({this.ranker = const DeterministicRanker(), this.searchGraph});
+  ExploreEngine({
+    this.ranker = const DeterministicRanker(),
+    this.filter = const MusicQualityFilter(),
+    math.Random? random,
+  }) : _random = random ?? math.Random();
 
   final RecommendationRanker ranker;
-  final SearchFollowupGraph? searchGraph;
+  final MusicQualityFilter filter;
+  final math.Random _random;
 
-  static const double _seedPersonalFloor = 0.9;
-
-  bool _isInvalid(Track t) {
-    final id = t.id;
-    return t.trackName.isEmpty ||
-        id.length != 11 ||
-        id.startsWith('MPREb') ||
-        id.startsWith('OLAK') ||
-        id.startsWith('VL') ||
-        id.startsWith('PL') ||
-        id.startsWith('UC');
-  }
+  static final _cyrillic = RegExp(r'[\u0400-\u04FF]');
+  static final _arabic = RegExp(r'[\u0600-\u06FF]');
+  static final _thai = RegExp(r'[\u0E00-\u0E7F]');
 
   /// Filters out tracks in unfamiliar scripts (Cyrillic, Arabic, Thai) that the
   /// user has never listened to, preventing random foreign language songs from invading Explore.
   bool _isScriptIncompatible(Track t, TasteProfile profile) {
     final text = '${t.trackName} ${t.artistName}';
-    final hasCyrillic = RegExp(r'[\u0400-\u04FF]').hasMatch(text);
-    final hasArabic = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
-    final hasThai = RegExp(r'[\u0E00-\u0E7F]').hasMatch(text);
-
-    if (!hasCyrillic && !hasArabic && !hasThai) {
-      return false;
-    }
-
-    // Check if user has explicit affinity or interaction with these scripts
-    for (final artist in profile.artists.keys) {
-      if (hasCyrillic && RegExp(r'[\u0400-\u04FF]').hasMatch(artist)) {
-        return false;
-      }
-      if (hasArabic && RegExp(r'[\u0600-\u06FF]').hasMatch(artist)) {
-        return false;
-      }
-      if (hasThai && RegExp(r'[\u0E00-\u0E7F]').hasMatch(artist)) {
-        return false;
+    for (final script in [_cyrillic, _arabic, _thai]) {
+      if (script.hasMatch(text) && !profile.artists.keys.any(script.hasMatch)) {
+        return true;
       }
     }
-    return true;
+    return false;
   }
 
-  /// Synchronous core. The async variant only adds graph affinity lookups
-  /// (kept for future seeding); ranking itself is pure.
-  List<ExploreItem> generateSync({
+  /// Up to [limit] picks. [exclude] holds ids and song keys that may not come
+  /// back; [recent] those shown lately with their age in days, which only come
+  /// back when there is nothing else.
+  List<ExploreItem> generate({
     required TasteProfile profile,
     required ExploreSources sources,
-    Track? seed,
     Set<String> exclude = const {},
+    Map<String, int> recent = const {},
     required int limit,
     required int generation,
-    ExposureLedger? exposure,
   }) {
-    final candidates = <RichCandidate>[];
-    final poolOf = <String, String>{};
+    final seeds = {for (final r in sources.radios) r.seedId};
+    final knownTracks = [...sources.favorites, ...sources.recentlyPlayed];
+    final known = {
+      for (final t in knownTracks) t.id,
+      for (final t in knownTracks) MusicQualityFilter.songKey(t),
+    };
 
-    void addPool(List<Track> tracks, String tag) {
+    final pool = <String, _Candidate>{}; // by song key
+    final ids = <String>{};
+
+    void add(List<Track> tracks, String tag, [String? radioName]) {
       for (final track in tracks) {
-        if (_isInvalid(track)) continue;
+        if (!filter.accepts(track)) continue;
         if (_isScriptIncompatible(track, profile)) continue;
-        if (exclude.contains(track.id)) continue;
-        if (poolOf.containsKey(track.id)) continue;
-        poolOf[track.id] = tag;
-        candidates.add(RichCandidate.fromTrack(
-          trackId: track.id,
-          title: track.trackName,
-          artistName: track.artistName,
-          source: tag,
-          genre: track.genre,
-          albumName: track.albumName,
-          durationMs: track.durationMs,
-          releaseYear: _releaseYear(track),
-          albumArt: track.albumArtUrl,
-          chartRank: _chartRank(tag),
-          chartSize: _chartSize(tag),
-        ));
+        final key = MusicQualityFilter.songKey(track);
+        if (seeds.contains(track.id) ||
+            exclude.contains(track.id) ||
+            exclude.contains(key)) {
+          continue;
+        }
+        final twin = pool[key];
+        if (twin != null) {
+          // The release's audio over the video of the same song.
+          if (MusicQualityFilter.versionRank(track) >
+              MusicQualityFilter.versionRank(twin.track)) {
+            twin.track = track;
+            ids.add(track.id);
+          }
+          continue;
+        }
+        if (!ids.add(track.id)) continue;
+        pool[key] = _Candidate(track, tag, key, radioName);
       }
     }
 
-    addPool(sources.favorites, 'local_favorites');
-    if (seed != null && !_isInvalid(seed)) {
-      // Seed joins at related-priority so its provenance explains context.
-      if (!poolOf.containsKey(seed.id)) {
-        poolOf[seed.id] = 'seed';
-        candidates.add(RichCandidate.fromTrack(
-          trackId: seed.id,
-          title: seed.trackName,
-          artistName: seed.artistName,
-          source: 'seed',
-          albumName: seed.albumName,
-          durationMs: seed.durationMs,
-          releaseYear: _releaseYear(seed),
-          albumArt: seed.albumArtUrl,
-        ));
+    // First wins: the listener's own, then from the most personal to the least.
+    add(sources.favorites, 'local_favorites');
+    add(sources.recentlyPlayed, 'local_history');
+    add(sources.account, 'account');
+    for (var i = 0; i < sources.radios.length; i++) {
+      add(sources.radios[i].tracks, 'radio:$i', sources.radios[i].name);
+    }
+    add(sources.regionalChart, 'chart_regional');
+    add(sources.newReleases, 'new_release');
+    add(sources.quickPicks, 'quick_picks');
+    add(sources.curated, 'curated');
+
+    if (pool.isEmpty) return const [];
+    _score(pool.values.toList(), profile, sources, limit);
+
+    bool isKnown(_Candidate c) =>
+        known.contains(c.track.id) || known.contains(c.key);
+    int? shownAge(_Candidate c) => recent[c.track.id] ?? recent[c.key];
+
+    final fresh = <_Candidate>[];
+    final freshKnown = <_Candidate>[];
+    final shown = <_Candidate>[];
+    final shownKnown = <_Candidate>[];
+    for (final c in _shuffledByScore(pool.values)) {
+      final list = shownAge(c) == null
+          ? (isKnown(c) ? freshKnown : fresh)
+          : (isKnown(c) ? shownKnown : shown);
+      list.add(c);
+    }
+    // Longest unseen first; among a day's, chance has already ordered them.
+    for (final list in [shown, shownKnown]) {
+      _stableSort(list, (a, b) => shownAge(b)!.compareTo(shownAge(a)!));
+    }
+
+    final quota = math.min(freshKnown.length, limit ~/ 6);
+    final picked = <_Candidate>[];
+    final overCap = <_Candidate>[];
+    final perArtist = <String, int>{};
+
+    void take(Iterable<_Candidate> from, int upTo) {
+      for (final c in from) {
+        if (picked.length >= upTo) return;
+        final count = perArtist[c.artist] ?? 0;
+        if (count >= ExplorePolicy.maxPerArtist) {
+          overCap.add(c);
+          continue;
+        }
+        perArtist[c.artist] = count + 1;
+        picked.add(c);
       }
     }
-    addPool(sources.seedRelated, 'native_home');
-    addPool(sources.quickPicks, 'quick_picks');
-    addPool(sources.recentlyPlayed, 'local_history');
-    addPool(sources.regionalChart, 'chart_regional');
-    addPool(sources.globalChart, 'chart_global');
-    addPool(sources.newReleases, 'new_release');
 
-    if (candidates.isEmpty) return const [];
+    take(_interleaved(fresh), limit - quota);
+    final songs = picked.length;
+    take(freshKnown.take(quota), limit);
+    // The pool runs dry: first what was shown longest ago, then more of what is
+    // already known, then more by the same artists.
+    take(shown, limit);
+    take(freshKnown.skip(quota), limit);
+    take(shownKnown, limit);
+    for (final c in overCap) {
+      if (picked.length >= limit) break;
+      picked.add(c);
+    }
 
+    // Known songs sit among the new ones, never at the front.
+    final familiar = [
+      for (final c in picked.skip(songs))
+        if (isKnown(c)) c
+    ];
+    final order = [
+      for (final c in picked)
+        if (!familiar.contains(c)) c
+    ];
+    for (final c in familiar) {
+      final from = math.min(2, order.length);
+      order.insert(from + _random.nextInt(order.length - from + 1), c);
+    }
+
+    return [for (final c in order) _item(c)];
+  }
+
+  /// The ranker's score of every candidate; its own ordering and caps are not
+  /// used.
+  void _score(List<_Candidate> pool, TasteProfile profile,
+      ExploreSources sources, int limit) {
+    final chartAt = <String, int>{
+      for (var i = 0; i < sources.regionalChart.length; i++)
+        sources.regionalChart[i].id: i,
+    };
+    final byId = {for (final c in pool) c.track.id: c};
     final ranked = ranker.rank(
-      candidates: candidates,
+      candidates: [
+        for (final c in pool)
+          RichCandidate.fromTrack(
+            trackId: c.track.id,
+            title: c.track.trackName,
+            artistName: c.track.artistName,
+            // The ranker's name for what YouTube Music itself recommends.
+            source: c.tag == 'account' || c.tag.startsWith('radio:')
+                ? 'native_home'
+                : c.tag,
+            genre: c.track.genre,
+            albumName: c.track.albumName,
+            durationMs: c.track.durationMs,
+            albumArt: c.track.albumArtUrl,
+            chartRank: c.tag == 'chart_regional' ? chartAt[c.track.id] : null,
+            chartSize: c.tag == 'chart_regional'
+                ? sources.regionalChart.length
+                : null,
+          ),
+      ],
       profile: profile,
       config: ExplorePolicy.ranking(profile),
-      limit: limit,
-      exposure: exposure,
-      generation: generation,
-      personalFloor: {
-        if (seed != null && !_isInvalid(seed)) seed.id: _seedPersonalFloor,
-      },
+      limit: pool.length,
+      generation: 0,
     );
+    for (final s in ranked) {
+      byId[s.candidate.id]?.scored = s;
+    }
+  }
 
-    return [
-      for (final scored in ranked)
-        ExploreItem(
-          track: _trackFrom(scored.candidate, poolOf[scored.candidate.id]),
-          reason: ExplorePolicy.reasonFor(poolOf[scored.candidate.id] ?? ''),
-          secondaryReasons: _secondaryReasons(scored),
-          score: scored.score,
-          confidence: scored.confidence,
-          source: poolOf[scored.candidate.id] ?? 'unknown',
-          isExploration: scored.isExploration,
+  /// A draw without replacement in which a better score comes earlier more
+  /// often, not always (Efraimidis-Spirakis).
+  List<_Candidate> _shuffledByScore(Iterable<_Candidate> pool) {
+    final drawn = [
+      for (final c in pool)
+        (
+          c,
+          -math.log(1 - _random.nextDouble()) /
+              math.pow(0.15 + (c.scored?.score ?? 0), 2),
         ),
-    ];
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    return [for (final d in drawn) d.$1];
   }
 
-  /// Async variant kept for API parity with the controller; affinity
-  /// lookup is synchronous (in-memory graph) so both paths are identical
-  /// in behavior.
-  Future<List<ExploreItem>> generate({
-    required TasteProfile profile,
-    required ExploreSources sources,
-    Track? seed,
-    Set<String> exclude = const {},
-    required int limit,
-    required int generation,
-    ExposureLedger? exposure,
-  }) async {
-    if (searchGraph == null) {
-      return generateSync(
-          profile: profile,
-          sources: sources,
-          seed: seed,
-          exclude: exclude,
-          limit: limit,
-          generation: generation,
-          exposure: exposure);
+  /// Takes turns between the sources by their share, so that one long list does
+  /// not fill the feed.
+  List<_Candidate> _interleaved(List<_Candidate> drawn) {
+    final queues = <String, List<_Candidate>>{};
+    for (final c in drawn) {
+      (queues[c.tag] ??= []).add(c);
     }
-    // Keep the graph lookup non-blocking; affinity>=0.15 feeds ranking.
-    final graphAffinity = <String, double>{};
-    // ponytail: candidate ids come from pool tracks; affinity lookup is
-    // cheap per id. If pools grow past ~100, move to isolate.
-    for (final track in [
-      ...sources.seedRelated,
-      ...sources.quickPicks,
-      ...sources.favorites,
-      ...sources.recentlyPlayed,
-      ...sources.regionalChart,
-      ...sources.globalChart,
-      ...sources.newReleases,
-    ]) {
-      if (track.id.length != 11 || graphAffinity.containsKey(track.id)) {
-        continue;
+    final taken = <String, int>{};
+    final out = <_Candidate>[];
+    while (out.length < drawn.length) {
+      String? next;
+      var best = double.infinity;
+      for (final tag in queues.keys) {
+        if ((taken[tag] ?? 0) >= queues[tag]!.length) continue;
+        // Chance settles who goes first among equals.
+        final turn = ((taken[tag] ?? 0) + _random.nextDouble()) /
+            ExplorePolicy.shareOf(tag);
+        if (turn < best) {
+          best = turn;
+          next = tag;
+        }
       }
-      try {
-        final a = searchGraph!.affinityFor(track.id);
-        if (a >= 0.15) graphAffinity[track.id] = a;
-      } catch (_) {}
+      out.add(queues[next]![taken[next] ?? 0]);
+      taken[next!] = (taken[next] ?? 0) + 1;
     }
-    return generateSync(
-        profile: profile,
-        sources: sources,
-        seed: seed,
-        exclude: exclude,
-        limit: limit,
-        generation: generation,
-        exposure: exposure);
+    return out;
   }
 
-  Track _trackFrom(RichCandidate c, String? tag) {
-    if (tag == 'seed') {
-      // Keep the exact Track instance identity for the seed.
-      return _seedTracks[c.id] ?? _toTrack(c);
-    }
-    return _toTrack(c);
+  static void _stableSort<T>(List<T> list, int Function(T a, T b) compare) {
+    final indexed = [for (var i = 0; i < list.length; i++) (i, list[i])]
+      ..sort((a, b) {
+        final c = compare(a.$2, b.$2);
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+    list
+      ..clear()
+      ..addAll(indexed.map((e) => e.$2));
   }
 
-  final Map<String, Track> _seedTracks = {};
-
-  static Track _toTrack(RichCandidate c) {
-    return Track(
-      id: c.id,
-      trackName: c.title,
-      artistName: c.artists.join(', '),
-      albumName: c.albumName ?? '',
-      previewUrl: '',
-      albumArt: c.artworkUrl ?? '',
-      source: 'youtube',
-      durationMs: c.durationMs,
-      genre: c.genres.isNotEmpty ? c.genres.first : null,
+  ExploreItem _item(_Candidate c) {
+    final s = c.scored;
+    final tag = c.tag.startsWith('radio:') ? 'radio' : c.tag;
+    return ExploreItem(
+      track: c.track,
+      reason: ExplorePolicy.reasonFor(tag),
+      radioName: c.radioName,
+      secondaryReasons: s == null ? const [] : _secondaryReasons(s),
+      score: s?.score ?? 0,
+      confidence: s?.confidence ?? 0,
+      source: tag,
+      isExploration: s?.isExploration ?? false,
     );
   }
-
-  int? _releaseYear(Track t) {
-    // No release-year metadata on Track today; charts/new releases carry
-    // freshness via chartRank + editorial order instead.
-    return null;
-  }
-
-  int? _chartRank(String tag) => switch (tag) {
-        'chart_regional' => 1,
-        'chart_global' => 1,
-        _ => null,
-      };
-
-  int? _chartSize(String tag) => switch (tag) {
-        'chart_regional' || 'chart_global' => 2,
-        _ => null,
-      };
 
   List<CandidateReason> _secondaryReasons(ScoredCandidate scored) {
     final f = scored.features;

@@ -501,6 +501,10 @@ effect is not in the pipeline, which would hang init forever).
 3. **bestKnown = high-water mark** — degradation compares vs best-known,
    NOT latest-accepted. Ratchet 10→6→4→3→2 was THE collapse bug.
 4. **NO Random() in recommendations** — deterministic sort, id tiebreak.
+   One exception, asked for by the owner (fresh picks every time): the PICK layer
+   of Explore / Discover (`services/explore/explore_engine.dart` and
+   `explore_source_loader.dart`) samples with an injectable `Random`. The ranker
+   and Home stay deterministic; tests pass a seeded or fixed `Random`.
 5. **NO hardcoded fake sections** — titles from source; no "Made for you"
    without evidence.
 6. **NO random search fallback** — trending comes from FEmusic_charts browse;

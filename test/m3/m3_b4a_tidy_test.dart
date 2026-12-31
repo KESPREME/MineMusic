@@ -37,6 +37,7 @@ import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/services/auth_service.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import '../support/no_chance.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -273,7 +274,7 @@ void main() {
       final music = _Playing(FakeAudio());
       var call = 0;
       final feed = ExploreController(
-        engine: ExploreEngine(),
+        engine: pageTestEngine(),
         fetchSources: (_) async =>
             ExploreSources(regionalChart: call++ == 0 ? songs : later),
         play: (track, upcoming) => music.playTrack(track),

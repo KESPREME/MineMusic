@@ -8,8 +8,6 @@ import 'package:provider/provider.dart';
 
 import '../../../providers/music_provider.dart';
 import '../../../services/explore/explore_engine.dart';
-import '../../../services/explore/explore_policy.dart';
-import '../../../services/recommendation/candidate.dart';
 import '../../../utils/app_image_cache.dart';
 import '../../components/m3_button_group.dart';
 import '../../components/m3_press.dart';
@@ -189,10 +187,7 @@ class M3DiscoverCard extends StatelessWidget {
   Widget _words(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
-    // Exploration is what is left when there is no reason to give.
-    final reason = item.reason == CandidateReason.exploration
-        ? null
-        : ExplorePolicy.reasonLabel(item.reason);
+    final reason = item.reasonText;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
       child: Column(

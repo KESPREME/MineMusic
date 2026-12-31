@@ -11,6 +11,7 @@ import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import '../support/no_chance.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
@@ -82,7 +83,7 @@ class _Music extends MusicProvider {
 ExploreController _feed(_Music music, List<List<Track>> batches) {
   var call = 0;
   return ExploreController(
-    engine: ExploreEngine(),
+    engine: pageTestEngine(),
     fetchSources: (anchor) async => ExploreSources(
         regionalChart: batches[(call++).clamp(0, batches.length - 1)]),
     play: (track, upcoming) =>

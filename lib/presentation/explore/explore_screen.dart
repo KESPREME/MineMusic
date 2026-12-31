@@ -13,10 +13,12 @@ import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../services/explore/explore_controller.dart';
 import '../../services/explore/explore_engine.dart';
+import '../../services/explore/explore_memory.dart';
 import '../../services/explore/explore_palette.dart';
 import '../../services/explore/explore_policy.dart';
+import '../../services/explore/explore_source_loader.dart';
+import '../../services/auth_service.dart';
 import '../../services/recommendation/taste_profile.dart';
-import '../../services/innertube/innertube_service.dart';
 import '../../widgets/artist_picker_sheet.dart';
 import '../../widgets/glass_circle_button.dart';
 import '../../widgets/glass_surface.dart';
@@ -66,49 +68,8 @@ class ExploreScreen extends StatefulWidget {
   State<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-/// Verified, official YouTube-curated playlists covering English global hits,
-/// US/UK charts, Top India, pop, hip-hop, rock, chill, jazz, and electronic hits.
-const List<String> _officialYouTubeCuratedPlaylists = [
-  'RDCLAK5uy_k8QSlZPzi4R3781ftLrAKefTJJ6x7JrVA', // Pop's Biggest Hits (English Global)
-  'PL4fGSI1pDJn40WjZ6utkIuj2rNg-7iGsq', // Top 100 Music Videos India
-  'PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI', // TOP 100 Songs America (English)
-  'PL4fGSI1pDJn6_f5P3MnzXg9l3GDfnSlXa', // Top 100 Songs Britain (English)
-  'RDCLAK5uy_mGYde2Wyx9INZd6GbPcMWkxDOu6Utmedw', // Last Decade Hits (10's)
-  'RDCLAK5uy_nHSqCJjDrW9HBhCNdF6tWPdnOMngOv0wA', // Pop Gold (English)
-  'RDCLAK5uy_mVRuj5egfh21e-pXyA3ymx_0p4Xlg-c0I', // Hip Hop Essentials (English)
-  'RDCLAK5uy_khs3a0YMI9WYs2k1Oqb2ukWX3dA3-lnwI', // Relaxing Soft Pop (English)
-  'RDCLAK5uy_l3PeyHeqJh1dR78WjfsMJwRHJx9ofMvvc', // Modern Rock (English)
-  'RDCLAK5uy_mPolD_J22gS1SKxufARWcTZd1UrAH_0ZI', // Deep Chill (English)
-  'RDCLAK5uy_np_soSTj6w3-N7Dh_xmdDpQINJ8LsVpa8', // Unwind (English)
-  'RDCLAK5uy_nOha9Uq4l7E2r4ZjujKFFlBfbFevTQ048', // Electronic Bliss (English)
-  'RDCLAK5uy_k16Jz1rrCopbgWM2ajYI8KFyLHgbBVVMk', // Left Brain, Right Beat (English)
-  'RDCLAK5uy_mVvnZOzJPD1C1SqIu44Hwl9AT00fafKNs', // Deep House Pure (English)
-  'RDCLAK5uy_nm4NA8cldZNPqj1D0ayZxfySeY89qedRs', // Smoothestest Jazz (English)
-  'RDCLAK5uy_n9hGvSNdO2TpX8jJuiThvnfrfIi1qNRnY', // Classical Focus (English)
-  'RDCLAK5uy_kb7EBi6y3GrtJri4_ZH56Ms786DFEimbM', // Lofi Loft (English)
-  'PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i', // TOP 100 Songs Global (English)
-];
-int _chartRotationIndex = 0;
-
-/// In-memory cache for static/slow-moving Explore charts and shelves
-/// to prevent unthrottled continuous network requests during browsing/refills.
-class _ExploreSourceCache {
-  static List<Track> cachedTrending = const [];
-  static DateTime? trendingCachedAt;
-
-  static List<Track> cachedHomeShelves = const [];
-  static DateTime? homeCachedAt;
-
-  static final Map<String, (List<Track>, DateTime)> cachedPlaylists = {};
-  static final Map<String, (List<Track>, DateTime)> cachedSuggestions = {};
-
-  static const Duration cacheTtl = Duration(minutes: 30);
-
-  static bool isFresh(DateTime? timestamp) {
-    if (timestamp == null) return false;
-    return DateTime.now().difference(timestamp) < cacheTtl;
-  }
-}
+/// One for the app: its cache and its spent seeds outlast a feed.
+final ExploreSourceLoader _sourceLoader = ExploreSourceLoader();
 
 /// Wires the controller to the app's existing services. Kept here (not
 /// in MusicProvider) so the god-object stays untouched; session
@@ -118,144 +79,43 @@ ExploreController bootstrapExploreController(BuildContext context,
   final provider = context.read<MusicProvider>();
   final controller = ExploreController(
     engine: ExploreEngine(),
+    memory: ExploreMemory.instance,
     fetchSources: (anchor) async {
-      // Source ladder: related → quick picks → favorites →
-      // recents → charts → home shelves → official YouTube real-time charts.
-      //
-      // Every network source is fetched in ONE parallel wave. They used to be
-      // three sequential round trips (related, then the charts/home/playlist
-      // wave, then new releases), which is what made the first card slow.
-      final futures = <Future<void>>[];
-
-      List<Track> related = const [];
-      final relatedSeed = anchor ?? seed;
-      if (relatedSeed != null &&
-          relatedSeed.id.length == 11 &&
-          !relatedSeed.id.startsWith('MPREb')) {
-        final cached = _ExploreSourceCache.cachedSuggestions[relatedSeed.id];
-        if (cached != null && _ExploreSourceCache.isFresh(cached.$2)) {
-          related = cached.$1;
-        } else {
-          futures.add(() async {
-            try {
-              related = await InnerTubeService.instance
-                  .getSuggestions(relatedSeed.id, limit: 30);
-              if (related.isNotEmpty) {
-                _ExploreSourceCache.cachedSuggestions[relatedSeed.id] =
-                    (related, DateTime.now());
-              }
-            } catch (_) {}
-          }());
-        }
-      }
-
-      List<Track> releases = provider.newReleases;
-      if (releases.isEmpty) {
-        futures.add(() async {
-          try {
-            releases = await InnerTubeService.instance.getNewReleases(limit: 15);
-          } catch (_) {}
-        }());
-      }
-
-      List<Track> charts = provider.fullTrendingTracks;
-      if (charts.isEmpty &&
-          _ExploreSourceCache.isFresh(_ExploreSourceCache.trendingCachedAt)) {
-        charts = _ExploreSourceCache.cachedTrending;
-      }
-
-      List<Track> homeShelves = const [];
-      if (_ExploreSourceCache.isFresh(_ExploreSourceCache.homeCachedAt)) {
-        homeShelves = _ExploreSourceCache.cachedHomeShelves;
-      }
-
-      List<Track> officialChartTracks = const [];
-
-      final playlistId = _officialYouTubeCuratedPlaylists[
-          _chartRotationIndex % _officialYouTubeCuratedPlaylists.length];
-      _chartRotationIndex++;
-
-      final cachedPl = _ExploreSourceCache.cachedPlaylists[playlistId];
-      if (cachedPl != null && _ExploreSourceCache.isFresh(cachedPl.$2)) {
-        officialChartTracks = cachedPl.$1;
-      }
-
-      // Only fetch trending tracks if we have nothing in provider and nothing fresh in cache
-      final needTrending = charts.isEmpty &&
-          !_ExploreSourceCache.isFresh(_ExploreSourceCache.trendingCachedAt);
-      if (needTrending) {
-        futures.add(() async {
-          try {
-            final trending =
-                await InnerTubeService.instance.getTrendingTracks(limit: 30);
-            if (trending.isNotEmpty) {
-              charts = [...charts, ...trending];
-              _ExploreSourceCache.cachedTrending = trending;
-              _ExploreSourceCache.trendingCachedAt = DateTime.now();
-            }
-          } catch (_) {}
-        }());
-      }
-
-      // Only fetch home shelves if empty and not fresh in cache
-      final needHome = homeShelves.isEmpty &&
-          !_ExploreSourceCache.isFresh(_ExploreSourceCache.homeCachedAt);
-      if (needHome) {
-        futures.add(() async {
-          try {
-            final fetched =
-                await InnerTubeService.instance.getHomeTracks(limit: 30);
-            if (fetched.isNotEmpty) {
-              homeShelves = fetched;
-              _ExploreSourceCache.cachedHomeShelves = fetched;
-              _ExploreSourceCache.homeCachedAt = DateTime.now();
-            }
-          } catch (_) {}
-        }());
-      }
-
-      // Official YouTube real-time chart playlist
-      if (officialChartTracks.isEmpty) {
-        futures.add(() async {
-          try {
-            final fetched = await InnerTubeService.instance
-                .getPlaylistDetails(playlistId);
-            if (fetched.isNotEmpty) {
-              officialChartTracks = fetched;
-              _ExploreSourceCache.cachedPlaylists[playlistId] =
-                  (fetched, DateTime.now());
-            }
-          } catch (_) {}
-        }());
-      }
-
-      if (futures.isNotEmpty) {
-        await Future.wait(futures);
-      }
-
-      List<Track> quickPicks = provider.quickPicks;
+      var quickPicks = provider.quickPicks;
       if (quickPicks.isEmpty) {
         quickPicks = provider.tracks.isNotEmpty
             ? provider.tracks
             : provider.recommendedTracks;
       }
-      if (kDebugMode) {
-        debugPrint('EXPLORE_LOAD seed=${(anchor ?? seed)?.trackName ?? 'none'} '
-            'related=${related.length} quickPicks=${quickPicks.length} '
-            'favorites=${provider.likedSongs.length} '
-            'recents=${provider.recentlyPlayed.length} '
-            'charts=${charts.length} home=${homeShelves.length} '
-            'officialCharts=${officialChartTracks.length} releases=${releases.length}');
-      }
-      return ExploreSources(
-        seedRelated: related,
-        quickPicks: quickPicks,
-        favorites: provider.likedSongs,
-        recentlyPlayed: provider.recentlyPlayed,
-        regionalChart: [...charts, ...homeShelves],
-        globalChart: officialChartTracks,
-        newReleases: releases.where((t) => t.id.length == 11).toList(),
+      final auth = AuthService();
+      final sources = await _sourceLoader.load(
+        anchor: anchor ?? seed,
+        listening: ExploreListening(
+          liked: provider.likedSongs,
+          recent: provider.recentlyPlayed,
+          quickPicks: quickPicks,
+          newReleases: provider.newReleases,
+          trending: provider.fullTrendingTracks,
+          playCounts: {
+            for (final e in provider.recommendationService.eventViews())
+              e.trackId: e.playCount,
+          },
+        ),
+        account: auth.isLoggedIn
+            ? '${auth.activeAccountId}/${auth.activeProfileId}'
+            : null,
+        lowData: provider.isLowDataMode,
+        offline: provider.isOfflineMode,
       );
+      if (kDebugMode) {
+        debugPrint('EXPLORE_LOAD signedIn=${auth.isLoggedIn} '
+            'radios=${[for (final r in sources.radios) r.tracks.length]} '
+            'account=${sources.account.length} '
+            'charts=${sources.regionalChart.length} '
+            'releases=${sources.newReleases.length} '
+            'curated=${sources.curated.length}');
+      }
+      return sources;
     },
     play: (track, upcoming) => provider.playTrack(track,
         playlistTracks: [track, ...upcoming],

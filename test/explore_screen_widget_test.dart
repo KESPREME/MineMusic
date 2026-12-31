@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
 import 'package:music_streaming_app/services/explore/explore_engine.dart';
+import 'support/no_chance.dart';
 import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/presentation/explore/explore_screen.dart';
@@ -33,7 +34,7 @@ ExploreController _controller({
 }) {
   var call = 0;
   return ExploreController(
-    engine: ExploreEngine(),
+    engine: pageTestEngine(),
     fetchSources: (anchor) async {
       final b = batches[call.clamp(0, batches.length - 1)];
       call++;
@@ -248,8 +249,12 @@ void main() {
           wrap(controller, FakeExploreProvider()));
       await tester.pumpAndSettle();
       expect(controller.session!.currentIndex, 0);
-      await tester.longPress(
-          find.byKey(const ValueKey('explore_pill_aaa11111111')));
+      // Low in the block: a test's rows are only 200 high, so its top sits
+      // under the header.
+      await tester.longPressAt(tester
+              .getRect(find.byKey(const ValueKey('explore_pill_aaa11111111')))
+              .bottomLeft +
+          const Offset(40, -12));
       await tester.pumpAndSettle();
       expect(find.text('Go to Artist'), findsOneWidget);
       expect(find.text('Not interested'), findsOneWidget);
