@@ -449,7 +449,7 @@ class _ReleasesState extends State<_Releases> {
         if (widget.charts case final charts?)
           DecoratedBox(
             decoration: BoxDecoration(
-              color: scheme.surface,
+              color: Theme.of(context).colorScheme.surface,
               borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(M3Corners.extraLarge)),
             ),

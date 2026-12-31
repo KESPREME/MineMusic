@@ -192,6 +192,7 @@ class _RenderStack extends RenderBox
     if (attached) _position?.removeListener(_scrolled);
     _position = value;
     if (attached) _position?.addListener(_scrolled);
+    markNeedsCompositingBitsUpdate();
     _scrolled();
   }
 
