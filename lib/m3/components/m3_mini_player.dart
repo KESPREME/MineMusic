@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 
 import '../motion/m3_spring.dart';
 import '../motion/m3_spring_builder.dart';
@@ -12,6 +12,8 @@ import '../tokens/m3_corners.dart';
 import '../tokens/m3_haptics.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
+import 'm3_badge.dart';
+import 'm3_fold.dart';
 import 'm3_play_pause.dart';
 import 'm3_press.dart';
 import 'm3_tone.dart';
@@ -21,6 +23,11 @@ import 'm3_tone.dart';
 ///
 /// A swipe towards the start is the next song, towards the end the previous
 /// one, with a finger that meets resistance.
+///
+/// Under an `M3BottomStack` it folds into an [M3Badge] as the stack says (see
+/// [M3Fold]): the words go, the container closes round the cover and turns into
+/// its scallop, and a ring of progress comes. Folded, a tap opens and a long
+/// press plays or pauses. Nothing is laid out for it.
 class M3MiniPlayer extends StatefulWidget {
   const M3MiniPlayer({
     super.key,
@@ -42,6 +49,8 @@ class M3MiniPlayer extends StatefulWidget {
   });
 
   static const Key progressKey = ValueKey('m3-mini-progress');
+  static const Key containerKey = ValueKey('m3-mini-container');
+  static const Key ringKey = ValueKey('m3-mini-ring');
 
   /// Around the container.
   static const EdgeInsets margin = EdgeInsets.fromLTRB(8, 0, 8, 8);
@@ -52,6 +61,48 @@ class M3MiniPlayer extends StatefulWidget {
   static const EdgeInsetsDirectional _rowPadding =
       EdgeInsetsDirectional.fromSTEB(8, 8, 4, 8);
   static const EdgeInsets _linePadding = EdgeInsets.fromLTRB(16, 0, 16, 8);
+
+  /// What is under the row.
+  static double get _foot => _lineHeight + _linePadding.vertical;
+
+  /// Where the badge it folds into stands, round its cover, in a strip of
+  /// [size] with its [margin].
+  static Rect badgeRect(Size size, TextDirection direction) =>
+      _badgeIn(margin.deflateSize(size), direction).shift(margin.topLeft);
+
+  /// The same, in the container.
+  static Rect _badgeIn(Size size, TextDirection direction) {
+    final along = _rowPadding.start + _artSize / 2;
+    return Rect.fromCenter(
+      center: Offset(
+        direction == TextDirection.ltr ? along : size.width - along,
+        (size.height - _foot) / 2,
+      ),
+      width: M3Badge.size,
+      height: M3Badge.size,
+    );
+  }
+
+  static Rect _outlineRect(M3Fold fold, Size size, TextDirection direction) =>
+      Rect.lerp(Offset.zero & size, _badgeIn(size, direction), fold.narrow)!;
+
+  /// The container as it is now, [inset] inside its edge.
+  static Path _outline(M3Fold fold, Size size, TextDirection direction,
+      [double inset = 0]) {
+    final rect = _outlineRect(fold, size, direction).deflate(inset);
+    final scallop = fold.scallop;
+    final path = Path();
+    if (scallop > 0) {
+      _toScallop.writePath(scallop, path, rect);
+      return path;
+    }
+    const corner = M3Corners.largeIncreased;
+    return path
+      ..addRRect(RRect.fromRectAndRadius(
+          rect,
+          Radius.circular(
+              corner + (M3Badge.size / 2 - corner) * fold.narrow)));
+  }
 
   /// The strip's whole height, margin included, with the flat line.
   static double heightFor(BuildContext context) {
@@ -106,14 +157,17 @@ class M3MiniPlayer extends StatefulWidget {
   State<M3MiniPlayer> createState() => _M3MiniPlayerState();
 }
 
+/// The cover's circle growing scallops, and the badge's.
+final M3Morph _toScallop = M3Morph(M3Shapes.circle, M3Shapes.cookie9Sided);
+
+final ValueNotifier<bool> _neverFolded = ValueNotifier(false);
+
 class _M3MiniPlayerState extends State<M3MiniPlayer>
     with SingleTickerProviderStateMixin {
   /// A swipe this long commits; a shorter one only if it was flicked.
   static const double _commitDistance = 72;
   static const double _flickDistance = 16;
   static const double _flickVelocity = 700;
-
-  static final M3Morph _cover = M3Morph(M3Shapes.circle, M3Shapes.cookie9Sided);
 
   late final M3Spring _offset =
       M3Spring(vsync: this, tolerance: M3Spring.pixels);
@@ -189,7 +243,26 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
   @override
   Widget build(BuildContext context) {
+    // The copy that travels to the player never folds.
+    final fold = widget.contentOnly ? null : M3Fold.maybeOf(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: fold?.folded ?? _neverFolded,
+      builder: (context, folded, _) => _strip(context, fold, folded),
+    );
+  }
+
+  /// [child] fading away as the strip folds.
+  Widget _words(M3Fold? fold, Widget child) => fold == null
+      ? child
+      : FadeTransition(
+          opacity: Animation.fromValueListenable(fold.t,
+              transformer: (_) => fold.words),
+          child: child,
+        );
+
+  Widget _strip(BuildContext context, M3Fold? fold, bool folded) {
     final colors = Theme.of(context).colorScheme;
+    final direction = Directionality.of(context);
     final type = M3Type.of(context);
     const shape = RoundedRectangleBorder(
         borderRadius:
@@ -208,122 +281,212 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
       },
       child: Row(
         children: [
-          ExcludeSemantics(child: _art()),
+          ExcludeSemantics(child: _art(fold, folded)),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.emphasized.titleSmall!
-                      .copyWith(color: colors.onPrimaryContainer),
-                ),
-                Text(
-                  widget.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.baseline.bodySmall!.copyWith(
-                      color: m3QuietOn(
-                          colors.primaryContainer, colors.onPrimaryContainer)),
-                ),
-              ],
+            child: _words(
+              fold,
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.emphasized.titleSmall!
+                        .copyWith(color: colors.onPrimaryContainer),
+                  ),
+                  Text(
+                    widget.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.baseline.bodySmall!.copyWith(
+                        color: m3QuietOn(colors.primaryContainer,
+                            colors.onPrimaryContainer)),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
       ),
     );
 
-    final content = DecoratedBox(
-      decoration: ShapeDecoration(
-          color: widget.contentOnly ? null : colors.primaryContainer,
-          shape: widget.contentOnly
-              ? shape
-              : shape.copyWith(side: m3FloatingEdge(colors))),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: M3MiniPlayer._rowPadding,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _fadedEdge(
-                    ClipRect(
-                      child: AnimatedBuilder(
-                        animation: _offset,
-                        builder: (context, child) => Transform.translate(
-                            offset: Offset(_offset.value + aside, 0),
-                            child: child),
-                        child: song,
-                      ),
+    Widget button(Widget child) => fold == null
+        ? child
+        : IgnorePointer(ignoring: folded, child: _words(fold, child));
+
+    final column = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: M3MiniPlayer._rowPadding,
+          child: Row(
+            children: [
+              Expanded(
+                child: _fadedEdge(
+                  ClipRect(
+                    child: AnimatedBuilder(
+                      animation: _offset,
+                      builder: (context, child) => Transform.translate(
+                          offset: Offset(_offset.value + aside, 0),
+                          child: child),
+                      child: song,
                     ),
-                    colors.onPrimaryContainer.withValues(alpha: 1),
+                  ),
+                  colors.onPrimaryContainer.withValues(alpha: 1),
+                ),
+              ),
+              button(widget.playButton ??
+                  M3PlayPause(
+                    playing: widget.playing,
+                    loading: widget.loading,
+                    onPressed: widget.onPlayPause,
+                    size: 40,
+                  )),
+              button(M3Press(
+                onTap: widget.onNext,
+                semanticLabel: 'Next track',
+                stateLayerColor: colors.onPrimaryContainer,
+                builder: (context, pressed, _) => SizedBox.square(
+                  dimension: M3MiniPlayer._nextSize,
+                  child: Transform.scale(
+                    scale: 1 - 0.1 * pressed,
+                    child: Icon(Icons.skip_next_rounded,
+                        color: widget.onNext == null
+                            ? colors.onPrimaryContainer.withValues(alpha: 0.38)
+                            : colors.onPrimaryContainer),
                   ),
                 ),
-                widget.playButton ??
-                    M3PlayPause(
-                      playing: widget.playing,
-                      loading: widget.loading,
-                      onPressed: widget.onPlayPause,
-                      size: 40,
-                    ),
-                M3Press(
-                  onTap: widget.onNext,
-                  semanticLabel: 'Next track',
-                  stateLayerColor: colors.onPrimaryContainer,
-                  builder: (context, pressed, _) => SizedBox.square(
-                    dimension: M3MiniPlayer._nextSize,
-                    child: Transform.scale(
-                      scale: 1 - 0.1 * pressed,
-                      child: Icon(Icons.skip_next_rounded,
-                          color: widget.onNext == null
-                              ? colors.onPrimaryContainer
-                                  .withValues(alpha: 0.38)
-                              : colors.onPrimaryContainer),
-                    ),
+              )),
+            ],
+          ),
+        ),
+        Padding(
+          padding: M3MiniPlayer._linePadding,
+          child: _words(fold, widget.progressBar ?? _line(colors)),
+        ),
+      ],
+    );
+
+    final content = fold == null
+        ? DecoratedBox(
+            decoration: ShapeDecoration(
+                color: widget.contentOnly ? null : colors.primaryContainer,
+                shape: widget.contentOnly
+                    ? shape
+                    : shape.copyWith(side: m3FloatingEdge(colors))),
+            child: column,
+          )
+        : CustomPaint(
+            key: M3MiniPlayer.containerKey,
+            painter: _FoldContainer(fold, colors.primaryContainer,
+                m3FloatingEdge(colors), direction),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                ClipPath(
+                    clipper: _FoldClip(fold, direction), child: column),
+                // Round the cover, wherever the row's height puts it.
+                PositionedDirectional(
+                  start: M3MiniPlayer._rowPadding.start -
+                      (M3Badge.size - M3MiniPlayer._artSize) / 2,
+                  top: 0,
+                  bottom: M3MiniPlayer._foot,
+                  width: M3Badge.size,
+                  child: IgnorePointer(
+                    child: Center(child: _ring(fold, colors)),
                   ),
                 ),
               ],
             ),
-          ),
-          Padding(
-            padding: M3MiniPlayer._linePadding,
-            child: widget.progressBar ?? _line(colors),
-          ),
-        ],
-      ),
-    );
+          );
 
-    return Padding(
-      padding: M3MiniPlayer.margin,
-      child: Listener(
-        onPointerCancel: (_) => _lost = true,
-        child: GestureDetector(
-          excludeFromSemantics: true,
-          onHorizontalDragStart: swipes ? _onDragStart : null,
-          onHorizontalDragUpdate: swipes ? _onDragUpdate : null,
-          onHorizontalDragEnd: swipes ? _onDragEnd : null,
-          onHorizontalDragCancel: swipes
-              ? () {
-                  _pull = 0;
-                  _home();
-                }
-              : null,
-          child: M3Press(
-            onTap: widget.onTap,
-            stateLayerColor: colors.onPrimaryContainer,
-            stateLayerShape: (_) => shape,
-            builder: (context, pressed, _) =>
-                Transform.scale(scale: 1 - 0.02 * pressed, child: content),
-          ),
+    final badge = _BadgeOutline(direction);
+    final open = widget.onTap;
+    final toggle = widget.onPlayPause;
+
+    Widget body = Listener(
+      onPointerCancel: (_) => _lost = true,
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        onHorizontalDragStart: swipes && !folded ? _onDragStart : null,
+        onHorizontalDragUpdate: swipes && !folded ? _onDragUpdate : null,
+        onHorizontalDragEnd: swipes && !folded ? _onDragEnd : null,
+        onHorizontalDragCancel: swipes && !folded
+            ? () {
+                _pull = 0;
+                _home();
+              }
+            : null,
+        child: M3Press(
+          onTap: !folded || open == null
+              ? open
+              : () {
+                  M3Haptics.tap();
+                  open();
+                },
+          onLongPress: !folded || toggle == null
+              ? null
+              : () {
+                  M3Haptics.tap();
+                  toggle();
+                },
+          haptic: folded ? null : M3Haptic.tap,
+          stateLayerColor: colors.onPrimaryContainer,
+          stateLayerShape: (_) => folded ? badge : shape,
+          builder: (context, pressed, _) => Transform.scale(
+              scale: 1 - 0.02 * pressed,
+              // About the badge, which is at the start.
+              alignment: folded
+                  ? AlignmentDirectional.centerStart
+                  : Alignment.center,
+              child: content),
         ),
       ),
     );
+
+    if (fold != null) {
+      body = _FoldHit(
+        fold: fold,
+        direction: direction,
+        child: Semantics(
+          container: folded,
+          excludeSemantics: folded,
+          button: folded ? true : null,
+          label: folded ? 'Now playing, ${widget.title}' : null,
+          onTap: folded ? open : null,
+          onLongPress: folded ? toggle : null,
+          customSemanticsActions: folded && toggle != null
+              ? {
+                  CustomSemanticsAction(
+                      label: widget.playing ? 'Pause' : 'Play'): toggle,
+                }
+              : null,
+          child: body,
+        ),
+      );
+    }
+
+    return Padding(padding: M3MiniPlayer.margin, child: body);
   }
+
+  Widget _ring(M3Fold fold, ColorScheme colors) => SizedBox.square(
+        dimension: M3Badge.size,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            key: M3MiniPlayer.ringKey,
+            painter: M3BadgeRing(
+              progress: widget.progress,
+              active: colors.primary,
+              track: colors.onPrimaryContainer.withValues(alpha: 0.2),
+              shown: () => fold.ring,
+              moves: fold.t,
+            ),
+          ),
+        ),
+      );
 
   /// The names melt before the buttons instead of being cut mid-letter. Only
   /// for the copy that travels: this draws them apart from the rest.
@@ -341,26 +504,29 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
           child: child,
         );
 
-  Widget _art() => SizedBox.square(
+  Widget _art(M3Fold? fold, bool folded) => SizedBox.square(
         dimension: M3MiniPlayer._artSize,
         child: widget.contentOnly
             ? null
             : M3SpringBuilder(
                 target: widget.playing ? 1 : 0,
                 builder: (context, t, child) {
-                  final shape = widget.coverShape ?? M3MorphBorder(_cover, t);
+                  final shape =
+                      widget.coverShape ?? M3MorphBorder(_toScallop, t);
                   final cover = ClipPath(
-                    clipper: ShapeBorderClipper(
-                      shape: shape,
-                      textDirection: Directionality.of(context),
-                    ),
+                    clipper: fold == null
+                        ? ShapeBorderClipper(
+                            shape: shape,
+                            textDirection: Directionality.of(context),
+                          )
+                        : _CoverClip(fold, shape, t),
                     child: child,
                   );
                   if (widget.coverCopy == null) return cover;
                   return M3FlightAnchor(
                     end: M3FlightEnd.mini,
                     part: M3FlightPart.cover,
-                    shape: shape,
+                    shape: folded ? M3MorphBorder(_toScallop, 1) : shape,
                     copy: widget.coverCopy,
                     child: cover,
                   );
@@ -418,4 +584,153 @@ class _Line extends CustomPainter {
       active != old.active ||
       track != old.track ||
       textDirection != old.textDirection;
+}
+
+class _FoldContainer extends CustomPainter {
+  _FoldContainer(this.fold, this.color, this.side, this.direction)
+      : super(repaint: fold.t);
+
+  final M3Fold fold;
+  final Color color;
+  final BorderSide side;
+  final TextDirection direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPath(M3MiniPlayer._outline(fold, size, direction),
+        Paint()..color = color);
+    if (side.style == BorderStyle.none) return;
+    canvas.drawPath(
+        M3MiniPlayer._outline(fold, size, direction, side.width / 2),
+        side.toPaint());
+  }
+
+  @override
+  bool shouldRepaint(_FoldContainer old) =>
+      fold != old.fold ||
+      color != old.color ||
+      side != old.side ||
+      direction != old.direction;
+}
+
+class _FoldClip extends CustomClipper<Path> {
+  _FoldClip(this.fold, this.direction) : super(reclip: fold.t);
+
+  final M3Fold fold;
+  final TextDirection direction;
+
+  @override
+  Path getClip(Size size) => M3MiniPlayer._outline(fold, size, direction);
+
+  @override
+  bool shouldReclip(_FoldClip old) =>
+      fold != old.fold || direction != old.direction;
+}
+
+/// The cover's outline, turning into the badge's scallop with the fold.
+class _CoverClip extends CustomClipper<Path> {
+  _CoverClip(this.fold, this.shape, this.playing) : super(reclip: fold.t);
+
+  final M3Fold fold;
+
+  /// As the strip shows it.
+  final ShapeBorder shape;
+
+  /// How far the playing song has grown its scallops.
+  final double playing;
+
+  @override
+  Path getClip(Size size) {
+    final scallop = fold.scallop;
+    final border = scallop > 0
+        ? M3MorphBorder(_toScallop, math.max(playing, scallop))
+        : shape;
+    return border.getOuterPath(Offset.zero & size);
+  }
+
+  @override
+  bool shouldReclip(_CoverClip old) =>
+      fold != old.fold || shape != old.shape || playing != old.playing;
+}
+
+/// The state layer of the badge: on it, not on the whole strip's box.
+class _BadgeOutline extends ShapeBorder {
+  const _BadgeOutline(this.direction);
+
+  final TextDirection direction;
+
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
+      M3Badge.shape.getOuterPath(
+          M3MiniPlayer._badgeIn(rect.size, direction).shift(rect.topLeft));
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
+      getOuterPath(rect, textDirection: textDirection);
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
+
+  @override
+  ShapeBorder scale(double t) => this;
+}
+
+/// Touches, and what is said, only where the container still is: the room the
+/// strip has left belongs to the page again.
+class _FoldHit extends SingleChildRenderObjectWidget {
+  const _FoldHit({required this.fold, required this.direction, super.child});
+
+  final M3Fold fold;
+  final TextDirection direction;
+
+  @override
+  _RenderFoldHit createRenderObject(BuildContext context) =>
+      _RenderFoldHit(fold, direction);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFoldHit renderObject) {
+    renderObject
+      ..fold = fold
+      ..direction = direction;
+  }
+}
+
+class _RenderFoldHit extends RenderProxyBox {
+  _RenderFoldHit(this._fold, this.direction);
+
+  M3Fold _fold;
+  set fold(M3Fold value) {
+    if (value == _fold) return;
+    if (attached) _fold.t.removeListener(markNeedsSemanticsUpdate);
+    _fold = value;
+    if (attached) _fold.t.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
+  TextDirection direction;
+
+  Rect get _outline => M3MiniPlayer._outlineRect(_fold, size, direction);
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _fold.t.addListener(markNeedsSemanticsUpdate);
+  }
+
+  @override
+  void detach() {
+    _fold.t.removeListener(markNeedsSemanticsUpdate);
+    super.detach();
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      _outline.contains(position) &&
+      super.hitTest(result, position: position);
+
+  @override
+  Rect? describeSemanticsClip(RenderObject? child) => _outline;
 }

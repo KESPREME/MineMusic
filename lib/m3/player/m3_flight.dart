@@ -43,8 +43,8 @@ class M3Flight extends ChangeNotifier {
         ? state.context.findRenderObject()
         : null;
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
-    return MatrixUtils.transformRect(
-        box.getTransformTo(null), Offset.zero & box.size);
+    return MatrixUtils.transformRect(box.getTransformTo(null),
+        state!.widget.bounds?.call(box.size) ?? Offset.zero & box.size);
   }
 }
 
@@ -70,6 +70,7 @@ class M3FlightAnchor extends StatefulWidget {
     required this.end,
     required this.part,
     this.shape,
+    this.bounds,
     this.copy,
     required this.child,
   });
@@ -77,8 +78,12 @@ class M3FlightAnchor extends StatefulWidget {
   final M3FlightEnd end;
   final M3FlightPart part;
 
-  /// The outline of a cover as it is shown now.
+  /// The outline of a cover as it is shown now; of the strip only while it is
+  /// the folded badge.
   final ShapeBorder? shape;
+
+  /// The part of [child] that counts, when not all of it does.
+  final Rect Function(Size size)? bounds;
 
   /// What travels in place of [child]. For a cover the bare picture, not
   /// clipped, to fill any size, from the same cache entry; for the strip the

@@ -20,7 +20,7 @@ const List<M3NavDestination> _places = [
       label: 'Library'),
 ];
 
-/// The nav bar and the stack: scroll the small page to slide the bar away.
+/// The nav bar and the stack: scroll the small page to fold the mini player.
 class M3NavBarSection extends StatefulWidget {
   const M3NavBarSection({super.key});
 

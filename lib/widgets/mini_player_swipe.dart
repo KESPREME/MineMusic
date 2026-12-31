@@ -4,6 +4,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
@@ -17,8 +18,12 @@ class MiniPlayerSwipe extends StatefulWidget {
     required this.onPull,
     required this.onPullEnd,
     required this.onDismissed,
+    this.off,
     required this.child,
   });
+
+  /// True while the bar is something a swipe should not move.
+  final ValueListenable<bool>? off;
 
   /// The share of its height past which a release puts it away.
   static const double commitShare = 0.4;
@@ -59,6 +64,24 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
   void initState() {
     super.initState();
     MiniPlayerVisibility.instance.addListener(_onBar);
+    widget.off?.addListener(_onOff);
+  }
+
+  @override
+  void didUpdateWidget(MiniPlayerSwipe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.off == oldWidget.off) return;
+    oldWidget.off?.removeListener(_onOff);
+    widget.off?.addListener(_onOff);
+  }
+
+  static final ValueNotifier<bool> _on = ValueNotifier(false);
+
+  /// A finger on it then is not heard from again.
+  void _onOff() {
+    if (!(widget.off?.value ?? false)) return;
+    _down = null;
+    _y.value = 0;
   }
 
   /// Brought back while this one is still here: back in its place.
@@ -73,6 +96,7 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
   @override
   void dispose() {
     MiniPlayerVisibility.instance.removeListener(_onBar);
+    widget.off?.removeListener(_onOff);
     _y.dispose();
     super.dispose();
   }
@@ -138,12 +162,8 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    excludeFromSemantics: true,
-    onVerticalDragStart: _start,
-    onVerticalDragUpdate: _update,
-    onVerticalDragEnd: _end,
-    onVerticalDragCancel: _cancel,
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.off ?? _on,
     child: AnimatedBuilder(
       animation: _y,
       child: widget.child,
@@ -151,6 +171,14 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
         offset: Offset(0, math.max(0, _y.value)),
         child: child,
       ),
+    ),
+    builder: (context, off, child) => GestureDetector(
+      excludeFromSemantics: true,
+      onVerticalDragStart: off ? null : _start,
+      onVerticalDragUpdate: off ? null : _update,
+      onVerticalDragEnd: off ? null : _end,
+      onVerticalDragCancel: off ? null : _cancel,
+      child: child,
     ),
   );
 }

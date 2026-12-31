@@ -30,6 +30,7 @@ class M3FlightFrame {
     required Size page,
     Rect? miniCover,
     Rect? openCover,
+    double fromCorner = M3Corners.largeIncreased,
   }) {
     double span(double begin, double end) =>
         ((t - begin) / (end - begin)).clamp(0.0, 1.0);
@@ -56,7 +57,7 @@ class M3FlightFrame {
     }
     return M3FlightFrame(
       container: container,
-      corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
+      corner: lerpDouble(fromCorner, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
       // The strip's words are gone before the page's come, and those wait for
       // the cover to be below their line.
@@ -140,8 +141,12 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
         ? M3MiniPlayer.margin.deflateRect(strip)
         : Rect.fromLTWH(M3MiniPlayer.margin.left, page.height,
             page.width - M3MiniPlayer.margin.horizontal, 72);
+    // Folded into its badge, it grows from a circle.
+    final badge =
+        flight.anchor(M3FlightEnd.mini, M3FlightPart.strip)?.shape != null;
     final frame = M3FlightFrame.at(
       t,
+      fromCorner: badge ? from.shortestSide / 2 : M3Corners.largeIncreased,
       from: from,
       page: page,
       miniCover: strip == null ? null : miniCover,

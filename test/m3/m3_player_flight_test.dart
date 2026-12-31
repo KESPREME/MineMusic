@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/m3/components/m3_fold.dart';
+import 'package:music_streaming_app/m3/components/m3_mini_player.dart';
 import 'package:music_streaming_app/m3/components/m3_nav_bar.dart';
 import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_mini_bar.dart';
@@ -337,6 +339,36 @@ void main() {
       }
       expect(last, 0);
       expect(biggest, lessThan(0.16), reason: 'no frame jumps');
+    });
+
+    testWidgets('folded, it grows from the badge and lands on it',
+        (tester) async {
+      final music = await mount(tester);
+      M3Fold.maybeOf(tester.element(find.byType(M3NavBar)))!.t.jumpTo(1);
+      await tester.pump();
+      final badge = tester.getRect(find.byKey(M3MiniPlayer.ringKey));
+      Rect strip() => M3MiniPlayer.margin.deflateRect(
+          M3Flight.instance.rect(M3FlightEnd.mini, M3FlightPart.strip)!);
+      expect(strip(), rectMoreOrLessEquals(badge, epsilon: .5));
+      expect(
+          M3Flight.instance
+              .rect(M3FlightEnd.mini, M3FlightPart.cover)!
+              .center,
+          offsetMoreOrLessEquals(badge.center, epsilon: .5));
+
+      await tester.tapAt(badge.center);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(_progress(tester), inExclusiveRange(0, 1));
+      expect(M3Flight.instance.flying, isTrue);
+      await run(tester);
+      expect(music.isPlayerExpanded, isTrue);
+      music.setPlayerExpanded(false);
+      await run(tester);
+      expect(find.byType(M3PlayerFlight), findsNothing);
+      expect(M3Flight.instance.flying, isFalse);
+      expect(tester.getRect(find.byKey(M3MiniPlayer.ringKey)), badge);
     });
 
     testWidgets('without animations it fades in its place', (tester) async {

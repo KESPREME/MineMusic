@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../core/navigation/root_navigator.dart';
 import '../../services/screen_reader.dart';
 import '../motion/m3_spring.dart';
 import '../motion/m3_spring_builder.dart';
@@ -11,6 +12,9 @@ import '../player/m3_flight.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
+import 'm3_badge.dart';
+import 'm3_fold.dart';
+import 'm3_mini_player.dart';
 import 'm3_press.dart';
 
 /// One place the nav bar leads to.
@@ -35,6 +39,17 @@ const double _barHeight = 64;
 const double _padding = 6;
 const double _pillWidth = 56;
 const double _pillHeight = 32;
+
+/// What is left of the bar's height once the labels are gone.
+const double _compactHeight = 48;
+
+/// Search and the space round it.
+const double _searchWidth = 64;
+
+/// How far what is on the bar moves up (or down) to the middle of the compact
+/// bar, from where it sits under the labels.
+const double _iconsDown = 2;
+const double _buttonsUp = 8;
 
 /// The tonal bar at the bottom: destinations under a pill that travels between
 /// them, and search beside them, square against the pill.
@@ -120,13 +135,41 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
     );
   }
 
-  Widget _content(BuildContext context, ColorScheme colors) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: M3SpringBuilder(
+  Widget _content(BuildContext context, ColorScheme colors) {
+    final scope = context.dependOnInheritedWidgetOfExactType<M3FoldScope>();
+    final fold = scope?.fold;
+    final searched = widget.onSearch != null;
+    final end = searched ? _searchWidth : 12.0;
+    fold?.badgeFromEnd = end + M3Badge.size / 2;
+    // What the tabs give up to the badge as they close up. A button that is
+    // there has its room already.
+    final gives = (scope?.hasMini ?? false) && widget.nowPlaying == null
+        ? 4 + M3Badge.size + (searched ? 0 : 12)
+        : 0.0;
+    final count = widget.destinations.length;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    double closed(M3Fold fold) => gives * fold.room / count;
+
+    Widget item(int i, M3NavDestination destination) {
+      final child = _item(context, i, destination, fold);
+      if (fold == null) return child;
+      return _moved(
+        fold,
+        () => Offset((rtl ? 1 : -1) * (i + 0.5) * closed(fold), 0),
+        _Narrowed(by: () => closed(fold) / 2, child: child),
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: _moved(
+              fold,
+              () => Offset(0, _iconsDown * fold!.room),
+              M3SpringBuilder(
                 target: widget.searching ? 0 : 1,
                 spring: (m) => m.effectsDefault,
                 builder: (context, t, child) => CustomPaint(
@@ -134,28 +177,57 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
                   painter: _Pill(
                     head: _head,
                     tail: _tail,
-                    count: widget.destinations.length,
+                    count: count,
                     color: colors.secondaryContainer
                         .withValues(alpha: t.clamp(0.0, 1.0)),
                     textDirection: Directionality.of(context),
+                    fold: fold,
+                    gives: gives,
                   ),
                   child: child,
                 ),
                 child: Row(
                   children: [
                     for (final (i, destination) in widget.destinations.indexed)
-                      Expanded(child: _item(context, i, destination)),
+                      Expanded(child: item(i, destination)),
                   ],
                 ),
               ),
             ),
-            if (widget.nowPlaying != null) widget.nowPlaying!,
-            if (widget.onSearch != null) _search(context),
-          ],
-        ),
-      );
+          ),
+          if (widget.nowPlaying != null)
+            _moved(
+              fold,
+              () => Offset(0, -_buttonsUp * fold!.room),
+              Padding(
+                padding: EdgeInsetsDirectional.only(end: searched ? 0 : 12),
+                child: widget.nowPlaying,
+              ),
+            ),
+          if (searched)
+            _moved(
+              fold,
+              () => Offset(0, -_buttonsUp * fold!.room),
+              _search(context),
+            ),
+        ],
+      ),
+    );
+  }
 
-  Widget _item(BuildContext context, int index, M3NavDestination destination) {
+  /// Moves [child] as the bar folds; paint alone.
+  static Widget _moved(M3Fold? fold, ValueGetter<Offset> by, Widget child) =>
+      fold == null
+          ? child
+          : AnimatedBuilder(
+              animation: fold.t,
+              child: child,
+              builder: (context, child) =>
+                  Transform.translate(offset: by(), child: child),
+            );
+
+  Widget _item(BuildContext context, int index, M3NavDestination destination,
+      M3Fold? fold) {
     final colors = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final selected = index == widget.selectedIndex && !widget.searching;
@@ -188,15 +260,18 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  destination.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: (on ? type.emphasized : type.baseline)
-                      .labelMedium!
-                      .copyWith(
-                          color: Color.lerp(
-                              colors.onSurfaceVariant, colors.secondary, t)),
+                _fading(
+                  fold,
+                  Text(
+                    destination.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: (on ? type.emphasized : type.baseline)
+                        .labelMedium!
+                        .copyWith(
+                            color: Color.lerp(
+                                colors.onSurfaceVariant, colors.secondary, t)),
+                  ),
                 ),
               ],
             );
@@ -205,6 +280,14 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
       ),
     );
   }
+
+  static Widget _fading(M3Fold? fold, Widget label) => fold == null
+      ? label
+      : FadeTransition(
+          opacity: Animation.fromValueListenable(fold.t,
+              transformer: (_) => fold.labels),
+          child: label,
+        );
 
   Widget _search(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -251,7 +334,12 @@ class _Pill extends CustomPainter {
     required this.count,
     required this.color,
     required this.textDirection,
-  }) : super(repaint: Listenable.merge([head, tail]));
+    this.fold,
+    this.gives = 0,
+  }) : super(repaint: Listenable.merge([head, tail, fold?.t]));
+
+  final M3Fold? fold;
+  final double gives;
 
   final ValueListenable<double> head;
   final ValueListenable<double> tail;
@@ -261,7 +349,7 @@ class _Pill extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final slot = size.width / count;
+    final slot = (size.width - gives * (fold?.room ?? 0)) / count;
     double centre(double at) {
       final x = (at + 0.5) * slot;
       return textDirection == TextDirection.ltr ? x : size.width - x;
@@ -283,6 +371,8 @@ class _Pill extends CustomPainter {
   @override
   bool shouldRepaint(_Pill old) =>
       count != old.count ||
+      gives != old.gives ||
+      fold != old.fold ||
       color != old.color ||
       textDirection != old.textDirection;
 }
@@ -313,15 +403,46 @@ class _PillOutline extends ShapeBorder {
   ShapeBorder scale(double t) => this;
 }
 
+/// Answers touches only between [by] in from either side: the tabs overlap
+/// once they have closed up.
+class _Narrowed extends SingleChildRenderObjectWidget {
+  const _Narrowed({required this.by, super.child});
+
+  final ValueGetter<double> by;
+
+  @override
+  _RenderNarrowed createRenderObject(BuildContext context) =>
+      _RenderNarrowed(by);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderNarrowed renderObject) {
+    renderObject.by = by;
+  }
+}
+
+class _RenderNarrowed extends RenderProxyBox {
+  _RenderNarrowed(this.by);
+
+  ValueGetter<double> by;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final side = by();
+    if (position.dx < side || position.dx >= size.width - side) return false;
+    return super.hitTest(result, position: position);
+  }
+}
+
 /// The page with the mini player and the nav bar over its foot, the mini player
-/// always above the bar.
+/// above the bar.
 ///
 /// The one source of bottom padding: [body] reads what is covered from
 /// `MediaQuery.paddingOf(context).bottom` (a `ListView` with no padding of its
 /// own does so by itself), and a snack bar lands above both.
 ///
-/// Scrolling down slides the bar out and the mini player down with it. Only
-/// paint moves, so the page is never laid out again for it.
+/// Scrolling down folds the mini player into a badge beside the tabs and makes
+/// the bar compact (see [M3Fold]). Only paint moves, so the page is never laid
+/// out again for it.
 class M3BottomStack extends StatefulWidget {
   const M3BottomStack({
     super.key,
@@ -339,11 +460,13 @@ class M3BottomStack extends StatefulWidget {
   final Widget? mini;
   final bool hideOnScroll;
 
-  /// A new value brings the bar back, such as the tab index.
+  /// A new value brings the full bar back, such as the tab index.
   final Object? resetOn;
 
-  /// How far the bar holds up what sits on it; nothing while it is away.
-  static double get lift => _lift;
+  /// How far the bar holds up what sits on it. A page over the shell brings the
+  /// full bar back, so it is told of that one.
+  static double get lift =>
+      AppRouteObserver.instance.isAtRoot.value ? _lift : _barHeight;
   static double _lift = _barHeight;
 
   @override
@@ -352,36 +475,47 @@ class M3BottomStack extends StatefulWidget {
 
 class _M3BottomStackState extends State<M3BottomStack>
     with SingleTickerProviderStateMixin {
-  /// 0 shown, 1 slid away.
-  late final M3Spring _away = M3Spring(vsync: this);
+  /// 0 full, 1 folded. Rest is called a little early: the last thousandths
+  /// cannot be seen, and the fold has to be over within 460 ms.
+  late final M3Spring _away = M3Spring(
+      vsync: this,
+      tolerance: const Tolerance(distance: 0.002, velocity: 0.05));
+  late final M3Fold _fold = M3Fold(_away);
   bool _hidden = false;
 
   @override
   void initState() {
     super.initState();
+    M3BottomStack._lift = _barHeight;
+    _away.addListener(_onFold);
     ScreenReader.instance.changes.addListener(_onReader);
+    AppRouteObserver.instance.isAtRoot.addListener(_onRoute);
   }
+
+  void _onFold() => _fold.folded.value = _away.value >= 0.5;
 
   void _onReader() {
     if (ScreenReader.instance.isOn(context)) _hide(false);
   }
 
+  void _onRoute() {
+    if (!AppRouteObserver.instance.isAtRoot.value) _hide(false);
+  }
+
   void _hide(bool hidden) {
     if (hidden == _hidden) return;
     _hidden = hidden;
-    M3BottomStack._lift = hidden ? 0 : _barHeight;
+    M3BottomStack._lift = hidden ? _compactHeight : _barHeight;
     final motion = M3Motion.of(context);
-    final target = hidden ? 1.0 : 0.0;
-    if (motion.reduced) {
-      _away.jumpTo(target);
-    } else {
-      _away.animateTo(target, motion.spatialDefault);
-    }
+    _fold.reduced = motion.reduced;
+    _away.animateTo(hidden ? 1 : 0,
+        motion.reduced ? motion.effectsDefault : motion.spatialDefault);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _fold.reduced = M3Motion.of(context).reduced;
     _onReader();
   }
 
@@ -395,8 +529,10 @@ class _M3BottomStackState extends State<M3BottomStack>
 
   @override
   void dispose() {
+    AppRouteObserver.instance.isAtRoot.removeListener(_onRoute);
     ScreenReader.instance.changes.removeListener(_onReader);
     _away.dispose();
+    _fold.dispose();
     super.dispose();
   }
 
@@ -439,19 +575,26 @@ class _M3BottomStackState extends State<M3BottomStack>
         );
       }),
       bottomNavigationBar: Builder(
-        builder: (context) => _Stack(
-          away: _away,
-          inset: MediaQuery.paddingOf(context).bottom,
-          mini: widget.mini,
-          nav: widget.nav,
+        builder: (context) => M3FoldScope(
+          fold: _fold,
+          hasMini: widget.mini != null,
+          child: RepaintBoundary(
+            child: _Stack(
+              fold: _fold,
+              inset: MediaQuery.paddingOf(context).bottom,
+              textDirection: Directionality.of(context),
+              mini: widget.mini,
+              nav: widget.nav,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Slides [child] down with the bar when a scroll sends the bar away, for a
-/// button that floats over the page.
+/// Moves [child] down with the top of the stack as it folds, for a button that
+/// floats over the page.
 class M3RidesBar extends StatelessWidget {
   const M3RidesBar({super.key, required this.child});
 
@@ -459,14 +602,17 @@ class M3RidesBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final away =
-        context.findAncestorStateOfType<_M3BottomStackState>()?._away;
-    if (away == null) return child;
+    final fold = context.findAncestorStateOfType<_M3BottomStackState>()?._fold;
+    if (fold == null) return child;
     return ValueListenableBuilder<double>(
-      valueListenable: away,
+      valueListenable: fold.t,
       child: child,
-      builder: (context, t, child) => Transform.translate(
-          offset: Offset(0, math.max(0.0, t) * _barHeight), child: child),
+      builder: (context, _, child) => Transform.translate(
+          offset: Offset(
+              0,
+              fold.miniHeight * fold.travel * fold.travel +
+                  fold.drop * fold.room),
+          child: child),
     );
   }
 }
@@ -475,14 +621,16 @@ enum _Slot { mini, nav }
 
 class _Stack extends SlottedMultiChildRenderObjectWidget<_Slot, RenderBox> {
   const _Stack({
-    required this.away,
+    required this.fold,
     required this.inset,
+    required this.textDirection,
     required this.mini,
     required this.nav,
   });
 
-  final ValueListenable<double> away;
+  final M3Fold fold;
   final double inset;
+  final TextDirection textDirection;
   final Widget? mini;
   final Widget nav;
 
@@ -497,24 +645,34 @@ class _Stack extends SlottedMultiChildRenderObjectWidget<_Slot, RenderBox> {
 
   @override
   _RenderStack createRenderObject(BuildContext context) =>
-      _RenderStack(away, inset);
+      _RenderStack(fold, inset, textDirection);
 
   @override
   void updateRenderObject(BuildContext context, _RenderStack renderObject) {
-    renderObject.inset = inset;
+    renderObject
+      ..inset = inset
+      ..textDirection = textDirection;
   }
 }
 
 class _RenderStack extends RenderBox
     with SlottedContainerRenderObjectMixin<_Slot, RenderBox> {
-  _RenderStack(this.away, this._inset);
+  _RenderStack(this.fold, this._inset, this._textDirection);
 
-  final ValueListenable<double> away;
+  final M3Fold fold;
+  final LayerHandle<OpacityLayer> _faded = LayerHandle<OpacityLayer>();
 
   double _inset;
   set inset(double value) {
     if (value == _inset) return;
     _inset = value;
+    markNeedsLayout();
+  }
+
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (value == _textDirection) return;
+    _textDirection = value;
     markNeedsPaint();
   }
 
@@ -524,15 +682,21 @@ class _RenderStack extends RenderBox
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    away.addListener(_moved);
+    fold.t.addListener(_moved);
     M3Flight.instance.sink.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
-    away.removeListener(_moved);
+    fold.t.removeListener(_moved);
     M3Flight.instance.sink.removeListener(markNeedsPaint);
     super.detach();
+  }
+
+  @override
+  void dispose() {
+    _faded.layer = null;
+    super.dispose();
   }
 
   void _moved() {
@@ -550,26 +714,57 @@ class _RenderStack extends RenderBox
       height += child.size.height;
     }
     size = constraints.constrain(Size(constraints.maxWidth, height));
+    fold.miniHeight = _mini?.size.height ?? 0;
+    // Down to the compact height over the system's inset; where there is next
+    // to none, a little stays for the badge to hang into.
+    fold.drop = math.max(
+        0,
+        _nav.size.height -
+            _inset -
+            _compactHeight -
+            math.max(0, (M3Badge.size - _compactHeight) / 2 - _inset));
   }
 
-  /// Where a child is painted. The bar leaves altogether; the mini player
-  /// stops above the system's gesture area, so it never catches up with it.
+  /// Where a child is painted. The bar goes down; the mini player goes to its
+  /// badge's place in the compact bar.
   Offset _at(RenderBox child) {
-    final travel = child == _mini
-        ? math.max(0.0, _nav.size.height - _inset)
-        : _nav.size.height;
-    return (child.parentData! as BoxParentData).offset +
-        Offset(
-            0,
-            math.max(0.0, away.value) * travel +
-                // The player that opens over it takes it along.
-                (child == _mini ? 0 : M3Flight.instance.sink.value));
+    final base = (child.parentData! as BoxParentData).offset;
+    if (child != _mini) {
+      // The player that opens over it takes the bar along.
+      return base +
+          Offset(0, fold.drop * fold.room + M3Flight.instance.sink.value);
+    }
+    if (fold.miniHeight == 0) return base;
+    final rest = M3MiniPlayer.badgeRect(child.size, _textDirection).center;
+    final there = Offset(
+      _textDirection == TextDirection.ltr
+          ? size.width - fold.badgeFromEnd
+          : fold.badgeFromEnd,
+      fold.miniHeight + fold.drop + _compactHeight / 2,
+    );
+    // Across first, then down into its place: it comes in over the tabs, not
+    // through them.
+    final way = there - rest;
+    return base +
+        Offset(way.dx * fold.travel, way.dy * fold.travel * fold.travel);
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    for (final child in [_mini, _nav].nonNulls) {
-      context.paintChild(child, offset + _at(child));
+    context.paintChild(_nav, offset + _at(_nav));
+    final mini = _mini;
+    if (mini == null) return;
+    final alpha = (fold.miniOpacity * 255).round();
+    if (alpha == 255) {
+      _faded.layer = null;
+      context.paintChild(mini, offset + _at(mini));
+    } else {
+      _faded.layer = context.pushOpacity(
+        offset,
+        alpha,
+        (context, offset) => context.paintChild(mini, offset + _at(mini)),
+        oldLayer: _faded.layer,
+      );
     }
   }
 
@@ -581,7 +776,7 @@ class _RenderStack extends RenderBox
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    for (final child in [_nav, _mini].nonNulls) {
+    for (final child in [_mini, _nav].nonNulls) {
       final hit = result.addWithPaintOffset(
         offset: _at(child),
         position: position,
