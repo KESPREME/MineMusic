@@ -16,6 +16,10 @@
 //   * duplicates collapse, and each section is capped so a big release is still
 //     readable on a phone.
 //
+// The notes never carry an asterisk: bold markers are dropped ([plainNote]) and
+// lists use hyphens, so they read the same on the release page, in the app and
+// anywhere else they are shown raw.
+//
 // A hand-written `release/notes/<version>.md` replaces all of this (see
 // [sectionsFromMarkdown]); this is what runs when nobody had time to write one.
 
@@ -143,7 +147,7 @@ List<String> splitClauses(String body) =>
 /// at their first ` - ` (or ` – `) so the headline survives and the detail goes.
 String tidy(String clause) {
   var s = clause.trim().replaceAll(RegExp(r'\s+'), ' ');
-  s = s.replaceAll(RegExp(r'`'), '');
+  s = plainNote(s.replaceAll(RegExp(r'`'), ''));
   // The headline is what comes before the first  - ; the engineering detail
   // after it is for the commit log, not the person updating their music app.
   if (s.length > 90) {
@@ -159,6 +163,11 @@ String tidy(String clause) {
   return s[0].toUpperCase() + s.substring(1);
 }
 
+/// [s] without asterisks: emphasis markers go, their words stay.
+String plainNote(String s) => s.contains('*')
+    ? s.replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ').trim()
+    : s;
+
 // ── Curated markdown ───────────────────────────────────────────────────────
 
 final RegExp _emoji = RegExp(
@@ -169,6 +178,7 @@ final RegExp _emoji = RegExp(
 String _iconFor(String title) {
   final t = title.toLowerCase();
   if (RegExp(r'\b(new|added|feature)').hasMatch(t)) return 'sparkle';
+  if (RegExp(r'\bmaterial you\b').hasMatch(t)) return 'design';
   if (RegExp(r'\b(fix|bug)').hasMatch(t)) return 'fix';
   if (RegExp(r'\b(perf|faster|speed|battery)').hasMatch(t)) return 'perf';
   if (RegExp(r'\b(design|look|visual|ui)').hasMatch(t)) return 'design';
@@ -201,18 +211,23 @@ String _iconFor(String title) {
       continue;
     }
     if (t.startsWith('# ') && title == null && out.isEmpty && current == null) {
-      title = t.substring(2).trim();
+      title = plainNote(t.substring(2).trim());
       continue;
     }
     final h = RegExp(r'^#{2,3}\s+(.+)$').firstMatch(t);
     if (h != null) {
       flush();
-      current = h.group(1)!.replaceFirst(_emoji, '').trim();
+      current = plainNote(h.group(1)!.replaceFirst(_emoji, '').trim());
       continue;
     }
     final b = RegExp(r'^(?:[-*+]|\d+[.)])\s+(.+)$').firstMatch(t);
     if (b != null && current != null) {
-      items.add(b.group(1)!.trim());
+      items.add(plainNote(b.group(1)!.trim()));
+      continue;
+    }
+    // An indented line carries on the bullet above it.
+    if (items.isNotEmpty && RegExp(r'^(?: {2,}|\t)').hasMatch(line)) {
+      items.last = '${items.last} ${plainNote(t)}';
       continue;
     }
     if (current == null && leadOpen && !t.startsWith('!') && !t.startsWith('<')) {
@@ -220,7 +235,7 @@ String _iconFor(String title) {
     }
   }
   flush();
-  final whole = lead.join(' ');
+  final whole = plainNote(lead.join(' '));
   final summary = whole.isEmpty
       ? null
       : whole.length > 160

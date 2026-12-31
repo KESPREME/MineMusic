@@ -38,8 +38,12 @@ otherwise it prints what to paste into *Settings > Secrets and variables > Actio
 Both APKs carry the same versionCode, so Android treats them as one app. Without the secrets the release job **stops with a clear message** instead of publishing an APK that no
 installed copy would accept.
 
-> The workflows live on the default branch. `refactor/liquid-glass` has never been pushed: merge
-> or push it to `master` to publish the first OTA build.
+CI also compares the signature of both APKs with `release/signing-certificate.sha256` and stops
+when they differ: an APK with another key installs on a clean phone and is refused by every phone
+that already has the app. Change that file only together with the key.
+
+The files go up to a draft release, which is published once all of them are there, and CI then
+asks GitHub the same questions the app does. See `tool/release/publish.sh`.
 
 ## What a release contains
 
@@ -64,7 +68,8 @@ installed copy would accept.
 ### Release notes
 In order of preference:
 1. **`release/notes/<version>.md`**, hand written: a `# Title`, one line of summary, then
-   `## New` / `## Improved` / `## Fixed` sections with `- bullets`.
+   `## New` / `## Improved` / `## Fixed` (or your own) sections with `- bullets`.
+   No asterisks: bold markers are dropped, and the release stops if one is left.
 2. Otherwise the commits since the last release, turned into plain sentences:
    `feat:` -> New, `fix:` -> Fixed, `perf:`/`refactor:`/`design:`/`ui:` -> Improved;
    `chore`, `docs`, `test`, `ci`, `build` are left out. `;` splits one commit into several lines and
@@ -100,8 +105,12 @@ sibling `.sha256` asset.
 * An **update sheet** opens once per version (never over the player or another screen);
   *Later*, *Details*, *Skip this version*.
 * After updating, a **What's new** sheet shows the notes for the version you now run.
-* Safety: HTTPS only; size and SHA-256 are checked before the installer is offered; Android itself
-  refuses an update signed with a different key or a lower versionCode.
+* Safety: HTTPS only; size and SHA-256 are checked before the installer is offered, and so are the
+  package name, signing key and versionCode against the running install, so a file Android would
+  refuse is explained instead of ending in "App not installed".
+* A dropped connection is picked up again by itself for about four minutes, at once when the phone
+  is back online; after that *Resume download* continues from the same byte.
+* After allowing installs from Mine Music in Android's settings, the install carries on by itself.
 
 ## Troubleshooting
 
