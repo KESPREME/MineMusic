@@ -33,7 +33,7 @@ void main() {
     test('is the shorter of the outro and the intro', () {
       expect(MixPlanner.naturalMs(outroMs: 24000, introMs: 12000), 12000);
       expect(MixPlanner.naturalMs(outroMs: 14000, introMs: 30000), 14000);
-      expect(MixPlanner.naturalMs(outroMs: 14000), 14000);
+      expect(MixPlanner.naturalMs(outroMs: 14000), MixPlanner.oneBoundaryMaxMs, reason: 'one boundary');
     });
     test('stays between a short blend and half a minute', () {
       expect(MixPlanner.naturalMs(outroMs: 1000, introMs: 500), MixPlanner.naturalMinMs);

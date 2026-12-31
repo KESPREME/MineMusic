@@ -734,8 +734,20 @@ class MixPlanner {
   /// Cutting a sung line short.
   static const double exitCut = 1.0;
 
-  /// Two voices at once.
-  static const double exitClash = 1.5;
+  /// Per second of two voices at once, the middle of the overlap counted twice
+  /// ([MixLandmarks.sharedVoice]).
+  static const double exitClash = 0.2;
+
+  /// Up to this much of two voices an overlap is clean, and a clean one is always preferred. Past
+  /// it the clash is dealt with in the mix: no ride, no echo, and the mids change hands over
+  /// [clashCrossMs] on the swap, [clashMidDb] down on the side that is not heard.
+  static const double cleanVoiceS = 1.0;
+  static const double clashCrossMs = 500;
+  static const double clashMidDb = -12.0;
+
+  /// Bars for a pair no 4-bar overlap suits, and their floor.
+  static const int clashBars = 2;
+  static const int clashFloorMs = 4000;
 
   /// Per [TransitionPlanner.maxSkippedTailMs] of music never heard.
   static const double exitSkip = 1.5;
@@ -753,8 +765,11 @@ class MixPlanner {
   static const int naturalFloorMs = 6000;
   static const int naturalCeilingMs = 40000;
 
-  /// A pair that says nothing: about what Apple's mixes run.
-  static const int naturalDefaultMs = 16000;
+  /// A pair that says nothing (no outro, no intro): a longer overlap would add nothing.
+  static const int naturalDefaultMs = 8000;
+
+  /// The most a pair with one boundary or none asks for. Longer takes both.
+  static const int oneBoundaryMaxMs = 12000;
   static const double naturalClashFactor = 0.75;
 
   /// Cost of being off by an octave (half or double the natural length); a good exit can outbid it.
@@ -1012,16 +1027,20 @@ class MixPlanner {
   /// The length this pair asks for, ms: the room the two songs leave each other. The outgoing one's
   /// outro ([outroMs], from its mix-out cue to the end of its music) and the incoming one's intro
   /// ([introMs], from its cue to its first voice or drop) are where a mix can live without either
-  /// being talked over; the shorter one decides. Neither known: [naturalDefaultMs]. Keys that clash
-  /// are held together for less.
+  /// being talked over; the shorter one decides. With only one of them known it asks for no more
+  /// than [oneBoundaryMaxMs]; with neither, [naturalDefaultMs]. Keys that clash are held together
+  /// for less.
   static double naturalMs({int? outroMs, int? introMs, bool keyClash = false}) {
     final room = <int>[if (outroMs != null) outroMs, if (introMs != null) introMs];
     final ms = room.isEmpty ? naturalDefaultMs : room.reduce(math.min);
-    return ms.clamp(naturalMinMs, naturalMaxMs) * (keyClash ? naturalClashFactor : 1.0);
+    final most = room.length == 2 ? naturalMaxMs : oneBoundaryMaxMs;
+    return ms.clamp(naturalMinMs, most) * (keyClash ? naturalClashFactor : 1.0);
   }
 
   /// The best of 4, 8, 12 and 16 bars for this pair: how good the bar lines are to leave on, less
-  /// how far the length is from [naturalMs].
+  /// how far the length is from [naturalMs]. An overlap free of two voices comes before one that is
+  /// not; when none of those is, [clashBars] bars are tried too and the best of at most [weakMaxMs]
+  /// is taken.
   static MixPlan? _natural(
     MixPlanRequest r,
     MixType type, {
@@ -1035,24 +1054,29 @@ class MixPlanner {
     final anchor = _anchor(out, inc);
     final early = _leavesEarly(q, out, contentEnd);
     final keys = TransitionPlanner.keyDistance(out, inc);
-    var cap = keys == null ? unknownKeyMaxMs : naturalCeilingMs;
-    if (_weak(out, inc)) cap = math.min(cap, weakMaxMs);
+    final outroMs = early ? contentEnd - out.mixOutMs : null;
+    final introMs = anchor != null && anchor > floorCue ? anchor - floorCue : null;
+    // Past 12 s only as far as both boundaries reach.
+    var cap = outroMs != null && introMs != null
+        ? math.min(outroMs, introMs).clamp(oneBoundaryMaxMs, naturalMaxMs)
+        : oneBoundaryMaxMs;
+    if (keys == null) cap = math.min(cap, unknownKeyMaxMs);
+    if (out.beatConfidence < beatConfidence || inc.beatConfidence < beatConfidence) cap = math.min(cap, weakMaxMs);
     final want = math.min(
         cap.toDouble(),
         naturalMs(
-          outroMs: early ? contentEnd - out.mixOutMs : null,
-          introMs: anchor != null && anchor > floorCue ? anchor - floorCue : null,
+          outroMs: outroMs,
+          introMs: introMs,
           keyClash: keys != null && keys >= TransitionPlanner.clashKeyDistance,
         ));
-    final maxMs = math.min(naturalCeilingMs, cap + capSlackMs);
-    MixPlan? best;
-    var bestScore = double.negativeInfinity;
-    for (final bars in naturalBars) {
-      final spec = _PlaceSpec(null, bars, naturalFloorMs, maxMs, want.round());
+    final found = <({MixPlan plan, bool clean, bool short, double score})>[];
+    // False when there is nothing more to try (no grid: every number of bars is the same).
+    bool consider(int bars, int floorMs) {
+      final spec = _PlaceSpec(null, bars, floorMs, cap + capSlackMs, want.round());
       final o = _place(r, type, spec, contentEnd: contentEnd, floorCue: floorCue, anchor: anchor);
-      if (o == null) continue;
+      if (o == null) return true;
       final plan = _compose(r, type, o);
-      if (!_headFits(o, plan) || (accept != null && !accept(plan))) continue;
+      if (!_headFits(o, plan) || (accept != null && !accept(plan))) return true;
       final end = o.startMs + o.aMs.round();
       var score = -naturalFit * (math.log(o.aMs / want) / math.ln2).abs();
       if (o.bars > 0) {
@@ -1066,11 +1090,25 @@ class MixPlanner {
             bMs: o.bMs,
             early: early);
       }
-      if (score > bestScore) {
-        best = plan;
-        bestScore = score;
+      final voices = MixLandmarks.sharedVoice(out, inc, startMs: o.startMs, endMs: end, cueMs: o.cueMs, bMs: o.bMs).$1;
+      found.add((plan: plan, clean: voices <= cleanVoiceS, short: o.aMs <= weakMaxMs + capSlackMs, score: score));
+      return o.bars > 0;
+    }
+
+    for (final bars in naturalBars) {
+      if (!consider(bars, naturalFloorMs)) break;
+    }
+    if (!found.any((c) => c.clean)) consider(clashBars, clashFloorMs);
+    var pool = found.where((c) => c.clean).toList();
+    if (pool.isEmpty) pool = found.where((c) => c.short).toList();
+    if (pool.isEmpty) pool = found;
+    MixPlan? best;
+    var bestScore = double.negativeInfinity;
+    for (final c in pool) {
+      if (c.score > bestScore) {
+        best = c.plan;
+        bestScore = c.score;
       }
-      if (o.bars == 0) break; // without a grid every candidate is the same
     }
     return best;
   }
@@ -1237,8 +1275,8 @@ class MixPlanner {
     return cue - floor > math.min(incMs * maxIntroSkipFraction, maxIntroSkipMs.toDouble()) ? floor : cue;
   }
 
-  /// The best (start, end) of [bars] bars of the outgoing grid ([MixLandmarks.exitScore]; the later
-  /// one on a tie), ending within min(35 %, 45 s) of its music's end (12 s when it may not leave
+  /// The best (start, end) of [bars] bars of the outgoing grid (one free of two voices before one
+  /// that is not, then [MixLandmarks.exitScore]; the later one on a tie), ending within min(35 %, 45 s) of its music's end (12 s when it may not leave
   /// early) and never starting before 30 % of the song. Null when no bar line qualifies.
   static (int, int)? _bestExit(
     PlanRequest q,
@@ -1259,6 +1297,7 @@ class MixPlanner {
         : TransitionPlanner.maxDiscardedMs.toDouble();
     (int, int)? best;
     var bestScore = double.negativeInfinity;
+    var bestClean = false;
     for (var i = first + bars; i < db.length && db[i] <= contentEnd; i++) {
       final start = db[i - bars], end = db[i];
       if (contentEnd - end > reach || start < q.durationMs * TransitionPlanner.minStartFraction) continue;
@@ -1273,9 +1312,12 @@ class MixPlanner {
           cueMs: cueMs,
           bMs: bMs,
           early: early);
-      if (score >= bestScore - 1e-9) {
+      final clean = MixLandmarks.sharedVoice(out, inc, startMs: start, endMs: end, cueMs: cueMs, bMs: bMs).$1 <=
+          cleanVoiceS;
+      if ((clean && !bestClean) || (clean == bestClean && score >= bestScore - 1e-9)) {
         best = (start, end);
         bestScore = score;
+        bestClean = clean;
       }
     }
     return best;
@@ -1316,6 +1358,11 @@ class MixPlanner {
     final analysed = _analysed(q, out, inc);
     final filter = type == MixType.filter;
     final d = _round1(o.stretch ? 2 * o.aMs * o.beatB / (o.beatA + o.beatB) : o.aMs);
+    final clash = analysed &&
+        MixLandmarks.sharedVoice(out!, inc!,
+                    startMs: o.startMs, endMs: o.startMs + o.aMs.round(), cueMs: o.cueMs, bMs: o.bMs)
+                .$1 >
+            cleanVoiceS;
 
     final t1 = tempoHoldFraction * d, t2 = d - t1;
     // Beats of the shared grid after [t] ms: the integral of the tempo curve (tempo = 1 / beat).
@@ -1363,7 +1410,7 @@ class MixPlanner {
         inToMs: o.cueMs + usedB(0.75 * d).round(),
         maxBoost: maxBoostDb);
 
-    final ride = type == MixType.beat && _vocalRide(q, o);
+    final ride = !clash && type == MixType.beat && _vocalRide(q, o);
     final hold = ride ? rideHoldFraction : outHoldFraction;
     final outGain = <(double, double)>[
       (0, 1),
@@ -1390,7 +1437,7 @@ class MixPlanner {
     final endMs = o.startMs + o.aMs.round();
     final twoBars = (8 * (o.beatA > 0 ? o.beatA : fallbackSwapWidthMs)).round();
     final weak = analysed && _weak(out!, inc!);
-    if (!weak && (filter || (analysed && MixLandmarks.stillPlaying(out!, endMs - twoBars, endMs)))) {
+    if (!weak && !clash && (filter || (analysed && MixLandmarks.stillPlaying(out!, endMs - twoBars, endMs)))) {
       var e = o.beatB > 0 ? o.beatB : fallbackSwapWidthMs.toDouble();
       while (e > MixPlan.maxEchoMs || 2 * e >= d) {
         e /= 2;
@@ -1442,6 +1489,13 @@ class MixPlanner {
           ? _env([(0, 0), (swap - ramp, 0), (swap, rideHighDb)])
           : _env([(0, 0), (highOutFrom * d, 0), (highOutTo * d, highOutCutDb)]);
       if (ride) outWidth = _env([(0, 1), (swap, 1), (swap + 2 * beat, rideWidth)]);
+    }
+
+    // Two voices that could not be kept apart: only one of them has its mids at a time.
+    if (clash) {
+      final half = math.min(clashCrossMs, math.min(swap, d - swap)) / 2;
+      outMid = _env([(0, 0), (swap - half, 0), (swap + half, clashMidDb)]);
+      inMid = _env([(0, clashMidDb), (swap - half, clashMidDb), (swap + half, 0)]);
     }
 
     // T/Ta ends at Tb/Ta; T/Tb starts at Ta/Tb.

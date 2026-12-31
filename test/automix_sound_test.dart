@@ -122,4 +122,72 @@ void main() {
       expect(cue(_in()), 0);
     });
   });
+
+  group('voices', () {
+    final sung = _voice(0);
+
+    test('two songs singing throughout: at most 8 s, one mid band out of the way, no echo', () {
+      final p = _plan(outgoingSong(lufs: -14, key: '8A', vocal: sung), _in(lufs: -14, key: '8A', vocal: sung));
+      expect(p.type, MixType.beat);
+      expect(_overlap(p), lessThanOrEqualTo(8500));
+      final swap = p.handoffMs;
+      for (var t = 0.0; t <= p.outGain.endMs; t += 50) {
+        if ((t - swap).abs() < 250) continue;
+        final down = t < swap ? p.inMidDb.valueAt(t) : p.outMidDb.valueAt(t);
+        expect(down, lessThanOrEqualTo(-12), reason: 'at $t of ${p.outGain.endMs}');
+      }
+      expect(p.outMidDb.valueAt(swap - 250.0), 0);
+      expect(p.outMidDb.valueAt(swap + 250.0), -12);
+      expect(p.inMidDb.valueAt(swap + 250.0), 0);
+      expect(p.echoMs, 0);
+      expect(MixPlanner.isVocalRide(p), isFalse);
+      expect(p.validate(), isEmpty);
+    });
+
+    test('the filter blend crosses the mids too', () {
+      final p = _plan(outgoingSong(lufs: -14, vocal: sung), _in(bpm: 145, lufs: -14, vocal: sung));
+      expect(p.type, MixType.filter);
+      expect(p.outMidDb.points.last.value, -12);
+      expect(p.inMidDb.points.first.value, -12);
+    });
+
+    test('a curve that was never measured is no clash, and no proof of silence', () {
+      final p = _plan(outgoingSong(lufs: -14, vocal: sung), _in(lufs: -14));
+      expect(p.inMidDb.points.first.value, MixPlanner.midInCutDb);
+    });
+
+    test('an exit where the voices do not meet is taken over one where they do', () {
+      // 3 s of A's voice in its usual exit (176-192 s), B sings from the start.
+      final p = _plan(outgoingSong(key: '8A', vocal: _voice(180, 183)), _in(key: '8A', vocal: _voice(0, 20)),
+          length: MixLength.balanced);
+      expect(p.takeoverMs >= 183000 || p.outEndMs! <= 181000, isTrue, reason: '${p.takeoverMs}..${p.outEndMs}');
+    });
+  });
+
+  group('length', () {
+    test('no outro, no intro, no voices: 4 bars at 120 BPM', () {
+      final p = _plan(outgoingSong(key: '8A'), _in(key: '8A'));
+      expect(p.type, MixType.beat);
+      expect(_overlap(p), 8000);
+    });
+
+    test('one boundary: 12 s at most', () {
+      final long = _plan(outgoingSong(key: '8A'), _in(key: '8A', vocal: _voice(40)));
+      expect(_overlap(long), inInclusiveRange(8000, 12500));
+      final outro = _plan(outgoingSong(key: '8A', mixOutMs: 160000), _in(key: '8A'));
+      expect(_overlap(outro), inInclusiveRange(8000, 12500));
+    });
+
+    test('a grid under 0.55: 8 s at most', () {
+      final p = _plan(outgoingSong(key: '8A', confidence: 0.4, lufs: -14, mixOutMs: 164000),
+          _in(key: '8A', lufs: -14, vocal: _voice(32)));
+      expect(_overlap(p), lessThanOrEqualTo(8500));
+    });
+
+    test('a slow song whose 4 bars are over the cap gets 2', () {
+      final p = _plan(outgoingSong(bpm: 75, key: '8A'), _in(bpm: 75, key: '8A'));
+      expect(p.type, MixType.beat);
+      expect(_overlap(p), 6400);
+    });
+  });
 }

@@ -259,17 +259,17 @@ void main() {
     });
 
     test('F: both sing -> the incoming high-pass holds at 800 Hz until the outgoing voice is done', () {
-      // The outgoing voice ends at 184 s; the overlap is 176-192 s.
-      final out = [for (var s = 0; s < 200; s++) s < 184 ? 80 : 0];
+      // The outgoing voice ends at 190 s; the overlap is 180-196 s, the later one sharing less of it.
+      final out = [for (var s = 0; s < 200; s++) s < 190 ? 80 : 0];
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(confidence: 0.5, vocal: out, lufs: -14),
           incoming: incomingSong(vocal: sung, lufs: -14)));
       expect(p.type, MixType.filter);
-      expect(p.takeoverMs, 176000);
+      expect(p.takeoverMs, 180000);
       expect(p.inHpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
         (0, 800, MixCurve.linear),
-        (8000, 800, MixCurve.linear),
-        (11200, 20, MixCurve.exp),
+        (10000, 800, MixCurve.linear),
+        (13200, 20, MixCurve.exp),
       ]);
       expect(p.validate(), isEmpty);
     });

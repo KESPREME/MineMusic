@@ -167,6 +167,34 @@ class MixLandmarks {
     return level > LoudnessProfile.silent && level >= a.integratedLufs - MixPlanner.echoPlayingDb;
   }
 
+  /// The seconds of [startMs, endMs) of [out] in which it and [inc] (read from [cueMs] for [bMs] over
+  /// the same stretch) both have a voice, and the same with the middle 60 % counted twice. A second a
+  /// curve does not cover counts for nothing: it is unknown, not silent.
+  static (double, double) sharedVoice(
+    TrackAnalysis out,
+    TrackAnalysis inc, {
+    required int startMs,
+    required int endMs,
+    required int cueMs,
+    required double bMs,
+  }) {
+    bool sung(TrackAnalysis a, double ms) {
+      final s = (ms - a.vocalFromMs) ~/ 1000;
+      return ms >= a.vocalFromMs && s < a.vocal.length && a.vocal[s] >= TrackAnalysis.vocalThreshold;
+    }
+
+    final length = endMs - startMs;
+    var seconds = 0.0, weighted = 0.0;
+    for (var t = 0; t < length; t += 1000) {
+      final slice = math.min(1000, length - t);
+      final mid = t + slice / 2;
+      if (!sung(out, startMs + mid) || !sung(inc, cueMs + mid * bMs / length)) continue;
+      seconds += slice / 1000;
+      weighted += (mid >= 0.2 * length && mid <= 0.8 * length ? 2 : 1) * slice / 1000;
+    }
+    return (seconds, weighted);
+  }
+
   /// How good it is to leave [out] over [startMs, endMs): higher is better. The incoming song is
   /// read from [cueMs] for [bMs] over the same stretch. [phrase] is the start's bar line counted
   /// from the first bar of the music.
@@ -218,13 +246,8 @@ class MixLandmarks {
 
     score -= MixPlanner.exitCut * vocalShare(out, endMs - two, endMs);
 
-    var both = 0, all = 0;
-    for (var t = startMs; t < endMs; t += 1000) {
-      all++;
-      final b = cueMs + ((t - startMs) * bMs / (endMs - startMs)).round();
-      if (vocalShare(out, t, t + 1000) > 0 && vocalShare(inc, b, b + 1000) > 0) both++;
-    }
-    score -= MixPlanner.exitClash * both / all;
+    score -= MixPlanner.exitClash *
+        sharedVoice(out, inc, startMs: startMs, endMs: endMs, cueMs: cueMs, bMs: bMs).$2;
 
     score -= MixPlanner.exitSkip * (contentEnd - endMs) / TransitionPlanner.maxSkippedTailMs;
     return score;
