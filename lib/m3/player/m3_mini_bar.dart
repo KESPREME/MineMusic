@@ -5,13 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/track.dart';
+import '../../providers/mini_player_visibility.dart';
 import '../../providers/music_provider.dart';
 import '../../utils/app_image_cache.dart';
 import '../../widgets/art_hold.dart';
 import '../../widgets/covered_gate.dart';
 import '../../widgets/fallback_network_image.dart';
+import '../../widgets/mini_player_swipe.dart';
 import '../../widgets/player_dock.dart';
 import '../components/m3_mini_player.dart';
+import '../components/m3_press.dart';
+import '../components/m3_snack.dart';
+import '../shapes/m3_shapes.dart';
+import '../tokens/m3_motion.dart';
 import 'm3_album_scope.dart';
 import 'm3_flight.dart';
 
@@ -85,20 +91,55 @@ class _M3MiniBarState extends State<M3MiniBar> {
           onPrevious: music.skipToPrevious,
         );
 
-    return GestureDetector(
-      excludeFromSemantics: true,
-      onVerticalDragStart: (_) => PlayerDock.instance.onPull?.call(0),
-      onVerticalDragUpdate: (d) =>
-          PlayerDock.instance.onPull?.call(d.primaryDelta ?? 0),
-      onVerticalDragEnd: (d) =>
-          PlayerDock.instance.onPullEnd?.call(d.primaryVelocity ?? 0),
-      onVerticalDragCancel: () => PlayerDock.instance.onPullEnd?.call(0),
+    final motion = M3Motion.of(context);
+    return MiniPlayerSwipe(
+      spring: motion.spatialDefault,
+      reduced: motion.reduced,
+      onPull: (dy) => PlayerDock.instance.onPull?.call(dy),
+      onPullEnd: (v) => PlayerDock.instance.onPullEnd?.call(v),
+      onDismissed: () => showM3Snack(
+        context,
+        message: 'Mini player hidden',
+        onUndo: MiniPlayerVisibility.instance.restore,
+      ),
       child: M3AlbumScope(
         child: M3FlightAnchor(
           end: M3FlightEnd.mini,
           part: M3FlightPart.strip,
           copy: (_) => strip(copy: true),
           child: strip(copy: false),
+        ),
+      ),
+    );
+  }
+}
+
+/// Stands in the nav bar for a mini player that is put away: the playing
+/// song's cover in a shape. A tap opens the player.
+class M3NowPlayingButton extends StatelessWidget {
+  const M3NowPlayingButton({super.key});
+
+  static final ShapeBorder _shape = M3ShapeBorder(M3Shapes.cookie9Sided);
+
+  @override
+  Widget build(BuildContext context) {
+    final track =
+        context.select<MusicProvider, Track?>((p) => p.currentTrack);
+    if (track == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 4, top: 8),
+      child: M3Press(
+        onTap: () =>
+            MiniPlayerVisibility.instance.open(context.read<MusicProvider>()),
+        semanticLabel: 'Now playing, ${track.trackName}',
+        stateLayerShape: (_) => _shape,
+        builder: (context, pressed, _) => ClipPath(
+          clipper: ShapeBorderClipper(shape: _shape),
+          child: SizedBox.square(
+            dimension: 48,
+            child: M3CoverPicture(
+                track: track, width: AppImageCache.thumbnailMemCache),
+          ),
         ),
       ),
     );

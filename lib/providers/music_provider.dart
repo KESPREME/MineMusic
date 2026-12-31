@@ -93,6 +93,7 @@ import '../utils/network_config.dart';
 // Your Project Model Imports (Music Source)
 // Your Project Model Imports (Music Source)
 import '../models/music_source.dart'; // Music source enum
+import 'mini_player_visibility.dart';
 import '../widgets/fallback_network_image.dart' show FallbackNetworkImage;
 
 
@@ -1815,6 +1816,7 @@ for (final track in releases)
   /// Plays [track], a row of the queue on screen. The rest of what is coming up
   /// stays.
   Future<void> playQueued(Track track) async {
+    MiniPlayerVisibility.instance.restore();
     if (_queue.any((t) => identical(t, track)) ||
         _autoplayQueue.any((t) => identical(t, track))) {
       _pickRow = track;
@@ -4561,6 +4563,10 @@ for (final track in releases)
     bool recordHistory = true,
     bool byListener = true,
   }) async {
+    // A song or a list the listener starts, never the queue moving on.
+    if (setContext && byListener && !_reloading) {
+      MiniPlayerVisibility.instance.restore();
+    }
     final isQueueRowPlayback = !setContext && !clearQueue;
     final row = _takePick(track);
 
@@ -4993,6 +4999,7 @@ for (final track in releases)
       List<Track>? contextList,
       bool recordHistory = true,
       bool byListener = true}) async {
+    if (setContext && byListener) MiniPlayerVisibility.instance.restore();
     bool knownOffline =
         track.source == 'local' || _downloads.metadata.containsKey(track.id);
 
@@ -5224,6 +5231,8 @@ for (final track in releases)
     notifyListeners();
   }
 
+  bool _reloading = false;
+
   Future<void> resumeTrack() async {
     if (_isCasting) {
       await _castService.play();
@@ -5251,9 +5260,14 @@ for (final track in releases)
       }
       _currentTrack = null; // force playTrack full path
       if (_currentIsPick) _pickRow = t;
-      await playTrack(t,
+      // Play pressed again, not a song picked. The flag is read before
+      // playTrack first waits.
+      _reloading = true;
+      final again = playTrack(t,
           playlistTracks: _currentPlayingTracks,
           playlistId: _currentPlaylistId);
+      _reloading = false;
+      await again;
       // A restored session starts where it was left. The streamed path hands the
       // position to the player with the source (no blip from zero); a local file
       // takes this fallback.

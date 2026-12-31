@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../../models/music_source.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/lyrics_hiding.dart';
+import '../../../providers/mini_player_visibility.dart';
 import '../../../providers/music_provider.dart';
 import '../../../providers/theme_provider.dart';
 import '../../../screens/settings/settings_registry.dart';
@@ -20,6 +21,8 @@ import '../../../services/equalizer_service.dart';
 import '../../../services/lock_screen/lock_screen_settings.dart';
 import '../../../services/session/session_store.dart';
 import '../../../widgets/settings/identity_row.dart' show describeIdentity;
+import '../../../widgets/settings/items/appearance_items.dart'
+    show kMiniPlayerChoices;
 import '../../../widgets/settings/items/about_items.dart'
     show kCreditName, openCredit;
 import '../../../widgets/settings/items/lyrics_items.dart'
@@ -84,6 +87,18 @@ final Map<String, Widget Function()> kM3SettingRows = {
   'prefs.m3mode': () => const _ThemeMode(),
   'prefs.font': () => const M3FontItem(),
   'prefs.weight': () => const _TextWeight(),
+  'prefs.miniPlayer': () => ListenableBuilder(
+        listenable: MiniPlayerVisibility.instance,
+        builder: (context, _) => M3SettingBlock(
+          title: 'Mini player',
+          detail: 'The bar with the playing song. Swipe it down to put it away',
+          child: M3Choice<MiniPlayerMode>(
+            selected: MiniPlayerVisibility.instance.mode,
+            options: kMiniPlayerChoices,
+            onChanged: MiniPlayerVisibility.instance.setMode,
+          ),
+        ),
+      ),
   'playback.autoQueue': () => _switch(
         'Auto queue',
         'Keeps playing similar songs when the queue ends',

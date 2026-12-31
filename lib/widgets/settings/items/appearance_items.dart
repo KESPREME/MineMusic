@@ -9,6 +9,7 @@ import '../../../design/glass/chrome_glass.dart';
 import '../../../m3/theme/m3_theme.dart';
 import '../../../m3/tokens/m3_type.dart';
 import '../../../providers/accent_controller.dart';
+import '../../../providers/mini_player_visibility.dart';
 import '../../../providers/theme_provider.dart';
 import '../../../theme/app_font.dart';
 import '../accent_swatches.dart';
@@ -121,6 +122,32 @@ class M3ModeItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What the choices are called, in both themes.
+const List<(MiniPlayerMode, String)> kMiniPlayerChoices = [
+  (MiniPlayerMode.always, 'Always'),
+  (MiniPlayerMode.whilePlaying, 'Only while playing'),
+  (MiniPlayerMode.hidden, 'Hidden'),
+];
+
+class MiniPlayerItem extends StatelessWidget {
+  const MiniPlayerItem({super.key});
+
+  @override
+  Widget build(BuildContext context) => SettingsBlock(
+        title: 'Mini player',
+        detail: 'The bar with the playing song. Swipe it down to put it away',
+        child: ListenableBuilder(
+          listenable: MiniPlayerVisibility.instance,
+          builder: (context, _) => SettingsSegmented<MiniPlayerMode>(
+            semanticPrefix: 'Mini player',
+            options: kMiniPlayerChoices,
+            selected: MiniPlayerVisibility.instance.mode,
+            onChanged: MiniPlayerVisibility.instance.setMode,
+          ),
+        ),
+      );
 }
 
 class M3ColorSourceItem extends StatelessWidget {

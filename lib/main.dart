@@ -21,6 +21,7 @@ import 'core/navigation/search_stage.dart';
 import 'core/navigation/shell_back.dart';
 import 'core/perf_trace.dart';
 import 'providers/lyrics_hiding.dart';
+import 'providers/mini_player_visibility.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
@@ -191,6 +192,7 @@ void main() async {
     themeProvider.initialize(),
     SessionStore.instance.preload(),
     LyricsHiding.instance.load(),
+    MiniPlayerVisibility.instance.load(),
   ]);
 
   runApp(
@@ -544,6 +546,12 @@ class _MainScreenState extends State<MainScreen> {
     // one is pushed, so it listens.
     ShellPageTracker.canPop.addListener(_onShellPagesChanged);
     _searchStage.covered.addListener(_onShellPagesChanged);
+    MiniPlayerVisibility.instance.addListener(_onMiniPlayer);
+  }
+
+  /// The mini player was put away, brought back or chosen differently.
+  void _onMiniPlayer() {
+    if (mounted) setState(() {});
   }
 
   bool _shellSyncScheduled = false;
@@ -562,6 +570,7 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     ShellPageTracker.canPop.removeListener(_onShellPagesChanged);
+    MiniPlayerVisibility.instance.removeListener(_onMiniPlayer);
     _searchStage.dispose();
     _searchEntry.dispose();
     _tabState.dispose();
@@ -728,9 +737,11 @@ class _MainScreenState extends State<MainScreen> {
     final isPanelOpen = context.select<MusicProvider, bool>(
       (p) => p.isPlayerExpanded,
     );
-    final hasMiniPlayer = context.select<MusicProvider, bool>(
-      (p) => p.currentTrack != null && !p.hideMiniPlayer,
-    );
+    final mini = MiniPlayerVisibility.instance
+      ..follow(context.read<MusicProvider>());
+    final hasMiniPlayer = context.select<MusicProvider, bool>(mini.shows);
+    final offersNowPlaying =
+        context.select<MusicProvider, bool>(mini.offersNowPlaying);
 
     // If mini player disappeared (queue cleared, track ended, or hidden),
     // ensure the bar expands back if it was minimized.
@@ -814,15 +825,15 @@ class _MainScreenState extends State<MainScreen> {
         }
       },
       child: themeProvider.isMaterialYou
-          ? _m3Shell(hasMiniPlayer, _pages(true, showSearchOverlay))
+          ? _m3Shell(hasMiniPlayer, offersNowPlaying,
+              _pages(true, showSearchOverlay))
           : Scaffold(
         extendBody: true,
         backgroundColor: Colors.transparent, // Ambient canvas shines through
         body: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             final music = context.read<MusicProvider>();
-            final hasMini = music.currentTrack != null && !music.hideMiniPlayer;
-            if (hasMini) {
+            if (mini.shows(music)) {
               _minimizeController.handleNotification(notification);
             }
             return false;
@@ -984,7 +995,8 @@ class _MainScreenState extends State<MainScreen> {
         ],
       );
 
-  Widget _m3Shell(bool hasMiniPlayer, Widget pages) => M3BottomStack(
+  Widget _m3Shell(bool hasMiniPlayer, bool offersNowPlaying, Widget pages) =>
+      M3BottomStack(
         resetOn: (_currentIndex, _searchMode),
         mini: hasMiniPlayer
             ? const StepAsideForModals(
@@ -997,6 +1009,7 @@ class _MainScreenState extends State<MainScreen> {
               onSelected: _onItemTapped,
               onSearch: _enterSearch,
               searching: _searchMode,
+              nowPlaying: offersNowPlaying ? const M3NowPlayingButton() : null,
               destinations: const [
                 M3NavDestination(
                   icon: Icons.home_outlined,

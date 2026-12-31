@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../services/innertube/library_playlists_parser.dart';
 import '../models/playlist.dart';
@@ -189,10 +190,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
               // 5. Dynamic Scroll Clearance for Docked Mini-Player & Bottom Navigation
               SliverToBoxAdapter(
-                child: Builder(
-                  builder: (context) {
+                child: ListenableBuilder(
+                  listenable: MiniPlayerVisibility.instance,
+                  builder: (context, _) {
                     final hasTrack = context.select<MusicProvider, bool>(
-                      (p) => p.currentTrack != null && !p.hideMiniPlayer,
+                      MiniPlayerVisibility.instance.shows,
                     );
                     final bottomInset = MediaQuery.of(context).padding.bottom;
                     // Clearance derived from actual player & nav tokens

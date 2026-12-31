@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:music_streaming_app/providers/mini_player_visibility.dart';
+import 'package:music_streaming_app/widgets/settings/items/appearance_items.dart'
+    show kMiniPlayerChoices;
 import 'package:music_streaming_app/providers/lyrics_hiding.dart';
 import 'package:music_streaming_app/m3/pages/settings/m3_setting_mapping.dart';
 import 'package:music_streaming_app/m3/pages/settings/m3_setting_rows.dart';
@@ -135,6 +138,24 @@ void main() {
           of: anchor('lyrics.hideAfter'), matching: find.text(label)));
       await tester.pumpAndSettle();
       expect(LyricsHiding.instance.seconds, seconds);
+    }
+  });
+
+  testWidgets('the Mini player row changes what the bar goes by',
+      (tester) async {
+    MiniPlayerVisibility.instance.debugReset();
+    addTearDown(MiniPlayerVisibility.instance.debugReset);
+    await pump(
+        tester, const M3SettingsSubPage(page: SettingsPageId.appearance));
+    for (final (mode, label) in kMiniPlayerChoices.reversed) {
+      final choice = find.descendant(
+          of: anchor('prefs.miniPlayer'), matching: find.text(label));
+      // The group scrolls sideways where the three do not fit.
+      await tester.ensureVisible(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(MiniPlayerVisibility.instance.mode, mode);
     }
   });
 

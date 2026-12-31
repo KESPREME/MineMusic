@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 import '../design/glass/chrome_glass.dart';
 import '../design/tokens/motion.dart';
 import '../design/tokens/type.dart' as type_tokens;
+import '../models/track.dart';
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../utils/color_utils.dart';
 import 'mini_player.dart';
@@ -59,18 +61,24 @@ class LiquidGlassNavBar extends StatelessWidget {
     // Only the three things this bar shows. A full listen rebuilt the most
     // expensive widget in the app (glass, refraction, the tab bar and the pill)
     // on every provider notification - downloads, search, lyrics, the feed.
-    ({PaletteGenerator? palette, bool hasTrack, bool hideMini})? state;
+    final mini = MiniPlayerVisibility.instance;
+    ({PaletteGenerator? palette, bool shows, Track? away})? state;
     try {
-      state = context.select<MusicProvider, ({PaletteGenerator? palette, bool hasTrack, bool hideMini})>(
-        (p) => (palette: p.paletteGenerator, hasTrack: p.currentTrack != null, hideMini: p.hideMiniPlayer),
+      mini.follow(context.read<MusicProvider>());
+      state = context.select<MusicProvider, ({PaletteGenerator? palette, bool shows, Track? away})>(
+        (p) => (
+          palette: p.paletteGenerator,
+          shows: mini.shows(p),
+          // The song the Now playing button stands for.
+          away: mini.offersNowPlaying(p) ? p.currentTrack : null,
+        ),
       );
     } catch (_) {
       // In isolated tests without MusicProvider in context
     }
     final palette = state?.palette;
     final targetAccent = ColorUtils.getVibrantAccent(palette, scheme.primary);
-    final hasTrack = state?.hasTrack ?? false;
-    final hideMiniPlayer = state?.hideMini ?? false;
+    final away = state?.away;
     // Deliberately NOT gated on isPlayerExpanded, even though the accessory is
     // fully covered once the player is open.
     //
@@ -80,7 +88,23 @@ class LiquidGlassNavBar extends StatelessWidget {
     // transition. Trading a permanently-visible widget for a relayout of the
     // most expensive widget in the app at the worst possible moment is a bad
     // bargain. Left alone.
-    final bottomAccessoryEnabled = hasTrack && !hideMiniPlayer;
+    final bottomAccessoryEnabled = state?.shows ?? false;
+
+    // In the place a put-away mini player leaves, one of the bar's own round
+    // buttons with the cover on it. It opens the player and brings the pill
+    // back.
+    lgw.GlassTabBarExtraButton? nowPlaying(double size) => away == null
+        ? null
+        : lgw.GlassTabBarExtraButton(
+            icon: nowPlayingCover(away, size - 16),
+            label: 'Now playing, ${away.trackName}',
+            size: size,
+            collapseOnSearchFocus: false,
+            onTap: () {
+              mini.restore();
+              onExpandPlayer?.call();
+            },
+          );
 
     return TweenAnimationBuilder<Color?>(
       tween: ColorTween(begin: targetAccent, end: targetAccent),
@@ -148,6 +172,7 @@ class LiquidGlassNavBar extends StatelessWidget {
             selectedIndex: currentIndex,
             onTabSelected: onTap,
             isSearchActive: true,
+            extraButton: nowPlaying(52),
             bottomAccessory: bottomAccessoryEnabled ? accessory : null,
             bottomAccessoryHeight: 52.0,
             bottomAccessorySpacing: 8.0,
@@ -212,6 +237,7 @@ class LiquidGlassNavBar extends StatelessWidget {
           tabs: tabs,
           selectedIndex: currentIndex,
           onTabSelected: onTap,
+          extraButton: nowPlaying(62),
           minimizeController: bottomAccessoryEnabled ? minimizeController : null,
           onMinimizedTabTap: onMinimizedTabTap ?? () => minimizeController?.expand(),
           trailingButton: lgw.GlassTabBarTrailingButton(

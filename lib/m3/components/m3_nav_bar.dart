@@ -49,6 +49,7 @@ class M3NavBar extends StatefulWidget {
     this.onSearch,
     this.searching = false,
     this.searchLabel = 'Search',
+    this.nowPlaying,
   });
 
   static const Key indicatorKey = ValueKey('m3-nav-indicator');
@@ -63,6 +64,9 @@ class M3NavBar extends StatefulWidget {
   /// Search is what is shown, over the destination.
   final bool searching;
   final String searchLabel;
+
+  /// Just before search: the way back to a mini player that is put away.
+  final Widget? nowPlaying;
 
   @override
   State<M3NavBar> createState() => _M3NavBarState();
@@ -145,6 +149,7 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            if (widget.nowPlaying != null) widget.nowPlaying!,
             if (widget.onSearch != null) _search(context),
           ],
         ),

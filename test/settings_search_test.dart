@@ -152,6 +152,13 @@ void main() {
       }
     });
 
+    test('the Mini player row is found by what one would type', () {
+      for (final query in ['mini player', 'now playing', 'only while']) {
+        expect(search(query).matches('prefs.miniPlayer'), isTrue,
+            reason: query);
+      }
+    });
+
     test('the artwork rows still reach their own card', () {
       final i = search('canvas video');
       expect(i.matches('playback.canvas'), isTrue);

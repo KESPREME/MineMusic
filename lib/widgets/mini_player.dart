@@ -11,6 +11,7 @@ import '../design/glass/chrome_glass.dart';
 import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/track.dart';
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
 import '../utils/color_utils.dart';
@@ -23,6 +24,8 @@ import 'seek_zone.dart';
 import 'track_swap.dart';
 import 'art_placeholder.dart';
 import 'art_hold.dart';
+import 'collection/collection_kit.dart' show showCollectionToast;
+import 'mini_player_swipe.dart';
 
 /// Floating liquid-glass mini player matching Muzo sizing (Image 2)
 /// with Previous, Play/Pause, Next inline controls and soft dynamic
@@ -261,7 +264,29 @@ class _PillBody extends StatelessWidget {
 
     const double pillRadius = 26.0;
 
-    return _PressSquish(
+    return MiniPlayerSwipe(
+      spring: Motion.panelSpring,
+      reduced: MediaQuery.disableAnimationsOf(context),
+      // An upward pull brings the player up under the finger (the overlay
+      // follows it through the dock); without an overlay, a fling opens it.
+      onPull: (dy) => PlayerDock.instance.onPull?.call(dy),
+      onPullEnd: (vel) {
+        final pullEnd = PlayerDock.instance.onPullEnd;
+        if (pullEnd != null) {
+          pullEnd(vel);
+        } else if (vel < -200) {
+          _openFullPlayer(context);
+        }
+      },
+      onDismissed: () => showCollectionToast(
+        context,
+        'Mini player hidden',
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: MiniPlayerVisibility.instance.restore,
+        ),
+      ),
+      child: _PressSquish(
       onTap: () => _openFullPlayer(context),
       onHorizontalDragEnd: (details) {
         final vel = details.primaryVelocity;
@@ -271,19 +296,6 @@ class _PillBody extends StatelessWidget {
           } else if (vel > 200) {
             musicProvider.skipToPrevious();
           }
-        }
-      },
-      // An upward pull brings the player up under the finger (the overlay
-      // follows it through the dock); without an overlay, a fling opens it.
-      onVerticalDragUpdate: (details) =>
-          PlayerDock.instance.onPull?.call(details.primaryDelta ?? 0),
-      onVerticalDragEnd: (details) {
-        final vel = details.primaryVelocity;
-        final pullEnd = PlayerDock.instance.onPullEnd;
-        if (pullEnd != null) {
-          pullEnd(vel ?? 0);
-        } else if (vel != null && vel < -200) {
-          _openFullPlayer(context);
         }
       },
       child: SizedBox(
@@ -424,6 +436,7 @@ class _PillBody extends StatelessWidget {
           },
         ),
       ),
+    ),
     );
   }
 
@@ -651,15 +664,11 @@ class _PressSquish extends StatefulWidget {
   const _PressSquish({
     required this.onTap,
     required this.onHorizontalDragEnd,
-    this.onVerticalDragUpdate,
-    this.onVerticalDragEnd,
     required this.child,
   });
 
   final VoidCallback onTap;
   final GestureDragEndCallback onHorizontalDragEnd;
-  final GestureDragUpdateCallback? onVerticalDragUpdate;
-  final GestureDragEndCallback? onVerticalDragEnd;
   final Widget child;
 
   @override
@@ -675,8 +684,6 @@ class _PressSquishState extends State<_PressSquish> {
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
       onHorizontalDragEnd: widget.onHorizontalDragEnd,
-      onVerticalDragUpdate: widget.onVerticalDragUpdate,
-      onVerticalDragEnd: widget.onVerticalDragEnd,
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) => setState(() => _pressed = false),
       onTapCancel: () => setState(() => _pressed = false),
@@ -690,6 +697,11 @@ class _PressSquishState extends State<_PressSquish> {
   }
 }
 
+
+/// The glass bar's Now playing button, standing in for the pill: the cover
+/// alone, round.
+Widget nowPlayingCover(Track track, double size) =>
+    ClipOval(child: _pillArt(track.albumArtUrl, size));
 
 /// What [_pillArt] draws [url] through: the same keys, so it is decoded once.
 List<ImageProvider> _pillArtProviders(String url) {

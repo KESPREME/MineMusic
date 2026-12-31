@@ -212,6 +212,16 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     keywords: ['bold', 'bolder', 'lighter', 'font weight'],
     builder: () => const TextWeightItem(),
   ),
+  SettingItem(
+    'prefs.miniPlayer',
+    page: SettingsPageId.appearance,
+    group: 4,
+    title: 'Mini player',
+    keywords: [
+      'now playing', 'bottom bar', 'hide', 'only while playing', //
+    ],
+    builder: () => const MiniPlayerItem(),
+  ),
 
   // ── Playback ──────────────────────────────────────────────────────────
   SettingItem(

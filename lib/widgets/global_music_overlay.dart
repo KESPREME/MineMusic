@@ -16,6 +16,7 @@ import '../m3/player/m3_mini_host.dart';
 import '../m3/player/m3_player_flight.dart';
 import '../m3/tokens/m3_motion.dart';
 import '../models/track.dart';
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
@@ -739,13 +740,18 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       child: CoveredGate(
         covered: _cover,
         visibleTop: _pageTop,
-        child: ValueListenableBuilder<bool>(
-        valueListenable: AppRouteObserver.instance.isAtRoot,
-        builder: (context, isAtRoot, _) {
+        child: ListenableBuilder(
+        listenable: Listenable.merge([
+          AppRouteObserver.instance.isAtRoot,
+          MiniPlayerVisibility.instance,
+        ]),
+        builder: (context, _) {
+          final isAtRoot = AppRouteObserver.instance.isAtRoot.value;
           // On MainScreen the nav bar hosts the pill as its bottom accessory; a
           // second copy here would be a duplicate pill directly on top of it.
           // Everywhere else - pushed routes with no nav bar - this is the host.
-          final showPill = !musicProvider.hideMiniPlayer;
+          final bar = MiniPlayerVisibility.instance..follow(musicProvider);
+          final showPill = bar.shows(musicProvider);
           // The Material You one comes and goes by itself.
           if (isGlassTheme ? isAtRoot : !showPill) {
             return const SizedBox.shrink();
