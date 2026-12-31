@@ -269,16 +269,13 @@ class _MixLabelState extends State<MixLabel>
   /// The halo gradient as last painted, for tests.
   LinearGradient? _paintedGlow;
 
-  static bool _shows(TransitionUiState s) =>
-      s.phase == TransitionPhase.fading && s.isMix && !s.outgoingGone;
-
   @override
   void initState() {
     super.initState();
     _present.addStatusListener(_onPresent);
     widget.state.addListener(_onState);
     final s = widget.state.value;
-    _show = _shows(s);
+    _show = s.isMixing;
     if (_show) _lastOverlap = s.progress.clamp(0.0, 1.0);
   }
 
@@ -312,7 +309,7 @@ class _MixLabelState extends State<MixLabel>
   /// the label shows is of any interest here (and the progress, for the glyph, which it reads).
   void _onState() {
     final s = widget.state.value;
-    final show = _shows(s);
+    final show = s.isMixing;
     if (show) _lastOverlap = s.progress.clamp(0.0, 1.0);
     if (show == _show) return;
     setState(() => _show = show);

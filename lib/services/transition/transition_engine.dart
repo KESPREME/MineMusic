@@ -206,6 +206,9 @@ class TransitionUiState {
 
   bool get isFading => phase == TransitionPhase.fading;
 
+  /// A real mix that can still be heard as one: what both themes call "Mixing".
+  bool get isMixing => isFading && isMix && !outgoingGone;
+
   @override
   bool operator ==(Object other) =>
       other is TransitionUiState &&

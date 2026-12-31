@@ -74,20 +74,24 @@ class M3PlayerSeek extends StatelessWidget {
           height: M3PlayerLayout.seekBar,
           child: ValueListenableBuilder(
             valueListenable: provider.upcomingMix,
-            builder: (context, mix, _) => M3WavySeekBar(
-              position: position,
-              duration: duration,
-              playing: playing,
-              handover: handover,
-              // The length check keeps a plan for another cut off this bar.
-              markAt: mix != null &&
-                      !mix.isNone &&
-                      mix.isMix &&
-                      mix.currentId == trackId &&
-                      (mix.durationMs - duration.inMilliseconds).abs() <= 1500
-                  ? Duration(milliseconds: mix.startAtMs)
-                  : null,
-              onSeekEnd: onSeek,
+            builder: (context, mix, _) => _WhileMixing(
+              state: provider.transitionState,
+              builder: (context, mixing) => M3WavySeekBar(
+                position: position,
+                duration: duration,
+                playing: playing,
+                mixing: mixing,
+                handover: handover,
+                // The length check keeps a plan for another cut off this bar.
+                markAt: mix != null &&
+                        !mix.isNone &&
+                        mix.isMix &&
+                        mix.currentId == trackId &&
+                        (mix.durationMs - duration.inMilliseconds).abs() <= 1500
+                    ? Duration(milliseconds: mix.startAtMs)
+                    : null,
+                onSeekEnd: onSeek,
+              ),
             ),
           ),
         ),
@@ -156,10 +160,17 @@ class _TimesState extends State<_Times> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(m3Clock(at), maxLines: 1, style: style),
-              Text(
-                '-${m3Clock(left.isNegative ? Duration.zero : left)}',
-                maxLines: 1,
-                style: style,
+              // No length yet, no time left to tell; its place is kept.
+              Visibility(
+                visible: widget.duration > Duration.zero,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: Text(
+                  '-${m3Clock(left.isNegative ? Duration.zero : left)}',
+                  maxLines: 1,
+                  style: style,
+                ),
               ),
             ],
           ),
@@ -170,23 +181,20 @@ class _TimesState extends State<_Times> {
   }
 }
 
-/// Names a real mix while the leaving song can still be heard.
-class _Mixing extends StatefulWidget {
-  const _Mixing({required this.state});
+/// Rebuilds [builder] only when a mix starts or stops being heard: the engine
+/// reports every few milliseconds.
+class _WhileMixing extends StatefulWidget {
+  const _WhileMixing({required this.state, required this.builder});
 
   final ValueListenable<TransitionUiState> state;
+  final Widget Function(BuildContext context, bool mixing) builder;
 
   @override
-  State<_Mixing> createState() => _MixingState();
+  State<_WhileMixing> createState() => _WhileMixingState();
 }
 
-class _MixingState extends State<_Mixing> {
-  late bool _on = _mixing;
-
-  bool get _mixing {
-    final s = widget.state.value;
-    return s.phase == TransitionPhase.fading && s.isMix && !s.outgoingGone;
-  }
+class _WhileMixingState extends State<_WhileMixing> {
+  late bool _on = widget.state.value.isMixing;
 
   @override
   void initState() {
@@ -200,10 +208,20 @@ class _MixingState extends State<_Mixing> {
     super.dispose();
   }
 
-  // The engine reports every few milliseconds; only a change matters here.
   void _onState() {
-    if (_mixing != _on) setState(() => _on = _mixing);
+    final on = widget.state.value.isMixing;
+    if (on != _on) setState(() => _on = on);
   }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _on);
+}
+
+/// Names a real mix while the leaving song can still be heard.
+class _Mixing extends StatelessWidget {
+  const _Mixing({required this.state});
+
+  final ValueListenable<TransitionUiState> state;
 
   @override
   Widget build(BuildContext context) {
@@ -213,27 +231,30 @@ class _MixingState extends State<_Mixing> {
         .labelMedium!
         .copyWith(color: scheme.primary);
     return IgnorePointer(
-      child: M3Swap(
-        identity: _on,
-        from: const Offset(0, 4),
-        child: _on
-            ? Semantics(
-                liveRegion: true,
-                label: 'Mixing',
-                excludeSemantics: true,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CustomPaint(
-                      size: const Size(14, 12),
-                      painter: TransitionGlyphPainter(scheme.primary),
-                    ),
-                    const SizedBox(width: 4),
-                    Text('Mixing', maxLines: 1, style: style),
-                  ],
-                ),
-              )
-            : const SizedBox.shrink(),
+      child: _WhileMixing(
+        state: state,
+        builder: (context, on) => M3Swap(
+          identity: on,
+          from: const Offset(0, 4),
+          child: on
+              ? Semantics(
+                  liveRegion: true,
+                  label: 'Mixing',
+                  excludeSemantics: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CustomPaint(
+                        size: const Size(14, 12),
+                        painter: TransitionGlyphPainter(scheme.primary),
+                      ),
+                      const SizedBox(width: 4),
+                      Text('Mixing', maxLines: 1, style: style),
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
       ),
     );
   }

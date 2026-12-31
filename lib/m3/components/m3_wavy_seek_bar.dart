@@ -23,8 +23,9 @@ String m3Clock(Duration d) {
 /// The player's seek bar: what has played is a travelling wave, what is left a
 /// straight line with a dot at its end.
 ///
-/// The wave lies down on pause, under a finger and close to either end, and
-/// while it lies down nothing runs: only a new [position] repaints.
+/// The wave lies down on pause, under a finger and close to either end (unless
+/// a mix is [mixing] there), and while it lies down nothing runs: only a new
+/// [position] repaints.
 class M3WavySeekBar extends StatefulWidget {
   const M3WavySeekBar({
     super.key,
@@ -32,6 +33,7 @@ class M3WavySeekBar extends StatefulWidget {
     required this.duration,
     this.buffered,
     required this.playing,
+    this.mixing = false,
     this.onSeekStart,
     this.onSeekEnd,
     this.onSeekCancel,
@@ -50,6 +52,9 @@ class M3WavySeekBar extends StatefulWidget {
 
   final ValueListenable<Duration>? buffered;
   final bool playing;
+
+  /// Two songs are being mixed: the wave keeps moving, ends or no ends.
+  final bool mixing;
 
   final VoidCallback? onSeekStart;
 
@@ -219,6 +224,10 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     if (widget.handover != null && widget.handover != oldWidget.handover) {
       _startPass();
     }
+    // Another song than the one the mix left it on.
+    if (widget.duration != oldWidget.duration && !widget.mixing) {
+      _carried = false;
+    }
     if (!_enabled) {
       _scrub = null;
       _touched = false;
@@ -283,13 +292,26 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     _fade.jumpTo(0);
   }
 
+  /// A mix kept the wave up and the playhead has not been clear of both ends
+  /// since: it does not lie down only to rise again a few seconds later.
+  bool _carried = false;
+
   double get _waveTarget {
     final width = _width;
     if (width == null || !widget.playing || _motion.reduced || _pressed) {
+      _carried = false;
       return 0;
     }
     final run = (width - _inset * 2) * _fraction;
-    return run >= _calm && width - _inset * 2 - run >= _calm ? 1 : 0;
+    final clear = run >= _calm && width - _inset * 2 - run >= _calm;
+    // A mix plays in the last of one song and the first of the next, which is
+    // where the ends are: it moves all the same.
+    if (widget.mixing) {
+      _carried = true;
+    } else if (clear) {
+      _carried = false;
+    }
+    return clear || _carried ? 1 : 0;
   }
 
   /// Sends the springs where they belong and holds the clock only while the
