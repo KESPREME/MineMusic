@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../models/track.dart';
+import '../explore/music_quality_filter.dart';
 import 'candidate.dart' show CandidateReason;
 import 'candidate_metadata.dart';
 import 'ranker.dart';
@@ -94,12 +95,15 @@ class QuickPicksEngine {
     final seenIds = <String>{};
     var raw = 0;
     void addPool(List<Track> tracks, String source,
-        {int? chartRank, int? chartSize}) {
+        {int? chartRank, int? chartSize, bool own = false}) {
       final editorialSize = tracks.length;
       for (var i = 0; i < tracks.length; i++) {
         raw++;
         final track = tracks[i];
         if (_isInvalid(track)) continue;
+        // What the listener likes and plays is theirs to choose; a suggestion
+        // has to be a song, not someone's upload of one.
+        if (!own && !_quality.accepts(track)) continue;
         // First-wins across pools (pool priority = add order): a favorited
         // song that also charts keeps its favorite identity, not trending.
         if (!seenIds.add(track.id)) continue;
@@ -124,8 +128,8 @@ class QuickPicksEngine {
 
     // Pool priority = dedupe first-wins. Favorites and local recents outrank chart:
     // Jump Back In & personal taste signals take priority over generic trending.
-    addPool(favorites, 'local_favorites');
-    addPool(recentsFiltered, 'local_history');
+    addPool(favorites, 'local_favorites', own: true);
+    addPool(recentsFiltered, 'local_history', own: true);
     addPool(chartTracks, 'chart');
     addPool(nativeTracks, 'native_home');
     addPool(newReleases, 'new_release');
@@ -404,6 +408,8 @@ class QuickPicksEngine {
         'personalizationConfidence='
         '${profile.personalizationConfidence.toStringAsFixed(2)}');
   }
+
+  static const _quality = MusicQualityFilter(requireCover: false);
 
   static bool _isInvalid(Track track) =>
       track.id.isEmpty ||

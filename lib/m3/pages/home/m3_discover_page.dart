@@ -148,17 +148,17 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
       _wentAway = true;
     }
     if (_resumed) {
-      _renew(returning: _wentAway);
+      _renew(returning: _wentAway, quietly: true);
       _wentAway = false;
     }
   }
 
   /// A new session if this one is another account's or, [returning], too old.
   /// Never under a finger, or behind another page.
-  void _renew({bool returning = false}) {
+  void _renew({bool returning = false, bool quietly = false}) {
     if (!mounted || !_onTop || _dragging) return;
-    unawaited(
-        _feed.renew(seed: _music.currentTrack, returning: returning));
+    unawaited(_feed.renew(
+        seed: _music.currentTrack, returning: returning, quietly: quietly));
   }
 
   void _onIdentityChanged() {

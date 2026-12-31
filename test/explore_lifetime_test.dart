@@ -130,6 +130,25 @@ void main() {
       expect(feed.session!.currentIndex, 0);
     });
 
+    test('when it is the app that comes back, new cards but no sound',
+        () async {
+      final app = _App();
+      final feed = app.feed();
+      await feed.start();
+      final first = feed.session!.sessionId;
+      app
+        ..playing = null
+        ..wait(11);
+      final plays = app.played.length;
+      await feed.renew(returning: true, quietly: true);
+      expect(feed.session!.sessionId, isNot(first));
+      expect(feed.session!.currentIndex, 0);
+      expect(app.played, hasLength(plays));
+      // The next swipe plays as ever.
+      await feed.settle(1);
+      expect(app.played, hasLength(plays + 1));
+    });
+
     test('a page closed and opened again takes up its place', () async {
       final app = _App();
       final closed = app.feed();

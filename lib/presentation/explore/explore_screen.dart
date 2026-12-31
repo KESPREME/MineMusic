@@ -214,18 +214,19 @@ class _ExploreScreenState extends State<ExploreScreen>
       });
     }
     if (resumed && widget.isActive) {
-      _renew(returning: _wentAway);
+      _renew(returning: _wentAway, quietly: true);
       _wentAway = false;
     }
   }
 
   /// A new session if this one is another account's or, [returning], too old.
   /// Never under a finger.
-  void _renew({bool returning = false}) {
+  void _renew({bool returning = false, bool quietly = false}) {
     if (!mounted || !widget.isActive || _isUserDragging) return;
     unawaited(context.read<ExploreController>().renew(
         seed: context.read<MusicProvider>().currentTrack,
-        returning: returning));
+        returning: returning,
+        quietly: quietly));
   }
 
   void _onIdentityChanged() {

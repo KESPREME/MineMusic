@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/track.dart';
 import '../auth_service.dart';
 import '../innertube/innertube_service.dart';
+import '../innertube/music_video_kind.dart';
 import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
@@ -552,6 +553,20 @@ class YouTubeMusicHomeSource {
       }
       if (title.isEmpty) return null;
 
+      final titleRuns = flexColumns[0]
+          ?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'];
+      final kind = videoTypeOf(r['overlay']
+                  ?['musicItemThumbnailOverlayRenderer']?['content']
+              ?['musicPlayButtonRenderer']?['playNavigationEndpoint']) ??
+          videoTypeOf(titleRuns is List && titleRuns.isNotEmpty
+              ? titleRuns[0]['navigationEndpoint']
+              : null) ??
+          videoTypeOf(r['navigationEndpoint']);
+      final byArtist = flexColumns.length > 1
+          ? artistChannelOf(flexColumns[1]
+              ?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'])
+          : null;
+
       String subtitle = '';
       if (flexColumns.length > 1) {
         subtitle = _runsText(flexColumns[1]
@@ -576,6 +591,8 @@ class YouTubeMusicHomeSource {
           artists: meta.artists,
           publishedText: meta.publishedText,
           supportLevel: SupportLevel.partiallySupported,
+          videoType: kind,
+          artistChannel: byArtist,
         );
       }
 
@@ -596,6 +613,8 @@ class YouTubeMusicHomeSource {
             : Playability.unknown,
         supportLevel: SupportLevel.fullySupported,
         thumbnails: thumbs,
+        videoType: kind,
+        artistChannel: byArtist,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: responsive item failed: $e');
@@ -616,6 +635,8 @@ class YouTubeMusicHomeSource {
       final title = _runsText(r['title']);
       if (title.isEmpty) return null;
       final subtitle = _runsText(r['subtitle']);
+      final kind = videoTypeOf(nav);
+      final byArtist = artistChannelOf(r['subtitle']?['runs']);
 
       final thumbs = _thumbsFrom(r['thumbnailRenderer']
               ?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] ??
@@ -649,6 +670,8 @@ class YouTubeMusicHomeSource {
           artists: meta.artists,
           publishedText: meta.publishedText,
           supportLevel: SupportLevel.partiallySupported,
+          videoType: kind,
+          artistChannel: byArtist,
         );
       }
 
@@ -686,6 +709,8 @@ class YouTubeMusicHomeSource {
                 : Playability.unknown),
         supportLevel: SupportLevel.fullySupported,
         thumbnails: thumbs,
+        videoType: kind,
+        artistChannel: byArtist,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: two-row item failed: $e');

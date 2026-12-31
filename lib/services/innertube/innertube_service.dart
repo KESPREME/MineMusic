@@ -7,6 +7,7 @@ import 'package:http/io_client.dart' show IOClient;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
+import 'music_video_kind.dart';
 import '../auth_service.dart';
 import '../auth_models.dart';
 import '../../models/track.dart';
@@ -568,8 +569,8 @@ class InnerTubeService {
                   albumArt: thumbnail ?? '',
                   source: 'youtube',
                   durationMs: 0,
-                  videoType: _videoTypeOf(onTap),
-                  artistChannel: _artistChannelOf(subtitleRuns),
+                  videoType: videoTypeOf(onTap),
+                  artistChannel: artistChannelOf(subtitleRuns),
                 ));
               }
             }
@@ -753,15 +754,15 @@ class InnerTubeService {
         source: 'youtube',
         durationMs: durationMs,
         isExplicit: isExplicit,
-        videoType: _videoTypeOf(renderer['overlay']
+        videoType: videoTypeOf(renderer['overlay']
                     ?['musicItemThumbnailOverlayRenderer']?['content']
                 ?['musicPlayButtonRenderer']?['playNavigationEndpoint']) ??
-            _videoTypeOf(flexColumns[0]
+            videoTypeOf(flexColumns[0]
                     ?['musicResponsiveListItemFlexColumnRenderer']?['text']
                 ?['runs']?[0]?['navigationEndpoint']) ??
-            _videoTypeOf(renderer['navigationEndpoint']),
+            videoTypeOf(renderer['navigationEndpoint']),
         artistChannel: flexColumns.length > 1
-            ? _artistChannelOf(flexColumns[1]
+            ? artistChannelOf(flexColumns[1]
                     ?['musicResponsiveListItemFlexColumnRenderer']?['text']
                 ?['runs'])
             : null,
@@ -2861,11 +2862,11 @@ class InnerTubeService {
         albumArt: thumbnail ?? '',
         previewUrl: '',
         source: 'youtube',
-        videoType: _videoTypeOf(navEndpoint) ??
-            _videoTypeOf(renderer['thumbnailOverlay']
+        videoType: videoTypeOf(navEndpoint) ??
+            videoTypeOf(renderer['thumbnailOverlay']
                         ?['musicItemThumbnailOverlayRenderer']?['content']
                     ?['musicPlayButtonRenderer']?['playNavigationEndpoint']),
-        artistChannel: _artistChannelOf(subtitleRuns),
+        artistChannel: artistChannelOf(subtitleRuns),
       );
 
       return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -3225,36 +3226,11 @@ class InnerTubeService {
       previewUrl: '',
       source: 'youtube',
       durationMs: durationMs,
-      videoType: _videoTypeOf(renderer['navigationEndpoint']),
-      artistChannel: _artistChannelOf(bylineRuns),
+      videoType: videoTypeOf(renderer['navigationEndpoint']),
+      artistChannel: artistChannelOf(bylineRuns),
     );
 
     return TrackMetadataEnricher.sanitizeTrack(rawTrack);
-  }
-
-  /// `musicVideoType` of a watch endpoint.
-  static String? _videoTypeOf(dynamic endpoint) {
-    final type = endpoint?['watchEndpoint']
-            ?['watchEndpointMusicSupportedConfigs']
-        ?['watchEndpointMusicConfig']?['musicVideoType'];
-    return type is String ? type : null;
-  }
-
-  /// Whether a credit line links an artist (true) or only a user's channel
-  /// (false). Null when it links neither.
-  static bool? _artistChannelOf(dynamic runs) {
-    if (runs is! List) return null;
-    bool? found;
-    for (final run in runs) {
-      final page = run?['navigationEndpoint']?['browseEndpoint']
-                  ?['browseEndpointContextSupportedConfigs']
-              ?['browseEndpointContextMusicConfig']?['pageType']
-          ?.toString();
-      if (page == null) continue;
-      if (page.contains('ARTIST')) return true;
-      if (page.contains('USER_CHANNEL')) found = false;
-    }
-    return found;
   }
 
   /// Recursively walks [root] collecting all maps matching [rendererName].

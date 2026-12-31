@@ -562,6 +562,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
               previewUrl: '',
               albumArt: i.artworkUrl,
               source: 'youtube',
+              videoType: i.videoType,
+              artistChannel: i.artistChannel,
             ))
         .toList();
 

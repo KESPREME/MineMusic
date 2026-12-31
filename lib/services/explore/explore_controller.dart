@@ -169,15 +169,22 @@ class ExploreController extends ChangeNotifier {
   /// Call only with the feed on screen and not being dragged. Starts anew when
   /// the session is another account's, or, [returning] to the feed, when it was
   /// left longer than [keepPlaceFor] ago; otherwise the place is kept.
-  Future<void> renew({Track? seed, bool returning = false}) async {
+  /// [quietly], when it is the app that came back and not the listener who
+  /// opened the feed: the new cards are there, and nothing starts to play.
+  Future<void> renew(
+      {Track? seed, bool returning = false, bool quietly = false}) async {
     if (_closed) return;
-    if (outdated) return start(seed: seed, forceNew: true);
+    if (outdated) {
+      return start(seed: seed, forceNew: true, quietly: quietly);
+    }
     if (!returning) return;
     if (_session == null) {
-      if (!_isLoading) await start(seed: seed);
+      if (!_isLoading) await start(seed: seed, quietly: quietly);
       return;
     }
-    if (_leftLongAgo) return start(seed: seed, forceNew: true);
+    if (_leftLongAgo) {
+      return start(seed: seed, forceNew: true, quietly: quietly);
+    }
     _yieldToPlayer();
   }
 
@@ -200,7 +207,8 @@ class ExploreController extends ChangeNotifier {
     if (!_disposed) super.notifyListeners();
   }
 
-  Future<void> start({Track? seed, bool forceNew = false}) async {
+  Future<void> start(
+      {Track? seed, bool forceNew = false, bool quietly = false}) async {
     // Restore (spec #122): an existing, non-exhausted session returns
     // as-is; an explicit new session request rebuilds (spec #68).
     if (_closed) return;
@@ -236,7 +244,9 @@ class ExploreController extends ChangeNotifier {
       await _memory?.load(who);
       if (run != _sessionRun) return;
       // The account changed while its songs were on the way.
-      if (who != _identity()) return await start(seed: seed, forceNew: true);
+      if (who != _identity()) {
+        return await start(seed: seed, forceNew: true, quietly: quietly);
+      }
       _session ??= ExploreSession(
         sessionId: _nextSessionId(),
         startedAt: _now(),
@@ -282,7 +292,7 @@ class ExploreController extends ChangeNotifier {
       notifyListeners();
       // Autoplay page 0 for a fresh session (page-settle semantics).
       if (_session!.items.isNotEmpty && _session!.currentIndex < 0) {
-        await settle(0);
+        await _settle(0, quietly: quietly);
       }
       _log('EXPLORE_SESSION session=${_session!.sessionId} '
           'seed=${seed?.trackName ?? 'none'} candidates=${items.length} '
@@ -299,7 +309,9 @@ class ExploreController extends ChangeNotifier {
   }
 
   /// THE hot path. Called when a page settles (never mid-drag).
-  Future<void> settle(int index) async {
+  Future<void> settle(int index) => _settle(index);
+
+  Future<void> _settle(int index, {bool quietly = false}) async {
     final s = _session;
     if (_closed || s == null || s.items.isEmpty) return;
     if (index == s.currentIndex) return; // rebuild — no restart (spec #5)
@@ -340,7 +352,7 @@ class ExploreController extends ChangeNotifier {
     final gen = ++_playbackGeneration;
     if (opening) return _maybeRefill();
 
-    if (!autoplayEnabled) {
+    if (!autoplayEnabled || quietly) {
       _log('EXPLORE_ITEM rank=$index title=${item.track.trackName} '
           'reason=${item.reason} score=${item.score.toStringAsFixed(2)} '
           'autoplay=off');
