@@ -224,7 +224,8 @@ class _EditState extends State<_Edit> {
                       decoration: field('Description'),
                     ),
                     if (widget.existing == null &&
-                        widget.initialTracks.isNotEmpty)
+                        widget.initialTracks.isNotEmpty) ...[
+                      const SizedBox(height: 12),
                       Text(
                         widget.initialTracks.length == 1
                             ? 'Starts with "${widget.initialTracks.first.trackName}"'
@@ -238,6 +239,7 @@ class _EditState extends State<_Edit> {
                                     .colorScheme
                                     .onSurfaceVariant),
                       ),
+                    ],
                   ],
                 ),
               ),
