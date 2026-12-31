@@ -1114,6 +1114,30 @@ void main() {
       expect(installerPaths, hasLength(2));
     });
 
+    test('the page and coordinator resuming together launch one installer', () async {
+      final s = await ready();
+      installResult = InstallResult.needsPermission;
+      await s.install();
+      installerPaths.clear();
+      canInstall = true;
+      installResult = InstallResult.started;
+      await Future.wait([s.refreshAfterResume(), s.refreshAfterResume()]);
+      expect(installerPaths, [s.downloadedPath]);
+      expect(s.status, UpdateStatus.installing);
+    });
+
+    test('install claims the file before a double tap or concurrent check', () async {
+      final s = await ready();
+      final first = s.install();
+      final again = s.install();
+      await s.check(force: true);
+      expect(await first, InstallResult.started);
+      expect(await again, InstallResult.unavailable);
+      expect(repo.calls, 1);
+      expect(installerPaths, [s.downloadedPath]);
+      expect(s.status, UpdateStatus.installing);
+    });
+
     test('install() works straight from needsPermission too', () async {
       installResult = InstallResult.needsPermission;
       final s = await ready();

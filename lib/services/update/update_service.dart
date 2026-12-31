@@ -778,6 +778,9 @@ class UpdateService extends ChangeNotifier {
 
   // -- installing -----------------------------------------------------------
 
+  // A resume during file or certificate checks is not a return from Android.
+  bool _installerStarted = false;
+
   /// Hands the verified APK to the system installer.
   ///
   /// [InstallResult.started]: the OS takes over; state stays
@@ -796,16 +799,9 @@ class UpdateService extends ChangeNotifier {
     final path = downloadedPath;
     if (r == null || !allowed || path == null) return InstallResult.unavailable;
 
-    if (!await File(path).exists()) {
-      // Swept away (cache cleared by the OS?). Offer the download again.
-      _verifiedPath = null;
-      _verifiedFor = null;
-      if (_disposed) return InstallResult.unavailable;
-      _state = _backToAvailable();
-      _notify();
-      return InstallResult.unavailable;
-    }
-
+    // The page and coordinator can both resume from the same permission
+    // screen. Claim the install before either can yield to the other.
+    _installerStarted = false;
     _state = _state.copyWith(
       status: UpdateStatus.installing,
       error: null,
@@ -813,6 +809,17 @@ class UpdateService extends ChangeNotifier {
       problem: null,
     );
     _notify();
+
+    final exists = await _guard(File(path).exists);
+    if (_disposed) return InstallResult.unavailable;
+    if (exists != true) {
+      // Swept away (cache cleared by the OS?). Offer the download again.
+      _verifiedPath = null;
+      _verifiedFor = null;
+      _state = _backToAvailable();
+      _notify();
+      return InstallResult.unavailable;
+    }
 
     // Asked again here: the file may be from an earlier run, and this app may
     // have been replaced since.
@@ -835,6 +842,7 @@ class UpdateService extends ChangeNotifier {
 
     switch (result) {
       case InstallResult.started:
+        _installerStarted = true;
         break;
       case InstallResult.needsPermission:
         _state = _state.copyWith(status: UpdateStatus.needsPermission);
@@ -861,7 +869,9 @@ class UpdateService extends ChangeNotifier {
     await initialize();
     if (_disposed) return;
     retryNow();
-    final s = _state.status;
+    final before = _state;
+    final s = before.status;
+    if (s == UpdateStatus.installing && !_installerStarted) return;
     if (s != UpdateStatus.installing && s != UpdateStatus.needsPermission) return;
     final r = _state.release;
 
@@ -873,7 +883,7 @@ class UpdateService extends ChangeNotifier {
     try {
       mayInstall = await _canInstallFn();
     } catch (_) {}
-    if (_disposed || _state.status != s) return;
+    if (_disposed || !identical(_state, before)) return;
 
     _installed = info;
     if (r != null && !_isNewer(r)) {
