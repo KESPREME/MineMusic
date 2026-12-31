@@ -91,6 +91,13 @@ LinearGradient immersiveScrimGradient(double strength) {
   );
 }
 
+/// Behind a name on a cover, which may have lettering of its own: a close edge
+/// round the letters, and a wide shade under them.
+const List<Shadow> kOnCoverShadows = [
+  Shadow(color: Color(0x73000000), blurRadius: 4),
+  Shadow(color: Color(0x99000000), blurRadius: 18),
+];
+
 /// How far the fade layer reaches past the photo's last row, in logical px.
 ///
 /// THE HAIRLINE: at a fractional scroll offset (the join at row 322.63) the
@@ -114,7 +121,7 @@ class ImmersiveHeader extends StatelessWidget {
     this.fadeFraction = 0.55,
     this.parallax = 0.3,
     this.topShade = 0.5,
-    this.titleScrim = 0.2,
+    this.titleScrim = 0.32,
     this.palette,
   });
 

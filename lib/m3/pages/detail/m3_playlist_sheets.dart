@@ -223,6 +223,21 @@ class _EditState extends State<_Edit> {
                       textCapitalization: TextCapitalization.sentences,
                       decoration: field('Description'),
                     ),
+                    if (widget.existing == null &&
+                        widget.initialTracks.isNotEmpty)
+                      Text(
+                        widget.initialTracks.length == 1
+                            ? 'Starts with "${widget.initialTracks.first.trackName}"'
+                            : 'Starts with ${widget.initialTracks.length} songs',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodyMedium!
+                            .copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant),
+                      ),
                   ],
                 ),
               ),

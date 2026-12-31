@@ -268,6 +268,12 @@ void main() {
         await settle();
         expect(find.text(label), findsOneWidget);
       }
+      // The times are those of the thumb, in both looks.
+      final at = _length * ((120 - (materialYou ? 2 : 0)) / width);
+      expect(
+          find.text('${at.inMinutes}:'
+              '${(at.inSeconds % 60).toString().padLeft(2, '0')}'),
+          findsWidgets);
       // Back at the bar it is said no longer.
       final rect = tester.getRect(bar);
       await gesture.moveTo(Offset(rect.left + 120, rect.center.dy));

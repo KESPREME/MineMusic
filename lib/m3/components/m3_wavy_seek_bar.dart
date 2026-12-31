@@ -41,6 +41,7 @@ class M3WavySeekBar extends StatefulWidget {
     this.onSeekEnd,
     this.onSeekCancel,
     this.onSpeedChanged,
+    this.onScrub,
     this.markAt,
     this.handover,
     this.semanticLabel = 'Seek',
@@ -70,6 +71,9 @@ class M3WavySeekBar extends StatefulWidget {
 
   /// The drag's speed, for the player to name. Back to full when it ends.
   final ValueChanged<SeekSpeed>? onSpeedChanged;
+
+  /// Where a drag is, for times beside the bar. Null when it is over.
+  final ValueChanged<Duration?>? onScrub;
 
   /// Where AutoMix will leave this song.
   final Duration? markAt;
@@ -237,6 +241,10 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
       _carried = false;
     }
     if (!_enabled) {
+      if (_scrub != null) {
+        final say = widget.onScrub;
+        WidgetsBinding.instance.addPostFrameCallback((_) => say?.call(null));
+      }
       _scrub = null;
       _touched = false;
       // Not from inside a build: the listener may rebuild a neighbour.
@@ -441,6 +449,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
   }
 
   void _scrubbed() {
+    widget.onScrub?.call(_scrub);
     _seconds.value = _now.inSeconds;
     _sync();
     _repaint.poke();

@@ -61,9 +61,11 @@ class M3PlayerSeek extends StatefulWidget {
 
 class _M3PlayerSeekState extends State<M3PlayerSeek> {
   final ValueNotifier<SeekSpeed> _speed = ValueNotifier(SeekSpeed.full);
+  final ValueNotifier<Duration?> _scrub = ValueNotifier(null);
 
   @override
   void dispose() {
+    _scrub.dispose();
     _speed.dispose();
     super.dispose();
   }
@@ -81,6 +83,7 @@ class _M3PlayerSeekState extends State<M3PlayerSeek> {
           child: _Times(
             provider: provider,
             position: widget.position,
+            scrub: _scrub,
             duration: widget.duration,
             speed: _speed,
           ),
@@ -115,6 +118,7 @@ class _M3PlayerSeekState extends State<M3PlayerSeek> {
                     : null,
                 onSeekEnd: widget.onSeek,
                 onSpeedChanged: (speed) => _speed.value = speed,
+                onScrub: (at) => _scrub.value = at,
               ),
             ),
           ),
@@ -124,17 +128,20 @@ class _M3PlayerSeekState extends State<M3PlayerSeek> {
   }
 }
 
-/// Elapsed at the start, remaining at the end. Rebuilds once a second.
+/// Elapsed at the start, remaining at the end: of the song, or of where a drag
+/// would take it. Rebuilds once a second.
 class _Times extends StatefulWidget {
   const _Times({
     required this.provider,
     required this.position,
+    required this.scrub,
     required this.duration,
     required this.speed,
   });
 
   final MusicProvider provider;
   final ValueNotifier<Duration> position;
+  final ValueNotifier<Duration?> scrub;
   final Duration duration;
   final ValueListenable<SeekSpeed> speed;
 
@@ -143,28 +150,31 @@ class _Times extends StatefulWidget {
 }
 
 class _TimesState extends State<_Times> {
-  late int _second = widget.position.value.inSeconds;
+  int get _now => (widget.scrub.value ?? widget.position.value).inSeconds;
+  late int _second = _now;
 
   @override
   void initState() {
     super.initState();
     widget.position.addListener(_onPosition);
+    widget.scrub.addListener(_onPosition);
   }
 
   @override
   void didUpdateWidget(_Times old) {
     super.didUpdateWidget(old);
-    _second = widget.position.value.inSeconds;
+    _second = _now;
   }
 
   @override
   void dispose() {
     widget.position.removeListener(_onPosition);
+    widget.scrub.removeListener(_onPosition);
     super.dispose();
   }
 
   void _onPosition() {
-    final second = widget.position.value.inSeconds;
+    final second = _now;
     if (second != _second) setState(() => _second = second);
   }
 

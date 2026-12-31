@@ -317,7 +317,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.7,
                 height: 1.1,
-                shadows: const [Shadow(color: Color(0x66000000), blurRadius: 14)],
+                shadows: kOnCoverShadows,
               ),
             ),
           ),
