@@ -312,6 +312,9 @@ class CollectionNavBar extends StatelessWidget {
   /// Scroll offset at which the small title starts to arrive.
   final double titleAppearsAt;
 
+  /// What it takes below the status bar.
+  static const double height = 8 + 48 + 10;
+
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -321,7 +324,7 @@ class CollectionNavBar extends StatelessWidget {
         final offset = scroll.hasClients ? scroll.offset : 0.0;
         final scrim = (offset / 60).clamp(0.0, 1.0);
         final titleIn = ((offset - titleAppearsAt) / 50).clamp(0.0, 1.0);
-        final bar = topInset + 8 + 48 + 10;
+        final bar = topInset + height;
         // The backing holds nearly black behind the clock, the back button and
         // the title, then melts away below the bar: no edge for a row to be
         // sliced on.

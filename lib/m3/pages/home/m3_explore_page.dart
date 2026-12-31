@@ -9,6 +9,7 @@ import '../../../presentation/home/home_collections.dart';
 import '../../../providers/music_provider.dart';
 import '../../../utils/read_signature.dart';
 import '../../../widgets/picture_flight.dart';
+import '../../../widgets/receding_stack.dart';
 import '../../../widgets/themed_all_artists_screen.dart';
 import '../../../widgets/themed_all_genres_screen.dart';
 import '../../../widgets/themed_trending_now_screen.dart';
@@ -19,6 +20,7 @@ import '../../components/m3_press.dart';
 import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_artist_sheet.dart' show m3PrimaryArtist;
 import '../../tokens/m3_corners.dart';
+import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
 import '../library/m3_collection_sheet.dart';
@@ -101,8 +103,28 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
     if (mounted) setState(() => _loading = false);
   }
 
-  Widget _releases(List<Track> releases) =>
-      _Releases(key: const ValueKey('releases'), releases: releases);
+  Widget _releases(List<Track> releases, Widget? charts) => _Releases(
+      key: const ValueKey('releases'), releases: releases, charts: charts);
+
+  Widget _charts(MusicProvider music, List<Track> trending) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          M3SectionHeading(
+            'Charts',
+            subtitle: 'Trending now',
+            onAction: () => m3OpenOnce(() => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => const ThemedTrendingNowScreen()))),
+          ),
+          M3FadeIn(
+            child: M3SongRows.box(
+              tracks: trending.take(_chartRows).toList(),
+              onPlay: (i) =>
+                  music.playTrack(trending[i], playlistTracks: trending),
+            ),
+          ),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -164,28 +186,12 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
           ),
         ));
       }
+      // The charts come with the releases, to slide over their artwork.
+      final charts = trending.isEmpty ? null : _charts(music, trending);
       if (releases.isNotEmpty) {
-        slivers.add(SliverToBoxAdapter(child: _releases(releases)));
-      }
-      if (trending.isNotEmpty) {
-        slivers.addAll([
-          SliverToBoxAdapter(
-            child: M3SectionHeading(
-              'Charts',
-              subtitle: 'Trending now',
-              onAction: () => m3OpenOnce(() => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                      builder: (_) => const ThemedTrendingNowScreen()))),
-            ),
-          ),
-          M3FadeIn.sliver(
-            child: M3SongRows(
-              tracks: trending.take(_chartRows).toList(),
-              onPlay: (i) =>
-                  music.playTrack(trending[i], playlistTracks: trending),
-            ),
-          ),
-        ]);
+        slivers.add(SliverToBoxAdapter(child: _releases(releases, charts)));
+      } else if (charts != null) {
+        slivers.add(SliverToBoxAdapter(child: charts));
       }
       if (_moods.isNotEmpty) {
         slivers.addAll([
@@ -293,9 +299,12 @@ class _Discover extends StatelessWidget {
 }
 /// New albums and singles, side by side.
 class _Releases extends StatefulWidget {
-  const _Releases({super.key, required this.releases});
+  const _Releases({super.key, required this.releases, this.charts});
 
   final List<Track> releases;
+
+  /// What follows, on a surface of its own that comes over the artwork.
+  final Widget? charts;
 
   @override
   State<_Releases> createState() => _ReleasesState();
@@ -382,52 +391,70 @@ class _ReleasesState extends State<_Releases> {
   @override
   Widget build(BuildContext context) {
     final releases = widget.releases;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return RecedingStack(
+      inset: 8,
+      enabled: !M3Motion.of(context).reduced,
       children: [
         const M3SectionHeading('New releases'),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
-          child: M3Carousel(
-            // Cards of one size, so that every release shows its name.
-            layout: M3CarouselLayout.uncontained,
-            itemExtent: 168,
-            height: 184,
-            itemCount: releases.length,
-            semanticLabel: (i) =>
-                '${releases[i].trackName}, ${releases[i].artistName}',
-            onTap: (i) => _open(releases[i]),
-            onLongPress: (i) => _hold(releases[i]),
-            itemBuilder: (context, i) {
-              final t = releases[i];
-              final art = _art(t);
-              if (_isSong(t)) return art;
-              return M3Open(
-                key: _keys.putIfAbsent(t.id, GlobalKey<M3OpenState>.new),
-                page: (_) => m3CollectionPage(t.id,
-                    title: t.trackName,
-                    image: t.albumArtUrl,
-                    artist: t.artistName),
-                picture: (_) => _art(t),
-                cover: t.albumArtUrl,
-                away: _awayOf(t),
-                caption: (context) => Padding(
-                  padding: const EdgeInsets.all(kM3CarouselLabelInset),
-                  child: Align(
-                    alignment: AlignmentDirectional.bottomStart,
-                    child: _label(context, t),
+        Recede(
+          scale: .945,
+          opacity: .65,
+          lag: .12,
+          reach: M3Corners.extraLarge,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
+            child: M3Carousel(
+              // Cards of one size, so that every release shows its name.
+              layout: M3CarouselLayout.uncontained,
+              itemExtent: 168,
+              height: 184,
+              itemCount: releases.length,
+              semanticLabel: (i) =>
+                  '${releases[i].trackName}, ${releases[i].artistName}',
+              onTap: (i) => _open(releases[i]),
+              onLongPress: (i) => _hold(releases[i]),
+              itemBuilder: (context, i) {
+                final t = releases[i];
+                final art = _art(t);
+                if (_isSong(t)) return art;
+                return M3Open(
+                  key: _keys.putIfAbsent(t.id, GlobalKey<M3OpenState>.new),
+                  page: (_) => m3CollectionPage(t.id,
+                      title: t.trackName,
+                      image: t.albumArtUrl,
+                      artist: t.artistName),
+                  picture: (_) => _art(t),
+                  cover: t.albumArtUrl,
+                  away: _awayOf(t),
+                  caption: (context) => Padding(
+                    padding: const EdgeInsets.all(kM3CarouselLabelInset),
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: _label(context, t),
+                    ),
                   ),
+                  corner: M3Corners.extraLarge,
+                  builder: (context, open) => art,
+                );
+              },
+              labelBuilder: (context, i) => ScrollsAway(
+                child: PictureCaption(
+                  away: _awayOf(releases[i]),
+                  child: _label(context, releases[i]),
                 ),
-                corner: M3Corners.extraLarge,
-                builder: (context, open) => art,
-              );
-            },
-            labelBuilder: (context, i) => PictureCaption(
-              away: _awayOf(releases[i]),
-              child: _label(context, releases[i]),
+              ),
             ),
           ),
         ),
+        if (widget.charts case final charts?)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surface,
+              borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(M3Corners.extraLarge)),
+            ),
+            child: charts,
+          ),
       ],
     );
   }

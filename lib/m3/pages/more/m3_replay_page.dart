@@ -21,9 +21,11 @@ import '../../components/m3_snack.dart';
 import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_corners.dart';
+import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
 import '../../../widgets/picture_flight.dart';
+import '../../../widgets/receding_stack.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_replay_story_page.dart';
@@ -140,7 +142,20 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
         onChanged: (v) => setState(() => _period = v.first),
       )),
       box(const SizedBox(height: 16)),
-      box(_Cards(key: ValueKey(_period), faces: ReplayFace.of(s))),
+      // Before the cards: they are a screen and more to scroll by.
+      if (!s.isEmpty)
+        box(Center(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: M3Button(
+              label: 'Play your Replay',
+              icon: Icons.play_arrow_rounded,
+              size: M3ButtonSize.medium,
+              onPressed: () => openM3ReplayStory(context, s),
+            ),
+          ),
+        )),
+      box(_Cards(faces: ReplayFace.of(s))),
       if (s.isEmpty)
         box(SizedBox(
           height: 360,
@@ -155,17 +170,6 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
           ),
         ))
       else ...[
-        box(Center(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: M3Button(
-              label: 'Play your Replay',
-              icon: Icons.play_arrow_rounded,
-              size: M3ButtonSize.medium,
-              onPressed: () => openM3ReplayStory(context, s),
-            ),
-          ),
-        )),
         if (songs.isNotEmpty) ...[
           box(M3SectionHeading('Top songs',
               actionLabel: 'Play', onAction: () => play(0))),
@@ -322,24 +326,12 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
   }
 }
 
-/// One card per thing worth saying, swiped.
-class _Cards extends StatefulWidget {
-  const _Cards({super.key, required this.faces});
+/// One card per thing worth saying, one under the other. The card at the top
+/// holds under the bar and goes back while the next comes over it.
+class _Cards extends StatelessWidget {
+  const _Cards({required this.faces});
 
   final List<ReplayFace> faces;
-
-  @override
-  State<_Cards> createState() => _CardsState();
-}
-
-class _CardsState extends State<_Cards> {
-  final PageController _pages = PageController(viewportFraction: 0.86);
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -352,54 +344,59 @@ class _CardsState extends State<_Cards> {
       (scheme.surfaceContainerHighest, scheme.onSurface),
     ];
     final grow = MediaQuery.textScalerOf(context).scale(16) / 16;
-    return SizedBox(
-      height: 184 * grow,
-      child: PageView.builder(
-        controller: _pages,
-        itemCount: widget.faces.length,
-        itemBuilder: (context, i) {
-          final face = widget.faces[i];
-          final (fill, ink) = tones[i % tones.length];
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: MergeSemantics(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: fill,
-                  borderRadius:
-                      BorderRadius.circular(M3Corners.extraLargeIncreased),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('${face.label[0].toUpperCase()}'
-                          '${face.label.substring(1).toLowerCase()}',
-                          style:
-                              type.baseline.labelLarge!.copyWith(color: ink)),
-                      Text(
-                        face.headline,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: (face.isNumber
-                                ? type.emphasized.displayMedium!
-                                : type.emphasized.headlineMedium!)
-                            .copyWith(color: ink),
-                      ),
-                      Text(face.meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style:
-                              type.baseline.bodyMedium!.copyWith(color: ink)),
-                    ],
+
+    Widget card(int i) {
+      final face = faces[i];
+      final (fill, ink) = tones[i % tones.length];
+      return SizedBox(
+        height: 184 * grow,
+        child: MergeSemantics(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius:
+                  BorderRadius.circular(M3Corners.extraLargeIncreased),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                      '${face.label[0].toUpperCase()}'
+                      '${face.label.substring(1).toLowerCase()}',
+                      style: type.baseline.labelLarge!.copyWith(color: ink)),
+                  Text(
+                    face.headline,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: (face.isNumber
+                            ? type.emphasized.displayMedium!
+                            : type.emphasized.headlineMedium!)
+                        .copyWith(color: ink),
                   ),
-                ),
+                  Text(face.meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.baseline.bodyMedium!.copyWith(color: ink)),
+                ],
               ),
             ),
-          );
-        },
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
+      child: RecedingStack(
+        gap: 12,
+        inset: 8,
+        enabled: !M3Motion.of(context).reduced,
+        children: [
+          for (var i = 0; i < faces.length; i++) Recede(child: card(i)),
+        ],
       ),
     );
   }

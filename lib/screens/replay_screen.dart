@@ -231,6 +231,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
                         child: _ReplayBody(
                           key: ValueKey(_period),
                           summary: s,
+                          holdAt: top + CollectionNavBar.height + 4,
                           onPlayStory: () => ReplayStoryScreen.open(context, s),
                           onSave: () => _saveTopSongs(s),
                           onShare: () => SharePlus.instance
@@ -318,9 +319,13 @@ class _ReplayBody extends StatelessWidget {
     required this.onPlayStory,
     required this.onShare,
     required this.onSave,
+    required this.holdAt,
   });
 
   final ReplaySummary summary;
+
+  /// Where a card holds, under the bar.
+  final double holdAt;
   final VoidCallback onPlayStory;
   final VoidCallback onShare;
   final VoidCallback onSave;
@@ -332,7 +337,14 @@ class _ReplayBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ReplayCardCarousel(summary: s, horizontalPadding: 22),
+        // Before the cards: they are a screen and more to scroll by.
+        if (!s.isEmpty)
+          _ActionRow(
+            icon: Icons.play_arrow_rounded,
+            label: 'Play your Replay',
+            onTap: onPlayStory,
+          ),
+        ReplayCardStack(summary: s, inset: holdAt),
         if (s.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
@@ -346,11 +358,6 @@ class _ReplayBody extends StatelessWidget {
             ),
           )
         else ...[
-          _ActionRow(
-            icon: Icons.play_arrow_rounded,
-            label: 'Play your Replay',
-            onTap: onPlayStory,
-          ),
           if (songs.isNotEmpty)
             _Section(
               title: 'Top songs',

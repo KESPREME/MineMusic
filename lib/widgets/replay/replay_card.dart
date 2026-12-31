@@ -13,6 +13,8 @@
 // (ListeningStats -> ReplaySummary). A face with nothing true to say is not
 // shown: a new listener sees the minutes card alone, with an honest empty state.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/app_font.dart';
@@ -21,6 +23,7 @@ import '../../services/auth_service.dart';
 import '../../services/replay/replay_summary.dart';
 import '../home_sections.dart' show PressableScale;
 import '../baked_shadow.dart';
+import '../receding_stack.dart';
 
 /// Design tokens shared by every Replay surface.
 abstract final class ReplayStyle {
@@ -364,6 +367,76 @@ class _CountUp extends StatelessWidget {
   }
 }
 
+/// What a screen reader is told of one card.
+String _spoken(ReplayFace face, bool empty) => empty
+    ? 'Replay. Nothing listened yet'
+    : 'Replay. ${face.label.toLowerCase()}: ${face.headline}. ${face.meta}';
+
+/// The faces one under the other in the page's own scroll. The card at the top
+/// holds at [inset] and goes back while the next comes over it.
+class ReplayCardStack extends StatelessWidget {
+  const ReplayCardStack({
+    super.key,
+    required this.summary,
+    required this.inset,
+    this.horizontalPadding = 22,
+  });
+
+  final ReplaySummary summary;
+
+  /// Below the top of the scroll view, clear of the bar over it.
+  final double inset;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final faces = ReplayFace.of(summary);
+    final empty = summary.isEmpty;
+    final holder = replayHolderName();
+    final since = memberSinceLabel(summary.memberSince);
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 0.8;
+    // Half the screen at most, or a wide one makes cards taller than itself.
+    final most = math.max(
+        200 * (1 + textGrowth), MediaQuery.sizeOf(context).height * .5);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          horizontalPadding, 4, horizontalPadding, 20),
+      child: RecedingStack(
+        gap: 14,
+        inset: inset,
+        children: [
+          for (var i = 0; i < faces.length; i++)
+            Recede(
+              child: LayoutBuilder(
+                builder: (context, box) => SizedBox(
+                  height: math.min(
+                      most,
+                      box.maxWidth *
+                          ReplayStyle.cardAspect *
+                          (1 + textGrowth)),
+                  child: Semantics(
+                    label: _spoken(faces[i], empty),
+                    excludeSemantics: true,
+                    child: PressableScale(
+                      child: ReplayCard(
+                        face: faces[i],
+                        holder: holder,
+                        memberSince: since,
+                        empty: empty && i == 0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The swipeable wallet of faces.
 class ReplayCardCarousel extends StatefulWidget {
   const ReplayCardCarousel({
@@ -409,9 +482,7 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
     Widget buildCard(BuildContext context, int i) {
           return Semantics(
             button: widget.onTap != null,
-            label: empty
-                ? 'Replay. Nothing listened yet'
-                : 'Replay. ${faces[i].label.toLowerCase()}: ${faces[i].headline}. ${faces[i].meta}',
+            label: _spoken(faces[i], empty),
             excludeSemantics: true,
             child: PressableScale(
               onTap: widget.onTap,

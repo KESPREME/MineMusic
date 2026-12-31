@@ -349,11 +349,9 @@ void main() {
     testWidgets('lays out on a small phone without overflow', (tester) async {
       await pump(tester, size: const Size(360, 2600));
       expect(tester.takeException(), isNull);
-      // Swipe the card wallet to the top-song face.
-      await tester.drag(find.byType(PageView), const Offset(-300, 0));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(tester.takeException(), isNull);
+      // Every face is on the page, one under the other.
       expect(find.text('TOP SONG'), findsOneWidget);
+      expect(find.text('TOP ALBUM'), findsOneWidget);
     });
 
     testWidgets('Play plays the top songs in order', (tester) async {

@@ -25,8 +25,21 @@ class M3SongRows extends StatelessWidget {
     this.endAction,
     this.selected,
     this.onSelect,
-  });
+  }) : boxed = false;
 
+  /// The same rows as a box, all of them built: for a few, where a sliver
+  /// cannot go.
+  const M3SongRows.box({super.key, required this.tracks, this.onPlay})
+      : playlistId = null,
+        origin = SongSheetOrigin.auto,
+        subtitle = null,
+        leading = null,
+        endAction = null,
+        selected = null,
+        onSelect = null,
+        boxed = true;
+
+  final bool boxed;
   final List<Track> tracks;
 
   /// Plays the list from this place by itself.
@@ -48,16 +61,26 @@ class M3SongRows extends StatelessWidget {
   final ValueChanged<Track>? onSelect;
 
   @override
-  Widget build(BuildContext context) => SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
-        sliver: M3RowGroup.sliver(
-          itemCount: tracks.length,
-          // Keyed where rows can leave, so that the next one does not take
-          // on the swipe of the one gone.
-          itemBuilder: (context, i) => _SongRow(this, tracks[i], i,
-              key: endAction == null ? null : ValueKey(tracks[i].id)),
-        ),
+  Widget build(BuildContext context) {
+    // Keyed where rows can leave, so that the next one does not take on the
+    // swipe of the one gone.
+    Widget row(BuildContext context, int i) => _SongRow(this, tracks[i], i,
+        key: endAction == null ? null : ValueKey(tracks[i].id));
+    const sides = EdgeInsets.symmetric(horizontal: kM3PageSide);
+    if (boxed) {
+      return Padding(
+        padding: sides,
+        child: M3RowGroup(children: [
+          for (var i = 0; i < tracks.length; i++) row(context, i),
+        ]),
       );
+    }
+    return SliverPadding(
+      padding: sides,
+      sliver:
+          M3RowGroup.sliver(itemCount: tracks.length, itemBuilder: row),
+    );
+  }
 }
 
 class _SongRow extends StatelessWidget {
