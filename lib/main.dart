@@ -19,6 +19,7 @@ import 'package:video_player_win/video_player_win.dart';
 import 'core/navigation/root_navigator.dart';
 import 'core/navigation/search_stage.dart';
 import 'core/navigation/shell_back.dart';
+import 'core/navigation/tab_scroll.dart';
 import 'core/perf_trace.dart';
 import 'providers/lyrics_hiding.dart';
 import 'providers/mini_player_visibility.dart';
@@ -535,6 +536,13 @@ class _MainScreenState extends State<MainScreen> {
   /// may outlive the next.
   final ValueNotifier<int> _searchEntry = ValueNotifier(0);
 
+  /// What each tab scrolls, in the tabs' order.
+  final List<TabScroll> _scrolls = List.generate(3, (_) => TabScroll());
+  final BarTap _barTap = BarTap();
+
+  /// Counts the taps on the tab already shown: the bar unfolds on each.
+  int _retaps = 0;
+
   /// Search is open, but behind a page.
   bool get _searchAway => _searchSuspended || _searchStage.covered.value;
 
@@ -585,6 +593,31 @@ class _MainScreenState extends State<MainScreen> {
     super.dispose();
   }
 
+  /// A tap on the bar. On the tab already shown, with nothing open over it,
+  /// the page goes back to its top.
+  void _onTabTapped(int index) {
+    final again = index == _currentIndex && _nothingOverTab;
+    _onItemTapped(index);
+    if (again) _barTap.run(_backToTop);
+  }
+
+  bool get _nothingOverTab =>
+      !_searchMode && !(mainNavigatorKey.currentState?.canPop() ?? false);
+
+  void _backToTop() {
+    if (!mounted) return;
+    setState(() => _retaps++);
+    _minimizeController.expand();
+    // Glass's Explore is a feed that plays the card it rests on: taking it to
+    // the first one would start a song.
+    if (_currentIndex == 1 && !context.read<ThemeProvider>().isMaterialYou) {
+      return;
+    }
+    _scrolls[_currentIndex].toTop(context);
+  }
+
+  /// Shows [index] over whatever is open: for back, and for pages that send
+  /// the listener to a tab.
   void _onItemTapped(int index) {
     // Before the pages go: search must not come back as they leave.
     if (_searchMode) _exitSearch();
@@ -849,13 +882,18 @@ class _MainScreenState extends State<MainScreen> {
           // The nav bar (and the pill it hosts) is painted over the shell's
           // navigator, so a sheet opened from a tab could never cover it.
           child: StepAsideForModals(
-          child: ThemedNavBar(
+          child: _barTap.watch(ThemedNavBar(
                   currentIndex: _currentIndex,
-                  onTap: _onItemTapped,
+                  onTap: _onTabTapped,
                   searchMode: searchShown,
                   searchLit: _searchMode && _searchAway,
                   minimizeController: hasMiniPlayer ? _minimizeController : null,
-                  onMinimizedTabTap: _minimizeController.expand,
+                  // Unfolds, and as a tap on the tab: with a page open
+                  // over it, only unfolds.
+                  onMinimizedTabTap: () {
+                    _minimizeController.expand();
+                    if (_nothingOverTab) _barTap.run(_backToTop);
+                  },
                   onExpandPlayer: () =>
                       Provider.of<MusicProvider>(context, listen: false)
                           .setPlayerExpanded(true),
@@ -884,7 +922,7 @@ class _MainScreenState extends State<MainScreen> {
                     BottomNavigationBarItem(icon: Icon(Icons.explore_outlined), activeIcon: Icon(Icons.explore_rounded), label: 'Explore'),
                     BottomNavigationBarItem(icon: Icon(Icons.library_music_outlined), activeIcon: Icon(Icons.library_music_rounded), label: 'Library'),
                   ],
-                ),
+                )),
           ),
         ),
       ),
@@ -923,19 +961,20 @@ class _MainScreenState extends State<MainScreen> {
                         children: [
                           TickerMode(
                             enabled: state.index == 0,
-                            child: const ThemedHomeScreen(),
+                            child:
+                                _scrolls[0].watch(const ThemedHomeScreen()),
                           ),
                           TickerMode(
                             enabled: state.index == 1 && !state.searchMode,
-                            child: ThemedExploreScreen(
+                            child: _scrolls[1].watch(ThemedExploreScreen(
                               isActive: state.index == 1 && !state.searchMode,
-                            ),
+                            )),
                           ),
                           TickerMode(
                             enabled: state.index == 2,
-                            child: ThemedLibraryScreen(
+                            child: _scrolls[2].watch(ThemedLibraryScreen(
                               isActive: state.index == 2,
-                            ),
+                            )),
                           ),
                         ],
                       ),
@@ -1002,7 +1041,7 @@ class _MainScreenState extends State<MainScreen> {
 
   Widget _m3Shell(bool hasMiniPlayer, bool offersNowPlaying, Widget pages) =>
       M3BottomStack(
-        resetOn: (_currentIndex, _searchMode),
+        resetOn: (_currentIndex, _searchMode, _retaps),
         mini: hasMiniPlayer
             ? const StepAsideForModals(
                 child: M3MiniOverBar(child: M3MiniBar()))
@@ -1011,7 +1050,7 @@ class _MainScreenState extends State<MainScreen> {
           child: StepAsideForModals(
             child: M3NavBar(
               selectedIndex: _currentIndex,
-              onSelected: _onItemTapped,
+              onSelected: _onTabTapped,
               onSearch: _enterSearch,
               searching: _searchMode,
               nowPlaying: offersNowPlaying ? const M3NowPlayingButton() : null,
