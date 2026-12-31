@@ -248,6 +248,8 @@ class M3PlayerLayout {
     // Kept between the volume's tall handle and the switch under it.
     final low = wide ? 0.0 : math.min(spare, 12.0);
     spare -= low;
+    // Half over the cover and half under it, or a title of two lines touches it.
+    spare -= wide ? 0.0 : math.min(spare, 20.0);
     if (!wide) {
       final grow = math.max(0.0, math.min(spare, width - 48 - coverSide));
       coverSide += grow;

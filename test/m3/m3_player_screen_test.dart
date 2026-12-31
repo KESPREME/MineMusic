@@ -12,6 +12,7 @@ import 'package:music_streaming_app/m3/player/m3_album_scope.dart';
 import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_view.dart';
 import 'package:music_streaming_app/m3/player/m3_lyrics_controls.dart';
+import 'package:music_streaming_app/m3/player/m3_player_layout.dart';
 import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
 import 'package:music_streaming_app/m3/player/m3_player_deck.dart';
 import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
@@ -282,6 +283,15 @@ void main() {
       expect(side[2], greaterThan(rest[2] * 1.1));
       expect(side[1], lessThan(rest[1] - 3));
       semantics.dispose();
+    });
+
+    test('a title of two lines keeps clear of the cover', () {
+      for (final size in const [Size(412, 840), Size(393, 780)]) {
+        final layout = M3PlayerLayout(
+            size: size, scaler: TextScaler.noScaling, hasVolume: true);
+        expect(layout.names.top - layout.cover.bottom, greaterThanOrEqualTo(9),
+            reason: '$size');
+      }
     });
 
     testWidgets('the press layer is painted with the container it lies on',
