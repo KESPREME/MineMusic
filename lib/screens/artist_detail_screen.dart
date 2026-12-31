@@ -407,12 +407,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
           TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: 1),
             duration: Motion.resolve(context, Motion.emphasized),
-            builder: (context, t, _) => Image(
+            // Not the picture's own opacity: that repaints only by itself
+            // while it is one and the same animation.
+            builder: (context, t, child) => Opacity(opacity: t, child: child),
+            child: Image(
               key: const ValueKey('artist_art_photo'),
               image: apple,
               fit: BoxFit.cover,
               alignment: _crop,
-              opacity: AlwaysStoppedAnimation(t),
               gaplessPlayback: true,
               excludeFromSemantics: true,
             ),
@@ -472,15 +474,17 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
               alignment: Alignment.bottomCenter,
               children: [
                 if (t < 1) Opacity(opacity: 1 - t, child: lettering),
-                Image(
-                  key: const ValueKey('artist_logo'),
-                  image: logo,
-                  width: height * aspect,
-                  height: height,
-                  fit: BoxFit.contain,
-                  opacity: AlwaysStoppedAnimation(t),
-                  gaplessPlayback: true,
-                  excludeFromSemantics: true,
+                Opacity(
+                  opacity: t,
+                  child: Image(
+                    key: const ValueKey('artist_logo'),
+                    image: logo,
+                    width: height * aspect,
+                    height: height,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    excludeFromSemantics: true,
+                  ),
                 ),
               ],
             ),

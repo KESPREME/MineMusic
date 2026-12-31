@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_artist_page.dart';
@@ -77,6 +78,8 @@ ArtistDetailData _data({String hero = '', List<DetailShelf>? shelves}) =>
 const _m3 = M3ArtistPage(artistId: 'UCx', artistName: 'Nova');
 const _glass = ArtistDetailScreen(artistId: 'UCx', artistName: 'Nova');
 
+const Color _portrait = Color(0xFF304050);
+
 final _photo = find.byKey(const ValueKey('artist_art_photo'));
 final _logo = find.byKey(const ValueKey('artist_logo'));
 final _name = find.byKey(const ValueKey('artist_name'));
@@ -102,7 +105,7 @@ void main() {
     await ready.future
         .timeout(const Duration(seconds: 20), onTimeout: () {});
     debugPrint = original;
-    portrait = await _png(90, 60, const Color(0xFF304050));
+    portrait = await _png(90, 60, _portrait);
     white = await _png(80, 20, const Color(0xFFFFFFFF));
     black = await _png(80, 20, const Color(0xFF000000));
   });
@@ -185,6 +188,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
   }
 
+  /// The colour on screen a little above the middle of [picture].
+  Future<Color> painted(WidgetTester tester, Finder picture) async {
+    RenderObject boundary = tester.renderObject(picture);
+    while (boundary is! RenderRepaintBoundary) {
+      boundary = boundary.parent!;
+    }
+    final layer = boundary;
+    final box = tester.renderObject<RenderBox>(picture);
+    final at = box.localToGlobal(
+        Offset(box.size.width / 2, box.size.height * .4),
+        ancestor: layer);
+    return (await tester.runAsync(() async {
+      final image = await layer.toImage();
+      final data = (await image.toByteData())!;
+      final i = (at.dy.round() * image.width + at.dx.round()) * 4;
+      image.dispose();
+      return Color.fromARGB(data.getUint8(i + 3), data.getUint8(i),
+          data.getUint8(i + 1), data.getUint8(i + 2));
+    }))!;
+  }
+
   /// Takes the page down and lets its timers run out.
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
@@ -214,6 +238,12 @@ void main() {
           isSemantics(isHeader: true));
       expect(apple.lookups, ['1']);
       expect(tester.takeException(), isNull);
+      // What is painted, not what is asked for: the fade once stood still
+      // half way, with both photos to be seen.
+      final seen = await painted(tester, _photo);
+      expect((seen.r - _portrait.r).abs(), lessThan(.04), reason: '$seen');
+      expect((seen.g - _portrait.g).abs(), lessThan(.04), reason: '$seen');
+      expect((seen.b - _portrait.b).abs(), lessThan(.04), reason: '$seen');
       handle.dispose();
       await close(tester);
     });
@@ -283,7 +313,13 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
       }
-      expect(tester.widget<Image>(_photo).opacity!.value, 1);
+      expect(
+          tester
+              .widget<Opacity>(find
+                  .ancestor(of: _photo, matching: find.byType(Opacity))
+                  .first)
+              .opacity,
+          1);
       await close(tester);
     });
 

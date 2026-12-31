@@ -423,13 +423,17 @@ class _ApplePhoto extends StatelessWidget {
         spring: (m) => m.effectsDefault,
         builder: (context, t, _) => photo == null || t <= 0
             ? const SizedBox.shrink()
-            : Image(
-                key: const ValueKey('artist_art_photo'),
-                image: photo!,
-                fit: BoxFit.cover,
-                opacity: AlwaysStoppedAnimation(t.clamp(0.0, 1.0)),
-                gaplessPlayback: true,
-                excludeFromSemantics: true,
+            // Not the picture's own opacity: that repaints only by itself
+            // while it is one and the same animation.
+            : Opacity(
+                opacity: t.clamp(0.0, 1.0),
+                child: Image(
+                  key: const ValueKey('artist_art_photo'),
+                  image: photo!,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  excludeFromSemantics: true,
+                ),
               ),
       );
 }
@@ -519,15 +523,17 @@ class _ArtistName extends StatelessWidget {
                             ),
                           ),
                         if (logo != null)
-                          Image(
-                            key: const ValueKey('artist_logo'),
-                            image: logo,
-                            width: height * aspect,
-                            height: height,
-                            fit: BoxFit.contain,
-                            opacity: AlwaysStoppedAnimation(shown),
-                            gaplessPlayback: true,
-                            excludeFromSemantics: true,
+                          Opacity(
+                            opacity: shown,
+                            child: Image(
+                              key: const ValueKey('artist_logo'),
+                              image: logo,
+                              width: height * aspect,
+                              height: height,
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                              excludeFromSemantics: true,
+                            ),
                           ),
                       ],
                     ),
