@@ -1923,11 +1923,9 @@ for (final track in releases)
         final played = _audioService.onPositionChanged
             .map(_presentPosition)
             .listen(out.addSync, onError: out.addErrorSync);
-        final placed = _placed.stream.listen(out.addSync);
-        out.onCancel = () {
-          unawaited(played.cancel());
-          unawaited(placed.cancel());
-        };
+        final placed =
+            _placed.stream.listen(out.addSync, onDone: out.closeSync);
+        out.onCancel = () => Future.wait([played.cancel(), placed.cancel()]);
       }, isBroadcast: true);
   final StreamController<Duration> _placed = StreamController.broadcast();
 
@@ -4937,10 +4935,11 @@ for (final track in releases)
           // the window first would cost first-audio latency (and a slow entry
           // would stop the track starting at all), so the window is completed
           // in the background once this is audible.
+          final start = _resumeStartFor(effectiveTrack.id);
           await _audioService.playSources(
             [headSource],
             initialIndex: 0,
-            initialPosition: _resumeStartFor(effectiveTrack.id),
+            initialPosition: start,
             title: effectiveTrack.trackName,
             artist: effectiveTrack.artistName,
             artUri: effectiveTrack.albumArtUrl,
@@ -4948,8 +4947,15 @@ for (final track in releases)
             confirm: current.confirmed,
           );
           if (gen == _playbackGeneration) _windowIsStale = false;
-          // Used: the player started there.
-          if (_resumeStart?.trackId == effectiveTrack.id) _resumeStart = null;
+          // Used: the player started there, unless the bar was dragged on
+          // while it was getting ready.
+          if (_resumeStart?.trackId == effectiveTrack.id) {
+            final wanted = _resumeStartFor(effectiveTrack.id);
+            _resumeStart = null;
+            if (wanted != start && gen == _playbackGeneration) {
+              await seekTo(wanted);
+            }
+          }
           break;
         } catch (e) {
           if (gen != _playbackGeneration) return;

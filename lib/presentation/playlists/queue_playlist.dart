@@ -10,12 +10,16 @@ import '../../providers/music_provider.dart';
 bool canSaveQueue(MusicProvider music) =>
     music.queue.isNotEmpty || music.upcomingCollection.isNotEmpty;
 
-/// The song playing and what is up next, in the order it will play.
-List<Track> queuePlaylistTracks(MusicProvider music) => [
-      if (music.currentTrack case final now?) now,
-      ...music.queue,
-      ...music.upcomingCollection,
-    ];
+/// The song playing and what is up next, in the order it will play. Each song
+/// once, as a playlist keeps it, so that the sheet counts what will be saved.
+List<Track> queuePlaylistTracks(MusicProvider music) {
+  final seen = <String>{};
+  return [
+    if (music.currentTrack case final now?) now,
+    ...music.queue,
+    ...music.upcomingCollection,
+  ].where((track) => seen.add(track.id)).toList();
+}
 
 const _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //

@@ -100,6 +100,14 @@ class FakeAudio extends Fake implements AudioService {
   String _idOf(AudioSource s) =>
       ((s as IndexedAudioSource).tag as MediaItem).id;
 
+  /// The next playSources is ready only when this is done, as a player that is
+  /// still filling up; it has asked for its start by then.
+  Completer<void>? readyGate;
+
+  /// Where the last playSources was told to start, and the seeks since.
+  Duration? startedAt;
+  final List<Duration> seeks = <Duration>[];
+
   @override
   Future<void> playSources(
     List<AudioSource> sources, {
@@ -112,6 +120,9 @@ class FakeAudio extends Fake implements AudioService {
     Future<bool>? confirm,
   }) async {
     if (confirm != null && !await confirm) throw const LinkRefused();
+    startedAt = initialPosition;
+    seeks.clear();
+    await readyGate?.future;
     window
       ..clear()
       ..addAll(sources.map(_idOf));
@@ -276,7 +287,7 @@ class FakeAudio extends Fake implements AudioService {
   }
 
   @override
-  Future<void> seekTo(Duration position) async {}
+  Future<void> seekTo(Duration position) async => seeks.add(position);
   @override
   Future<void> setSkipSilence(bool enabled) async {}
   @override

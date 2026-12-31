@@ -1,6 +1,8 @@
 // Pause, stop and next while a song is still loading: the listener's latest
 // wish is the one that holds when the song arrives.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,6 +55,23 @@ void main() {
     await provider.resumeTrack();
     await settle();
     expect(audio.audible, a.id);
+  });
+
+  test('the bar dragged while the player gets ready: the song goes there',
+      () async {
+    await tapA();
+    await provider.seekTo(const Duration(seconds: 10));
+    audio.readyGate = Completer<void>();
+    resolver.finish(a.id);
+    await settle(400);
+    expect(audio.startedAt, const Duration(seconds: 10));
+
+    await provider.seekTo(const Duration(seconds: 40));
+    audio.readyGate!.complete();
+    await settle();
+
+    expect(audio.seeks, [const Duration(seconds: 40)]);
+    expect(provider.position, const Duration(seconds: 40));
   });
 
   test('play again before it arrives: it plays, and loads once', () async {

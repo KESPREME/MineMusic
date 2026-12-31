@@ -11,6 +11,7 @@ import 'package:music_streaming_app/m3/player/m3_queue_view.dart';
 import 'package:music_streaming_app/m3/theme/m3_theme.dart';
 import 'package:music_streaming_app/m3/tokens/m3_color.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/presentation/playlists/queue_playlist.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/screens/queue_screen.dart';
@@ -79,6 +80,14 @@ void main() {
 
   final action = find.byWidgetPredicate(
       (w) => w is Semantics && w.properties.label == 'Save as playlist');
+
+  test('a song both picked and further on in the list is counted once',
+      () async {
+    final music = _Music(picks: ['C', 'A'], collection: ['B', 'C']);
+    addTearDown(music.dispose);
+    expect([for (final t in queuePlaylistTracks(music)) t.id],
+        ['Now', 'C', 'A', 'B']);
+  });
 
   for (final materialYou in [false, true]) {
     Future<void> settle(WidgetTester tester) async {
