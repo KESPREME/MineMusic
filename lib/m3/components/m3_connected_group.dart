@@ -186,8 +186,10 @@ class _M3ConnectedGroupState<T> extends State<M3ConnectedGroup<T>>
 
       final from = widget.tone.content(scheme);
       final to = widget.selectedTone.content(scheme);
+      // Over at once in the middle: a blend would pass through the colour the
+      // container has right then, and nobody could read it.
       Color content() => enabled
-          ? Color.lerp(from, to, part.fill.value.clamp(0.0, 1.0))!
+          ? (part.fill.value < .5 ? from : to)
           : m3DisabledContent(scheme);
       final face = AnimatedBuilder(
         animation: part.fill,

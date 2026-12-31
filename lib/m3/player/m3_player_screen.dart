@@ -427,7 +427,6 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               M3PlayerLayout(
                 size: box.biggest,
                 scaler: MediaQuery.textScalerOf(context),
-                hasStrip: shown.lyrics != null,
                 hasVolume: hasVolume,
               ),
             ),
@@ -492,10 +491,14 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                       children: [
                         at(
                           layout.back,
-                          M3IconButton(
-                            icon: Icons.arrow_back_rounded,
-                            semanticLabel: 'Back to song',
-                            onPressed: () => _show(M3PlayerView.song),
+                          // In turn with the button that closes the player.
+                          _during(
+                            (travel) => (travel - .5) / .4,
+                            M3IconButton(
+                              icon: Icons.arrow_back_rounded,
+                              semanticLabel: 'Back to song',
+                              onPressed: () => _show(M3PlayerView.song),
+                            ),
                           ),
                         ),
                       ],
@@ -527,21 +530,28 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 children: [
                   at(
                     layout.top,
-                    M3PlayerTopBar(
-                      source: shown.source,
-                      onMinimize: widget.onMinimize,
-                      onMore: () => showM3SongSheet(context,
-                          track: shown.track,
-                          origin: SongSheetOrigin.nowPlaying),
+                    // Its place is the header's too.
+                    _during(
+                      (travel) => 1 - travel.abs() * 2,
+                      M3PlayerTopBar(
+                        source: shown.source,
+                        onMinimize: widget.onMinimize,
+                        onMore: () => showM3SongSheet(context,
+                            track: shown.track,
+                            origin: SongSheetOrigin.nowPlaying),
+                      ),
                     ),
                   ),
                   if (layout.strip case final rect?)
                     at(
                       rect,
-                      M3PlayerStrip(
-                        clock: _clock,
-                        lyrics: shown.lyrics!,
-                        onTap: () => _show(M3PlayerView.lyrics),
+                      _during(
+                        (travel) => 1 - travel.abs() * 2,
+                        M3PlayerStrip(
+                          clock: _clock,
+                          lyrics: shown.lyrics,
+                          onTap: () => _show(M3PlayerView.lyrics),
+                        ),
                       ),
                       key: const ValueKey('strip'),
                     ),
@@ -719,11 +729,16 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
   /// What the transport passes over on its way: gone as it leaves its place,
   /// back as it lands.
-  Widget _clearOfControls(Widget child) => AnimatedBuilder(
+  Widget _clearOfControls(Widget child) =>
+      _during((travel) => 1 - travel.abs() * 4, child);
+
+  /// [child], as much of it as [shown] says for where the travel is.
+  Widget _during(double Function(double travel) shown, Widget child) =>
+      AnimatedBuilder(
         animation: _travel,
         child: child,
         builder: (context, child) => Opacity(
-          opacity: (1 - _travel.value.abs() * 4).clamp(0.0, 1.0),
+          opacity: shown(_travel.value).clamp(0.0, 1.0),
           child: child,
         ),
       );
@@ -893,7 +908,7 @@ class _Faded extends StatelessWidget {
         animation: Listenable.merge([opacity, clear]),
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
-          final way = ((clear?.value ?? 1) - .6) / .4;
+          final way = ((clear?.value ?? 1) - .72) / .28;
           final own =
               ((reverse ? 1 - opacity.value : opacity.value) - from) /
                   (1 - from);

@@ -70,6 +70,13 @@ void main() {
       }
     });
 
+    test('the strip and the page are never read at once', () {
+      for (var i = 0; i <= 500; i++) {
+        final now = _at(i / 500);
+        expect(now.strip == 0 || now.veil == 1, isTrue, reason: '$i');
+      }
+    });
+
     test('the names keep clear of the growing cover, either way round', () {
       expect(_at(0).aside, 0);
       final edge = _page.width;

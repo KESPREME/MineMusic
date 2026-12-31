@@ -57,8 +57,9 @@ class M3FlightFrame {
       container: container,
       corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
-      veil: 1 - span(0.08, 0.36),
-      strip: 1 - span(0, 0.22),
+      // The strip's words are gone before the page's come.
+      veil: 1 - span(0.13, 0.36),
+      strip: 1 - span(0, 0.13),
       aside: aside,
       cover: cover,
       toCover: toCover,

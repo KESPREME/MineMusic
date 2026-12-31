@@ -323,6 +323,36 @@ void main() {
     expect(shown(M3LyricsView), 0);
   });
 
+  testWidgets('the cover keeps its size when the words of a song arrive',
+      (tester) async {
+    final player = await _open(tester,
+        size: const Size(360, 800), player: _Player()..synced = false);
+    await frames(tester);
+    final before =
+        M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover)!;
+    expect(find.text('it is always around me'), findsNothing);
+    player
+      ..synced = true
+      ..change();
+    await frames(tester);
+    expect(find.text('it is always around me'), findsOneWidget);
+    expect(M3Flight.instance.rect(M3FlightEnd.player, M3FlightPart.cover),
+        before);
+  });
+
+  testWidgets('words that arrive behind another view show the right line',
+      (tester) async {
+    final player = await _open(tester,
+        size: const Size(360, 800), player: _Player()..synced = false);
+    await tester.tap(find.text('Up next'));
+    await frames(tester);
+    player
+      ..synced = true
+      ..change();
+    await tester.pump();
+    expect(find.text('Lyrics start soon', skipOffstage: false), findsNothing);
+  });
+
   testWidgets('a turn back midway carries on from where it was',
       (tester) async {
     await _open(tester);

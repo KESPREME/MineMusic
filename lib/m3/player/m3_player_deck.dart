@@ -470,8 +470,9 @@ class M3PlayerStrip extends StatefulWidget {
 
   final LyricClock clock;
 
-  /// Timed, and for the song on screen.
-  final List<LyricsEntry> lyrics;
+  /// Timed, and for the song on screen. Null leaves the row empty: it is kept,
+  /// or the cover would change size when the words of a song arrive.
+  final List<LyricsEntry>? lyrics;
   final VoidCallback onTap;
 
   @override
@@ -482,8 +483,15 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
   int _index = -1;
   bool _listening = false;
 
+  int _now() {
+    final lyrics = widget.lyrics;
+    return lyrics == null
+        ? -1
+        : activeLineIndex(lyrics, widget.clock.positionMs);
+  }
+
   void _resolve() {
-    final index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
+    final index = _now();
     if (index != _index && mounted) setState(() => _index = index);
   }
 
@@ -493,7 +501,6 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
     _listening = on;
     if (on) {
       widget.clock.addListener(_resolve);
-      _index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
     } else {
       widget.clock.removeListener(_resolve);
     }
@@ -503,13 +510,15 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _listen(TickerMode.valuesOf(context).enabled);
+    // Also while hidden: it may be on its way out, and still be read.
+    _index = _now();
   }
 
   @override
   void didUpdateWidget(M3PlayerStrip old) {
     super.didUpdateWidget(old);
     if (!identical(old.lyrics, widget.lyrics)) {
-      _index = activeLineIndex(widget.lyrics, widget.clock.positionMs);
+      _index = _now();
     }
   }
 
@@ -523,13 +532,23 @@ class _M3PlayerStripState extends State<M3PlayerStrip> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final lyrics = widget.lyrics;
-    final line = _index >= 0 && _index < lyrics.length ? lyrics[_index] : null;
+    final line = lyrics != null && _index >= 0 && _index < lyrics.length
+        ? lyrics[_index]
+        : null;
     final words = line == null || line.isMusicalBreak ? '' : line.text.trim();
-    final text = words.isNotEmpty
+    final text = words.isNotEmpty || lyrics == null
         ? words
         : (_index < 0 ? 'Lyrics start soon' : 'Instrumental');
+    return ExcludeSemantics(
+      excluding: lyrics == null,
+      child: _row(context, scheme, words, text),
+    );
+  }
+
+  Widget _row(
+      BuildContext context, ColorScheme scheme, String words, String text) {
     return M3Press(
-      onTap: widget.onTap,
+      onTap: widget.lyrics == null ? null : widget.onTap,
       semanticLabel: '$text, open lyrics',
       stateLayerColor: scheme.onSurface,
       stateLayerShape: (_) => RoundedRectangleBorder(

@@ -106,7 +106,6 @@ class M3PlayerLayout {
   factory M3PlayerLayout({
     required Size size,
     required TextScaler scaler,
-    required bool hasStrip,
     required bool hasVolume,
   }) {
     final width = size.width, height = size.height;
@@ -120,7 +119,7 @@ class M3PlayerLayout {
 
     var titleH = math.max(_target, titleLine);
     var artistH = math.max(_target, artistLine);
-    var stripH = hasStrip ? _target : 0.0;
+    var stripH = _target;
     var transportH = 72.0;
     var togglesH = _target;
     var volumeH = hasVolume ? _target : 0.0;
