@@ -40,7 +40,7 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
   unfiltered. The animated cover uses the same rule (`isSameRelease`; editions match, B-sides do not).
 - **Search is a page of the shell** (`search_stage.dart`). The overlay only fades it in and out; once
   landed it moves, by GlobalKey, into the shell's navigator, so a page pushed by ANYONE covers it. Never
-  put a full-screen layer above that navigator that a pushed page must hide. Material You keeps its overlay.
+  put a full-screen layer above that navigator that a pushed page must hide. Both looks do this.
 - Search has no browse or genre grid (the owner disliked it): recent searches, or one quiet line.
 
 ### Glass detail pages (plan: docs/PLAN-glass-detail-pages.md)
