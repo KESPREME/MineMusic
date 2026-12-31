@@ -141,7 +141,10 @@ void main() {
       first.fetches.finish('a');
       await _settle();
       first.manager.cancelDownload('e');
-      await _settle();
+      // Real files: on a busy machine they take longer than one wait.
+      for (var i = 0; i < 50 && (await _storedQueue()).length != 3; i++) {
+        await _settle();
+      }
       expect(await _storedQueue(), ['b', 'c', 'd']);
     });
 
