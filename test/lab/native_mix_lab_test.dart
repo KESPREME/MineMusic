@@ -12,14 +12,17 @@
 //
 // Per pair, in MIX_LAB_WORK/mixes: NN_x-y.wav (10 s of the outgoing song, the mix, 10 s of the incoming
 // one), NN_x-y.a.wav and .b.wav (the mix with the other song silent, to measure each side alone) and
-// NN_x-y.json (the plan). tool/mix_render/measure_lab.py turns them into numbers.
+// NN_x-y.json (the plan), NN_x-y.meta (which landmarks the pair has); MIX_LAB_WORK/analysis/ holds
+// each song's analysis. tool/mix_render/measure_lab.py turns them into numbers.
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/transition/analysis_service.dart';
+import 'package:music_streaming_app/services/transition/mix_landmarks.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/native_mixer.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
@@ -127,6 +130,9 @@ void main() {
     for (final i in {for (final p in pairs) ...[p.$1, p.$2]}) {
       final s = songs[i] = await _song(files[i], work);
       final a = s.analysis;
+      File('${work.path}/analysis/${s.name}.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(a.encode());
       // ignore: avoid_print
       print('${'$i'.padLeft(2)} ${s.name.padRight(16)} ${a.bpm.toStringAsFixed(2).padLeft(7)} BPM conf '
           '${a.beatConfidence.toStringAsFixed(2)} ${a.key.padLeft(3)} ${a.integratedLufs.toStringAsFixed(1)} LUFS '
@@ -153,6 +159,15 @@ void main() {
       if (plan == null || plan.type == MixType.gapless) continue;
       final base = '${mixes.path}/${'$n'.padLeft(2, '0')}_${a.name}-${b.name}';
       File('$base.json').writeAsStringSync(plan.encode());
+      final end = a.analysis.contentEndMs > 0 ? math.min(a.analysis.contentEndMs, a.durationMs - 250) : a.durationMs - 250;
+      File('$base.meta').writeAsStringSync(jsonEncode({
+        'anchor': MixLandmarks.anchorMs(b.analysis),
+        'outro': a.analysis.mixOutMs > 0 && a.analysis.mixOutMs < end - 3000 ? a.analysis.mixOutMs : null,
+        'contentEnd': end,
+        'confOut': a.analysis.beatConfidence,
+        'confIn': b.analysis.beatConfidence,
+        'bpmOut': a.analysis.bpm,
+      }));
       int fr(num ms) => (ms * _hz / 1000).round();
       final t0 = fr(plan.takeoverMs), cue = fr(plan.cueMs);
       final region = fr(NativeMixer.regionMsFor(plan) + 500);
