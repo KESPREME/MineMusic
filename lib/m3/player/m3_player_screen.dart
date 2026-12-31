@@ -833,9 +833,15 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                           child: ClipRect(
                             clipBehavior:
                                 push == 0 ? Clip.none : Clip.hardEdge,
-                            child: Transform.translate(
-                              offset: Offset(rtl ? -push : push, 0),
-                              child: child,
+                            child: Stack(
+                              fit: StackFit.passthrough,
+                              children: [
+                                Transform.translate(
+                                  offset: Offset(rtl ? -push : push, 0),
+                                  child: child,
+                                ),
+                                if (push > 0) const _EndFade(),
+                              ],
                             ),
                           ),
                         ),
@@ -918,7 +924,7 @@ class _Faded extends StatelessWidget {
   final M3Spring? clear;
 
   /// Where the cover is past the header's lower edge.
-  static const double _landing = .8;
+  static const double _landing = .88;
 
   /// It is on its way in or in.
   final bool active;
@@ -946,6 +952,34 @@ class _Faded extends StatelessWidget {
           );
         },
       );
+}
+
+/// Melts what goes past the end of a [Stack] into the page, instead of a cut
+/// through a letter.
+class _EndFade extends StatelessWidget {
+  const _EndFade();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.surface;
+    return PositionedDirectional(
+      end: 0,
+      top: 0,
+      bottom: 0,
+      width: 20,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.centerStart,
+              end: AlignmentDirectional.centerEnd,
+              colors: [color.withValues(alpha: 0), color],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Hides what scrolls under the header and the small controls.

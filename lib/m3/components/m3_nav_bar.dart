@@ -97,12 +97,25 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  /// What is on the bar is gone before the opening player has pushed it to the
+  /// system's buttons. The bar itself stays: the page runs on under it.
+  static final Animation<double> _sinking = Animation.fromValueListenable(
+      M3Flight.instance.sink,
+      transformer: (sink) => (1 - sink / 24).clamp(0.0, 1.0));
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Material(
       color: colors.surfaceContainer,
-      child: Padding(
+      child: FadeTransition(
+        opacity: _sinking,
+        child: _content(context, colors),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context, ColorScheme colors) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -134,9 +147,7 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
             if (widget.onSearch != null) _search(context),
           ],
         ),
-      ),
-    );
-  }
+      );
 
   Widget _item(BuildContext context, int index, M3NavDestination destination) {
     final colors = Theme.of(context).colorScheme;

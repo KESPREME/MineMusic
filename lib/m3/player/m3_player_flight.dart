@@ -203,10 +203,12 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
                         ),
                       ),
                     ),
-                  // The page's foot goes under the system's buttons.
+                  // Its rows melt into its lower edge, and are gone where the
+                  // system's buttons are.
                   if (t < 1)
                     M3FootShade(
                       color: ground,
+                      foot: math.max(0, page.height - frame.container.bottom),
                       strength: ((1 - t) / .04).clamp(0.0, 1.0),
                     ),
                 ],

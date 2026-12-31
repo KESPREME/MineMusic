@@ -227,14 +227,17 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
             child: Row(
               children: [
                 Expanded(
-                  child: ClipRect(
-                    child: AnimatedBuilder(
-                      animation: _offset,
-                      builder: (context, child) => Transform.translate(
-                          offset: Offset(_offset.value + aside, 0),
-                          child: child),
-                      child: song,
+                  child: _fadedEdge(
+                    ClipRect(
+                      child: AnimatedBuilder(
+                        animation: _offset,
+                        builder: (context, child) => Transform.translate(
+                            offset: Offset(_offset.value + aside, 0),
+                            child: child),
+                        child: song,
+                      ),
                     ),
+                    colors.onPrimaryContainer.withValues(alpha: 1),
                   ),
                 ),
                 widget.playButton ??
@@ -297,6 +300,22 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
       ),
     );
   }
+
+  /// The names melt before the buttons instead of being cut mid-letter. Only
+  /// for the copy that travels: this draws them apart from the rest.
+  Widget _fadedEdge(Widget child, Color ink) => !widget.contentOnly
+      ? child
+      : ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => LinearGradient(
+            begin: AlignmentDirectional.centerStart,
+            end: AlignmentDirectional.centerEnd,
+            // Only how opaque they are counts.
+            colors: [ink, ink.withValues(alpha: 0)],
+            stops: [1 - (16 / rect.width).clamp(0.0, 1.0), 1],
+          ).createShader(rect, textDirection: Directionality.of(context)),
+          child: child,
+        );
 
   Widget _art() => SizedBox.square(
         dimension: 48,

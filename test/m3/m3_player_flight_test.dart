@@ -5,6 +5,7 @@ import 'package:music_streaming_app/m3/components/m3_nav_bar.dart';
 import 'package:music_streaming_app/m3/player/m3_flight.dart';
 import 'package:music_streaming_app/m3/player/m3_mini_bar.dart';
 import 'package:music_streaming_app/m3/player/m3_player_flight.dart';
+import 'package:music_streaming_app/m3/player/m3_player_screen.dart';
 import 'package:music_streaming_app/m3/theme/m3_theme.dart';
 import 'package:music_streaming_app/m3/tokens/m3_color.dart';
 import 'package:music_streaming_app/models/track.dart';
@@ -338,13 +339,18 @@ void main() {
       expect(biggest, lessThan(0.16), reason: 'no frame jumps');
     });
 
-    testWidgets('without animations it slides as a plain page', (tester) async {
+    testWidgets('without animations it fades in its place', (tester) async {
       final music = await mount(tester, reduced: true);
       music.setPlayerExpanded(true);
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         expect(find.byType(M3PlayerFlight), findsNothing);
+        final page = find.byType(M3PlayerScreen);
+        if (page.evaluate().isNotEmpty) {
+          expect(tester.getTopLeft(page), Offset.zero);
+        }
       }
+      expect(find.byType(M3PlayerScreen), findsOneWidget);
       expect(music.isPlayerExpanded, isTrue);
     });
   });

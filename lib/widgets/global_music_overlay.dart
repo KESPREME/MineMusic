@@ -502,7 +502,10 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                       );
                     }
 
-                    final cardOffset = (1.0 - t) * pageHeight;
+                    // Material You with animations off: it fades in its place
+                    // instead of sliding over the whole screen.
+                    final cardOffset =
+                        isGlassTheme ? (1.0 - t) * pageHeight : 0.0;
                     final frame = t < 1.0 ? _dockFrameFor(t, pageHeight) : null;
                     // Both real artworks stand aside only while the copy flies.
                     _dock.setDocking(frame != null);
@@ -525,7 +528,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                         // `RectangleShape` for exactly this surface.
                         Positioned.fill(
                           child: Opacity(
-                            opacity: frame?.playerAlpha ?? 1.0,
+                            opacity: frame?.playerAlpha ??
+                                (isGlassTheme ? 1.0 : t.clamp(0.0, 1.0)),
                             child: Transform.translate(
                               offset: Offset(0, cardOffset),
                               child: RepaintBoundary(
