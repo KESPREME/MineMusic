@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,6 +35,8 @@ double _top(WidgetTester tester) => _sheet(tester)?.drop ?? PlayerDock.instance.
 
 Offset _pillCentre(WidgetTester tester) => PlayerDock.instance.pillRect()!.center;
 
+double _textScale(WidgetTester tester) => tester.platformDispatcher.textScaleFactor;
+
 DockDrawn? _title(WidgetTester tester, [String song = _song]) => _flight(tester)
     ?.drawn
     .where((d) => d.painter.text!.toPlainText() == song)
@@ -55,17 +58,43 @@ int _realTitles(WidgetTester tester, String song) {
   return count;
 }
 
-/// Mid-flight there is one title and one cover, and they are the travelling ones.
+/// The paragraphs of a drawn line, on screen.
+Rect _rectOf(DockDrawn d) {
+  final height = d.painter.height * d.line.scale;
+  return Rect.fromLTWH(
+      d.line.anchor.dx, d.line.anchor.dy - height / 2, d.painter.width * d.line.scale, height);
+}
+
+/// Mid-flight there is one cover, on the sheet, and at most one title, clear of
+/// it: the travelling ones.
 void _expectOneOfEach(WidgetTester tester, {String song = _song}) {
-  if (_frame(tester) == null) return;
-  expect(_flight(tester), isNotNull);
-  expect(_flight(tester)!.child, isNotNull, reason: 'the travelling cover');
-  expect(_title(tester, song), isNotNull, reason: 'the travelling title');
-  expect(_title(tester, song)!.line.alpha, 1);
+  final f = _frame(tester);
+  if (f == null) return;
+  final flight = _flight(tester)!;
+  final why = 'c=${f.c}';
+  expect(flight.child, isNotNull, reason: 'the travelling cover');
+  expect(f.cover.left, greaterThanOrEqualTo(f.surface.left - 0.01), reason: why);
+  expect(f.cover.top, greaterThanOrEqualTo(f.surface.top - 0.01), reason: why);
+  expect(f.cover.right, lessThanOrEqualTo(f.surface.right + 0.01), reason: why);
+  expect(f.cover.bottom, lessThanOrEqualTo(f.surface.bottom + 0.01), reason: why);
+  for (final d in flight.drawn) {
+    expect(_rectOf(d).deflate(0.5).overlaps(f.cover), isFalse,
+        reason: '$why: ${d.painter.text!.toPlainText()} ${_rectOf(d)} over ${f.cover}');
+  }
+  expect(flight.drawn.where((d) => d.painter.text!.toPlainText() == song).length,
+      lessThanOrEqualTo(1), reason: why);
   expect(_realTitles(tester, song), 0, reason: 'no second title');
   final gates = tester.allRenderObjects.whereType<RenderDockGate>().toSet();
   // The player's artwork and the pill's cover are both put aside.
   expect(gates.where((g) => g.hidden).length, greaterThanOrEqualTo(5));
+}
+
+/// One title is there on every frame but the few between the player's words
+/// leaving and the pill's coming in.
+void _expectTitled(WidgetTester tester) {
+  final f = _frame(tester);
+  if (f == null || (f.c >= kDockWordsOutTo - 0.01 && f.c <= kDockWordsInFrom + 0.01)) return;
+  expect(_title(tester), isNotNull, reason: 'c=${f.c}');
 }
 
 Future<void> _settle(WidgetTester tester, [int frames = 90]) async {
@@ -107,7 +136,6 @@ class _Track {
 
   final WidgetTester tester;
   DockFrame? last;
-  Offset? lastTitle;
   int frames = 0;
 
   /// [closing]: the direction everything has to move in.
@@ -117,7 +145,6 @@ class _Track {
     frames++;
     _expectOneOfEach(tester);
     final pill = PlayerDock.instance.pillRect()!;
-    final title = _title(tester)!.line.anchor;
     expect(f.surface.top, inInclusiveRange(0, pill.top + 0.001), reason: 'no overshoot');
     expect(f.surface.bottom, greaterThanOrEqualTo(pill.bottom - 0.001));
     final before = last;
@@ -126,12 +153,10 @@ class _Track {
       expect((f.surface.top - before.surface.top) * way, greaterThanOrEqualTo(-1e-6));
       expect((before.surface.height - f.surface.height) * way, greaterThanOrEqualTo(-1e-6));
       expect((f.radius - before.radius) * way, greaterThanOrEqualTo(-1e-6));
-      expect((f.cover.center.dy - before.cover.center.dy) * way, greaterThanOrEqualTo(-1e-6));
+      expect((f.cover.top - before.cover.top) * way, greaterThanOrEqualTo(-1e-6));
       expect((before.cover.width - f.cover.width) * way, greaterThanOrEqualTo(-1e-6));
-      expect((title.dy - lastTitle!.dy) * way, greaterThanOrEqualTo(-1e-6));
     }
     last = f;
-    lastTitle = title;
   }
 }
 
@@ -195,8 +220,8 @@ Future<void> _dragAndRelease(WidgetTester tester,
   var lastDelta = _top(tester) - top;
   var lastTop = _top(tester);
   for (var i = 0; i < 90 && _sheet(tester) != null; i++) {
-    if (_frame(tester) != null) {
-      final d = _title(tester)!;
+    final d = _title(tester);
+    if (d != null) {
       title = d.line.anchor;
       size = d.painter.text!.style!.fontSize! * d.line.scale;
     }
@@ -395,7 +420,7 @@ void main() {
         if (_frame(tester) == null) break;
         // The old name leaves as it does at rest, then the new one; never both.
         final old = _title(tester), next = _title(tester, 'Elephant');
-        expect([old, next].nonNulls.length, 1);
+        expect([old, next].nonNulls.length, lessThanOrEqualTo(1));
         if (next != null) arrived = true;
         if (arrived) expect(old, isNull);
       }
@@ -505,5 +530,88 @@ void main() {
     expect(PlayerDock.instance.docking, isFalse);
     await finger.up();
     await _settle(tester);
+  });
+
+  /// Closes the open player by itself and checks every frame down to the pill.
+  Future<List<double>> close(WidgetTester tester, FlightScene scene,
+      {bool titled = false}) async {
+    scene.provider.setPlayerExpanded(false);
+    final track = _Track(tester);
+    final coverage = <double>[];
+    var title = Offset.zero;
+    var size = 0.0;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(_dt);
+      final f = _frame(tester);
+      if (f == null) continue;
+      track.sample(closing: true);
+      if (titled) _expectTitled(tester);
+      if (f.c >= 0.3 && f.c <= 0.9) coverage.add(f.cover.height / f.surface.height);
+      final d = _title(tester);
+      if (d != null) {
+        title = d.line.anchor;
+        size = d.painter.text!.style!.fontSize! * d.line.scale * _textScale(tester);
+      }
+    }
+    expect(_sheet(tester), isNull);
+    expect(track.frames, greaterThan(15));
+    _expectLandsOnPill(tester, track.last!, title, size);
+    return coverage;
+  }
+
+  testWidgets('the cover goes on filling the sheet, and a title is all but always there',
+      (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    final coverage = await close(tester, scene, titled: true);
+    expect(coverage, isNotEmpty);
+    expect(coverage.reduce(math.min), greaterThanOrEqualTo(0.45));
+  });
+
+  testWidgets('the sheet is painted whole behind them until it is the pill', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    scene.provider.setPlayerExpanded(false);
+    var checked = 0;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(_dt);
+      final f = _frame(tester);
+      if (f == null || f.washAlpha <= 0) continue;
+      checked++;
+      final whole = RRect.fromRectAndRadius(f.surface, Radius.circular(f.radius));
+      expect(_sheet(tester),
+          paints..something((method, args) => method == #drawRRect && args.first == whole));
+    }
+    expect(checked, greaterThan(10));
+  });
+
+  testWidgets('from the lyrics header the same rules hold', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    await tester.tap(find.byKey(const ValueKey('now_playing_album_art')));
+    await _settle(tester);
+    expect(PlayerDock.instance.artRect()!.width, lessThan(100), reason: 'the header docks');
+    await close(tester, scene, titled: true);
+  });
+
+  testWidgets('a short screen', (tester) async {
+    final scene = await mountFlightScene(tester, size: const Size(360, 640));
+    await _open(tester);
+    await close(tester, scene);
+  });
+
+  testWidgets('landscape', (tester) async {
+    final scene = await mountFlightScene(tester, size: const Size(900, 420));
+    await _open(tester);
+    await close(tester, scene);
+  });
+
+  testWidgets('large text', (tester) async {
+    // Much above this the pill's own two lines no longer fit its 52dp, at rest.
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    await close(tester, scene);
   });
 }

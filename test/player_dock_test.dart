@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/widgets/player_dock.dart';
@@ -19,7 +21,7 @@ void main() {
   const screen = Size(412, 915);
   const pill = Rect.fromLTWH(16, 752, 380, 52);
   const mini = Rect.fromLTWH(24, 760, 36, 36);
-  const open = Rect.fromLTWH(0, 0, 412, 760);
+  const open = Rect.fromLTWH(0, 0, 412, 440);
 
   DockFrame at(double t) => dockFrame(
       t: t,
@@ -44,6 +46,7 @@ void main() {
       expect(at(0).cover, mini);
       expect(at(0).coverCorner, 10);
       expect(at(0).washAlpha, 0, reason: 'the pill\'s own glass, not paint');
+      expect(at(0).pillLook, 1);
       expect(at(0).shadow, 0);
       expect(at(0).controls, 1);
     });
@@ -65,7 +68,7 @@ void main() {
         expect(f.surface.right, lessThanOrEqualTo(last.surface.right), reason: why);
         expect(f.surface.bottom, lessThanOrEqualTo(last.surface.bottom), reason: why);
         expect(f.radius, greaterThanOrEqualTo(last.radius), reason: why);
-        expect(f.cover.center.dy, greaterThanOrEqualTo(last.cover.center.dy), reason: why);
+        expect(f.cover.top, greaterThanOrEqualTo(last.cover.top), reason: why);
         expect(f.cover.width, lessThanOrEqualTo(last.cover.width), reason: why);
         expect(f.surface.left, lessThanOrEqualTo(pill.left), reason: why);
         expect(f.surface.bottom, greaterThanOrEqualTo(pill.bottom), reason: why);
@@ -77,37 +80,165 @@ void main() {
       }
     });
 
-    test('the cover stays on the sheet all the way down', () {
-      for (var i = 0; i <= 100; i++) {
-        final f = at(i / 100);
-        expect(f.surface.inflate(0.5).contains(f.cover.topLeft), isTrue, reason: 't=${i / 100}');
-        expect(f.surface.inflate(0.5).contains(f.cover.center), isTrue, reason: 't=${i / 100}');
-      }
-    });
-
-    test('the player is painted over before it stops being painted', () {
-      // Skipping the player's paint is only invisible under an opaque wash.
+    test('the cover is on the sheet all the way down and goes on filling it', () {
       for (var i = 0; i <= 1000; i++) {
         final f = at(i / 1000);
-        if (f.playerHidden && f.c <= kDockUncoverFrom) {
-          expect(f.washAlpha, 1.0, reason: 't=${i / 1000}');
-          expect(f.wash, f.surface, reason: 't=${i / 1000}');
+        final why = 'c=${f.c}';
+        expect(f.cover.left, greaterThanOrEqualTo(f.surface.left - 0.01), reason: why);
+        expect(f.cover.top, greaterThanOrEqualTo(f.surface.top - 0.01), reason: why);
+        expect(f.cover.right, lessThanOrEqualTo(f.surface.right + 0.01), reason: why);
+        expect(f.cover.bottom, lessThanOrEqualTo(f.surface.bottom + 0.01), reason: why);
+        if (f.c >= 0.3 && f.c <= 0.9) {
+          expect(f.cover.height / f.surface.height, greaterThanOrEqualTo(0.45), reason: why);
         }
       }
     });
 
-    test('the wash draws back into the cover to uncover the pill\'s glass', () {
-      expect(at(1 - kDockUncoverFrom).wash, at(1 - kDockUncoverFrom).surface);
-      var last = at(1 - kDockUncoverFrom).wash;
-      for (var c = kDockUncoverFrom; c < 1; c += 0.005) {
-        final f = at(1 - c);
-        expect(f.wash.width, lessThanOrEqualTo(last.width + 1e-9), reason: 'c=$c');
-        expect(f.wash.height, lessThanOrEqualTo(last.height + 1e-9), reason: 'c=$c');
-        expect(f.surface.inflate(0.5).contains(f.wash.topLeft), isTrue, reason: 'c=$c');
-        last = f.wash;
+    test('the sheet is solid from the player\'s fade until it all but is the pill', () {
+      var last = 0.0;
+      for (var i = 0; i <= 1000; i++) {
+        final f = at(1 - i / 1000);
+        final why = 'c=${f.c}';
+        if (f.c >= kDockFadeTo && f.c <= kDockSettleFrom) {
+          expect(f.washAlpha, 1.0, reason: why);
+        }
+        // Skipping the player's paint is only invisible under a solid wash, or
+        // once the sheet is giving way to the pill's own glass.
+        if (f.playerHidden && f.c <= kDockSettleFrom) {
+          expect(f.washAlpha, 1.0, reason: why);
+        }
+        if (f.c <= kDockSettleFrom) {
+          expect(f.washAlpha, greaterThanOrEqualTo(last), reason: why);
+        } else {
+          expect(f.washAlpha, lessThanOrEqualTo(last), reason: why);
+          expect(f.pillLook, 1, reason: 'it looks like the pill as it gives way: $why');
+        }
+        last = f.washAlpha;
       }
-      expect(at(0).wash, mini);
     });
+  });
+
+  group('the words', () {
+    DockText words(Rect rect, double size) => DockText(
+          rect: rect,
+          laidOut: rect.size,
+          text: TextSpan(text: 'x', style: TextStyle(fontSize: size)),
+          textAlign: TextAlign.start,
+          textDirection: TextDirection.ltr,
+          textScaler: TextScaler.noScaling,
+          maxLines: 1,
+          ellipsis: true,
+          locale: null,
+          strutStyle: null,
+          textWidthBasis: TextWidthBasis.parent,
+          textHeightBehavior: null,
+          minWidth: 0,
+          maxWidth: rect.width,
+        );
+
+    // [scale] is the text size asked for: 1, or large text.
+    ({Size screen, Rect pill, Rect mini, Rect open, List<DockText> player, List<DockText> mine, List<DockText> glyphs})
+        layout(Size screen, {Rect? open, bool inline = false, double scale = 1}) {
+      final width = inline ? 220.0 : screen.width - 32;
+      final left = inline ? (screen.width - width) / 2 : 16.0;
+      final pill = Rect.fromLTWH(left, screen.height - 150, width, 52);
+      final mini = Rect.fromLTWH(pill.left + 8, pill.top + 8, 32, 32);
+      final sleeve = open ?? Rect.fromLTWH(0, 0, screen.width, screen.height * 0.48);
+      final header = sleeve.width < 100;
+      final x = header ? sleeve.right + 12 : 24.0;
+      final y = header ? sleeve.top + 2 : sleeve.bottom + 20;
+      final room = header ? screen.width - x - 110 : screen.width - 152;
+      final glyphsFrom = pill.right - (inline ? 44 : 104);
+      final wordsLeft = mini.right + 10;
+      return (
+        screen: screen,
+        pill: pill,
+        mini: mini,
+        open: sleeve,
+        player: [
+          words(Rect.fromLTWH(x, y, room, 24 * scale), 20 * scale),
+          words(Rect.fromLTWH(x, y + 26 * scale, room, 18 * scale), 14 * scale),
+        ],
+        mine: [
+          words(Rect.fromLTWH(wordsLeft, pill.center.dy - 16 * scale,
+              glyphsFrom - 4 - wordsLeft, 17 * scale), 13 * scale),
+          if (!inline)
+            words(Rect.fromLTWH(wordsLeft, pill.center.dy + 2,
+                glyphsFrom - 4 - wordsLeft, 15 * scale), 11 * scale),
+        ],
+        glyphs: [
+          for (var i = 0; i < (inline ? 1 : 3); i++)
+            words(Rect.fromLTWH(glyphsFrom + i * 32, mini.center.dy - 11, 22, 22), 22),
+        ],
+      );
+    }
+
+    final layouts = {
+      'portrait': layout(const Size(412, 915)),
+      'beside the minimized tab bar': layout(const Size(412, 915), inline: true),
+      'landscape': layout(const Size(915, 412), open: const Rect.fromLTWH(0, 0, 915, 150)),
+      'a short screen': layout(const Size(360, 640)),
+      'large text': layout(const Size(412, 915), scale: 1.6),
+      'a lyrics or queue header': layout(const Size(412, 915), open: const Rect.fromLTWH(20, 72, 46, 46)),
+      'a header, inline pill, large text':
+          layout(const Size(412, 915), open: const Rect.fromLTWH(20, 72, 46, 46), inline: true, scale: 1.6),
+    };
+
+    for (final MapEntry(key: name, value: l) in layouts.entries) {
+      test('$name: never over the cover, never two sets, over the controls never', () {
+        for (var i = 0; i <= 1000; i++) {
+          final f = dockFrame(
+              t: 1 - i / 1000,
+              screen: l.screen,
+              pill: l.pill,
+              mini: l.mini,
+              open: l.open,
+              miniCorner: 8,
+              openCorner: 20);
+          final why = 'c=${f.c}';
+          expect(f.surface.inflate(0.01).contains(f.cover.topLeft), isTrue, reason: why);
+          expect(f.cover.bottom, lessThanOrEqualTo(f.surface.bottom + 0.01), reason: why);
+          expect(f.cover.right, lessThanOrEqualTo(f.surface.right + 0.01), reason: why);
+          final lines = dockLines(f,
+              open: l.open,
+              mini: l.mini,
+              pill: l.pill,
+              playerWords: l.player,
+              miniWords: l.mine,
+              miniControls: l.glyphs);
+          Rect of(DockLine line) {
+            final height = line.form.laidOut.height * line.scale;
+            final width = math.min(line.form.laidOut.width * line.scale, line.maxWidth);
+            return Rect.fromLTWH(line.anchor.dx, line.anchor.dy - height / 2, width, height);
+          }
+
+          final shown = [
+            for (final line in lines)
+              if (line.alpha > 0 && line.maxWidth >= 16) line,
+          ];
+          final glyphs = [for (final line in shown) if (l.glyphs.contains(line.form)) line];
+          final said = [for (final line in shown) if (!l.glyphs.contains(line.form)) line];
+          for (final line in shown) {
+            expect(of(line).deflate(0.5).overlaps(f.cover), isFalse,
+                reason: '$why ${of(line)} over ${f.cover}');
+          }
+          for (final line in said) {
+            for (final glyph in glyphs) {
+              expect(of(line).deflate(0.5).overlaps(of(glyph)), isFalse, reason: why);
+            }
+          }
+          expect(said.length, lessThanOrEqualTo(2), reason: 'a title and an artist: $why');
+          void expectAt(List<DockLine> drawn, List<DockText> rest, String end) => expect(
+              drawn.map(of), [for (final w in rest) rectMoreOrLessEquals(w.rect, epsilon: 0.001)],
+              reason: 'as in $end');
+          if (i == 0) expectAt(said, l.player, 'the player');
+          if (i == 1000) {
+            expectAt(said, l.mine, 'the pill');
+            expectAt(glyphs, l.glyphs, 'the pill');
+          }
+        }
+      });
+    }
   });
 
   group('the real artworks', () {

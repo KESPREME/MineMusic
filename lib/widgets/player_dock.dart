@@ -31,19 +31,29 @@ import 'package:flutter/widgets.dart';
 // The flight, in closing progress c = 1 - t (0 the open player, 1 the pill).
 
 /// The player's deck and details are painted over between these.
-const double kDockFadeFrom = 0.15, kDockFadeTo = 0.60;
+const double kDockFadeFrom = 0.30, kDockFadeTo = 0.72;
+
+/// With a full-size cover the words stand under it and leave between these, and
+/// the pill's words come in beside it between the next two: never both.
+const double kDockWordsOutFrom = 0.58, kDockWordsOutTo = 0.72;
+const double kDockWordsInFrom = 0.76, kDockWordsInTo = 0.90;
 
 /// The pill's controls come in between these.
-const double kDockControlsFrom = 0.72, kDockControlsTo = 0.94;
+const double kDockControlsFrom = 0.86, kDockControlsTo = 0.97;
 
-/// From here the painted wash draws back into the cover, uncovering the pill's
-/// own glass.
-const double kDockUncoverFrom = 0.80;
+/// The sheet takes on the pill's tint and hairline between these, and only from
+/// [kDockSettleFrom] gives way to the pill's own glass, whose outline it all but
+/// has by then.
+const double kDockTintFrom = 0.85, kDockSettleFrom = 0.97;
+
+/// How late the cover gives up its size: closing progress to this power.
+const double kDockCoverEase = 1.8;
 
 /// From here the player takes no more touches, and the pill under it does.
 const double kDockInertFrom = 0.50;
 
-/// The two lines change from the player's type to the pill's here, mid-flight.
+/// A header's lines, which stay beside their cover all the way, change from the
+/// player's type to the pill's here.
 const double kDockPillTypeFrom = 0.50;
 
 /// The pill's corner, and how soon the sheet has it.
@@ -59,9 +69,8 @@ class DockFrame {
     required this.cover,
     required this.coverCorner,
     required this.edgeFade,
-    required this.wash,
-    required this.washRadius,
     required this.washAlpha,
+    required this.pillLook,
     required this.shadow,
     required this.controls,
   });
@@ -69,7 +78,7 @@ class DockFrame {
   /// Closing progress: 0 the open player, 1 the pill.
   final double c;
 
-  /// The sheet.
+  /// The sheet, and the painted fill over the player with it.
   final Rect surface;
   final double radius;
 
@@ -81,11 +90,11 @@ class DockFrame {
   /// open player, 0 = the cover's hard edge).
   final double edgeFade;
 
-  /// The painted fill over the player: the sheet itself, until it draws back
-  /// into the cover.
-  final Rect wash;
-  final double washRadius;
+  /// How solid the fill over the sheet is.
   final double washAlpha;
+
+  /// How far the fill has taken on the pill's tint and hairline.
+  final double pillLook;
 
   /// Strength of the sheet's own shadow, 0 at both ends (the pill has its own).
   final double shadow;
@@ -110,9 +119,12 @@ double dockRamp(double x, double from, double to) {
 ///
 /// The sheet's top edge is linear in progress, from the top of the screen to the
 /// top of the pill, so with a travel of `pill.top` it stays under the finger.
-/// Its sides and foot close in later (quadratically). The artwork's centre is
-/// linear between its two places; its size closes in sooner than linear, which
-/// keeps it clear of the words and lets its top ride the sheet's.
+/// Its sides and foot close in later (quadratically).
+///
+/// The artwork is held to the sheet: its distance under the top edge grows from
+/// the open player's to the pill's, which makes its top linear too, and it keeps
+/// its size until late ([kDockCoverEase]) so that it goes on filling the sheet.
+/// Its left edge closes in with its size, so it never leaves the sheet's sides.
 DockFrame dockFrame({
   required double t,
   required Size screen,
@@ -133,25 +145,26 @@ DockFrame dockFrame({
   );
   final radius = kDockPillRadius * math.min(1.0, c / kDockRadiusBy);
 
-  final e = c + c * c * (1 - c);
-  final cover = Rect.fromCenter(
-    center: Offset.lerp(open.center, mini.center, c)!,
-    width: lerpDouble(open.width, mini.width, e)!,
-    height: lerpDouble(open.height, mini.height, e)!,
+  final e = math.pow(c, kDockCoverEase).toDouble();
+  final top = lerpDouble(open.top, mini.top, c)!;
+  final cover = Rect.fromLTWH(
+    lerpDouble(open.left, mini.left, e)!,
+    top,
+    lerpDouble(open.width, mini.width, e)!,
+    // A short screen's sheet can close faster than the cover shrinks.
+    math.max(0.0, math.min(lerpDouble(open.height, mini.height, e)!, surface.bottom - top)),
   );
-  final coverCorner = lerpDouble(openCorner, miniCorner, c)!;
 
-  final u = ((c - kDockUncoverFrom) / (1 - kDockUncoverFrom)).clamp(0.0, 1.0);
+  final settled = dockRamp(c, kDockSettleFrom, 1.0);
   return DockFrame(
     c: c,
     surface: surface,
     radius: radius,
     cover: cover,
-    coverCorner: coverCorner,
+    coverCorner: lerpDouble(openCorner, miniCorner, c)!,
     edgeFade: softEdge ? (1 - 2 * c).clamp(0.0, 1.0) : 0.0,
-    wash: Rect.lerp(surface, cover, u)!,
-    washRadius: lerpDouble(radius, coverCorner, u)!,
-    washAlpha: dockRamp(c, kDockFadeFrom, kDockFadeTo) * (1 - u * u),
+    washAlpha: dockRamp(c, kDockFadeFrom, kDockFadeTo) * (1 - settled),
+    pillLook: dockRamp(c, kDockTintFrom, kDockSettleFrom),
     shadow: math.min(1.0, c / 0.1) * (1 - dockRamp(c, kDockFadeTo, 1.0)),
     controls: dockRamp(c, kDockControlsFrom, kDockControlsTo),
   );
@@ -257,24 +270,33 @@ class DockText {
       minWidth == o.minWidth &&
       maxWidth == o.maxWidth;
 
-  TextPainter painter() => TextPainter(
+  /// Set as at its own end, or [within] less room than that.
+  TextPainter painter({double? within}) => TextPainter(
         text: text,
         textAlign: textAlign,
         textDirection: textDirection,
         textScaler: textScaler,
         maxLines: maxLines,
-        ellipsis: ellipsis ? '\u2026' : null,
+        ellipsis: ellipsis || within != null ? '\u2026' : null,
         locale: locale,
         strutStyle: strutStyle,
         textWidthBasis: textWidthBasis,
         textHeightBehavior: textHeightBehavior,
-      )..layout(minWidth: minWidth, maxWidth: maxWidth);
+      )..layout(
+          minWidth: within == null ? minWidth : 0,
+          maxWidth: within == null ? maxWidth : math.min(maxWidth, within));
 }
 
 /// Where a line in flight is drawn.
 @immutable
 class DockLine {
-  const DockLine({required this.form, required this.anchor, required this.scale, this.alpha = 1});
+  const DockLine({
+    required this.form,
+    required this.anchor,
+    required this.scale,
+    this.alpha = 1,
+    this.maxWidth = double.infinity,
+  });
 
   /// Which end's setting of the words is drawn.
   final DockText form;
@@ -285,21 +307,126 @@ class DockLine {
   /// Applied to [form] as it was laid out.
   final double scale;
   final double alpha;
+
+  /// The most room it has on screen: a longer line ends in an ellipsis.
+  final double maxWidth;
 }
 
-/// A line that stands at [open] in the player and at [pill] in the mini player,
-/// at closing progress [c]: it moves and shrinks in a straight line, in the
-/// player's type for the first half and in the pill's for the second, so both
-/// ends are the real thing.
-DockLine dockLine(double c, {required DockText open, required DockText pill}) {
-  final ratio = open.fontSize <= 0 ? 1.0 : pill.fontSize / open.fontSize;
-  final size = lerpDouble(1, ratio, c)!;
-  final form = c < kDockPillTypeFrom ? open : pill;
-  return DockLine(
-    form: form,
-    anchor: Offset.lerp(open.rect.centerLeft, pill.rect.centerLeft, c)!,
-    scale: c < kDockPillTypeFrom ? size * open.scale : size / ratio * pill.scale,
-  );
+/// The words and glyphs in flight at [f], in the order title, artist, controls.
+///
+/// [open], [mini] and [pill] are the resting rects: the two artworks and the
+/// pill. [playerWords] and [miniWords] are each end's title and artist.
+///
+/// Nothing is ever drawn over the cover. Under a full-size cover the player's
+/// words stay under it until they have gone, and the pill's then come in to its
+/// right and ride with it to their places. A header's words (lyrics, queue) are
+/// beside their cover already, and stay there. The controls keep their place
+/// from the sheet's right edge and ride level with the cover.
+List<DockLine> dockLines(
+  DockFrame f, {
+  required Rect open,
+  required Rect mini,
+  required Rect pill,
+  required List<DockText> playerWords,
+  required List<DockText> miniWords,
+  required List<DockText> miniControls,
+}) {
+  final c = f.c;
+  final cover = f.cover;
+  final shift = f.surface.right - pill.right;
+
+  // Where words beside the cover have to end: short of the controls, or of the
+  // sheet's own edge.
+  var end = f.surface.right - 8;
+  for (final glyph in miniControls) {
+    end = math.min(end, glyph.rect.left + shift - 2);
+  }
+
+  final beside = playerWords.isNotEmpty && playerWords.first.rect.left >= open.right - 1;
+  final lines = <DockLine>[];
+
+  /// The pill's line [i], beside the cover as it stands beside the pill's.
+  DockLine pillLine(int i, double alpha) {
+    final to = miniWords[i].rect;
+    final x = cover.right + (to.left - mini.right);
+    return DockLine(
+      form: miniWords[i],
+      anchor: Offset(x, cover.center.dy + (to.center.dy - mini.center.dy)),
+      scale: miniWords[i].scale,
+      alpha: alpha,
+      maxWidth: end - x,
+    );
+  }
+
+  if (beside) {
+    final limit = lerpDouble(
+        f.surface.right - 8, end, dockRamp(c, kDockFadeTo, kDockControlsFrom))!;
+    for (var i = 0; i < math.max(playerWords.length, miniWords.length); i++) {
+      if (i >= playerWords.length) {
+        lines.add(pillLine(i, dockRamp(c, kDockWordsInFrom, kDockWordsInTo)));
+        continue;
+      }
+      final from = playerWords[i];
+      // A line the pill does not have heads for the place under its last one.
+      final to = i < miniWords.length
+          ? miniWords[i].rect
+          : (miniWords.isEmpty ? from.rect : miniWords.last.rect.translate(0, miniWords.last.rect.height));
+      final gap = lerpDouble(from.rect.left - open.right,
+          miniWords.isEmpty ? from.rect.left - open.right : to.left - mini.right, c)!;
+      final dy = lerpDouble(from.rect.center.dy - open.center.dy,
+          miniWords.isEmpty ? from.rect.center.dy - open.center.dy : to.center.dy - mini.center.dy, c)!;
+      final x = cover.right + gap;
+      var form = from;
+      var scale = from.scale;
+      var alpha = 1.0;
+      if (i < miniWords.length) {
+        final ratio = from.fontSize <= 0 ? 1.0 : miniWords[i].fontSize / from.fontSize;
+        final size = lerpDouble(1, ratio, c)!;
+        if (c < kDockPillTypeFrom) {
+          scale = size * from.scale;
+        } else {
+          form = miniWords[i];
+          scale = size / ratio * form.scale;
+        }
+      } else {
+        alpha = 1 - dockRamp(c, 0.15, 0.60);
+      }
+      lines.add(DockLine(
+        form: form,
+        anchor: Offset(x, cover.center.dy + dy),
+        scale: scale,
+        alpha: alpha,
+        maxWidth: limit - x,
+      ));
+    }
+  } else {
+    final out = 1 - dockRamp(c, kDockWordsOutFrom, kDockWordsOutTo);
+    for (final from in playerWords) {
+      lines.add(DockLine(
+        form: from,
+        // Under the cover by the gap it has open, in from its left edge as open.
+        anchor: Offset(cover.left + (from.rect.left - open.left),
+            cover.bottom + (from.rect.center.dy - open.bottom)),
+        scale: from.scale,
+        alpha: out,
+      ));
+    }
+    final incoming = dockRamp(c, kDockWordsInFrom, kDockWordsInTo);
+    for (var i = 0; i < miniWords.length; i++) {
+      lines.add(pillLine(i, incoming));
+    }
+  }
+
+  for (final glyph in miniControls) {
+    lines.add(DockLine(
+      form: glyph,
+      anchor: Offset(glyph.rect.left + shift,
+          cover.center.dy + (glyph.rect.center.dy - mini.center.dy)),
+      scale: glyph.scale,
+      alpha: f.controls,
+    ));
+  }
+  return lines;
 }
 
 /// The parts of the two ends, besides the two artworks.

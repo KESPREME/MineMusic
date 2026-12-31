@@ -229,8 +229,8 @@ class FlightScene {
 }
 
 Future<FlightScene> mountFlightScene(WidgetTester tester,
-    {bool aboveTheNavigator = false}) async {
-  tester.view.physicalSize = flightSceneSize;
+    {bool aboveTheNavigator = false, Size size = flightSceneSize}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   addTearDown(PlayerDock.instance.debugReset);

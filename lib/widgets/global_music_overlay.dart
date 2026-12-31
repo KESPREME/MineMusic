@@ -21,6 +21,7 @@ import '../m3/tokens/m3_motion.dart';
 import '../models/track.dart';
 import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
+import '../design/glass/chrome_glass.dart';
 import '../providers/theme_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
 import '../theme/glass_tokens.dart';
@@ -441,7 +442,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         target,
         v,
         // Under half a pixel of the slide, so the last frame lands unseen.
-        tolerance: const Tolerance(distance: 0.0004, velocity: 0.01),
+        tolerance: const Tolerance(distance: 0.0002, velocity: 0.01),
       );
     }
 
@@ -492,6 +493,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         ColorUtils.getVibrantAccent(gate.palette, const Color(0xFFE89838)));
     final accent = ColorUtils.getVibrantAccent(
         gate.palette, Theme.of(context).colorScheme.primary);
+    final tint = ChromeGlassSpec.of(context).lensTint;
 
     _precacheHeroArtwork(gate.track);
     // No player to stand over the page: nothing of it is covered.
@@ -648,8 +650,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                                           Color.alphaBlend(
                                               const Color(0x59000000), tone),
                                           dockRamp(frame.c, kDockFadeFrom,
-                                              kDockUncoverFrom))!,
+                                              kDockTintFrom))!,
                                   accent: accent,
+                                  tint: tint,
                                   child: RepaintBoundary(
                                     child: isGlassTheme
                                         ? playerChild!
@@ -667,7 +670,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                             child: DockFlight(
                               frame: dock.frame,
                               sleeve: dock.sleeve,
-                              openCover: dock.openCover,
+                              open: dock.open,
+                              mini: dock.mini,
+                              pill: dock.pill,
                               playerWords: dock.playerWords,
                               miniWords: dock.miniWords,
                               miniControls: dock.miniControls,
@@ -736,7 +741,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   ({
     DockFrame frame,
     Rect pill,
-    Size openCover,
+    Rect mini,
+    Rect open,
     WidgetBuilder sleeve,
     List<DockText> playerWords,
     List<DockText> miniWords,
@@ -767,7 +773,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         softEdge: _dock.artSoftEdge,
       ),
       pill: pill,
-      openCover: open.size,
+      mini: mini,
+      open: open,
       sleeve: sleeve,
       playerWords: [
         for (final line in _dock.texts(DockSlot.playerWords)) line.shift(back),

@@ -108,6 +108,8 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
   structure (Opacity always present) so the player navigator is never remounted mid-flight.
   The sheet BECOMES the pill (`dockFrame` -> `dock_flight.dart`): one progress drives the clip,
   cover, words and glyphs; the player is only translated/clipped/painted over, never relaid out.
+  Owner rules: the cover fills the sheet (size eased by c^1.8), words never cross it, and the sheet
+  is painted whole until c .97.
   Finger travel is the pill's top. `DockAnchor` reports each end; test/player_dock_slide_test.dart
   checks the path frame by frame.
 - `BlurredBackdrop` (bake once) now also backs the ambient shell wash and Explore cards: do not
