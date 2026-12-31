@@ -124,6 +124,17 @@ class SearchHistoryEntry {
   static String encodeList(List<SearchHistoryEntry> entries) =>
       jsonEncode(entries.map((e) => e.toJson()).toList());
 
+  /// Whether [decodeList] loses nothing of [raw].
+  static bool readsWhole(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is List &&
+          decodeList(raw).length == decoded.length;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Tolerant on purpose, at both levels.
   ///
   /// A payload that is not JSON at all, or not a list, yields an empty list; a

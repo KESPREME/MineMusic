@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../models/track.dart';
+import '../../widgets/art_placeholder.dart';
 
 /// Top floating liquid-glass island pill with 5 core actions and a
 /// flowy fluid contextual dropdown menu (matching Muzo reference video).
@@ -223,11 +225,12 @@ class _ExploreTopPillState extends State<ExploreTopPill> {
               ),
             ),
 
-            // 2. Flowy Liquid Glass Dropdown Menu with Elastic Bounce Transition
+            // 2. Flowy Liquid Glass Dropdown Menu, scaling out of its corner and
+            //    stopping at full size (a panel swap never overshoots, inv. 16)
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 280),
               reverseDuration: const Duration(milliseconds: 200),
-              switchInCurve: Curves.easeOutBack,
+              switchInCurve: Motion.enter,
               switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (child, animation) {
                 return ScaleTransition(
@@ -324,7 +327,7 @@ class _PillIconButtonState extends State<_PillIconButton> {
               child: AnimatedRotation(
                 turns: widget.rotationTurns,
                 duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutBack,
+                curve: Motion.standard,
                 child: Icon(
                   widget.icon,
                   color: widget.color,
@@ -560,7 +563,7 @@ class SongCodeDialog extends StatelessWidget {
                                 memCacheWidth: AppImageCache.thumbnailMemCache,
                                 memCacheHeight: AppImageCache.thumbnailMemCache,
                               )
-                          : Container(color: Colors.white10),
+                          : const ArtPlaceholder(),
                     ),
                   ),
                   const SizedBox(height: 18),

@@ -280,6 +280,11 @@ class NetworkService {
           }
         }
 
+        // Done. Without this the loop went round again on success and fetched
+        // the same file forever (attempts only counts failures): measured on
+        // device as ~8 artwork requests a second, TLS on the UI isolate,
+        // for as long as the app ran.
+        return savePath;
       } on DioException catch (e) {
         // Status 416 (Range Not Satisfiable): file on disk is already complete
         if (e.response?.statusCode == 416 && startBytes > 0) {

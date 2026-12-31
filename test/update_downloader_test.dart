@@ -499,6 +499,21 @@ void main() {
       unawaited(live.close());
     });
 
+    test('a cancel while the server has not answered ends at once', () async {
+      final body = _bytes(1024);
+      final silent = MockClient.streaming(
+          (_, __) => Completer<http.StreamedResponse>().future);
+      final token = CancelToken();
+      final running = UpdateDownloader(client: silent)
+          .download(_assetFor(body), dir: tmp, cancel: token);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      token.cancel();
+
+      expect(await running.timeout(const Duration(seconds: 3)),
+          same(DownloadOutcome.cancelled));
+    });
+
     test('a token cancelled before the start does nothing at all', () async {
       final body = _bytes(1000);
       final server = _Server(body);
@@ -587,6 +602,44 @@ void main() {
 
       server.connectError = StateError('a bug');
       expect(((await dl.download(_assetFor(body), dir: tmp)) as DownloadFailed).message, kDownloadInterruptedMessage);
+    });
+
+    test('what is worth retrying by itself, and what is not', () async {
+      final body = _bytes(100);
+      Future<DownloadFailed> run(void Function(_Server) set) async {
+        final server = _Server(body);
+        set(server);
+        return await UpdateDownloader(client: server.client).download(_assetFor(body), dir: tmp)
+            as DownloadFailed;
+      }
+
+      final offline = await run((s) => s.connectError = const SocketException('unreachable'));
+      expect((offline.transient, offline.problem), (true, UpdateProblem.offline));
+      final reset = await run((s) => s.connectError = http.ClientException('Connection closed'));
+      expect((reset.transient, reset.problem), (true, UpdateProblem.interrupted));
+      expect((await run((s) => s.status = 503)).transient, isTrue);
+      expect((await run((s) => s.status = 429)).transient, isTrue);
+      expect((await run((s) => s.status = 404)).transient, isFalse);
+      expect((await run((s) => s.status = 403)).transient, isFalse);
+    });
+
+    test('a full disk is said to be a full disk, and is not retried', () async {
+      final body = _bytes(100);
+      final server = _Server(body)
+        ..connectError = const FileSystemException(
+            'write failed', 'x.part', OSError('No space left on device', 28));
+      final out = await UpdateDownloader(client: server.client)
+          .download(_assetFor(body), dir: tmp) as DownloadFailed;
+      expect(out.message, kNoSpaceMessage);
+      expect(out.problem, UpdateProblem.noSpace);
+      expect(out.transient, isFalse);
+    });
+
+    test('a big file is hashed on its own isolate with the same answer', () async {
+      final body = _bytes((1 << 20) + 17);
+      final f = File(joinPath(tmp, 'big.bin'))..writeAsBytesSync(body);
+      expect(await UpdateDownloader(client: _Server(body).client).sha256Of(f),
+          crypto.sha256.convert(body).toString());
     });
 
     test('a stalled transfer gives up after the idle timeout and keeps what it has', () async {

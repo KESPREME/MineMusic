@@ -7,6 +7,9 @@ import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart
 import 'package:provider/provider.dart';
 
 class _MockMusicProvider extends ChangeNotifier implements MusicProvider {
+  @override
+  bool get isPlayerExpanded => false; // a toast asks where to sit
+
   Track? _lastPlayedNext;
   Track? _lastAddedToQueue;
   Track? _currentTrack;
@@ -207,34 +210,4 @@ void main() {
     });
   });
 
-  group('BitchordActionBar Tactile & Palette Tests', () {
-    testWidgets('PlayPill renders and invokes onPlay callback', (tester) async {
-      bool played = false;
-      bool shuffled = false;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: BitchordActionBar(
-              palette: ArtworkPalette.defaultDark,
-              onPlay: () => played = true,
-              onShuffle: () => shuffled = true,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Play'), findsOneWidget);
-      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
-
-      await tester.tap(find.text('Play'));
-      await tester.pumpAndSettle();
-      expect(played, isTrue);
-
-      await tester.tap(find.byIcon(Icons.shuffle_rounded));
-      await tester.pumpAndSettle();
-      expect(shuffled, isTrue);
-    });
-  });
 }

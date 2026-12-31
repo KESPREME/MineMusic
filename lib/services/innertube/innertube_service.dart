@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 import 'detail_shelves_parser.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
 import '../auth_service.dart';
 import '../auth_models.dart';
 import '../../models/track.dart';
 import '../../models/discover_models.dart';
 import '../potoken/po_token_webview.dart';
+import '../resolve_failure.dart';
 import '../../models/album.dart';
 import '../metadata/track_metadata_enricher.dart';
 import '../../models/bitchord_page_models.dart';
@@ -27,10 +32,32 @@ enum YouTubeClientType {
 /// InnerTube API client for YouTube Music
 
 class InnerTubeService {
-  InnerTubeService._internal();
+  InnerTubeService._internal(
+      [http.Client? client,
+      Duration limit = _requestTimeout,
+      http.Client Function()? playerConnection,
+      this._songListLimit = _songListTimeout])
+      : _httpClient = _BoundedClient(client ?? http.Client(), limit),
+        _connectPlayer = playerConnection ??
+            (client == null ? _ownConnection : () => client);
+  @visibleForTesting
+  InnerTubeService.withClient(http.Client client,
+      {Duration timeout = _requestTimeout,
+      http.Client Function()? playerConnection,
+      Duration songListTimeout = _songListTimeout})
+      : this._internal(client, timeout, playerConnection, songListTimeout);
   factory InnerTubeService() => instance;
   static final InnerTubeService instance = InnerTubeService._internal();
 
+  /// How long a request may wait for an answer, and an answer for its next
+  /// piece. Calls that need less set their own, shorter limit.
+  static const Duration _requestTimeout = Duration(seconds: 15);
+
+  /// How long an artist page waits for the rest of its top songs before it
+  /// makes do with those it lists itself. Less than the page's own limit, or
+  /// a slow list would cost the whole page, photo and all.
+  static const Duration _songListTimeout = Duration(seconds: 6);
+  final Duration _songListLimit;
   static const String _apiUrl = 'https://music.youtube.com/youtubei/v1';
   static const String _origin = 'https://music.youtube.com';
 
@@ -76,6 +103,8 @@ class InnerTubeService {
   static const String _tvClientId = '7';
   static const String _tvUserAgent =
       'Mozilla/5.0 (ChromiumStyle) Sony/BDP/1.0 CE-HTML; smartTV';
+  static const String _visionUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
   /// Pick the stream User-Agent matching the client that signed [url].
   /// googlevideo enforces UA/client consistency on full playback.
@@ -87,13 +116,14 @@ class InnerTubeService {
     }
     if (url.contains('c=WEB_REMIX')) return _webRemixUserAgent;
     if (url.contains('c=TVHTML5')) return _tvUserAgent;
+    if (url.contains('c=VISIONOS')) return _visionUserAgent;
     return null;
   }
 
   String? visitorData;
   String? cookie;
 
-  final http.Client _httpClient = http.Client();
+  final http.Client _httpClient;
 
   static const Duration _cacheDuration = Duration(minutes: 30);
 
@@ -102,12 +132,25 @@ class InnerTubeService {
   final Map<String, _CachedBrowseEntry> _browseCache = {};
   final Map<String, Future<Object?>> _browseInFlight = {};
 
+  /// Album and artist pages, apart so that their number can be capped.
+  final Map<String, _CachedBrowseEntry> _pageCache = {};
+  static const Duration _pageTtl = Duration(minutes: 10);
+  static const int _maxPages = 24;
+
+  /// Moves on when the session changes: an answer asked for before that is not
+  /// kept.
+  int _browseGeneration = 0;
+
   Future<T> _cachedBrowse<T>(
     String key,
     Future<T> Function() fetch, {
     Duration ttl = _cacheDuration,
+    Map<String, _CachedBrowseEntry>? cache,
+    int? maxEntries,
+    bool Function(T value)? keep,
   }) async {
-    final cached = _browseCache[key];
+    final store = cache ?? _browseCache;
+    final cached = store[key];
     if (cached != null && !cached.isExpired(ttl)) {
       return cached.value as T;
     }
@@ -115,11 +158,21 @@ class InnerTubeService {
     if (inFlight != null) {
       return inFlight as Future<T>;
     }
+    final generation = _browseGeneration;
     final future = fetch().then((value) {
-      _browseCache[key] = _CachedBrowseEntry(value);
+      // An empty list is as often a bad answer as a true one: ask again.
+      final wanted = keep?.call(value) ?? (value is! List || value.isNotEmpty);
+      if (wanted && generation == _browseGeneration) {
+        store.remove(key);
+        store[key] = _CachedBrowseEntry(value);
+        if (maxEntries != null && store.length > maxEntries) {
+          store.remove(store.keys.first);
+        }
+      }
       return value;
     }).whenComplete(() {
-      _browseInFlight.remove(key); // block body: must not return a Future
+      // block body: must not return a Future
+      if (generation == _browseGeneration) _browseInFlight.remove(key);
     });
     // Store before awaiting so concurrent callers coalesce onto this future.
     _browseInFlight[key] = future;
@@ -196,15 +249,15 @@ class InnerTubeService {
 
   /// Build headers for InnerTube requests
   Map<String, String> _buildHeaders(
-      {YouTubeClientType clientType = YouTubeClientType.webRemix}) {
+      {YouTubeClientType clientType = YouTubeClientType.webRemix,
+      String? visitor}) {
     String userAgent;
     String clientId;
     String clientVersion;
 
     switch (clientType) {
       case YouTubeClientType.visionos:
-        userAgent =
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+        userAgent = _visionUserAgent;
         clientId = '101';
         clientVersion = '0.1';
         break;
@@ -243,8 +296,9 @@ class InnerTubeService {
       'User-Agent': userAgent,
     };
 
-    if (visitorData != null) {
-      headers['X-Goog-Visitor-Id'] = visitorData!;
+    final id = visitor ?? visitorData;
+    if (id != null) {
+      headers['X-Goog-Visitor-Id'] = id;
     }
 
     // Muzo parity: anonymous requests carry a consent cookie; without it
@@ -549,7 +603,7 @@ class InnerTubeService {
           {bool allowBrowseIds = false}) =>
       _parseTrackFromRenderer(renderer, allowBrowseIds: allowBrowseIds);
 
-  Track? _parseTrackFromRenderer(Map<String, dynamic> renderer,
+  static Track? _parseTrackFromRenderer(Map<String, dynamic> renderer,
       {bool allowBrowseIds = false, String? fallbackArtist}) {
     try {
       // Get video ID or Browse ID (for playlists/artists)
@@ -707,7 +761,7 @@ class InnerTubeService {
   }
 
   /// Parse duration string (e.g., "3:45") to milliseconds
-  int? _parseDuration(String duration) {
+  static int? _parseDuration(String duration) {
     try {
       final parts = duration.split(':');
       if (parts.length == 2) {
@@ -769,7 +823,9 @@ class InnerTubeService {
   /// Get player response with specific client type
   Future<Map<String, dynamic>> _getPlayerWithClient(
       String videoId, YouTubeClientType clientType,
-      {String? poToken}) async {
+      {String? poToken,
+      String? visitor,
+      Duration timeout = const Duration(seconds: 15)}) async {
     final context = _buildContext(clientType: clientType);
     if (poToken != null && visitorData != null) {
       (context['client'] as Map<String, dynamic>)['visitorData'] = visitorData;
@@ -793,16 +849,34 @@ class InnerTubeService {
     // Bounded: a stalled player POST must degrade to the fallback ladder
     // (or an audible error), never an eternal spinner. Callers already
     // catch and continue on failure.
-    final response = await _httpClient
+    // The token-free clients have a connection of their own (see
+    // [_playerConnection]).
+    final connection = clientType == YouTubeClientType.visionos ||
+            clientType == YouTubeClientType.androidVr
+        ? _playerConnection
+        : _httpClient;
+    final response = await connection
         .post(
           Uri.parse('$_apiUrl/player?prettyPrint=false'),
-          headers: _buildHeaders(clientType: clientType),
+          headers: _buildHeaders(clientType: clientType, visitor: visitor),
           body: body,
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(timeout);
 
     if (response.statusCode != 200) {
-      throw Exception('Player request failed: ${response.statusCode}');
+      var reason = 'request refused';
+      try {
+        final message = jsonDecode(response.body)['error']['message'];
+        if (message is String) reason = _shortReason(message);
+      } catch (_) {}
+      throw ResolveFailure(
+        clientType.name,
+        status: response.statusCode,
+        reason: reason,
+        // 400 "Precondition check failed." is about the id sent, for every song.
+        refusedSession:
+            response.statusCode == 400 || reason.contains('Precondition'),
+      );
     }
 
     return jsonDecode(response.body);
@@ -855,6 +929,16 @@ class InnerTubeService {
   /// session. Frozen player logic untouched — this only clears the cache.
   void resetSession() {
     visitorData = null;
+    _session++;
+    _playbackVisitor = null;
+    _visitorFlight = null;
+    _refusedVisitors.clear();
+    _replaceConnection(_playerConnection);
+    unawaited(_removeSavedVisitor());
+    _browseGeneration++;
+    _browseCache.clear();
+    _pageCache.clear();
+    _browseInFlight.clear();
     if (kDebugMode) {
       debugPrint('InnerTubeService: session reset (auth flip)');
     }
@@ -897,102 +981,259 @@ class InnerTubeService {
     }
   }
 
-  /// Warms the InnerTube session so the first tap does not pay for it.
-  ///
-  /// Every playable request needs `visitorData` and a signature timestamp, and
-  /// neither is cheap: the browse that hands out visitorData plus the player JS
-  /// round trip together cost seconds on a cold start. Left lazy, that whole
-  /// cost landed on the listener's first tap — the tap appeared to do nothing
-  /// for several seconds, and a second press felt instant only because the
-  /// session was already warm by then.
-  ///
-  /// Fire-and-forget by design: it must never delay app start, and every step
-  /// already tolerates failure, so a hostile network just leaves the lazy path
-  /// to do its job later.
+  // ── The connection player requests go over ───────────────────────────────
+  //
+  // "Not a bot" is a verdict on the connection: once given, every request on it
+  // is refused, whatever the song and whatever the id, while the same request on
+  // a new connection is answered. So these requests share theirs with nothing
+  // else, and a refused one is replaced.
+
+  final http.Client Function() _connectPlayer;
+  late http.Client _playerConnection = _connectPlayer();
+
+  static http.Client _ownConnection() => _PlayerConnection();
+
+  /// Only [refused]: another request may have replaced it already.
+  void _replaceConnection(http.Client refused) {
+    if (!identical(refused, _playerConnection)) return;
+    _playerConnection = _connectPlayer();
+    if (refused is _PlayerConnection) refused.retire();
+  }
+
+  // ── The id a player request carries ─────────────────────────────────────
+  //
+  // About one anonymous visitorData in ten is refused by the player for every
+  // song, for as long as it is used; a new one works. So the player keeps its
+  // own id, replaces it when it is refused, and remembers the one that worked,
+  // so that a fresh start needs no request for one.
+
+  static const String playbackVisitorPref = 'playback_visitor_id';
+
+  String? _playbackVisitor;
+  String? _savedVisitor;
+  final Set<String> _refusedVisitors = <String>{};
+  Future<String?>? _visitorFlight;
+
+  /// Moves on at sign-in and sign-out: what was found before is not kept.
+  int _session = 0;
+
+  /// Gets ready what the first tap needs. Never awaited by app start.
   Future<void> warmUp() async {
     try {
-      await _ensureVisitorData();
-      await _getSignatureTimestamp();
+      await _playbackVisitorId();
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: warmUp failed: $e');
     }
   }
 
-  /// Fast path used by [StreamResolutionService].
-  /// [preferredBitrate] is an upper bound in kbps; the closest stream at or
-  /// under it wins, else the highest available.
-  Future<String?> getDirectAudioStreamUrl(
-    String videoId, {
-    int preferredBitrate = 256,
-  }) async {
-    // PRIMARY: WEB_REMIX + BotGuard PO token (the only reliable path since
-    // YouTube bot-gated every token-less client in Aug 2026 — mirrors
-    // Metrolist's MAIN_CLIENT strategy).
+  /// The listener is trying again after a failure: do not reuse the id, nor the
+  /// connection.
+  void forgetPlaybackSession() {
+    _replaceConnection(_playerConnection);
+    final id = _playbackVisitor;
+    if (id != null) _refuseVisitor(id);
+  }
+
+  Future<String?> _playbackVisitorId() {
+    final have = _playbackVisitor;
+    if (have != null) return Future<String?>.value(have);
+    final running = _visitorFlight;
+    if (running != null) return running;
+    late final Future<String?> flight;
+    flight = _findVisitorId().whenComplete(() {
+      if (identical(_visitorFlight, flight)) _visitorFlight = null;
+    });
+    return _visitorFlight = flight;
+  }
+
+  bool _usable(String? id) =>
+      id != null && id.isNotEmpty && !_refusedVisitors.contains(id);
+
+  Future<String?> _findVisitorId() async {
+    final session = _session;
+    String? id;
     try {
-      await _ensureVisitorData();
+      final prefs = await SharedPreferences.getInstance();
+      id = prefs.getString(playbackVisitorPref);
+      if (session == _session) _savedVisitor = id;
+    } catch (_) {}
+    if (!_usable(id)) id = visitorData; // the session's own saves a request
+    if (!_usable(id)) id = await _freshVisitorId();
+    if (session == _session) _playbackVisitor = id;
+    return id;
+  }
+
+  /// A new anonymous id: the small endpoint for it, else the Home browse that
+  /// used to hand one out. Asked with neither the old id nor any login.
+  Future<String?> _freshVisitorId() async {
+    const headers = <String, String>{
+      'Content-Type': 'application/json',
+      'User-Agent': _webRemixUserAgent,
+      'X-YouTube-Client-Name': _webRemixClientId,
+      'X-YouTube-Client-Version': _webRemixClientVersion,
+      'Origin': _origin,
+      'Referer': _referer,
+      'Cookie': 'CONSENT=YES+1',
+    };
+    Future<String?> ask(String endpoint, Map<String, Object?> body,
+        Duration limit) async {
+      try {
+        final response = await _httpClient
+            .post(Uri.parse('$_apiUrl/$endpoint?prettyPrint=false'),
+                headers: headers, body: jsonEncode(body))
+            .timeout(limit);
+        if (response.statusCode != 200) return null;
+        final data = jsonDecode(response.body);
+        final id = data['responseContext']?['visitorData'];
+        return id is String && _usable(id) ? id : null;
+      } catch (e) {
+        if (kDebugMode) debugPrint('InnerTubeService: $endpoint failed: $e');
+        return null;
+      }
+    }
+
+    return await ask('visitor_id', {'context': _buildContext()},
+            const Duration(seconds: 5)) ??
+        await ask(
+            'browse',
+            {'context': _buildContext(), 'browseId': 'FEmusic_home'},
+            const Duration(seconds: 12));
+  }
+
+  void _refuseVisitor(String id) {
+    _refusedVisitors.add(id);
+    while (_refusedVisitors.length > 20) {
+      _refusedVisitors.remove(_refusedVisitors.first);
+    }
+    if (_playbackVisitor == id) _playbackVisitor = null;
+    if (visitorData == id) visitorData = null;
+    if (_savedVisitor == id) unawaited(_removeSavedVisitor());
+  }
+
+  void _keepVisitor(String id) {
+    if (_savedVisitor == id) return;
+    _savedVisitor = id;
+    final session = _session;
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (session == _session) {
+          await prefs.setString(playbackVisitorPref, id);
+        }
+      } catch (_) {}
+    }());
+  }
+
+  Future<void> _removeSavedVisitor() async {
+    _savedVisitor = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(playbackVisitorPref);
+    } catch (_) {}
+  }
+
+  // ── Audio links ─────────────────────────────────────────────────────────
+
+  static const Duration _playerTimeout = Duration(seconds: 8);
+
+  /// A direct audio link from [client] (visionOS or Android VR): no token, no
+  /// login. [preferredBitrate] is an upper bound in kbps. Throws
+  /// [ResolveFailure].
+  Future<String> clientAudioUrl(String videoId, YouTubeClientType client,
+      {int preferredBitrate = 256}) async {
+    // Only visionOS's word is taken about the id.
+    final judgesId = client == YouTubeClientType.visionos;
+    var botAnswers = 0;
+    for (var attempt = 1;; attempt++) {
+      final id = await _playbackVisitorId();
+      final connection = _playerConnection;
+      try {
+        final answer = await _getPlayerWithClient(videoId, client,
+            visitor: id, timeout: _playerTimeout);
+        final url =
+            await _audioUrlIn(answer, videoId, client, preferredBitrate);
+        if (judgesId && id != null) _keepVisitor(id);
+        return url;
+      } on ResolveFailure catch (failure) {
+        if (failure.refusedConnection) {
+          _replaceConnection(connection);
+          // Refused on a new connection as well: then it may be the id.
+          if (++botAnswers > 1 && judgesId && id != null) _refuseVisitor(id);
+        } else if (judgesId && failure.refusedSession) {
+          if (id != null) _refuseVisitor(id);
+        } else {
+          rethrow;
+        }
+        if (attempt >= (judgesId ? 3 : 2)) rethrow;
+      }
+    }
+  }
+
+  /// The audio link in a /player answer, or a [ResolveFailure] saying why the
+  /// answer has none.
+  Future<String> _audioUrlIn(Map<String, dynamic> answer, String videoId,
+      YouTubeClientType client, int preferredBitrate) async {
+    final playability = answer['playabilityStatus'];
+    final status = playability?['status']?.toString() ?? 'none';
+    if (status != 'OK') {
+      final reason = playability?['reason']?.toString() ?? '';
+      final lower = reason.toLowerCase();
+      final refused = lower.contains('not a bot') ||
+          lower.contains('needs to be reloaded');
+      throw ResolveFailure(client.name,
+          reason: _shortReason('$status $reason'),
+          aboutTheSong: !refused,
+          refusedConnection: refused);
+    }
+    // Never another song than the one asked for.
+    final answered = answer['videoDetails']?['videoId'];
+    if (answered is String && answered != videoId) {
+      throw ResolveFailure(client.name, reason: 'answered with another video');
+    }
+    final streamingData = answer['streamingData'];
+    final url = streamingData is Map<String, dynamic>
+        ? await _extractBestStream(streamingData, preferredBitrate)
+        : null;
+    if (url == null) {
+      throw ResolveFailure(client.name, reason: 'no plain audio url');
+    }
+    return url;
+  }
+
+  /// The last resort: WEB_REMIX with a BotGuard PO token (which needs the
+  /// player JS and a hidden WebView), then the TV client. Nothing on the way to
+  /// a normal song comes here.
+  Future<String> webAudioUrl(String videoId,
+      {int preferredBitrate = 256}) async {
+    try {
+      if (visitorData == null) await _ensureVisitorData();
       await _getSignatureTimestamp();
       final pots = await PoTokenWebGenerator.instance.generateForVideo(videoId);
-      final playerResponse = await _getPlayerWithClient(
+      final answer = await _getPlayerWithClient(
         videoId,
         YouTubeClientType.webRemix,
         poToken: pots.playerRequest,
       );
-      final status = playerResponse['playabilityStatus'];
-      if (status?['status'] == 'OK') {
-        final streamingData = playerResponse['streamingData'];
-        if (streamingData != null) {
-          final url = await _extractBestStream(streamingData, preferredBitrate);
-          if (url != null) {
-            final sep = url.contains('?') ? '&' : '?';
-            debugPrint('InnerTubeService: stream via webRemix+poToken');
-            return '$url${sep}pot=${Uri.encodeComponent(pots.streaming)}';
-          }
-          // Visible fallthrough: OK status but cipher-only formats (no
-          // plain url) — the ladder is next, not a silent mystery.
-          debugPrint('InnerTubeService: webRemix+poToken OK but no plain '
-              'stream url (cipher-only?) for $videoId');
-        } else {
-          debugPrint('InnerTubeService: webRemix+poToken OK but no '
-              'streamingData for $videoId');
-        }
-      } else {
-        debugPrint(
-            'InnerTubeService: webRemix+poToken not OK: ${status?['status']} ${status?['reason']}');
-      }
+      final url = await _audioUrlIn(
+          answer, videoId, YouTubeClientType.webRemix, preferredBitrate);
+      final sep = url.contains('?') ? '&' : '?';
+      return '$url${sep}pot=${Uri.encodeComponent(pots.streaming)}';
     } catch (e) {
-      debugPrint('InnerTubeService: webRemix+poToken failed: $e');
-    }
-
-    // FALLBACK ladder (token-less; usually bot-gated, kept for rotation waves
-    // where a client briefly opens up).
-    const ladder = <YouTubeClientType>[
-      YouTubeClientType.visionos,
-      YouTubeClientType.androidVr,
-      YouTubeClientType.tvEmbedded,
-    ];
-    for (final client in ladder) {
-      try {
-        final playerResponse = await _getPlayerWithClient(videoId, client);
-        final status = playerResponse['playabilityStatus'];
-        if (status?['status'] != 'OK') {
-          debugPrint(
-              'InnerTubeService: $client not OK for $videoId: ${status?['status']} ${status?['reason']}');
-          continue;
-        }
-        final streamingData = playerResponse['streamingData'];
-        if (streamingData == null) continue;
-        final url = await _extractBestStream(streamingData, preferredBitrate);
-        if (url != null) {
-          debugPrint('InnerTubeService: stream via $client');
-          return url;
-        }
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('InnerTubeService: $client stream failed: $e');
-        }
+      if (kDebugMode) {
+        debugPrint('InnerTubeService: webRemix+poToken failed: $e');
       }
     }
-    return null;
+    final answer =
+        await _getPlayerWithClient(videoId, YouTubeClientType.tvEmbedded);
+    return _audioUrlIn(
+        answer, videoId, YouTubeClientType.tvEmbedded, preferredBitrate);
+  }
+
+  /// [reason] as it may go to the log.
+  static String _shortReason(String reason) {
+    final plain =
+        reason.replaceAll(RegExp(r'https?://\S+'), '').trim();
+    return plain.length > 80 ? plain.substring(0, 80) : plain;
   }
 
   /// Resolves a direct, playable video stream URL for [videoId] using InnerTube client ladder
@@ -1001,7 +1242,7 @@ class InnerTubeService {
     String videoId, {
     int preferredHeight = 480,
   }) async {
-    // 1. Primary: webRemix with PoToken (consistent with getDirectAudioStreamUrl)
+    // 1. Primary: webRemix with PoToken
     try {
       await _ensureVisitorData();
       await _getSignatureTimestamp();
@@ -1518,9 +1759,10 @@ class InnerTubeService {
         if (node is Map<String, dynamic>) {
           final button = node['musicNavigationButtonRenderer'];
           if (button != null) {
-            final title = button['title']?['simpleText'] ??
-                (button['title']?['runs'] as List?)?.firstOrNull?['text'];
-            final params = button['clickPayload'];
+            final title =
+                (button['buttonText']?['runs'] as List?)?.firstOrNull?['text'];
+            final params =
+                button['clickCommand']?['browseEndpoint']?['params'];
             if (title is String && params is String && params.isNotEmpty) {
               moods.add(DiscoverMood(title: title, params: params));
             }
@@ -1538,6 +1780,8 @@ class InnerTubeService {
   }
 
   /// Tracks/playlists for a Moods & Genres category chip.
+  /// What a mood holds. These are mostly playlists, which keep their browse id:
+  /// only an 11-character id is a song.
   Future<List<Track>> getMoodTracks(String params, {int limit = 30}) {
     return _cachedBrowse('mood_tracks:$params:$limit', () async {
       final response = await _httpClient.post(
@@ -1545,7 +1789,7 @@ class InnerTubeService {
         headers: _buildHeaders(),
         body: jsonEncode({
           'context': _buildContext(),
-          'browseId': 'FEmusic_moods_and_genres',
+          'browseId': 'FEmusic_moods_and_genres_category',
           'params': params,
         }),
       );
@@ -1718,206 +1962,62 @@ class InnerTubeService {
     }
   }
 
-  /// Get full BitChord Artist Page Data with hero portrait, stats, bio, and carousels
-  Future<ArtistDetailData> getArtistPageData(String browseId) async {
+  /// What a page's answer depends on besides its id: who is asking. The request
+  /// context fixes the region and the language.
+  String _pageKey(String kind, String browseId) {
+    var who = 'anon';
     try {
-      if (kDebugMode) {
-        debugPrint('InnerTubeService: Getting full artist page data for $browseId');
-      }
+      final auth = AuthService();
+      who = '${auth.identityKey}:${auth.isLoggedIn}';
+    } catch (_) {
+      // Auth not initialized yet - anonymous is the correct answer.
+    }
+    return '$kind:$who:${cookie?.hashCode}:$browseId';
+  }
 
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': browseId,
-      });
-
-      final response = await _httpClient.post(
+  Future<http.Response> _postBrowse(String browseId) => _httpClient.post(
         Uri.parse('$_apiUrl/browse?prettyPrint=false'),
         headers: _buildHeaders(),
-        body: body,
+        body: jsonEncode({
+          'context': _buildContext(),
+          'browseId': browseId,
+        }),
       );
 
-      if (response.statusCode != 200) {
-        throw Exception('Artist browse failed: ${response.statusCode}');
-      }
+  /// The JSON of an answer, decoded as `response.body` would have it. For the
+  /// background isolate: a page is several hundred KB, and the UI isolate is
+  /// also the audio thread.
+  static dynamic _decodeAnswer(Uint8List bytes, String? contentType) =>
+      jsonDecode(http.Response.bytes(bytes, 200, headers: {
+        if (contentType != null) 'content-type': contentType,
+      }).body);
 
-      final data = jsonDecode(response.body);
-
-      // 1. Header parsing (musicImmersiveHeaderRenderer or musicVisualHeaderRenderer)
-      final header = data['header'];
-      String artistName = 'Artist';
-      String heroImageUrl = '';
-      String? subscriberCountText;
-      String? monthlyListenerCount;
-
-      if (header != null) {
-        final immersive = header['musicImmersiveHeaderRenderer'];
-        final visual = header['musicVisualHeaderRenderer'];
-        final activeHeader = immersive ?? visual;
-
-        if (activeHeader != null) {
-          final titleRuns = activeHeader['title']?['runs'] as List?;
-          if (titleRuns != null && titleRuns.isNotEmpty) {
-            artistName = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-          }
-
-          // Hero Image
-          final thumbMap = immersive?['thumbnail'] ?? visual?['foregroundThumbnail'] ?? visual?['thumbnail'];
-          final thumbs = thumbMap?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
-          if (thumbs != null && thumbs.isNotEmpty) {
-            heroImageUrl = thumbs.last['url']?.toString() ?? '';
-            if (heroImageUrl.contains('lh3.googleusercontent.com')) {
-              heroImageUrl = heroImageUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w1200-h800');
-            }
-          }
-
-          // Subscriber Count
-          final subBtn2 = immersive?['subscriptionButton2']?['subscribeButtonRenderer'];
-          final subBtn1 = immersive?['subscriptionButton']?['subscribeButtonRenderer'];
-          final subRuns = (subBtn2?['subscriberCountWithSubscribeText']?['runs'] ??
-              subBtn1?['longSubscriberCountText']?['runs'] ??
-              subBtn1?['shortSubscriberCountText']?['runs']) as List?;
-          if (subRuns != null && subRuns.isNotEmpty) {
-            final raw = subRuns.first['text']?.toString() ?? '';
-            subscriberCountText = raw.contains('subscribers') ? raw : '$raw subscribers';
-          }
-
-          // Monthly Listeners
-          final listenerRuns = immersive?['monthlyListenerCount']?['runs'] as List?;
-          if (listenerRuns != null && listenerRuns.isNotEmpty) {
-            final raw = listenerRuns.first['text']?.toString() ?? '';
-            monthlyListenerCount = raw.contains('listeners') ? raw : '$raw monthly listeners';
-          }
-        }
-      }
-
-      // 2. Editorial Description ("About the artist")
-      String? description;
-      final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
-      if (descShelves.isNotEmpty) {
-        final descRuns = descShelves.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-      if (description == null && header != null) {
-        final hdrDesc = header['musicImmersiveHeaderRenderer']?['description']?['runs'] as List?;
-        if (hdrDesc != null && hdrDesc.isNotEmpty) {
-          description = hdrDesc.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-
-      // 3. Top Songs
-      final topSongs = <Track>[];
-      String? moreSongsBrowseId;
-      final shelfRenderers = _collectRenderers(data, 'musicShelfRenderer');
-      if (shelfRenderers.isNotEmpty) {
-        final firstShelf = shelfRenderers.first;
-        final contents = firstShelf['contents'] as List?;
-        if (contents != null) {
-          for (final item in contents) {
-            final renderer = item['musicResponsiveListItemRenderer'];
-            if (renderer != null) {
-              final track = _parseTrackFromRenderer(renderer);
-              if (track != null) topSongs.add(track);
-            }
-          }
-        }
-
-        // BitChord YtMusicRepository.artistPage parity:
-        // Landing page only lists ~5 songs, so linked "Top songs" playlist is fetched
-        final titleRuns = firstShelf['title']?['runs'] as List?;
-        if (titleRuns != null && titleRuns.isNotEmpty) {
-          moreSongsBrowseId = titleRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-        }
-        moreSongsBrowseId ??= firstShelf['bottomEndpoint']?['browseEndpoint']?['browseId']?.toString();
-      }
-
-      if (moreSongsBrowseId != null && moreSongsBrowseId.isNotEmpty) {
-        try {
-          final fullSongs = await getPlaylistDetails(moreSongsBrowseId);
-          if (fullSongs.isNotEmpty) {
-            topSongs.clear();
-            topSongs.addAll(fullSongs);
-          }
-        } catch (e) {
-          if (kDebugMode) debugPrint('InnerTubeService: getArtistPageData moreSongs fetch error: $e');
-        }
-      }
-
-      // 4. Horizontal Shelves & Carousels
-      final shelves = <DetailShelf>[];
-      final carouselRenderers = _collectRenderers(data, 'musicCarouselShelfRenderer');
-      for (final carousel in carouselRenderers) {
-        final carouselHeader = carousel['header']?['musicCarouselShelfBasicHeaderRenderer'];
-        final titleRuns = carouselHeader?['title']?['runs'] as List?;
-        final shelfTitle = titleRuns?.map((r) => r['text']?.toString() ?? '').join('').trim() ?? '';
-        if (shelfTitle.isEmpty || RegExp(r'\bvideos?\b', caseSensitive: false).hasMatch(shelfTitle)) {
-          continue;
-        }
-
-        final contents = carousel['contents'] as List?;
-        if (contents == null || contents.isEmpty) continue;
-
-        final shelfItems = <DetailShelfItem>[];
-        for (final item in contents) {
-          final renderer = item['musicTwoRowItemRenderer'];
-          if (renderer == null) continue;
-
-          final browseId = renderer['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-          if (browseId == null || browseId.isEmpty) continue;
-
-          final itemTitle = (renderer['title']?['runs'] as List?)
-                  ?.map((r) => r['text']?.toString() ?? '')
-                  .join('')
-                  .trim() ??
-              '';
-          final subRuns = renderer['subtitle']?['runs'] as List?;
-          final itemSubtitle = subRuns
-                  ?.map((r) => r['text']?.toString() ?? '')
-                  .where((s) => s.trim().isNotEmpty && s.trim() != '•')
-                  .join(' • ') ??
-              '';
-
-          final thumbs = renderer['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
-          String itemImage = thumbs?.last['url']?.toString() ?? '';
-          if (itemImage.contains('lh3.googleusercontent.com')) {
-            itemImage = itemImage.replaceAll(RegExp(r'=w\d+-h\d+'), '=w500-h500');
-          }
-
-          String itemType = 'album';
-          final lowerShelf = shelfTitle.toLowerCase();
-          if (lowerShelf.contains('album')) {
-            itemType = 'album';
-          } else if (lowerShelf.contains('single') || lowerShelf.contains('ep')) {
-            itemType = 'single';
-          } else if (lowerShelf.contains('feature') || lowerShelf.contains('playlist')) {
-            itemType = 'playlist';
-          } else if (lowerShelf.contains('fan') || lowerShelf.contains('like') || lowerShelf.contains('artist')) {
-            itemType = 'artist';
-          }
-
-          shelfItems.add(DetailShelfItem(
-            title: itemTitle,
-            subtitle: itemSubtitle,
-            browseId: browseId,
-            imageUrl: itemImage,
-            type: itemType,
-          ));
-        }
-
-        if (shelfItems.isNotEmpty) {
-          shelves.add(DetailShelf(title: shelfTitle, items: shelfItems));
-        }
-      }
-
+  /// Get full BitChord Artist Page Data with hero portrait, stats, bio, and carousels.
+  ///
+  /// Kept for ten minutes. A failure answers an empty page and is not kept, nor
+  /// is a page whose full song list did not arrive.
+  Future<ArtistDetailData> getArtistPageData(String browseId) async {
+    try {
+      final key = _pageKey('artist', browseId);
+      final page = await _cachedBrowse<({ArtistDetailData data, bool whole})>(
+        key,
+        () => _fetchArtistPage(browseId),
+        ttl: _pageTtl,
+        cache: _pageCache,
+        maxEntries: _maxPages,
+        // Not under a key that no longer says who was asking.
+        keep: (page) => page.whole && key == _pageKey('artist', browseId),
+      );
+      final data = page.data;
+      // The lists are the caller's own: the kept page stays as it was.
       return ArtistDetailData(
-        name: artistName,
-        heroImageUrl: heroImageUrl,
-        subscriberCountText: subscriberCountText,
-        monthlyListenerCount: monthlyListenerCount,
-        description: description,
-        topSongs: topSongs,
-        shelves: shelves,
+        name: data.name,
+        heroImageUrl: data.heroImageUrl,
+        subscriberCountText: data.subscriberCountText,
+        monthlyListenerCount: data.monthlyListenerCount,
+        description: data.description,
+        topSongs: List.of(data.topSongs),
+        shelves: List.of(data.shelves),
       );
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: getArtistPageData error: $e');
@@ -1926,6 +2026,218 @@ class InnerTubeService {
         heroImageUrl: '',
       );
     }
+  }
+
+  Future<({ArtistDetailData data, bool whole})> _fetchArtistPage(
+      String browseId) async {
+    if (kDebugMode) {
+      debugPrint('InnerTubeService: Getting full artist page data for $browseId');
+    }
+    final response = await _postBrowse(browseId);
+    if (response.statusCode != 200) {
+      throw Exception('Artist browse failed: ${response.statusCode}');
+    }
+    final (page, moreSongsBrowseId) = await compute(
+        _parseArtistPage, (response.bodyBytes, response.headers['content-type']));
+
+    var topSongs = page.topSongs;
+    var whole = true;
+    if (moreSongsBrowseId != null && moreSongsBrowseId.isNotEmpty) {
+      final fullSongs = await getPlaylistDetails(moreSongsBrowseId)
+          .timeout(_songListLimit, onTimeout: () => const <Track>[]);
+      if (fullSongs.isNotEmpty) {
+        topSongs = fullSongs;
+      } else {
+        whole = false;
+      }
+    }
+
+    return (
+      data: ArtistDetailData(
+        name: page.name,
+        heroImageUrl: page.heroImageUrl,
+        subscriberCountText: page.subscriberCountText,
+        monthlyListenerCount: page.monthlyListenerCount,
+        description: page.description,
+        topSongs: topSongs,
+        shelves: page.shelves,
+      ),
+      whole: whole && (topSongs.isNotEmpty || page.shelves.isNotEmpty),
+    );
+  }
+
+  /// The page, with the songs it lists itself, and where the rest of them are.
+  static (ArtistDetailData, String?) _parseArtistPage((Uint8List, String?) answer) {
+    final data = _decodeAnswer(answer.$1, answer.$2);
+
+    // 1. Header parsing (musicImmersiveHeaderRenderer or musicVisualHeaderRenderer)
+    final header = data['header'];
+    String artistName = 'Artist';
+    String heroImageUrl = '';
+    String? subscriberCountText;
+    String? monthlyListenerCount;
+
+    if (header != null) {
+      final immersive = header['musicImmersiveHeaderRenderer'];
+      final visual = header['musicVisualHeaderRenderer'];
+      final activeHeader = immersive ?? visual;
+
+      if (activeHeader != null) {
+        final titleRuns = activeHeader['title']?['runs'] as List?;
+        if (titleRuns != null && titleRuns.isNotEmpty) {
+          artistName = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+        }
+
+        // Hero Image
+        final thumbMap = immersive?['thumbnail'] ?? visual?['foregroundThumbnail'] ?? visual?['thumbnail'];
+        final thumbs = thumbMap?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
+        if (thumbs != null && thumbs.isNotEmpty) {
+          heroImageUrl = thumbs.last['url']?.toString() ?? '';
+          if (heroImageUrl.contains('lh3.googleusercontent.com')) {
+            heroImageUrl = heroImageUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w1200-h800');
+          }
+        }
+
+        // Subscriber Count
+        final subBtn2 = immersive?['subscriptionButton2']?['subscribeButtonRenderer'];
+        final subBtn1 = immersive?['subscriptionButton']?['subscribeButtonRenderer'];
+        final subRuns = (subBtn2?['subscriberCountWithSubscribeText']?['runs'] ??
+            subBtn1?['longSubscriberCountText']?['runs'] ??
+            subBtn1?['shortSubscriberCountText']?['runs']) as List?;
+        if (subRuns != null && subRuns.isNotEmpty) {
+          final raw = subRuns.first['text']?.toString() ?? '';
+          subscriberCountText = raw.contains('subscribers') ? raw : '$raw subscribers';
+        }
+
+        // Monthly Listeners
+        final listenerRuns = immersive?['monthlyListenerCount']?['runs'] as List?;
+        if (listenerRuns != null && listenerRuns.isNotEmpty) {
+          final raw = listenerRuns.first['text']?.toString() ?? '';
+          monthlyListenerCount = raw.contains('listeners') ? raw : '$raw monthly listeners';
+        }
+      }
+    }
+
+    // 2. Editorial Description ("About the artist")
+    String? description;
+    final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
+    if (descShelves.isNotEmpty) {
+      final descRuns = descShelves.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+    if (description == null && header != null) {
+      final hdrDesc = header['musicImmersiveHeaderRenderer']?['description']?['runs'] as List?;
+      if (hdrDesc != null && hdrDesc.isNotEmpty) {
+        description = hdrDesc.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+
+    // 3. Top Songs
+    final topSongs = <Track>[];
+    String? moreSongsBrowseId;
+    final shelfRenderers = _collectRenderers(data, 'musicShelfRenderer');
+    if (shelfRenderers.isNotEmpty) {
+      final firstShelf = shelfRenderers.first;
+      final contents = firstShelf['contents'] as List?;
+      if (contents != null) {
+        for (final item in contents) {
+          final renderer = item['musicResponsiveListItemRenderer'];
+          if (renderer != null) {
+            final track = _parseTrackFromRenderer(renderer);
+            if (track != null) topSongs.add(track);
+          }
+        }
+      }
+
+      // BitChord YtMusicRepository.artistPage parity:
+      // Landing page only lists ~5 songs, so linked "Top songs" playlist is fetched
+      final titleRuns = firstShelf['title']?['runs'] as List?;
+      if (titleRuns != null && titleRuns.isNotEmpty) {
+        moreSongsBrowseId = titleRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+      }
+      moreSongsBrowseId ??= firstShelf['bottomEndpoint']?['browseEndpoint']?['browseId']?.toString();
+    }
+
+    // 4. Horizontal Shelves & Carousels
+    final shelves = <DetailShelf>[];
+    final carouselRenderers = _collectRenderers(data, 'musicCarouselShelfRenderer');
+    for (final carousel in carouselRenderers) {
+      final carouselHeader = carousel['header']?['musicCarouselShelfBasicHeaderRenderer'];
+      final titleRuns = carouselHeader?['title']?['runs'] as List?;
+      final shelfTitle = titleRuns?.map((r) => r['text']?.toString() ?? '').join('').trim() ?? '';
+      if (shelfTitle.isEmpty || RegExp(r'\bvideos?\b', caseSensitive: false).hasMatch(shelfTitle)) {
+        continue;
+      }
+
+      final contents = carousel['contents'] as List?;
+      if (contents == null || contents.isEmpty) continue;
+
+      final shelfItems = <DetailShelfItem>[];
+      for (final item in contents) {
+        final renderer = item['musicTwoRowItemRenderer'];
+        if (renderer == null) continue;
+
+        final browseId = renderer['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+        if (browseId == null || browseId.isEmpty) continue;
+
+        final itemTitle = (renderer['title']?['runs'] as List?)
+                ?.map((r) => r['text']?.toString() ?? '')
+                .join('')
+                .trim() ??
+            '';
+        final subRuns = renderer['subtitle']?['runs'] as List?;
+        final itemSubtitle = subRuns
+                ?.map((r) => r['text']?.toString() ?? '')
+                .where((s) => s.trim().isNotEmpty && s.trim() != '•')
+                .join(' • ') ??
+            '';
+
+        final thumbs = renderer['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'] as List?;
+        String itemImage = thumbs?.last['url']?.toString() ?? '';
+        if (itemImage.contains('lh3.googleusercontent.com')) {
+          itemImage = itemImage.replaceAll(RegExp(r'=w\d+-h\d+'), '=w500-h500');
+        }
+
+        String itemType = 'album';
+        final lowerShelf = shelfTitle.toLowerCase();
+        if (lowerShelf.contains('album')) {
+          itemType = 'album';
+        } else if (lowerShelf.contains('single') || lowerShelf.contains('ep')) {
+          itemType = 'single';
+        } else if (lowerShelf.contains('feature') || lowerShelf.contains('playlist')) {
+          itemType = 'playlist';
+        } else if (lowerShelf.contains('fan') || lowerShelf.contains('like') || lowerShelf.contains('artist')) {
+          itemType = 'artist';
+        }
+
+        shelfItems.add(DetailShelfItem(
+          title: itemTitle,
+          subtitle: itemSubtitle,
+          browseId: browseId,
+          imageUrl: itemImage,
+          type: itemType,
+        ));
+      }
+
+      if (shelfItems.isNotEmpty) {
+        shelves.add(DetailShelf(title: shelfTitle, items: shelfItems));
+      }
+    }
+
+    return (
+      ArtistDetailData(
+        name: artistName,
+        heroImageUrl: heroImageUrl,
+        subscriberCountText: subscriberCountText,
+        monthlyListenerCount: monthlyListenerCount,
+        description: description,
+        topSongs: topSongs,
+        shelves: shelves,
+      ),
+      moreSongsBrowseId,
+    );
   }
 
   /// Get full BitChord Album Page Data with title, artist, year, track count, cover, and editorial blurb
@@ -1975,143 +2287,31 @@ class InnerTubeService {
     return ('', null);
   }
 
+  /// Kept for ten minutes. A failure answers an empty page and is not kept, nor
+  /// is a page without songs.
   Future<AlbumDetailData> getAlbumPageData(String browseId) async {
     try {
-      if (kDebugMode) {
-        debugPrint('InnerTubeService: Getting full album page data for $browseId');
-      }
-
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': browseId,
-      });
-
-      final response = await _httpClient.post(
-        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
-        headers: _buildHeaders(),
-        body: body,
+      final key = _pageKey('album', browseId);
+      final data = await _cachedBrowse<AlbumDetailData>(
+        key,
+        () => _fetchAlbumPage(browseId),
+        ttl: _pageTtl,
+        cache: _pageCache,
+        maxEntries: _maxPages,
+        keep: (page) =>
+            page.tracks.isNotEmpty && key == _pageKey('album', browseId),
       );
-
-      if (response.statusCode != 200) {
-        throw Exception('Album browse failed: ${response.statusCode}');
-      }
-
-      final data = jsonDecode(response.body);
-
-      // 1. Header parsing (musicResponsiveHeaderRenderer or musicDetailHeaderRenderer)
-      final headerRenderers = [
-        ..._collectRenderers(data, 'musicResponsiveHeaderRenderer'),
-        ..._collectRenderers(data, 'musicDetailHeaderRenderer'),
-      ];
-
-      String title = 'Album';
-      String artistName = '';
-      String? artistBrowseId;
-      String? year;
-      String? kind;
-      int? trackCount;
-      String coverUrl = '';
-
-      if (headerRenderers.isNotEmpty) {
-        final header = headerRenderers.first;
-        final titleRuns = header['title']?['runs'] as List?;
-        if (titleRuns != null && titleRuns.isNotEmpty) {
-          title = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-
-        final straplineRuns = header['straplineTextOne']?['runs'] as List?;
-        if (straplineRuns != null && straplineRuns.isNotEmpty) {
-          artistName = straplineRuns.first['text']?.toString() ?? '';
-          artistBrowseId = straplineRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-        }
-
-        final subtitleRuns = header['subtitle']?['runs'] as List?;
-        if (artistName.isEmpty && subtitleRuns != null && subtitleRuns.isNotEmpty) {
-          for (final run in subtitleRuns) {
-            final text = run['text']?.toString() ?? '';
-            final bId = run['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
-            if (bId != null && bId.startsWith('UC')) {
-              artistName = text;
-              artistBrowseId = bId;
-              break;
-            }
-          }
-          if (artistName.isEmpty) artistName = subtitleRuns.first['text']?.toString() ?? '';
-        }
-
-        final allRuns = [
-          if (subtitleRuns != null) ...subtitleRuns,
-          if (header['secondSubtitle']?['runs'] != null) ...header['secondSubtitle']['runs'] as List,
-        ];
-        for (final run in allRuns) {
-          final text = run['text']?.toString() ?? '';
-          final match = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(text);
-          if (match != null) {
-            year = match.group(1);
-            break;
-          }
-        }
-        for (final run in allRuns) {
-          kind = releaseKindFrom(run['text']?.toString());
-          if (kind != null) break;
-        }
-
-        final thumbs = _collectRenderers(header, 'musicThumbnailRenderer').firstOrNull?['thumbnail']?['thumbnails'] as List?;
-        if (thumbs != null && thumbs.isNotEmpty) {
-          coverUrl = thumbs.last['url']?.toString() ?? '';
-          if (coverUrl.contains('lh3.googleusercontent.com')) {
-            coverUrl = coverUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w800-h800');
-          }
-        }
-      }
-
-      // 2. Editorial Description ("About the album")
-      String? description;
-      final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
-      if (descShelves.isNotEmpty) {
-        final descRuns = descShelves.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-      if (description == null && headerRenderers.isNotEmpty) {
-        final descRuns = headerRenderers.first['description']?['runs'] as List?;
-        if (descRuns != null && descRuns.isNotEmpty) {
-          description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
-        }
-      }
-
-      // 3. Tracks
-      //
-      // Each row is handed the header's artist as a last-resort credit: a
-      // release's tracks do not name the artist individually, so without this
-      // every row below the header read "Unknown Artist". Parsed after the
-      // header on purpose - the credit has to exist before it can be passed.
-      final tracks = <Track>[];
-      final itemRenderers = _collectRenderers(data, 'musicResponsiveListItemRenderer');
-      final seenIds = <String>{};
-      for (final renderer in itemRenderers) {
-        final track = _parseTrackFromRenderer(renderer,
-            fallbackArtist: artistName);
-        if (track != null && seenIds.add(track.id)) {
-          tracks.add(track);
-        }
-      }
-
-      trackCount = tracks.length;
-
       return AlbumDetailData(
-        title: title,
-        artistName: artistName,
-        artistBrowseId: artistBrowseId,
-        year: year,
-        kind: kind,
-        trackCount: trackCount,
-        coverUrl: coverUrl,
-        description: description,
-        tracks: tracks,
-        // More by the artist / You might also like / Other versions.
-        shelves: parseDetailShelves(data, selfBrowseId: browseId, selfTitle: title),
+        title: data.title,
+        artistName: data.artistName,
+        artistBrowseId: data.artistBrowseId,
+        year: data.year,
+        kind: data.kind,
+        trackCount: data.trackCount,
+        coverUrl: data.coverUrl,
+        description: data.description,
+        tracks: List.of(data.tracks),
+        shelves: List.of(data.shelves),
       );
     } catch (e) {
       if (kDebugMode) debugPrint('InnerTubeService: getAlbumPageData error: $e');
@@ -2121,6 +2321,142 @@ class InnerTubeService {
         coverUrl: '',
       );
     }
+  }
+
+  Future<AlbumDetailData> _fetchAlbumPage(String browseId) async {
+    if (kDebugMode) {
+      debugPrint('InnerTubeService: Getting full album page data for $browseId');
+    }
+    final response = await _postBrowse(browseId);
+    if (response.statusCode != 200) {
+      throw Exception('Album browse failed: ${response.statusCode}');
+    }
+    return compute(_parseAlbumPage,
+        (response.bodyBytes, response.headers['content-type'], browseId));
+  }
+
+  static AlbumDetailData _parseAlbumPage((Uint8List, String?, String) answer) {
+    final (bytes, contentType, browseId) = answer;
+    final data = _decodeAnswer(bytes, contentType);
+
+    // 1. Header parsing (musicResponsiveHeaderRenderer or musicDetailHeaderRenderer)
+    final headerRenderers = [
+      ..._collectRenderers(data, 'musicResponsiveHeaderRenderer'),
+      ..._collectRenderers(data, 'musicDetailHeaderRenderer'),
+    ];
+
+    String title = 'Album';
+    String artistName = '';
+    String? artistBrowseId;
+    String? year;
+    String? kind;
+    int? trackCount;
+    String coverUrl = '';
+
+    if (headerRenderers.isNotEmpty) {
+      final header = headerRenderers.first;
+      final titleRuns = header['title']?['runs'] as List?;
+      if (titleRuns != null && titleRuns.isNotEmpty) {
+        title = titleRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+
+      final straplineRuns = header['straplineTextOne']?['runs'] as List?;
+      if (straplineRuns != null && straplineRuns.isNotEmpty) {
+        artistName = straplineRuns.first['text']?.toString() ?? '';
+        artistBrowseId = straplineRuns.first['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+      }
+
+      final subtitleRuns = header['subtitle']?['runs'] as List?;
+      if (artistName.isEmpty && subtitleRuns != null && subtitleRuns.isNotEmpty) {
+        for (final run in subtitleRuns) {
+          final text = run['text']?.toString() ?? '';
+          final bId = run['navigationEndpoint']?['browseEndpoint']?['browseId']?.toString();
+          if (bId != null && bId.startsWith('UC')) {
+            artistName = text;
+            artistBrowseId = bId;
+            break;
+          }
+        }
+        if (artistName.isEmpty) artistName = subtitleRuns.first['text']?.toString() ?? '';
+      }
+
+      final allRuns = [
+        if (subtitleRuns != null) ...subtitleRuns,
+        if (header['secondSubtitle']?['runs'] != null) ...header['secondSubtitle']['runs'] as List,
+      ];
+      for (final run in allRuns) {
+        final text = run['text']?.toString() ?? '';
+        final match = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(text);
+        if (match != null) {
+          year = match.group(1);
+          break;
+        }
+      }
+      for (final run in allRuns) {
+        kind = releaseKindFrom(run['text']?.toString());
+        if (kind != null) break;
+      }
+
+      final thumbs = _collectRenderers(header, 'musicThumbnailRenderer').firstOrNull?['thumbnail']?['thumbnails'] as List?;
+      if (thumbs != null && thumbs.isNotEmpty) {
+        coverUrl = thumbs.last['url']?.toString() ?? '';
+        if (coverUrl.contains('lh3.googleusercontent.com')) {
+          coverUrl = coverUrl.replaceAll(RegExp(r'=w\d+-h\d+'), '=w800-h800');
+        }
+      }
+    }
+
+    // 2. Editorial Description ("About the album")
+    String? description;
+    final descShelves = _collectRenderers(data, 'musicDescriptionShelfRenderer');
+    if (descShelves.isNotEmpty) {
+      final descRuns = descShelves.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+    if (description == null && headerRenderers.isNotEmpty) {
+      final descRuns = headerRenderers.first['description']?['runs'] as List?;
+      if (descRuns != null && descRuns.isNotEmpty) {
+        description = descRuns.map((r) => r['text']?.toString() ?? '').join('').trim();
+      }
+    }
+
+    // 3. Tracks
+    //
+    // Each row is handed the header's artist as a last-resort credit: a
+    // release's tracks do not name the artist individually, so without this
+    // every row below the header read "Unknown Artist". Parsed after the
+    // header on purpose - the credit has to exist before it can be passed.
+    final tracks = <Track>[];
+    final itemRenderers = _collectRenderers(data, 'musicResponsiveListItemRenderer');
+    final seenIds = <String>{};
+    for (final renderer in itemRenderers) {
+      final track = _parseTrackFromRenderer(renderer,
+          fallbackArtist: artistName);
+      if (track != null && seenIds.add(track.id)) {
+        // A row on an album page has no picture of its own: it is the album's.
+        tracks.add(track.albumArtUrl.isEmpty
+            ? track.copyWith(albumArtUrl: coverUrl)
+            : track);
+      }
+    }
+
+    trackCount = tracks.length;
+
+    return AlbumDetailData(
+      title: title,
+      artistName: artistName,
+      artistBrowseId: artistBrowseId,
+      year: year,
+      kind: kind,
+      trackCount: trackCount,
+      coverUrl: coverUrl,
+      description: description,
+      tracks: tracks,
+      // More by the artist / You might also like / Other versions.
+      shelves: parseDetailShelves(data, selfBrowseId: browseId, selfTitle: title),
+    );
   }
 
   /// Get full BitChord Playlist Page Data with title, curator, views, collage/cover, and tracks
@@ -2294,62 +2630,58 @@ class InnerTubeService {
         resolvedBrowseId = browseId;
       }
 
-      final body = jsonEncode({
-        'context': _buildContext(),
-        'browseId': resolvedBrowseId,
-      });
-
-      final response = await _httpClient.post(
-        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
-        headers: _buildHeaders(),
-        body: body,
-      );
+      final response = await _postBrowse(resolvedBrowseId);
 
       if (response.statusCode != 200) {
         throw Exception('Playlist browse failed: ${response.statusCode}');
       }
 
-      final data = jsonDecode(response.body);
-      final tracks = <Track>[];
-
-      // Playlist structure:
-      // contents -> twoColumnBrowseResultsRenderer -> secondaryContents -> sectionListRenderer -> contents -> musicPlaylistShelfRenderer
-      // OR singleColumn...
-
-      final secondaryContents = data['contents']
-              ?['twoColumnBrowseResultsRenderer']?['secondaryContents']
-          ?['sectionListRenderer']?['contents'];
-
-      if (secondaryContents != null) {
-        for (final section in secondaryContents) {
-          final shelf = section['musicPlaylistShelfRenderer'];
-          if (shelf != null) {
-            final contents = shelf['contents'] as List?;
-            if (contents != null) {
-              for (final item in contents) {
-                final renderer = item['musicResponsiveListItemRenderer'];
-                if (renderer != null) {
-                  final track = _parseTrackFromRenderer(renderer);
-                  if (track != null) tracks.add(track);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Fallback for SingleColumn (official YouTube chart playlists, user playlists)
-      if (tracks.isEmpty) {
-        return _songsFromAllShelves(data, 100);
-      }
-
-      return tracks;
+      return await compute(_parsePlaylistSongs,
+          (response.bodyBytes, response.headers['content-type']));
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Playlist details error: $e');
       }
       return [];
     }
+  }
+
+  static List<Track> _parsePlaylistSongs((Uint8List, String?) answer) {
+    final data = _decodeAnswer(answer.$1, answer.$2);
+    final tracks = <Track>[];
+
+    // Playlist structure:
+    // contents -> twoColumnBrowseResultsRenderer -> secondaryContents -> sectionListRenderer -> contents -> musicPlaylistShelfRenderer
+    // OR singleColumn...
+
+    final secondaryContents = data['contents']
+            ?['twoColumnBrowseResultsRenderer']?['secondaryContents']
+        ?['sectionListRenderer']?['contents'];
+
+    if (secondaryContents != null) {
+      for (final section in secondaryContents) {
+        final shelf = section['musicPlaylistShelfRenderer'];
+        if (shelf != null) {
+          final contents = shelf['contents'] as List?;
+          if (contents != null) {
+            for (final item in contents) {
+              final renderer = item['musicResponsiveListItemRenderer'];
+              if (renderer != null) {
+                final track = _parseTrackFromRenderer(renderer);
+                if (track != null) tracks.add(track);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Fallback for SingleColumn (official YouTube chart playlists, user playlists)
+    if (tracks.isEmpty) {
+      return _songsFromAllShelves(data, 100);
+    }
+
+    return tracks;
   }
 
   /// Get Album Tracks (for browsing from artist detail screen)
@@ -2778,7 +3110,7 @@ class InnerTubeService {
   }
 
   /// Recursively walks [root] collecting all maps matching [rendererName].
-  List<Map<String, dynamic>> _collectRenderers(dynamic root, String rendererName) {
+  static List<Map<String, dynamic>> _collectRenderers(dynamic root, String rendererName) {
     final out = <Map<String, dynamic>>[];
     void walk(dynamic node) {
       if (node is Map<String, dynamic>) {
@@ -2800,7 +3132,7 @@ class InnerTubeService {
   /// Extracts clean artist and album strings from run elements using
   /// browseEndpoints (when present) or delimiter separation, avoiding
   /// concatenating albums/song names into artist credits.
-  ({String artist, String album}) _extractCreditsFromRuns(
+  static ({String artist, String album}) _extractCreditsFromRuns(
     List runs, {
     String? trackTitle,
   }) {
@@ -2950,30 +3282,36 @@ class InnerTubeService {
       );
 
       if (response.statusCode != 200) {
-        if (kDebugMode) {
-          debugPrint(
-              'InnerTubeService: charts browse failed: ${response.statusCode}');
-        }
-        return [];
+        throw Exception('Charts browse failed: ${response.statusCode}');
       }
 
-      final tracks = _parseHomeResults(jsonDecode(response.body), limit);
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tracks = _parseHomeResults(data, limit);
       if (tracks.isNotEmpty) return tracks;
       // Charts sometimes serve music-video/playlist shelves first (all
       // VL/UC ids → skipped by _parseHomeResults). Walk every shelf and
       // keep real songs (11-char videoId) from anywhere in the payload
       // before giving up — "Trending" must not silently be empty.
-      return _songsFromAllShelves(jsonDecode(response.body), limit);
+      final loose = _songsFromAllShelves(data, limit);
+      if (loose.isNotEmpty) return loose;
+      // Or it lists no song at all, only its charts as playlists. The first
+      // is the country's own.
+      final chart = _parseHomeResults(data, 1, allowBrowseIds: true)
+          .where((t) => t.id.startsWith('VL'))
+          .firstOrNull;
+      if (chart == null) return const [];
+      return (await getPlaylistDetails(chart.id)).take(limit).toList();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Trending error: $e');
       }
-      return [];
+      rethrow;
     }
   }
 
   void dispose() {
     _httpClient.close();
+    _playerConnection.close();
   }
 
   /// Metadata-run detector shared by artist-run joins: durations ("3:44",
@@ -2991,7 +3329,7 @@ class InnerTubeService {
   /// videoId, no browse-prefix ids) from every shelf, in source order.
   /// Used when the standard first-shelf parse yields nothing (charts that
   /// lead with music-video/playlist shelves).
-  List<Track> _songsFromAllShelves(Map<String, dynamic> data, int limit) {
+  static List<Track> _songsFromAllShelves(Map<String, dynamic> data, int limit) {
     final tracks = <Track>[];
     final seen = <String>{};
     void walk(dynamic node) {
@@ -3034,4 +3372,49 @@ class _CachedBrowseEntry {
   bool isExpired(Duration duration) {
     return DateTime.now().difference(timestamp) > duration;
   }
+}
+
+/// Bounds every request made through it: a server that takes the call and says
+/// nothing left the search spinner turning for ever.
+/// The connection player requests are sent over. It is kept open between songs,
+/// so the next one does not wait for a new one to be set up.
+class _PlayerConnection extends _BoundedClient {
+  _PlayerConnection._(this._http)
+      : super(IOClient(_http), InnerTubeService._requestTimeout);
+  factory _PlayerConnection() => _PlayerConnection._(
+      HttpClient()..idleTimeout = const Duration(seconds: 60));
+
+  final HttpClient _http;
+
+  /// Closes it once what is still under way on it has been answered.
+  void retire() => _http.close();
+}
+
+class _BoundedClient extends http.BaseClient {
+  _BoundedClient(this._inner, this._limit);
+
+  final http.Client _inner;
+  final Duration _limit;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request).timeout(_limit);
+    // Read here, under its own bound, so a server that stops half way cannot hang either.
+    // (Every InnerTube caller reads the whole body anyway; Stream.timeout on it would never
+    // finish under a widget test's clock.)
+    final body = await response.stream.toBytes().timeout(_limit * 2);
+    return http.StreamedResponse(
+      http.ByteStream.fromBytes(body),
+      response.statusCode,
+      contentLength: body.length,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  @override
+  void close() => _inner.close();
 }

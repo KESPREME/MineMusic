@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../design/motion/ambient_loop.dart';
 import '../../theme/app_font.dart';
 import '../../providers/music_provider.dart';
+import '../baked_shadow.dart';
 
 /// Hero editorial typography and living liquid glass depth artwork for LibraryScreen.
 ///
@@ -39,31 +41,36 @@ class LibraryHeroArtwork extends StatelessWidget {
       }
     });
 
+    // The title block is anchored to the foot: larger text needs the height.
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 112;
+
     return RepaintBoundary(
       child: SizedBox(
-        height: 108,
+        height: 108 + textGrowth,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            // 1. Living Interactive 3D Liquid Glass Orb on the right
+            // 1. Living Interactive 3D Liquid Glass Orb on the right. Sized so
+            // it floats and breathes clear of the filter bar below.
             Positioned(
-              top: -12,
-              right: -6,
-              width: 160,
-              height: 150,
+              top: -14,
+              right: -4,
+              width: 136,
+              height: 128,
               child: LiquidOrb(
-                size: const Size(160, 150),
+                size: const Size(136, 128),
                 lightAlignment: Alignment.topRight,
                 childAlignment: const Alignment(0.42, -0.06),
                 dynamicColor: dynamicColor,
                 isActive: isActive,
                 child: Transform.rotate(
                   angle: -8 * math.pi / 180,
-                  child: Text(
+                  child: BakedShadowText(
                     'Music\nlives\nhere.',
                     style: GoogleFonts.caveat(
                       color: const Color(0xB8FFE8D0),
-                      fontSize: 16.5,
+                      fontSize: 14.5,
                       height: 1.05,
                       fontStyle: FontStyle.italic,
                       fontWeight: FontWeight.w600,
@@ -145,6 +152,46 @@ class LiquidOrbShaderManager {
 
   static ui.FragmentProgram? get program => _program;
 
+  static bool _pipelineWarmed = false;
+
+  /// Whether the one-off warm-up draw (see [_warmPipeline]) has been issued.
+  @visibleForTesting
+  static bool get pipelineWarmed => _pipelineWarmed;
+
+  /// Draws the shader once into a 1x1 offscreen image, so the GPU pipeline for
+  /// it is compiled now, while the app starts, and not on the first frame of
+  /// the Library tab (the orb is only painted once that tab is shown). The
+  /// image is never used. Best effort: any failure is swallowed and the first
+  /// real draw simply compiles as it always did.
+  ///
+  /// Unmeasured: whether the pipeline compiled here is the one the on-screen
+  /// draw reuses depends on the engine's pipeline key (target format, sample
+  /// count), which can only be checked on a device.
+  static void _warmPipeline(ui.FragmentProgram program) {
+    ui.FragmentShader? shader;
+    ui.Picture? picture;
+    ui.Image? image;
+    try {
+      shader = program.fragmentShader()
+        ..setFloat(0, 1.0) // uSize.x
+        ..setFloat(1, 1.0); // uSize.y
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawRect(
+        const ui.Rect.fromLTWH(0, 0, 1, 1),
+        ui.Paint()..shader = shader,
+      );
+      picture = recorder.endRecording();
+      image = picture.toImageSync(1, 1);
+      _pipelineWarmed = true;
+    } catch (_) {
+      // Headless or unsupported: nothing to warm.
+    } finally {
+      image?.dispose();
+      picture?.dispose();
+      shader?.dispose();
+    }
+  }
+
   static Future<void> ensureLoaded() {
     if (_program != null) return Future<void>.value();
     return _pending ??= _load();
@@ -152,7 +199,10 @@ class LiquidOrbShaderManager {
 
   static Future<void> _load() async {
     try {
-      _program = await ui.FragmentProgram.fromAsset('shaders/liquid_orb.frag');
+      final program =
+          await ui.FragmentProgram.fromAsset('shaders/liquid_orb.frag');
+      _program = program;
+      _warmPipeline(program);
     } catch (_) {
       // Gracefully falls back to high-fidelity procedural Skia painter in
       // environments without native fragment shader compilation.
@@ -208,11 +258,12 @@ class LiquidOrb extends StatefulWidget {
   final VoidCallback? onTap;
   final Color? dynamicColor;
 
-  /// Whether this orb is on the visible tab. When false the idle ticker is
+  /// Whether this orb is on the visible tab. When false the idle loop is
   /// stopped and the subtree is wrapped in an inert [TickerMode], so an
   /// off-screen Library tab costs nothing. The orb is a per-pixel shader
   /// (see shaders/liquid_orb.frag) and is by far the most expensive thing on
-  /// screen, so it must not tick while hidden.
+  /// screen, so it must not tick while hidden. The idle loop also stops while
+  /// the orb is scrolled fully out of its [Scrollable], whatever this says.
   ///
   /// Defaults to true so existing call sites keep their exact behaviour.
   final bool isActive;
@@ -221,14 +272,43 @@ class LiquidOrb extends StatefulWidget {
   State<LiquidOrb> createState() => _LiquidOrbState();
 }
 
-class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
-  late final AnimationController _idleController;
+class _LiquidOrbState extends State<LiquidOrb>
+    with TickerProviderStateMixin, AmbientLoopStateMixin<LiquidOrb> {
+  /// Idle float, breathing and the shader's slow fluid flow, on the shared
+  /// ~40 Hz [AmbientLoop] instead of a repeating AnimationController (a Ticker
+  /// submits a whole-scene frame on every vsync on Impeller).
+  ///
+  /// 40 Hz is enough because the drift is slow. Fastest-moving visible point
+  /// per 25 ms step, in this orb's 160x150 dp box (1 uv = 75 dp), worked out
+  /// by hand from the shader and the constants below, not measured:
+  /// * float: 2.2 dp * 2*pi / 3.5 s = 3.95 dp/s -> 0.10 dp
+  /// * breathing (+-1.4 % of the 80 dp radius): 2.0 dp/s -> 0.05 dp
+  /// * shader flow, upper bound summing every noise octave at maximum gradient:
+  ///   ~7 dp/s idle -> 0.18 dp; ~30 dp/s in the thinking state (3.3x the flow,
+  ///   1.4x the warp) -> ~0.75 dp.
+  /// All under the ~2 dp where stepping shows. Touch, squish, tilt and the
+  /// idle <-> thinking blend are the two controllers below and stay at the
+  /// display rate. The loop runs only while [LiquidOrb.isActive] and the orb is
+  /// at least partly inside its [Scrollable] (see [_checkViewport]).
+  final AmbientLoop _idle = AmbientLoop(period: AmbientPeriod.orbIdle);
   late final AnimationController _springController;
   late final AnimationController _transitionController;
 
-  late final Stopwatch _stopwatch;
   double _motionPhase = 0.0;
-  double _lastElapsedSeconds = 0.0;
+  Duration _lastIdleElapsed = Duration.zero;
+
+  /// False once the orb has scrolled fully out of its Scrollable. Updated after
+  /// layout, from [_checkViewport]; true until the first check.
+  bool _inViewport = true;
+  bool _viewportCheckQueued = false;
+  ScrollableState? _scrollable;
+  ScrollPosition? _scrollPosition;
+
+  @override
+  AmbientLoop get ambientLoop => _idle;
+
+  @override
+  bool get ambientWanted => widget.isActive && _inViewport;
 
   double _touchNormalizedX = 0.0;
   double _touchNormalizedY = 0.0;
@@ -247,16 +327,10 @@ class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _stopwatch = Stopwatch()..start();
 
-    // 1. Ambient breathing / floating animation (gentle 3.5s wave)
-    _idleController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3500),
-    );
-    if (widget.isActive) _idleController.repeat();
-
-    _idleController.addListener(_updateMotionPhase);
+    // 1. Ambient breathing / floating animation (gentle 3.5s wave), on the
+    //    ambient clock. Starts when didChangeDependencies finds it wanted.
+    _idle.addListener(_updateMotionPhase);
 
     // 2. Elastic spring physics for touch squish and release (380ms)
     _springController = AnimationController(
@@ -292,23 +366,62 @@ class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
   }
 
   @override
-  void didUpdateWidget(LiquidOrb oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isActive == oldWidget.isActive) return;
-    if (widget.isActive) {
-      // Resync the phase clock so the first delta after a long pause is not
-      // a large jump (the shader time is wall-clock derived).
-      _lastElapsedSeconds = _stopwatch.elapsedMicroseconds / 1000000.0;
-      _idleController.repeat();
-    } else {
-      _idleController.stop();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watchScrollable();
+  }
+
+  /// Follows the nearest [Scrollable] so the idle drift can stop while the orb
+  /// is scrolled out of view (it sits in a SliverToBoxAdapter, which is never
+  /// disposed, so nothing else would stop it).
+  void _watchScrollable() {
+    final scrollable = Scrollable.maybeOf(context);
+    final position = scrollable?.position;
+    if (identical(position, _scrollPosition)) return;
+    _scrollPosition?.removeListener(_queueViewportCheck);
+    _scrollable = scrollable;
+    _scrollPosition = position;
+    position?.addListener(_queueViewportCheck);
+    _queueViewportCheck();
+  }
+
+  /// Checks after the frame, never during a scroll notification: the geometry
+  /// of this frame is laid out by then, whereas a notification arrives before
+  /// the viewport has been laid out for the new offset.
+  void _queueViewportCheck() {
+    if (_viewportCheckQueued) return;
+    _viewportCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _viewportCheckQueued = false;
+      if (mounted) _checkViewport();
+    });
+  }
+
+  void _checkViewport() {
+    final scrollable = _scrollable;
+    if (scrollable == null) return; // not in a scroll view: always in view
+    final box = context.findRenderObject();
+    final viewport = scrollable.context.findRenderObject();
+    if (box is! RenderBox ||
+        viewport is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        !viewport.hasSize) {
+      return;
     }
+    final bounds = box.localToGlobal(Offset.zero, ancestor: viewport) & box.size;
+    final inView = bounds.overlaps(Offset.zero & viewport.size);
+    if (inView == _inViewport) return;
+    _inViewport = inView;
+    syncAmbientLoop();
   }
 
   void _updateMotionPhase() {
-    final now = _stopwatch.elapsedMicroseconds / 1000000.0;
-    final dt = (now - _lastElapsedSeconds).clamp(0.0, 0.1);
-    _lastElapsedSeconds = now;
+    // The loop only counts time while it runs, so there is no jump after a
+    // pause and nothing to resynchronise.
+    final now = _idle.elapsed;
+    final dt = ((now - _lastIdleElapsed).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    _lastIdleElapsed = now;
 
     final progress = _transitionController.value;
     final currentSpeed = ui.lerpDouble(0.27, 0.90, progress) ?? 0.27;
@@ -317,18 +430,18 @@ class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _idleController.removeListener(_updateMotionPhase);
-    _idleController.dispose();
+    _scrollPosition?.removeListener(_queueViewportCheck);
+    _scrollPosition = null;
+    _scrollable = null;
+    _idle.removeListener(_updateMotionPhase);
     _springController.dispose();
     _transitionController.dispose();
-    _stopwatch.stop();
     _shader?.dispose();
     _shader = null;
     super.dispose();
   }
 
   void _handlePanDown(DragDownDetails details) {
-    HapticFeedback.lightImpact();
     setState(() {
       _touchNormalizedX =
           (((details.localPosition.dx / widget.size.width) - 0.5) * 2).clamp(-1.0, 1.0);
@@ -378,9 +491,9 @@ class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
     final size = widget.size;
 
     return TickerMode(
-      // Mutes any tickers owned by descendants. The orb's own controllers are
-      // gated explicitly in initState/didUpdateWidget, because a TickerMode
-      // below this State cannot mute tickers it created.
+      // Mutes any tickers owned by descendants. The orb's own idle loop is
+      // gated by AmbientLoopStateMixin (isActive, TickerMode above, viewport),
+      // because a TickerMode below this State cannot mute what it created.
       enabled: widget.isActive,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -390,12 +503,12 @@ class _LiquidOrbState extends State<LiquidOrb> with TickerProviderStateMixin {
         onPanCancel: _handlePanEnd,
         child: AnimatedBuilder(
           animation: Listenable.merge([
-            _idleController,
+            _idle,
             _springController,
             _transitionController,
           ]),
           builder: (context, child) {
-            final idleProgress = _idleController.value * 2 * math.pi;
+            final idleProgress = _idle.value * 2 * math.pi;
             final idleFloatY = math.sin(idleProgress) * 2.2;
             final idleScale = 1.0 + (math.cos(idleProgress) * 0.014);
 

@@ -45,6 +45,42 @@ void main() {
       expect(hashes.length, 3);
     });
 
+    test('another song by the same artist is not taken for its length', () {
+      const body = '{"data":{"info":['
+          '{"hash":"horse","songname":"Dark Horse","duration":215},'
+          '{"hash":"roar","songname":"Roar","duration":222},'
+          '{"hash":"hindi","songname":"\u0924\u0941\u092e","duration":224}]}}';
+      expect(
+          KuGouProvider.hashesWithin(body, 223, 'Dark Horse (feat. Juicy J)'),
+          ['hindi', 'horse']);
+    });
+
+    test('nor among the lyric candidates', () {
+      const body = '{"candidates":['
+          '{"id":"1","accesskey":"a","song":"Roar"},'
+          '{"id":"2","accesskey":"b","song":"Dark Horse"}]}';
+      expect(KuGouProvider.firstCandidate(body, 'Dark Horse'),
+          const KuGouCandidate('2', 'b'));
+      expect(KuGouProvider.firstCandidate(body, 'Firework'), isNull);
+    });
+
+    test('nor the same name by someone else', () {
+      const body = '{"data":{"info":['
+          '{"hash":"other","songname":"Dark Horse","singername":"Amanda Marshall","duration":223},'
+          '{"hash":"horse","songname":"Dark Horse","singername":"Katy Perry\u3001Juicy J","duration":215},'
+          '{"hash":"script","songname":"Dark Horse","singername":"\u51ef\u8482","duration":226}]}}';
+      expect(
+          KuGouProvider.hashesWithin(body, 223, 'Dark Horse', 'Juicy J & Katy Perry'),
+          ['script', 'horse']);
+      expect(KuGouProvider.hashesWithin(body, 223, 'Dark Horse', 'KatyPerryVEVO'),
+          ['script', 'horse']);
+      const candidates = '{"candidates":['
+          '{"id":"1","accesskey":"a","song":"Dark Horse","singer":"Amanda Marshall"},'
+          '{"id":"2","accesskey":"b","song":"Dark Horse","singer":"Katy Perry"}]}';
+      expect(KuGouProvider.firstCandidate(candidates, 'Dark Horse', 'Katy Perry'),
+          const KuGouCandidate('2', 'b'));
+    });
+
     test('the window moves with the track', () {
       // 239 is now the nearest, then the two 237s; a 248s hit is exactly 8s
       // away and still in.
@@ -319,8 +355,10 @@ void main() {
       final provider = KuGouProvider(
         http: LyricsHttp(
           client: scripted(log, lyricsByHash: {
-            // The two 237s cuts have no lyric; the 239s one does.
-            bitterPill: fixture('kugou_lyrics_search.json'),
+            // The nearest cut has no lyric; the one after it does.
+            KuGouProvider.hashesWithin(
+                    searchBody, 237, 'Borderline', 'Tame Impala')[1]:
+                fixture('kugou_lyrics_search.json'),
           }),
         ),
       );

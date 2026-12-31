@@ -14,11 +14,16 @@
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/sheet_stack.dart';
 import '../jelly_icon_button.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import '../../design/motion/ambient_loop.dart';
 import '../../theme/app_font.dart';
 
 import '../../models/track.dart';
+import '../../providers/music_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../theme/glass_tokens.dart';
 import '../../utils/app_image_cache.dart';
 import '../../utils/image_quality_utils.dart';
@@ -26,6 +31,8 @@ import '../glass_circle_button.dart';
 import '../glass_surface.dart';
 import '../jelly_press.dart';
 import '../home_sections.dart' show PressableScale;
+import '../art_placeholder.dart';
+import '../sheet_safe_area.dart';
 
 /// Tokens shared by the collection screens.
 abstract final class CollectionStyle {
@@ -61,8 +68,28 @@ double collectionBottomClearance(BuildContext context) =>
     20 +
     MediaQuery.paddingOf(context).bottom;
 
+/// How far above the bottom of the Scaffold that draws it (the outermost one) a
+/// floating toast goes in the glass theme. Null where that is not known (Material
+/// You, over the full player, from above every Scaffold): the caller keeps its
+/// own distance.
+double? glassToastLift(BuildContext context) {
+  if (Provider.of<ThemeProvider?>(context, listen: false)?.isMaterialYou ?? false) return null;
+  if (Provider.of<MusicProvider?>(context, listen: false)?.isPlayerExpanded ?? false) return null;
+  final outer = context.findRootAncestorStateOfType<ScaffoldState>();
+  if (outer == null) return null;
+  // The shell's has the nav bar, with the pill on it, as its bottom bar and
+  // already floats a toast above that; the clearance on top of it put the toast
+  // up among the rows.
+  return outer.widget.bottomNavigationBar != null ? 8 : collectionBottomClearance(context) - 8;
+}
+
 /// A floating confirmation that sits above the mini player. With an [action]
-/// (Undo) it stays long enough to use.
+/// (Undo) it stays long enough to use. It always leaves on its own: left to
+/// itself a SnackBar with an action stays until it is tapped, and lay over the
+/// rows under it.
+///
+/// Its action can be tapped after the page that showed it is gone, so it must
+/// not go through that page's context or state.
 void showCollectionToast(
   BuildContext context,
   String message, {
@@ -70,10 +97,11 @@ void showCollectionToast(
   SnackBarAction? action,
 }) {
   final messenger = ScaffoldMessenger.of(context);
+  final lift = glassToastLift(context) ?? collectionBottomClearance(context) - 8;
   messenger.clearSnackBars();
   messenger.showSnackBar(SnackBar(
     behavior: SnackBarBehavior.floating,
-    margin: EdgeInsets.fromLTRB(16, 0, 16, collectionBottomClearance(context) - 8),
+    margin: EdgeInsets.fromLTRB(16, 0, 16, lift),
     duration: Duration(milliseconds: action == null ? 1600 : 5000),
     content: Row(
       children: [
@@ -88,40 +116,65 @@ void showCollectionToast(
       ],
     ),
     action: action,
+    persist: false,
   ));
 }
 
 /// A modal bottom sheet in the app's glass: handle, then [children].
+///
+/// As tall as its content, up to the status bar. What comes before the first
+/// [SheetRow] is the sheet's header and stays with the handle; the rest scrolls
+/// when it does not fit.
 Future<T?> showCollectionSheet<T>(
   BuildContext context,
-  List<Widget> Function(BuildContext sheet) children, {
-  bool scrollControlled = false,
-}) {
-  return showModalBottomSheet<T>(
+  List<Widget> Function(BuildContext sheet) children,
+) {
+  return showStackedSheet<T>(
     context: context,
+    radius: 24,
     backgroundColor: Colors.transparent,
-    isScrollControlled: scrollControlled,
-    builder: (sheet) => GlassSurface(
-      tier: GlassTier.chrome,
-      borderRadius: 24,
-      child: Material(
-        type: MaterialType.transparency,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SheetHandle(),
-                const SizedBox(height: 14),
-                ...children(sheet),
-              ],
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (sheet) {
+      final items = children(sheet);
+      final first = items.indexWhere((w) => w is SheetRow);
+      final header = first < 0 ? const <Widget>[] : items.sublist(0, first);
+      return GlassSurface(
+        tier: GlassTier.chrome,
+        borderRadius: 24,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SheetSafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SheetHandle(),
+                  const SizedBox(height: 14),
+                  ...header,
+                  Flexible(
+                    // No stretch: it renders black under glass on Android.
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(sheet).copyWith(overscroll: false),
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: items.sublist(header.length),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -142,42 +195,86 @@ class SheetHandle extends StatelessWidget {
 }
 
 /// One 52 dp row of a sheet: icon, label, optional check.
-class SheetRow extends StatelessWidget {
+class SheetRow extends StatefulWidget {
   const SheetRow({
     super.key,
     required this.icon,
     required this.label,
-    required this.onTap,
+    required VoidCallback this.onTap,
     this.checked = false,
     this.destructive = false,
-  });
+  })  : over = null,
+        value = null;
+
+  /// Opens something over the sheet, which stays behind. [over] answers with
+  /// null to come back to the sheet, or, the job done, with what to do once the
+  /// sheet has closed too. [value] is what the row shows as chosen.
+  const SheetRow.over({
+    super.key,
+    required this.icon,
+    required this.label,
+    required Future<VoidCallback?> Function() this.over,
+    this.value,
+    this.destructive = false,
+  })  : onTap = null,
+        checked = false;
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final Future<VoidCallback?> Function()? over;
+  final String Function()? value;
   final bool checked;
   final bool destructive;
 
   @override
+  State<SheetRow> createState() => _SheetRowState();
+}
+
+class _SheetRowState extends State<SheetRow> {
+  Future<void> _tap() async {
+    final over = widget.over;
+    if (over == null) {
+      Navigator.pop(context);
+      widget.onTap!();
+      return;
+    }
+    final then = await over();
+    if (!mounted) return;
+    if (then == null) {
+      setState(() {});
+    } else if (ModalRoute.of(context)?.isCurrent ?? false) {
+      Navigator.pop(context);
+      then();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final color = destructive ? CollectionStyle.accent : Colors.white;
+    final color = widget.destructive ? CollectionStyle.accent : Colors.white;
+    final checked = widget.checked;
+    final value = widget.value?.call();
     return ListTile(
       contentPadding: EdgeInsets.zero,
       minTileHeight: 52,
-      leading: Icon(icon, color: color.withValues(alpha: checked ? 1 : 0.75)),
-      title: Text(label,
+      leading: Icon(widget.icon, color: color.withValues(alpha: checked ? 1 : 0.75)),
+      title: Text(widget.label,
           style: CollectionStyle.meta(size: 15, alpha: checked ? 1 : 0.88, w: checked ? FontWeight.w700 : FontWeight.w500)
-              .copyWith(color: destructive ? CollectionStyle.accent : null)),
-      trailing: checked ? const Icon(Icons.check_rounded, color: Colors.white) : null,
-      onTap: () {
-        Navigator.pop(context);
-        onTap();
-      },
+              .copyWith(color: widget.destructive ? CollectionStyle.accent : null)),
+      trailing: checked
+          ? const Icon(Icons.check_rounded, color: Colors.white)
+          : value == null
+              ? null
+              : Text(value, style: CollectionStyle.meta(size: 13)),
+      onTap: () => tapSheetRow(context, _tap),
     );
   }
 }
 
 // ── Nav bar ────────────────────────────────────────────────────────────────
+
+/// How far the bar's backing reaches below the bar while it fades out.
+const double _navBarTail = 24;
 
 /// The top bar: back + breadcrumb that becomes the title as the page scrolls,
 /// optional [actions], an overflow button, and a selection mode.
@@ -215,6 +312,9 @@ class CollectionNavBar extends StatelessWidget {
   /// Scroll offset at which the small title starts to arrive.
   final double titleAppearsAt;
 
+  /// What it takes below the status bar.
+  static const double height = 8 + 48 + 10;
+
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -224,22 +324,37 @@ class CollectionNavBar extends StatelessWidget {
         final offset = scroll.hasClients ? scroll.offset : 0.0;
         final scrim = (offset / 60).clamp(0.0, 1.0);
         final titleIn = ((offset - titleAppearsAt) / 50).clamp(0.0, 1.0);
-        return Container(
-          padding: EdgeInsets.fromLTRB(12, topInset + 8, 12, 10),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withValues(alpha: 0.92 * scrim),
-                Colors.black.withValues(alpha: 0.75 * scrim),
-              ],
+        final bar = topInset + height;
+        // The backing holds nearly black behind the clock, the back button and
+        // the title, then melts away below the bar: no edge for a row to be
+        // sliced on.
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: -_navBarTail,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.95 * scrim),
+                      Colors.black.withValues(alpha: 0.90 * scrim),
+                      Colors.black.withValues(alpha: 0.55 * scrim),
+                      Colors.black.withValues(alpha: 0),
+                    ],
+                    stops: [0, (bar - 10) / (bar + _navBarTail), bar / (bar + _navBarTail), 1],
+                  ),
+                ),
+              ),
             ),
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06 * scrim), width: 0.6),
-            ),
-          ),
-          child: SizedBox(
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, topInset + 8, 12, 10),
+              child: SizedBox(
             height: 48,
             child: AnimatedSwitcher(
               duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
@@ -277,7 +392,7 @@ class CollectionNavBar extends StatelessWidget {
                           icon: Icons.arrow_back_rounded,
                           size: 44,
                           iconSize: 22,
-                          semanticLabel: 'Back to $backLabel',
+                          semanticLabel: backLabel.isEmpty ? 'Back' : 'Back to $backLabel',
                           onTap: onBack,
                         ),
                         const SizedBox(width: 10),
@@ -292,14 +407,15 @@ class CollectionNavBar extends StatelessWidget {
                                       maxLines: 1, style: CollectionStyle.meta(size: 16, alpha: 0.6, w: FontWeight.w600)),
                                 ),
                               ),
-                              Opacity(
-                                opacity: titleIn,
-                                child: Transform.translate(
-                                  offset: Offset(0, 6 * (1 - titleIn)),
-                                  child: Text(title,
-                                      maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
+                              if (titleIn > 0)
+                                Opacity(
+                                  opacity: titleIn,
+                                  child: Transform.translate(
+                                    offset: Offset(0, 6 * (1 - titleIn)),
+                                    child: Text(title,
+                                        maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -310,12 +426,16 @@ class CollectionNavBar extends StatelessWidget {
                             size: 44,
                             iconSize: 22,
                             semanticLabel: 'More options',
+                            // Every page's handler ticks as it opens its sheet.
+                            haptic: false,
                             onTap: onMore!,
                           ),
                       ],
                     ),
             ),
-          ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -344,6 +464,7 @@ class CollectionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -473,6 +594,7 @@ class CollectionSortRow extends StatelessWidget {
             child: Semantics(
             button: true,
             label: 'Sort: $label',
+            onTap: onSort,
             excludeSemantics: true,
             // Opens a sheet, which is a navigation rather than a state change, so
             // it stays silent like the rest of the sheet openers.
@@ -540,6 +662,7 @@ class CollectionChips extends StatelessWidget {
             button: true,
             selected: on,
             label: 'Filter: ${c.label}',
+            onTap: () => onTap(c),
             excludeSemantics: true,
             child: JellyPress(
               profile: JellyProfile.pill,
@@ -656,10 +779,7 @@ class CollectionTrackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final art = track.albumArtUrl;
-    final placeholder = Container(
-      color: Colors.white.withValues(alpha: 0.06),
-      child: const Icon(Icons.music_note_rounded, color: Colors.white24),
-    );
+    const placeholder = ArtPlaceholder();
 
     final songArea = Semantics(
       button: true,
@@ -667,6 +787,8 @@ class CollectionTrackRow extends StatelessWidget {
       label: '${track.trackName}, ${track.artistName}'
           '${current ? (playing ? ', now playing' : ', paused') : ''}',
       hint: selecting ? (selected ? 'Selected' : 'Not selected') : null,
+      onTap: onTap,
+      onLongPress: selecting || reorderHandle != null ? null : onLongPress,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,
@@ -816,6 +938,13 @@ class CollectionTrackRow extends StatelessWidget {
 }
 
 /// Three bars that dance while [playing] and rest (static) otherwise.
+///
+/// One painter on the shared ~40 Hz [AmbientLoop]. It was a repeating
+/// AnimationController that rebuilt a Row of three Containers on every tick,
+/// and on Impeller a running Ticker also submits a whole-scene frame per vsync,
+/// so a playing row held its page at the display rate. Now a step repaints only
+/// this 20x18 layer, once per 25 ms, and nothing runs while paused, covered, or
+/// under reduced motion.
 class CollectionEqualizer extends StatefulWidget {
   const CollectionEqualizer({super.key, required this.playing});
 
@@ -825,36 +954,55 @@ class CollectionEqualizer extends StatefulWidget {
   State<CollectionEqualizer> createState() => _CollectionEqualizerState();
 }
 
-class _CollectionEqualizerState extends State<CollectionEqualizer> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+class _CollectionEqualizerState extends State<CollectionEqualizer>
+    with AmbientLoopStateMixin<CollectionEqualizer> {
+  final AmbientLoop _loop = AmbientLoop(period: AmbientPeriod.equalizer);
 
-  void _sync() {
+  @override
+  AmbientLoop get ambientLoop => _loop;
+
+  @override
+  bool get ambientWanted => widget.playing;
+
+  @override
+  Widget build(BuildContext context) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (widget.playing && !reduce) {
-      if (!_c.isAnimating) _c.repeat();
-    } else {
-      _c.stop();
-    }
+    return Semantics(
+      label: widget.playing ? 'Now playing' : 'Paused',
+      child: SizedBox(
+        width: 20,
+        height: 18,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _CollectionBarsPainter(
+              animation: _loop,
+              dancing: widget.playing && !reduce,
+            ),
+          ),
+        ),
+      ),
+    );
   }
+}
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
+/// Three 4-wide rounded bars spread across the width, bottom-aligned. The same
+/// pixels as the Row of Containers it replaces: spaceBetween puts the bars at
+/// x = 0, (w-4)/2 and w-4.
+class _CollectionBarsPainter extends CustomPainter {
+  _CollectionBarsPainter({required this.animation, required this.dancing})
+      : super(repaint: animation);
 
-  @override
-  void didUpdateWidget(CollectionEqualizer old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
+  final Animation<double> animation;
+  final bool dancing;
 
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+  // Held, not built in paint(): paint runs once per ambient tick.
+  final Paint _paint = Paint()
+    ..color = CollectionStyle.accent
+    ..isAntiAlias = true;
+
+  static const double _barWidth = 4;
+  static const List<double> _phases = [0.0, 0.33, 0.66];
+  static const List<double> _rest = [0.45, 0.8, 0.6];
 
   static double _wave(double t) {
     final x = t * 2 - 1;
@@ -862,40 +1010,26 @@ class _CollectionEqualizerState extends State<CollectionEqualizer> with SingleTi
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: widget.playing ? 'Now playing' : 'Paused',
-      child: SizedBox(
-        width: 20,
-        height: 18,
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (_, __) {
-            const phases = [0.0, 0.33, 0.66];
-            const rest = [0.45, 0.8, 0.6];
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < 3; i++)
-                  Container(
-                    width: 4,
-                    height: 18 *
-                        (_c.isAnimating
-                            ? 0.3 + 0.7 * (0.5 + 0.5 * _wave((_c.value + phases[i]) % 1))
-                            : rest[i]),
-                    decoration: BoxDecoration(
-                      color: CollectionStyle.accent,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-              ],
-            );
-          },
+  void paint(Canvas canvas, Size size) {
+    final gap = (size.width - _barWidth * 3) / 2;
+    for (var i = 0; i < 3; i++) {
+      final fraction = dancing
+          ? 0.3 + 0.7 * (0.5 + 0.5 * _wave((animation.value + _phases[i]) % 1))
+          : _rest[i];
+      final h = size.height * fraction;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(i * (_barWidth + gap), size.height - h, _barWidth, h),
+          const Radius.circular(_barWidth / 2),
         ),
-      ),
-    );
+        _paint,
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(_CollectionBarsPainter old) =>
+      old.animation != animation || old.dancing != dancing;
 }
 
 // ── Selection bar ──────────────────────────────────────────────────────────
@@ -911,6 +1045,11 @@ class SelectionAction {
 
 class CollectionSelectionBar extends StatelessWidget {
   const CollectionSelectionBar({super.key, required this.visible, required this.actions});
+
+  void _run(SelectionAction a) {
+    HapticFeedback.lightImpact();
+    a.onTap();
+  }
 
   final bool visible;
   final List<SelectionAction> actions;
@@ -939,13 +1078,11 @@ class CollectionSelectionBar extends StatelessWidget {
                       child: Semantics(
                         button: true,
                         label: a.label,
+                        onTap: () => _run(a),
                         excludeSemantics: true,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            a.onTap();
-                          },
+                          onTap: () => _run(a),
                           child: SizedBox(
                             height: 60,
                             child: Column(

@@ -1,9 +1,10 @@
 // lib/services/app_platform.dart
 //
 // The few things only the host can answer: which version is installed, which
-// ABIs it runs, whether it may install an APK, and how to leave without being
-// killed. One channel (`mine_music/app`), every call guarded - on a desktop, in
-// a test, or before the engine is attached it degrades instead of throwing.
+// ABIs it runs, whether it may install an APK, how hot the phone is, and how to
+// leave without being killed. One channel (`mine_music/app`), every call
+// guarded - on a desktop, in a test, or before the engine is attached it
+// degrades instead of throwing.
 
 import 'dart:async';
 
@@ -71,6 +72,27 @@ enum InstallResult {
   unavailable,
 }
 
+/// Whether Android would accept an APK over this install, asked before the
+/// installer opens: its own answer to a mismatch is a bare "App not installed".
+enum ApkVerdict {
+  ok,
+
+  /// A different app.
+  otherApp,
+
+  /// Signed with a different key than this install.
+  otherSigner,
+
+  /// An older build than this install.
+  older,
+
+  /// Not an APK Android can read.
+  unreadable,
+
+  /// The host could not say; let the installer decide.
+  unknown,
+}
+
 class AppPlatform {
   AppPlatform._();
 
@@ -93,6 +115,15 @@ class AppPlatform {
       return AppInfo.fromMap(m);
     } catch (_) {
       return AppInfo.unknown;
+    }
+  }
+
+  /// Bytes free on the volume holding [path], or null when the host cannot say.
+  static Future<int?> freeBytes(String path) async {
+    try {
+      return await channel.invokeMethod<int>('freeBytes', {'path': path});
+    } catch (_) {
+      return null;
     }
   }
 
@@ -120,6 +151,92 @@ class AppPlatform {
     try {
       await channel.invokeMethod<void>('openInstallSettings');
     } catch (_) {}
+  }
+
+  /// How hot the phone is: `PowerManager.THERMAL_STATUS_*`, 0 (none) to 6
+  /// (shutdown). Null when the host cannot say (not Android, no engine, an
+  /// error), which callers read as "cool". Android below 10 answers 0.
+  static Future<int?> thermalStatus() async {
+    try {
+      return await channel.invokeMethod<int>('thermalStatus');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The wallpaper's colour ramps (Android 12+), by name: `accent1`..`accent3`,
+  /// `neutral1`, `neutral2`, each 13 ARGB shades from 0 to 1000. Null elsewhere.
+  static Future<Map<Object?, Object?>?> systemPalette() async {
+    try {
+      return await channel
+          .invokeMapMethod<Object?, Object?>('systemPalette');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static void Function(int status)? _onThermal;
+  static void Function(bool on)? _onScreenReader;
+
+  /// Calls [listener] with the status each time the host reports a change
+  /// (`thermalChanged`), until it is replaced or cleared with null.
+  static void listenForThermalChanges(void Function(int status)? listener) {
+    _onThermal = listener;
+    _listen();
+  }
+
+  /// Whether a screen reader is exploring by touch. Null when the host cannot
+  /// say.
+  static Future<bool?> screenReader() async {
+    try {
+      return await channel.invokeMethod<bool>('screenReader');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// As [listenForThermalChanges], for `screenReaderChanged`.
+  static void listenForScreenReaderChanges(void Function(bool on)? listener) {
+    _onScreenReader = listener;
+    _listen();
+  }
+
+  /// The channel has one handler for everything the host pushes.
+  static void _listen() {
+    try {
+      channel.setMethodCallHandler(
+          _onThermal == null && _onScreenReader == null
+              ? null
+              : (call) async {
+                  final value = call.arguments;
+                  if (call.method == 'thermalChanged' && value is int) {
+                    _onThermal?.call(value);
+                  } else if (call.method == 'screenReaderChanged' &&
+                      value is bool) {
+                    _onScreenReader?.call(value);
+                  }
+                  return null;
+                });
+    } catch (_) {
+      // No binding yet (a plain test): there is no host to hear from.
+    }
+  }
+
+  /// Whether the APK at [path] could replace this install.
+  static Future<ApkVerdict> checkApk(String path) async {
+    try {
+      final r = await channel.invokeMethod<String>('checkApk', {'path': path});
+      return switch (r) {
+        'ok' => ApkVerdict.ok,
+        'other_app' => ApkVerdict.otherApp,
+        'other_signer' => ApkVerdict.otherSigner,
+        'older' => ApkVerdict.older,
+        'unreadable' => ApkVerdict.unreadable,
+        _ => ApkVerdict.unknown,
+      };
+    } catch (_) {
+      return ApkVerdict.unknown;
+    }
   }
 
   /// Hands [path] to the system installer. Only files under the app's cache

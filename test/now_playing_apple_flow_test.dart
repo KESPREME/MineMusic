@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:music_streaming_app/widgets/player/morph_title.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
@@ -122,6 +123,7 @@ class TestMusicProvider extends MusicProvider {
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+    bool byListener = true,
   }) async {
     _lastPlayedTrack = track;
     initialTrack = track;
@@ -556,7 +558,7 @@ void main() {
     expect(find.text('Queue'), findsNothing);
   });
 
-  testWidgets('lyrics chrome hides after 5s idle and returns on a lower-half tap',
+  testWidgets('lyrics chrome hides after 5s idle and returns on a tap',
       (tester) async {
     final provider = TestMusicProvider(initialTrack: testTrack(), playing: true);
     final theme = GlassTheme.build(AccentColors.peach).copyWith(
@@ -592,23 +594,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(deckShown(), isFalse);
 
-    // A tap in the TOP half brings nothing back. Reveal is a decision (a
-    // lower-half tap, a scroll back the other way), not a side effect of any
-    // pointer touching the glass; the old "every pointer-down un-hides" flickered
-    // the controls back in on the touch that started a scroll to hide them.
-    await tester.tapAt(const Offset(200, 200));
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(deckShown(), isFalse);
-
-    // The lower half does.
+    // A tap on the words brings them back.
     await tester.tapAt(const Offset(200, 700));
     await tester.pump(const Duration(milliseconds: 500));
     expect(deckShown(), isTrue);
     await tester.pump(const Duration(milliseconds: 500));
   });
 
-  testWidgets('queue scroll collapses the deck and back up reveals it',
+  testWidgets('the queue keeps the deck while it scrolls',
       (tester) async {
     final provider = TestMusicProvider(initialTrack: testTrack(), playing: true);
     for (var i = 0; i < 12; i++) {
@@ -652,27 +645,17 @@ void main() {
     );
     expect(list, findsOneWidget);
 
-    // Finger drags the list down (plain drag: no ballistic bounce to
-    // muddy the assert): the deck collapses.
+    // Only the lyrics screen gives its controls up.
     await tester.drag(list, const Offset(0, -400));
     await tester.pumpAndSettle();
-    expect(deckShown(), isFalse);
-
-    // Drags back up: the deck returns.
-    await tester.drag(list, const Offset(0, 400));
-    await tester.pumpAndSettle();
     expect(deckShown(), isTrue);
-
-    // Slow long drags accumulate instead of gating per-frame, so they
-    // collapse too (back at the top after the drag home above). Travels
-    // well past touch slop so the scrolled distance itself crosses.
     await tester.timedDrag(
       list,
       const Offset(0, -140),
       const Duration(milliseconds: 800),
     );
     await tester.pumpAndSettle();
-    expect(deckShown(), isFalse);
+    expect(deckShown(), isTrue);
   });
 
   testWidgets('short viewport never throws in hero math (deck shares column)',
@@ -964,5 +947,56 @@ void main() {
     expect(find.text('Add to a playlist...'), findsOneWidget);
     expect(find.text('Go to album'), findsOneWidget);
     expect(find.text('Go to artist'), findsOneWidget);
+  });
+
+  testWidgets('Lyrics and Queue share one header, and the song that is playing '
+      'has no remove button', (tester) async {
+    final provider = TestMusicProvider(initialTrack: testTrack());
+    provider._testQueue
+        .add(testTrack().copyWith(id: 'up1_aaaaaaa', trackName: 'Upcoming'));
+
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MusicProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: GlassTheme.build(AccentColors.peach)
+              .copyWith(splashFactory: NoSplash.splashFactory),
+          home: NowPlayingScreen(track: testTrack()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Rect disc(IconData icon, {Finder? within}) {
+      final glyph = find.byIcon(icon);
+      return tester.getRect(find
+          .ancestor(
+              of: within == null
+                  ? glyph
+                  : find.descendant(of: within, matching: glyph),
+              matching: find.byType(Container))
+          .first);
+    }
+
+    await tester.tap(find.bySemanticsLabel('Lyrics tab'));
+    await tester.pumpAndSettle();
+    final lyricsOptions = disc(Icons.more_horiz_rounded);
+    final lyricsTitle = tester.getRect(find.byType(MorphTitleBlock));
+
+    await tester.tap(find.bySemanticsLabel('Queue tab'));
+    await tester.pumpAndSettle();
+    final queue = find.byType(QueueScreen);
+    final queueOptions = disc(Icons.more_horiz_rounded, within: queue);
+    final queueTitle = tester.getRect(
+        find.descendant(of: queue, matching: find.byType(MorphTitleBlock)));
+
+    expect(queueOptions, lyricsOptions);
+    expect(queueTitle.topLeft, lyricsTitle.topLeft);
+    expect(queueTitle.width, closeTo(lyricsTitle.width, 0.5));
+
+    // One removable row: the upcoming one.
+    expect(find.bySemanticsLabel('Remove from queue'), findsOneWidget);
   });
 }

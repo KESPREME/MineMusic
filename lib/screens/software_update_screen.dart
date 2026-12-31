@@ -9,6 +9,9 @@
 //   * The ring around the app mark IS the progress (see update_hero.dart).
 //   * The main button morphs through Check -> Download -> Cancel -> Install, so
 //     there is never a second button to wonder about.
+//   * Under the words, the versions and the rail Download, Verify, Install.
+//   * The page rebuilds when its state changes, not on every progress tick:
+//     only the ring, the figures and the button's fill move then.
 //   * The notes are the release's own: headline, grouped changes, screenshots.
 //   * Nothing here can fail loudly. Offline, rate-limited or mid-download it says
 //     what happened, in a sentence, and keeps whatever it already knew.
@@ -19,6 +22,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/navigation/root_navigator.dart';
+import '../design/tokens/motion.dart';
 import '../services/update/update_models.dart';
 import '../services/update/update_service.dart';
 import '../theme/amoled_theme.dart';
@@ -31,6 +35,9 @@ import '../widgets/update/release_notes_view.dart';
 import '../widgets/update/update_actions.dart';
 import '../widgets/update/update_copy.dart';
 import '../widgets/update/update_hero.dart';
+import '../widgets/update/update_journey.dart';
+import '../widgets/update/update_view.dart';
+import '../widgets/edge_scrim.dart';
 
 class SoftwareUpdateScreen extends StatefulWidget {
   const SoftwareUpdateScreen({super.key, this.service, this.now});
@@ -49,14 +56,17 @@ class SoftwareUpdateScreen extends StatefulWidget {
 }
 
 class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _intro = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1000),
+    duration: Motion.ambient,
   )..forward();
 
   UpdateService? _service;
   UpdateService get service => _service!;
+  GlidingProgress? _progress;
+
+  DateTime _clock() => (widget.now ?? DateTime.now)();
 
   @override
   void initState() {
@@ -72,6 +82,12 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
       // Opening the screen is a reason to look, but a recent look is enough.
       service.initialize().then((_) => service.check());
     }
+    final progress = _progress ??= GlidingProgress(
+      vsync: this,
+      source: service,
+      read: () => updateProgressOf(service.state),
+    );
+    progress.reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   }
 
   @override
@@ -82,6 +98,7 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _progress?.dispose();
     _intro.dispose();
     super.dispose();
   }
@@ -103,11 +120,11 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
             ]),
           ),
         ),
-        child: SafeArea(
-          bottom: false,
-          child: ListenableBuilder(
+        child: ScrollEdgeFade(
+          child: UpdateSelector<UpdatePhase>(
             listenable: service,
-            builder: (context, _) => _body(context, accent),
+            select: () => updatePhase(service),
+            builder: (context, _, __) => _body(context, accent),
           ),
         ),
       ),
@@ -116,14 +133,21 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
 
   Widget _body(BuildContext context, Color accent) {
     final state = service.state;
-    final now = (widget.now ?? DateTime.now)();
+    final now = _clock();
     final copy = describeUpdate(state, service.installed, now);
     final release = state.release;
     final showNotes = release != null && release.notes.isNotEmpty;
+    final look = updateLook(state);
+    final skippable = release != null &&
+        (state.status == UpdateStatus.available ||
+            state.status == UpdateStatus.failed);
 
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+        ),
         SliverToBoxAdapter(
           child: _Reveal(
             intro: _intro,
@@ -138,12 +162,18 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
                     icon: const Icon(Icons.arrow_back_ios_new_rounded,
                         color: Colors.white, size: 20),
                   ),
-                  Text('Software Update',
-                      style: AppFont.style(
-                          color: Colors.white,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.8)),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('Software Update',
+                          style: AppFont.style(
+                              color: Colors.white,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.8)),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -154,72 +184,64 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
             intro: _intro,
             index: 1,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
               child: Column(
                 children: [
-                  UpdateHero(
-                    status: state.status,
-                    progress: state.progress,
-                    tone: copy.tone,
+                  UpdateAnnouncer(
+                    service: service,
+                    now: _clock,
+                    child: UpdateHero(
+                      status: state.status,
+                      look: look,
+                      progress: state.progress,
+                      live: _progress,
+                      tone: copy.tone,
+                      accent: accent,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  UpdateHeadline(
+                    source: service,
+                    words: () => updatePageWords(
+                        service.state, service.installed, _clock()),
+                  ),
+                  const SizedBox(height: 12),
+                  UpdateJourneySlot(
+                    state: state,
+                    installed: service.installed,
+                    now: now,
+                    progress: _progress!,
                     accent: accent,
                   ),
-                  const SizedBox(height: 22),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 260),
-                    child: Column(
-                      key: ValueKey('${state.status}-${copy.title}'),
-                      children: [
-                        Text(copy.title,
-                            textAlign: TextAlign.center,
-                            style: AppFont.style(
-                                color: Colors.white,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5)),
-                        const SizedBox(height: 6),
-                        Text(copy.subtitle,
-                            textAlign: TextAlign.center,
-                            style: AppFont.style(
-                                color: Colors.white.withValues(alpha: 0.7),
-                                fontSize: 14.5,
-                                height: 1.4)),
-                        if (copy.detail != null && copy.detail!.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(copy.detail!,
-                              textAlign: TextAlign.center,
-                              style: AppFont.style(
-                                  color: Colors.white.withValues(alpha: 0.45),
-                                  fontSize: 13,
-                                  height: 1.4)),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   UpdateActionButton(
                     copy: copy,
-                    progress: state.status == UpdateStatus.downloading
-                        ? state.progress
-                        : null,
+                    quiet: look == UpdateLook.upToDate,
                     onPressed: () => runUpdateAction(service, copy.action),
                   ),
-                  if (release != null &&
-                      (state.status == UpdateStatus.available ||
-                          state.status == UpdateStatus.failed)) ...[
-                    const SizedBox(height: 6),
-                    TextButton(
-                      onPressed: () async {
-                        HapticFeedback.selectionClick();
-                        await service.skipThisVersion();
-                        if (context.mounted) Navigator.maybePop(context);
-                      },
-                      child: Text('Skip this version',
-                          style: AppFont.style(
-                              color: Colors.white.withValues(alpha: 0.55),
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600)),
-                    ),
-                  ],
+                  // Its room is held, so nothing below moves when it goes.
+                  const SizedBox(height: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: !skippable
+                        ? const SizedBox(width: double.infinity)
+                        : TextButton(
+                            style: TextButton.styleFrom(
+                                minimumSize: const Size(48, 48)),
+                            onPressed: () async {
+                              HapticFeedback.selectionClick();
+                              await service.skipThisVersion();
+                              if (context.mounted) Navigator.maybePop(context);
+                            },
+                            child: Text('Skip this version',
+                                textAlign: TextAlign.center,
+                                style: AppFont.style(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.6),
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -278,6 +300,8 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
           child: _Reveal(
             intro: _intro,
             index: 5,
+            // It holds switches of glass, so it slides in without a fade.
+            fade: false,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: GlassSettingsGroup(
@@ -333,10 +357,16 @@ TextStyle _sectionStyle(Color accent) => AppFont.style(
     );
 
 class _Reveal extends StatelessWidget {
-  const _Reveal({required this.intro, required this.index, required this.child});
+  const _Reveal({
+    required this.intro,
+    required this.index,
+    required this.child,
+    this.fade = true,
+  });
 
   final Animation<double> intro;
   final int index;
+  final bool fade;
   final Widget child;
 
   @override
@@ -344,16 +374,15 @@ class _Reveal extends StatelessWidget {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduce) return child;
     final start = (index * 0.08).clamp(0.0, 0.7);
-    final anim = CurvedAnimation(
-      parent: intro,
-      curve: Interval(start, (start + 0.35).clamp(0.0, 1.0), curve: Curves.easeOutCubic),
-    );
+    final step = Interval(start, (start + 0.35).clamp(0.0, 1.0));
     return AnimatedBuilder(
-      animation: anim,
-      builder: (context, child) => Opacity(
-        opacity: anim.value,
-        child: Transform.translate(offset: Offset(0, 22 * (1 - anim.value)), child: child),
-      ),
+      animation: intro,
+      builder: (context, child) {
+        final t = Motion.enter.transform(step.transform(intro.value));
+        final moved =
+            Transform.translate(offset: Offset(0, 22 * (1 - t)), child: child);
+        return fade ? Opacity(opacity: t, child: moved) : moved;
+      },
       child: child,
     );
   }
@@ -391,7 +420,9 @@ class UpdateEntryPoint {
   static String subtitle(UpdateService s, DateTime now) {
     final copy = describeUpdate(s.state, s.installed, now);
     return switch (s.status) {
-      UpdateStatus.available => '${s.release?.version ?? ''} is available'.trim(),
+      UpdateStatus.available => s.release == null
+          ? 'An update is available'
+          : '${releaseLabel(s.release!.version, s.release!.build, installed: s.installed.versionName)} is available',
       UpdateStatus.downloading => 'Downloading\u2026 ${(s.progress * 100).round()}%',
       UpdateStatus.ready => 'Ready to install',
       UpdateStatus.failed => copy.title,

@@ -34,8 +34,6 @@ import '../widgets/playlist/add_to_playlist_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 
-const String kLocalContextId = 'local_files';
-
 class LocalMusicScreen extends StatefulWidget {
   const LocalMusicScreen({super.key});
 
@@ -147,7 +145,6 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
             onTap: () => context.read<MusicProvider>().sortLocalTracks(c),
           ),
       ],
-      scrollControlled: true,
     );
   }
 
@@ -362,6 +359,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                             key: ValueKey(title),
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // Full width: the switcher centres a narrower child.
+                              const SizedBox(width: double.infinity),
                               if (open != null)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 4),

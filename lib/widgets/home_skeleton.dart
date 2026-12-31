@@ -156,13 +156,11 @@ class _HeroSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final contentW =
-        t.HomeTokens.contentWidth(MediaQuery.sizeOf(context).width);
-    // The same expression home_screen uses, not a copy of its number.
-    final heroH = (contentW * t.HomeTokens.heroCardFraction * (5 / 4))
-        .clamp(280.0, 380.0);
-    // Hero cards are portrait, so the width follows from the height.
-    final heroW = (heroH * (4 / 5)).clamp(0.0, contentW);
+    final screenW = MediaQuery.sizeOf(context).width;
+    final contentW = t.HomeTokens.contentWidth(screenW);
+    // The same geometry home_screen uses, not a copy of its numbers.
+    final heroH = t.HomeTokens.heroHeight(screenW);
+    final heroW = t.HomeTokens.heroCardWidth(screenW);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 0,

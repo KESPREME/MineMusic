@@ -23,8 +23,14 @@ import '../../utils/image_quality_utils.dart';
 import '../home_sections.dart' show PressableScale;
 import '../jelly_press.dart';
 import '../playlist/playlist_cover.dart';
+import '../art_placeholder.dart';
 
 const double kLibraryCardRadius = 18;
+
+/// What a shelf must add to its height when the listener's text is larger: the
+/// [textBlock] under the artwork grows with the scale.
+double libraryTextGrowth(BuildContext context, double textBlock) =>
+    (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * textBlock;
 
 TextStyle _title() => AppFont.style(
       color: Colors.white,
@@ -268,11 +274,7 @@ class _Art extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final placeholder = Container(
-      color: const Color(0xFF15171D),
-      alignment: Alignment.center,
-      child: Icon(icon, color: Colors.white24, size: size * 0.3),
-    );
+    final placeholder = ArtPlaceholder(icon: icon);
     final image = url.isEmpty
         ? placeholder
         : CachedNetworkImage(

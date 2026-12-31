@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/genre_songs_screen.dart';
-import '../screens/material_you_genre_songs_screen.dart';
+import '../m3/pages/home/m3_genres_page.dart';
 
 class ThemedGenreSongsScreen extends StatelessWidget {
   final String genre;
@@ -16,7 +16,7 @@ class ThemedGenreSongsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     return themeProvider.isMaterialYou
-        ? MaterialYouGenreSongsScreen(genre: genre)
+        ? M3GenreSongsPage(genre: genre)
         : GenreSongsScreen(genre: genre);
   }
 }

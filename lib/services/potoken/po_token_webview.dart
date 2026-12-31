@@ -19,11 +19,52 @@ class PoTokenResult {
   final String streaming;
 }
 
+/// The few WebView calls [PoTokenWebGenerator] makes, behind a seam so tests
+/// can observe them without a platform WebView.
+abstract class PoTokenWebViewOps {
+  Future<void> evaluate(String source);
+
+  /// Stops the WebView's compositor/animation frame requests; JavaScript keeps
+  /// running. Per-WebView (unlike pauseTimers, which is process-global).
+  Future<void> pause();
+  Future<void> resume();
+}
+
+class _ControllerOps implements PoTokenWebViewOps {
+  _ControllerOps(this._ctl);
+  final InAppWebViewController _ctl;
+
+  @override
+  Future<void> evaluate(String source) =>
+      _ctl.evaluateJavascript(source: source);
+
+  @override
+  Future<void> pause() => _ctl.pause();
+
+  @override
+  Future<void> resume() => _ctl.resume();
+}
+
 /// Flutter port of Metrolist's PoTokenWebView: runs YouTube's BotGuard inside
 /// a headless WebView and mints per-video PO tokens, unlocking WEB_REMIX
 /// playback (all token-less clients are bot-gated as of Aug 2026).
 class PoTokenWebGenerator {
-  PoTokenWebGenerator._();
+  PoTokenWebGenerator._()
+      : _startOverride = null,
+        _now = DateTime.now;
+
+  @visibleForTesting
+  PoTokenWebGenerator.forTesting(
+    PoTokenWebViewOps ops, {
+    Future<void> Function()? start,
+    DateTime Function()? now,
+  })  : _ops = ops,
+        _startOverride = start,
+        _now = now ?? DateTime.now;
+
+  /// Test seam: replaces [_init], which needs a platform WebView.
+  final Future<void> Function()? _startOverride;
+  final DateTime Function() _now;
 
   // Google's own public WEB key: it is sent by youtube.com in the clear on
   // every request and cannot be rotated by us. Secret scanning flags it; it is
@@ -33,16 +74,24 @@ class PoTokenWebGenerator {
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3';
 
-  static const Duration _initTimeout = Duration(seconds: 45);
+  static const Duration _initTimeout = Duration(seconds: 50);
   static const Duration _generateTimeout = Duration(seconds: 15);
+
+  /// Idle time after the last mint before the WebView is paused. Its headless
+  /// compositor otherwise requests a begin-frame on every vsync, forever,
+  /// competing with Flutter's frames on the Android main thread.
+  static const Duration _pauseDelay = Duration(seconds: 2);
 
   static PoTokenWebGenerator? _instance;
   static PoTokenWebGenerator get instance => _instance ??= PoTokenWebGenerator._();
 
   HeadlessInAppWebView? _webView;
-  InAppWebViewController? _ctl;
+  PoTokenWebViewOps? _ops;
+  Timer? _pauseTimer;
+  bool _paused = false;
+  bool _disposed = false;
   DateTime? _expiresAt;
-  final _ready = Completer<void>();
+  Completer<void> _ready = Completer<void>();
   bool _readyCompleted = false;
   final Map<String, Completer<String>> _pending = {};
   int _requestCounter = 0;
@@ -53,9 +102,44 @@ class PoTokenWebGenerator {
   /// Initialize the BotGuard session (idempotent). Safe to call before every
   /// token request.
   Future<void> ensureReady() async {
-    if (isReady) return;
-    await _init();
-    await _ready.future.timeout(const Duration(seconds: 50));
+    final expiresAt = _expiresAt;
+    // A mint still in flight keeps its session; the next call replaces it.
+    if (expiresAt != null && !_now().isBefore(expiresAt) && _pending.isEmpty) {
+      _retireSession();
+    }
+    if (isReady && _starting == null) return;
+    await (_starting ??= _start().whenComplete(() => _starting = null));
+  }
+
+  /// The set-up in flight: two songs resolving at once share one WebView.
+  Future<void>? _starting;
+
+  Future<void> _start() async {
+    try {
+      // The wait begins first: a set-up that fails while loading completes
+      // [_ready] with an error, which must have a listener by then.
+      final ready = _ready.future.timeout(_initTimeout);
+      await Future.wait<void>([(_startOverride ?? _init)(), ready], eagerError: true);
+    } catch (e) {
+      if (!_ready.isCompleted) _ready.completeError(e); // ends the wait above
+      // One bad load (no network, a slow page) is not for ever: the next
+      // request starts over with a fresh WebView.
+      _retireSession();
+      rethrow;
+    }
+  }
+
+  /// Drops an expired or failed BotGuard session so the next [ensureReady] builds one.
+  void _retireSession() {
+    _expiresAt = null;
+    _ready = Completer<void>();
+    _readyCompleted = false;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _paused = false;
+    final old = _webView;
+    _webView = null;
+    if (old != null) unawaited(old.dispose());
   }
 
   /// Mint a PO token bound to [identifier] (a videoId or visitorData).
@@ -82,12 +166,55 @@ class PoTokenWebGenerator {
     }
 })()''';
 
-    await _ctl!.evaluateJavascript(source: js);
-    return completer.future.timeout(_generateTimeout, onTimeout: () {
+    try {
+      await _wake();
+      await _ops!.evaluate(js);
+      return await completer.future.timeout(_generateTimeout, onTimeout: () {
+        _pending.remove(requestKey);
+        throw Exception('PoTokenWebGenerator: generate timed out');
+      });
+    } finally {
       _pending.remove(requestKey);
-      throw Exception('PoTokenWebGenerator: generate timed out');
-    });
+      _schedulePause();
+    }
   }
+
+  /// Cancels a pending pause and resumes the WebView if it was paused, so a
+  /// mint runs exactly as it did before pausing existed. Never throws.
+  Future<void> _wake() async {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    if (!_paused) return;
+    _paused = false;
+    try {
+      await _ops?.resume();
+    } catch (e) {
+      if (kDebugMode) debugPrint('PoTokenWebGenerator resume failed: ');
+    }
+  }
+
+  void _schedulePause() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    if (_disposed || _ops == null || _pending.isNotEmpty) return;
+    _pauseTimer = Timer(_pauseDelay, _pause);
+  }
+
+  Future<void> _pause() async {
+    _pauseTimer = null;
+    final ops = _ops;
+    if (_disposed || ops == null || _pending.isNotEmpty || _paused) return;
+    _paused = true;
+    try {
+      await ops.pause();
+    } catch (e) {
+      _paused = false;
+      if (kDebugMode) debugPrint('PoTokenWebGenerator pause failed: ');
+    }
+  }
+
+  @visibleForTesting
+  Future<dynamic> debugOnJsCall(List<dynamic> args) => _onJsCall(args);
 
   /// Convenience: mint both tokens for one video playback.
   /// Metrolist parity (PoTokenGenerator.getWebClientPoToken): the FIRST mint
@@ -126,7 +253,7 @@ class PoTokenWebGenerator {
       // Handlers must exist BEFORE the page parses (the appended snippet
       // calls the bridge during load).
       onWebViewCreated: (controller) {
-        _ctl = controller;
+        _ops = _ControllerOps(controller);
         controller.addJavaScriptHandler(
           handlerName: 'PoTokenWebView',
           callback: (args) => _onJsCall(args),
@@ -135,7 +262,7 @@ class PoTokenWebGenerator {
       onConsoleMessage: (controller, consoleMessage) {
         final msg = consoleMessage.message;
         if (msg.contains('Uncaught')) {
-          debugPrint('PoTokenWebView JS error: $msg');
+          if (kDebugMode) debugPrint('PoTokenWebView JS error: $msg');
           if (!_readyCompleted) {
             _readyCompleted = true;
             completer.completeError(Exception('PoTokenWebView: $msg'));
@@ -163,8 +290,9 @@ class PoTokenWebGenerator {
         case 'onMinterCreated':
           if (!_readyCompleted) {
             _readyCompleted = true;
-            _expiresAt = DateTime.now().add(const Duration(hours: 6));
+            _expiresAt = _now().add(const Duration(hours: 6));
             _ready.complete();
+            _schedulePause();
           }
           break;
         case 'onObtainPoTokenResult':
@@ -192,6 +320,11 @@ class PoTokenWebGenerator {
       }
     } catch (e) {
       debugPrint('PoTokenWebGenerator handler error: $e');
+      // During set-up nothing else will report it: fail now, not at the timeout.
+      if (!_readyCompleted) {
+        _readyCompleted = true;
+        _ready.completeError(e);
+      }
     }
     return null;
   }
@@ -202,7 +335,7 @@ class PoTokenWebGenerator {
       '[ "$_requestKey" ]',
     );
     final parsed = _parseChallengeData(body);
-    await _ctl!.evaluateJavascript(source: '''
+    await _ops!.evaluate('''
 try {
     data = $parsed
     runBotGuard(data).then(function (result) {
@@ -222,7 +355,7 @@ try {
       '[ "$_requestKey", "$botguardResponse" ]',
     );
     final parsed = _parseIntegrityTokenData(body);
-    await _ctl!.evaluateJavascript(source: '''
+    await _ops!.evaluate('''
 try {
     this.integrityToken = ${parsed.$1}
     createPoTokenMinter(webPoSignalOutput, integrityToken).then(function() {
@@ -329,6 +462,9 @@ try {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
     await _webView?.dispose();
     _webView = null;
     _instance = null;

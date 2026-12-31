@@ -3,7 +3,7 @@ description: A new Flutter project.
 
 publish_to: 'none'
 
-version: 1.1.0+1
+version: 1.2.0+105
 
 environment:
   sdk: ">=3.0.0 <4.0.0" # Updated to support super-parameters
@@ -33,7 +33,6 @@ dependencies:
   collection: ^1.18.0
   share_plus: ^12.0.1
   google_fonts: ^6.1.0
-  flutter_animate: ^4.5.0 # Added for animations
   palette_generator: ^0.3.3+3 # Added for dynamic colors
   flutter_inappwebview: ^6.0.0
   crypto: ^3.0.7
@@ -52,7 +51,11 @@ dependencies:
   video_player: ^2.14.0
   video_player_win: ^3.2.2
   flutter_secure_storage: ^10.3.4
-dependency_overrides: {}
+# just_audio is vendored so the audio sink can be wrapped for AutoMix (the patch
+# list is in packages/just_audio/PATCHES.md). Everything else is stock 0.10.5.
+dependency_overrides:
+  just_audio:
+    path: packages/just_audio
 
 flutter:
   uses-material-design: true
@@ -61,14 +64,29 @@ flutter:
   assets:
     - assets/images/
     - assets/po_token.html
-    # Plus Jakarta Sans, bundled so google_fonts resolves it from the asset
-    # bundle instead of fetching at runtime (OFL-1.1, licence alongside). Fetching
-    # meant the lyric lines re-laid out mid-sweep when the face arrived, and
-    # offline there was no face at all. Names are the ones google_fonts looks up.
+    # Plus Jakarta Sans (400-800, Light, and the italics the Settings caption
+    # uses) and Caveat (the Library hero), bundled so google_fonts resolves them
+    # from the asset bundle instead of fetching at runtime (OFL-1.1, licences
+    # alongside). Fetching meant the lyric lines re-laid out mid-sweep when the
+    # face arrived, and offline there was no face at all. Names are the ones
+    # google_fonts looks up; test/bundled_fonts_test.dart lists them.
     - assets/google_fonts/
+    # The Material You theme's face (OFL-1.1). The licence ships with it.
+    - assets/m3_fonts/OFL-GoogleSansFlex.txt
+
+  fonts:
+    - family: Google Sans Flex
+      fonts:
+        - asset: assets/m3_fonts/GoogleSansFlex.ttf
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  # On-device performance harness (integration_test/, test_driver/,
+  # tool/perf/); see docs/PERF-HARNESS.md. Not part of the app build.
+  integration_test:
+    sdk: flutter
+  flutter_driver:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.13.1

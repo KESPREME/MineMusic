@@ -16,7 +16,7 @@ void main() {
     test('screen gutter matches the floating chrome gutter', () {
       // One constant, shared with the nav bar and mini player, so a card edge
       // lines up with the bar below it instead of stepping in from it.
-      expect(t.HomeTokens.contentPadding, 10.0);
+      expect(t.HomeTokens.contentPadding, 16.0);
     });
 
     testWidgets('a section title is separated from its content', (tester) async {
@@ -32,7 +32,7 @@ void main() {
     });
 
     test('contentWidth subtracts the gutter twice', () {
-      expect(t.HomeTokens.contentWidth(400), 380);
+      expect(t.HomeTokens.contentWidth(400), 368);
     });
   });
 

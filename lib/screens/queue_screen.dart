@@ -7,6 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../theme/app_font.dart';
 import '../models/track.dart';
+import '../presentation/playlists/queue_playlist.dart';
 import '../providers/music_provider.dart';
 import '../widgets/blurred_backdrop.dart';
 import '../widgets/queue_transition_connector.dart';
@@ -14,14 +15,22 @@ import '../widgets/transition_chip.dart';
 import '../widgets/glass_snackbar.dart';
 import '../widgets/glass_options_sheet.dart';
 import '../widgets/animated_equalizer_icon.dart';
-import '../widgets/audio_quality_language_sheet.dart';
 import '../widgets/bitchord_detail/bitchord_detail.dart';
 import '../widgets/liquid_glass_pill.dart';
 import '../widgets/jelly_press.dart';
+import '../widgets/player/header_disc.dart';
+import '../widgets/player/morph_title.dart';
 import '../utils/color_utils.dart';
 import '../utils/app_image_cache.dart';
 import '../utils/image_quality_utils.dart';
 import '../theme/amoled_theme.dart';
+import '../widgets/art_placeholder.dart';
+import '../widgets/collapse_away.dart';
+import '../widgets/collection/collection_kit.dart'
+    show CollectionStyle, showCollectionToast;
+import '../widgets/playlist/open_playlist.dart';
+import '../widgets/playlist/playlist_edit_sheet.dart';
+import '../core/navigation/root_navigator.dart';
 
 /// Queue / Playing Next Screen with Apple Music / Muzo liquid glass design (Image 4).
 class QueueScreen extends StatelessWidget {
@@ -64,10 +73,15 @@ class QueueScreen extends StatelessWidget {
     final musicProvider = Provider.of<MusicProvider>(context);
     final currentTrack = musicProvider.currentTrack;
     final palette = musicProvider.paletteGenerator;
-    final accentColor = ColorUtils.getVibrantAccent(
+    final vibrant = ColorUtils.getVibrantAccent(
       palette,
       const Color(0xFFE89838), // Apple / Muzo gold-amber accent
     );
+    // Embedded, the player's wash is behind the queue; standalone, its own much
+    // darker scrim is. Either way the accent is lifted until it can be read.
+    final backdrop = ColorUtils.playerBackdrop(palette, vibrant,
+        scrim: isEmbedded ? 0.16 : 0.6);
+    final accentColor = ColorUtils.readableOn(vibrant, backdrop);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -151,7 +165,7 @@ class QueueScreen extends StatelessWidget {
                       // Now playing is NOT here: it is the first sliver, so it
                       // scrolls away with the queue instead of hanging above it.
 
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 4),
 
                       // Reorderable queue list
                       Expanded(
@@ -187,7 +201,7 @@ class QueueScreen extends StatelessWidget {
                         // already covers now-playing here.
                         _buildQueueHeadingRow(context, musicProvider),
 
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 4),
 
                         // Reorderable queue list
                         Expanded(
@@ -253,75 +267,97 @@ class QueueScreen extends StatelessWidget {
   /// The top inset only has to clear the status bar when the page draws the
   /// landed header itself; when some host owns the header (older embedded
   /// callers) the heading sits below that floating mini instead.
+  /// The colour behind the queue, for the pieces that draw the theme's accent.
+  Color _backdropOf(BuildContext context, MusicProvider musicProvider) =>
+      ColorUtils.playerBackdrop(
+        musicProvider.paletteGenerator,
+        ColorUtils.getVibrantAccent(
+            musicProvider.paletteGenerator, const Color(0xFFE89838)),
+        scrim: isEmbedded ? 0.16 : 0.6,
+      );
+
   Widget _buildQueueHeadingRow(
     BuildContext context,
     MusicProvider musicProvider,
   ) {
     return Padding(
+      // The pills carry 10dp of touch room above and below themselves, so the
+      // row's own insets are that much smaller.
       padding: EdgeInsets.fromLTRB(
         20,
         showMiniHeader
-            ? 14.0
+            ? 4.0
             : (showPlayingNow
-                ? 4.0
-                : MediaQuery.of(context).padding.top + 90.0),
+                ? 0.0
+                : MediaQuery.of(context).padding.top + 80.0),
         20,
-        6,
+        0,
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Text(
-            'Queue',
-            style: AppFont.style(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
+      // The buttons take a line of their own where the title has no room
+      // beside them: a small phone with large text.
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Queue',
+              style: AppFont.style(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TransitionChip(settings: musicProvider.transitionSettings),
-              if (musicProvider.canClearQueue) ...[
-                const SizedBox(width: 8),
-                JellyPress(
-                  profile: JellyProfile.pill,
-                  haptic: JellyHaptic.light,
-                  onTap: () => _showClearDialog(context, musicProvider),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.18),
-                        width: 0.5,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TransitionChip(
+                  settings: musicProvider.transitionSettings,
+                  backdrop: _backdropOf(context, musicProvider),
+                ),
+                const SizedBox(width: 2),
+                _SaveQueueButton(enabled: canSaveQueue(musicProvider)),
+                if (musicProvider.canClearQueue) ...[
+                  const SizedBox(width: 2),
+                  JellyPress(
+                    profile: JellyProfile.pill,
+                    haptic: JellyHaptic.light,
+                    onTap: () => _showClearDialog(context, musicProvider),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          width: 0.5,
+                        ),
                       ),
-                    ),
-                    child: Text(
-                      'Clear',
-                      style: AppFont.style(
-                        color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                      child: Text(
+                        'Clear',
+                        style: AppFont.style(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
   /// Now-playing section (BitChord parity): gray label + the current row
-  /// with equalizer + remove. Tap replays (same jump-to semantics as
-  /// BitChord's row click); X removes like every other row.
+  /// with its playing indicator. Tap replays (same jump-to semantics as
+  /// BitChord's row click).
   Widget _buildNowPlayingSection(
     BuildContext context,
     Track currentTrack,
@@ -352,7 +388,6 @@ class QueueScreen extends StatelessWidget {
             musicProvider: musicProvider,
             accentColor: accentColor,
             showDragHandle: false,
-            showEqualizer: false,
           ),
         ],
       ),
@@ -400,117 +435,98 @@ class QueueScreen extends StatelessWidget {
         ? MediaQuery.of(context).padding.top + 32.0
         : (isEmbedded ? 8.0 : 6.0);
 
+    // Every rect is the morph header's: art 20 / 0 / 46, title 78 / 2, discs
+    // 36dp at 58 and 14 from the right, 2 down. The row starts 4 above the art
+    // so the discs' 44dp touch boxes are inside it.
+    void toArtwork() {
+      HapticFeedback.lightImpact();
+      onTabTap?.call(1);
+    }
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, topPadding, 20, 4),
-      child: Row(
-        children: [
-          // Album art thumbnail (tapping returns to normal album view)
-          GestureDetector(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              onTabTap?.call(1);
-            },
-child: _wrapHeaderArt(
-              ClipRRect(
-                key: const ValueKey('queueHeaderArt'),
-                borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  width: 46,
-                  height: 46,
-                  child: _buildAlbumArtImage(track),
+      padding: EdgeInsets.only(top: topPadding - 4, bottom: 4),
+      child: SizedBox(
+        height: 50,
+        child: Stack(
+          children: [
+            // Album art thumbnail (tapping returns to normal album view)
+            Positioned(
+              left: 20,
+              top: 4,
+              width: 46,
+              height: 46,
+              child: GestureDetector(
+                onTap: toArtwork,
+                child: _wrapHeaderArt(
+                  ClipRRect(
+                    key: const ValueKey('queueHeaderArt'),
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: _buildAlbumArtImage(track),
+                    ),
+                  ),
+                  track,
                 ),
               ),
-              track,
             ),
-          ),
-          const SizedBox(width: 12),
 
-          // Title & Artist (tapping returns to normal album view)
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                HapticFeedback.lightImpact();
-                onTabTap?.call(1);
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    track.trackName,
-                    style: AppFont.style(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+            // Title & Artist (tapping returns to normal album view)
+            Positioned(
+              left: 78,
+              right: 110,
+              top: 0,
+              bottom: 0,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: toArtwork,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: MorphTitleBlock(
+                    t: 1,
+                    identity: track.id,
+                    title: track.trackName,
+                    artist: track.artistName,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    track.artistName,
-                    style: AppFont.style(
-                      color: Colors.white.withValues(alpha: 0.65),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
 
-          // Star button
-          _buildCircleButton(
-            icon: isLiked ? Icons.star_rounded : Icons.star_outline_rounded,
-            iconColor: isLiked ? accentColor : Colors.white,
-            semanticLabel: 'Favorite',
-            onTap: () {
-              HapticFeedback.lightImpact();
-              provider.toggleLike(track);
-            },
-          ),
-
-          const SizedBox(width: 8),
-
-          // Multi-Language Audio & Quality Control button ("aあ")
-          _buildCircleButtonWidget(
-            semanticLabel: 'Pronunciation',
-            child: Text(
-              'aあ',
-              style: AppFont.style(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
+            Positioned(
+              right: 54,
+              top: 2,
+              child: HeaderDisc(
+                icon:
+                    isLiked ? Icons.star_rounded : Icons.star_outline_rounded,
+                iconColor: isLiked ? accentColor : Colors.white,
+                semanticLabel: 'Favorite',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  provider.toggleLike(track);
+                },
               ),
             ),
-            onTap: () {
-              HapticFeedback.lightImpact();
-              AudioQualityLanguageSheet.show(context);
-            },
-          ),
 
-          const SizedBox(width: 8),
-
-          // Options button (3 vertical dots matching Image 4)
-          _buildCircleButton(
-            icon: Icons.more_vert_rounded,
-            iconColor: Colors.white,
-            semanticLabel: 'Options',
-            onTap: () {
-              HapticFeedback.lightImpact();
-              GlassOptionsSheet.show(
-                context,
-                track: track,
-                isInQueueContext: true,
-                origin: SongSheetOrigin.queue,
-              );
-            },
-          ),
-        ],
+            Positioned(
+              right: 10,
+              top: 2,
+              child: HeaderDisc(
+                icon: Icons.more_horiz_rounded,
+                semanticLabel: 'Options',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  GlassOptionsSheet.show(
+                    context,
+                    track: track,
+                    isInQueueContext: true,
+                    origin: SongSheetOrigin.queue,
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -568,6 +584,7 @@ child: _wrapHeaderArt(
             child: QueueTransitionConnector(
               upcoming: musicProvider.upcomingMix,
               settings: musicProvider.transitionSettings,
+              backdrop: _backdropOf(context, musicProvider),
             ),
           ),
 
@@ -630,7 +647,7 @@ child: _wrapHeaderArt(
               itemBuilder: (context, index) {
                 final track = station[index];
                 return Dismissible(
-                  key: ValueKey('auto_${track.id}'),
+                  key: ValueKey(_rowKey('auto', station, index)),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     margin: const EdgeInsets.symmetric(vertical: 4),
@@ -693,6 +710,13 @@ child: _wrapHeaderArt(
   /// never leaves the section, but the section is not read-only either. Rows
   /// that cannot move (no context, or only one left) fall back to plain rows
   /// so no handle is offered for a move that cannot happen.
+  /// A row's key. The same song can be coming up twice.
+  static String _rowKey(String section, List<Track> tracks, int index) {
+    final id = tracks[index].id;
+    final before = tracks.take(index).where((t) => t.id == id).length;
+    return before == 0 ? '${section}_$id' : '${section}_$id#$before';
+  }
+
   Widget _buildCollectionSection(
     BuildContext context,
     List<Track> collection,
@@ -704,7 +728,7 @@ child: _wrapHeaderArt(
 
     Widget row(Track t, int index) {
       return Dismissible(
-        key: ValueKey('ctx_${t.id}'),
+        key: ValueKey(_rowKey('ctx', collection, index)),
         direction: DismissDirection.endToStart,
         background: Container(
           margin: const EdgeInsets.symmetric(vertical: 3),
@@ -780,7 +804,7 @@ child: _wrapHeaderArt(
         itemBuilder: (context, index) {
           final track = userPicks[index];
           return Dismissible(
-            key: ValueKey('user_${track.id}'),
+            key: ValueKey(_rowKey('user', userPicks, index)),
             direction: DismissDirection.endToStart,
             background: Container(
               margin: const EdgeInsets.symmetric(vertical: 4),
@@ -831,6 +855,12 @@ child: _wrapHeaderArt(
     MusicProvider musicProvider,
   ) {
     final enabled = musicProvider.autoplayEnabled;
+    // The infinity sits on its own tint of the accent, which is what it has to
+    // be read against.
+    final onDisc = ColorUtils.readableOn(
+        accentColor,
+        Color.alphaBlend(accentColor.withValues(alpha: 0.18),
+            _backdropOf(context, musicProvider)));
     final sublabel = enabled
         ? (hasTracks ? 'Similar tracks' : 'Finding similar tracks...')
         : 'Off - tap to turn on';
@@ -863,7 +893,7 @@ child: _wrapHeaderArt(
                 child: Icon(
                   Icons.all_inclusive_rounded,
                   size: 14,
-                  color: enabled ? accentColor : Colors.white54,
+                  color: enabled ? onDisc : Colors.white54,
                 ),
               ),
               const SizedBox(width: 8),
@@ -916,214 +946,159 @@ child: _wrapHeaderArt(
     required Color accentColor,
     required bool showDragHandle,
     int? dragIndex,
-    // The equalizer is a perpetual animation. Only one instance may run at a
-    // time (the held morph header owns it while embedded); extras hang
-    // pumpAndSettle and cost a frame per bar forever.
-    bool showEqualizer = true,
   }) {
     final bool isCurrent = currentTrack?.id == track.id;
     final bool isActuallyPlaying = isCurrent && musicProvider.isPlaying;
     final bool isAutoplay = musicProvider.isAutoplayTrack(track.id);
 
-    return Container(
-      key: ValueKey('container_${track.id}'),
-      margin: const EdgeInsets.symmetric(vertical: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      // No card, no fill, no border - not even for the current track. BitChord
-      // keeps every row transparent and marks "now playing" with the title
-      // colour plus the eq glyph alone (InlineQueueRow L711/L756/L766). A
-      // highlight here read as a selected card and, because the row is a
-      // duplicate of the one under the header, looked like a second selection.
-      decoration: const BoxDecoration(),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: _buildAlbumArtImage(track),
+    return CollapseAway(
+      child: Container(
+        key: ValueKey('container_${track.id}'),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        // No card, no fill, no border - not even for the current track. BitChord
+        // keeps every row transparent and marks "now playing" with the title
+        // colour plus the eq glyph alone (InlineQueueRow L711/L756/L766). A
+        // highlight here read as a selected card and, because the row is a
+        // duplicate of the one under the header, looked like a second selection.
+        decoration: const BoxDecoration(),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: _buildAlbumArtImage(track),
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          if (isCurrent && showEqualizer) ...[
-            AnimatedEqualizerIcon(
-              isPlaying: isActuallyPlaying,
-              color: accentColor,
-              size: 16,
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () async {
-                try {
-                  await musicProvider.playTrack(
-                    track,
-                    setContext: false,
-                    clearQueue: false,
-                  );
-                } catch (error) {
-                  if (context.mounted) {
-                    showGlassSnackBar(
-                      context,
-                      'Could not play ${track.trackName}',
-                    );
+            const SizedBox(width: 12),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () async {
+                  try {
+                    await musicProvider.playQueued(track);
+                  } catch (error) {
+                    if (context.mounted) {
+                      showGlassSnackBar(
+                        context,
+                        'Could not play ${track.trackName}',
+                      );
+                    }
                   }
-                }
-              },
-child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Explicit marker rides on the title line, same as search,
-                    // album detail and playlist detail. A bare title here read
-                    // as a clean song when it was not.
+                },
+  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Explicit marker rides on the title line, same as search,
+                      // album detail and playlist detail. A bare title here read
+                      // as a clean song when it was not.
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              track.trackName,
+                              style: AppFont.style(
+                                // Current track: full white, matching BitChord's
+                                // isCurrent branch rather than an accent tint.
+                                color: isCurrent
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.92),
+                                fontSize: 15,
+                                fontWeight:
+                                    isCurrent ? FontWeight.bold : FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (track.isExplicit) ...[
+                            const SizedBox(width: 6),
+                            const BitchordExplicitBadge(),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
                     Row(
                       children: [
-                        Flexible(
+                        if (isAutoplay) ...[
+                          Icon(
+                            Icons.all_inclusive_rounded,
+                            size: 12,
+                            color: accentColor.withValues(alpha: 0.8),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
                           child: Text(
-                            track.trackName,
+                            track.artistName,
                             style: AppFont.style(
-                              // Current track: full white, matching BitChord's
-                              // isCurrent branch rather than an accent tint.
-                              color: isCurrent
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.92),
-                              fontSize: 15,
-                              fontWeight:
-                                  isCurrent ? FontWeight.bold : FontWeight.w600,
+                              color: Colors.white.withValues(alpha: 0.60),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (track.isExplicit) ...[
-                          const SizedBox(width: 6),
-                          const BitchordExplicitBadge(),
-                        ],
                       ],
                     ),
-                    const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      if (isAutoplay) ...[
-                        Icon(
-                          Icons.all_inclusive_rounded,
-                          size: 12,
-                          color: accentColor.withValues(alpha: 0.8),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      Expanded(
-                        child: Text(
-                          track.artistName,
-                          style: AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.60),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w400,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (showDragHandle && dragIndex != null)
+              ReorderableDragStartListener(
+                index: dragIndex,
+                child: const Padding(
+                  padding: EdgeInsets.all(12.0),
+                  child: Icon(
+                    Icons.drag_handle_rounded,
+                    color: Color(0xB3FFFFFF),
+                    size: 22,
                   ),
-                ],
-              ),
-            ),
-          ),
-          if (showDragHandle && dragIndex != null)
-            ReorderableDragStartListener(
-              index: dragIndex,
-              child: const Padding(
-                padding: EdgeInsets.all(12.0),
-                child: Icon(
-                  Icons.drag_handle_rounded,
-                  color: Color(0xB3FFFFFF),
-                  size: 22,
                 ),
               ),
-            ),
-          // Visible remove affordance (BitChord parity - the same op as
-          // the swipe): every row carries its X, current included.
-          Semantics(
-            label: 'Remove from queue',
-            button: true,
-            child: JellyPress(
-              profile: JellyProfile.icon,
-              haptic: JellyHaptic.light,
-              onTap: () => musicProvider.removeFromQueue(track),
-              child: const Padding(
-                padding: EdgeInsets.all(12.0),
-                child: Icon(
-                  Icons.close_rounded,
-                  color: Color(0x99FFFFFF),
-                  size: 20,
+            // Every other row carries a visible remove (the same op as the
+            // swipe). The song that is playing does not: an X there is a mistake
+            // waiting to happen, so it says what it is instead.
+            if (isCurrent)
+              Semantics(
+                label: isActuallyPlaying ? 'Now playing' : 'Paused',
+                child: SizedBox.square(
+                  dimension: 48,
+                  child: Center(
+                    child: AnimatedEqualizerIcon(
+                      isPlaying: isActuallyPlaying,
+                      color: accentColor,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Semantics(
+                label: 'Remove from queue',
+                button: true,
+                child: Builder(
+                  builder: (row) => JellyPress(
+                    profile: JellyProfile.icon,
+                    haptic: JellyHaptic.light,
+                    onTap: () => CollapseAway.remove(
+                        row, () => musicProvider.removeFromQueue(track)),
+                    child: const Padding(
+                      padding: EdgeInsets.all(14.0),
+                      child: Icon(
+                        Icons.close_rounded,
+                        color: Color(0x99FFFFFF),
+                        size: 20,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCircleButton({
-    required IconData icon,
-    required Color iconColor,
-    required String semanticLabel,
-    required VoidCallback onTap,
-  }) {
-    return Semantics(
-      label: semanticLabel,
-      button: true,
-      // The callers play their own haptic (as before); the jelly adds none.
-      child: JellyPress(
-        profile: JellyProfile.circle,
-        haptic: JellyHaptic.none,
-        onTap: onTap,
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.5,
-            ),
-          ),
-          child: Icon(icon, color: iconColor, size: 20),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCircleButtonWidget({
-    required Widget child,
-    required String semanticLabel,
-    required VoidCallback onTap,
-  }) {
-    return Semantics(
-      label: semanticLabel,
-      button: true,
-      child: JellyPress(
-        profile: JellyProfile.circle,
-        haptic: JellyHaptic.none,
-        onTap: onTap,
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.5,
-            ),
-          ),
-          child: Center(child: child),
+          ],
         ),
       ),
     );
@@ -1161,12 +1136,7 @@ child: Column(
   }
 
   Widget _buildArtPlaceholder() {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 20),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 
   /// Honest empty state. It is only reachable when the station is off too:
@@ -1249,6 +1219,100 @@ child: Column(
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Keeps the queue as a playlist, from the queue's heading.
+class _SaveQueueButton extends StatefulWidget {
+  const _SaveQueueButton({required this.enabled});
+
+  final bool enabled;
+
+  @override
+  State<_SaveQueueButton> createState() => _SaveQueueButtonState();
+}
+
+class _SaveQueueButtonState extends State<_SaveQueueButton> {
+  /// The name is being asked for: a second tap asks nothing.
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    _saving = true;
+    HapticFeedback.selectionClick();
+    final music = context.read<MusicProvider>();
+    try {
+      final made = await showPlaylistEditSheet(
+        context,
+        initialTracks: queuePlaylistTracks(music),
+        initialName: queuePlaylistName(music, DateTime.now()),
+      );
+      if (made == null || !mounted) return;
+      final count = made.tracks.length;
+      showCollectionToast(
+        context,
+        'Playlist saved · $count ${count == 1 ? 'song' : 'songs'}',
+        icon: Icons.playlist_add_check_rounded,
+        action: SnackBarAction(
+          label: 'Open',
+          textColor: CollectionStyle.accent,
+          // Down with the player, and the playlist on the shell's pages.
+          onPressed: () {
+            music.setHideMiniPlayer(false);
+            music.setPlayerExpanded(false);
+            music.playerNavigatorKey.currentState
+                ?.popUntil((r) => r.isFirst);
+            final shell = mainNavigatorKey.currentState;
+            if (shell != null) openUserPlaylist(shell.context, made);
+          },
+        ),
+      );
+    } finally {
+      _saving = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.enabled;
+    final disc = SizedBox.square(
+      dimension: 48,
+      child: Center(
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white.withValues(alpha: enabled ? 0.12 : 0.06),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: enabled ? 0.18 : 0.08),
+              width: 0.5,
+            ),
+          ),
+          child: Icon(
+            Icons.playlist_add_rounded,
+            size: 18,
+            color: Colors.white.withValues(alpha: enabled ? 0.9 : 0.35),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: 'Save as playlist',
+      onTap: enabled ? _save : null,
+      excludeSemantics: true,
+      child: enabled
+          ? JellyPress(
+              profile: JellyProfile.icon,
+              haptic: JellyHaptic.none,
+              onTap: _save,
+              child: disc,
+            )
+          : disc,
     );
   }
 }

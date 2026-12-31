@@ -21,15 +21,21 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:collection/collection.dart'; // For firstWhereOrNull
 
 // Your Project Model Imports
+import '../utils/album_match.dart';
+import '../utils/audio_facts.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
+import 'stored_list.dart';
 import '../models/artist.dart'; // Import new model
 import '../models/album.dart'; // Import new model
+import '../models/session_handover.dart';
 import '../models/bitchord_page_models.dart';
 // import '../models/friend_listening.dart'; // Uncomment if FriendListening model and FirestoreService are used
 
 // Your Project Service Imports
 import '../services/audio_service.dart'; // Your audio player wrapper
+import '../services/thermal_service.dart';
 import '../services/spotify_service.dart';
 import '../services/local_music_service.dart';
 import '../services/network_service.dart';
@@ -42,8 +48,14 @@ import '../services/session/session_snapshot.dart';
 import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
 import '../services/transition/audio_service_decks.dart';
+import '../services/transition/beat_model_cleanup.dart';
+import '../services/transition/native_handoff.dart';
+import '../services/transition/native_mix_host.dart';
+import '../services/transition/native_mix_port.dart' show kAutomixNative, NativeFetch, NativePrefetch;
+import '../services/transition/native_mixer.dart';
 import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
+import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/home/home_diagnostics.dart';
@@ -55,7 +67,6 @@ import '../services/palette/palette_service.dart';
 import 'accent_controller.dart';
 import 'lofi_controller.dart';
 import 'playback/playback_state.dart';
-import 'playback/playback_controller.dart';
 export 'playback/playback_state.dart' show RepeatMode;
 import '../services/cast_service.dart'; // Cast Service
 import 'package:cast/cast.dart'; // Cast Models
@@ -71,6 +82,7 @@ import '../services/recommendation/quick_picks_engine.dart';
 import '../services/recommendation/section_engines_v2.dart';
 import '../models/lyrics_entry.dart'; // Lyrics data model
 import '../services/metadata/track_metadata_enricher.dart';
+import '../services/recommendation/autoplay_fill_runner.dart';
 import '../services/recommendation/queue_builder.dart';
 import '../services/listening_stats.dart';
 import '../services/innertube/library_playlists_parser.dart';
@@ -82,6 +94,8 @@ import '../utils/network_config.dart';
 // Your Project Model Imports (Music Source)
 // Your Project Model Imports (Music Source)
 import '../models/music_source.dart'; // Music source enum
+import 'mini_player_visibility.dart';
+import '../widgets/fallback_network_image.dart' show FallbackNetworkImage;
 
 
 // Enums
@@ -115,9 +129,12 @@ String _jsonEncode(Object data) => jsonEncode(data);
 
 List<dynamic> _jsonDecode(String s) => jsonDecode(s) as List<dynamic>;
 
+/// The context of a list played from Local Files or Downloads. An ordered list like
+/// any other: the next song is the next file, not the radio.
+const String kOnDeviceContextId = 'on_device';
+
 class MusicProvider
-    with ChangeNotifier, WidgetsBindingObserver
-    implements MusicProviderLike {
+    with ChangeNotifier, WidgetsBindingObserver {
   /// Album-art accent feed (null when not injected).
   final AccentController? _accentController;
 
@@ -129,6 +146,7 @@ class MusicProvider
   late final SessionRecorder _session = SessionRecorder(
     store: _sessionStore,
     capture: _captureSession,
+    signature: _sessionSignature,
     positionMs: () => _position.inMilliseconds,
   );
 
@@ -153,6 +171,30 @@ class MusicProvider
       durationMs: _duration.inMilliseconds,
     );
   }
+
+  /// [SessionCore.signature] of what [_captureSession] would build, read straight
+  /// from the live fields. Runs on every notify, so it must not copy a list.
+  String? _sessionSignature() {
+    final track = _currentTrack;
+    if (track == null) return null;
+    final context = _currentPlayingTracks;
+    return SessionCore.signatureOf(
+      trackId: track.id,
+      contextLength: context?.length ?? 0,
+      contextFirstId: context == null || context.isEmpty ? null : context.first.id,
+      orderLength: _shuffleEnabled ? _getActivePlaylist().length : 0,
+      playlistId: _currentPlaylistId,
+      queueLength: _queue.length,
+      queueFirstId: _queue.isEmpty ? null : _queue.first.id,
+      shuffle: _shuffleEnabled,
+      repeat: _repeatMode.index,
+    );
+  }
+
+  /// Both session signatures, for the test that keeps them identical.
+  @visibleForTesting
+  ({String? cheap, String? full}) debugSessionSignatures() =>
+      (cheap: _sessionSignature(), full: _captureSession()?.signature);
 
   /// Puts the player back where the listener left it - paused, never playing.
   ///
@@ -183,13 +225,11 @@ class MusicProvider
         ];
         if (ordered.length == byId.length) {
           _shuffledPlaylist = ordered;
-          _rebuildTrackIndex();
           _updateCurrentIndex();
         } else {
           _shufflePlaylist();
         }
       } else {
-        _rebuildTrackIndex();
         _updateCurrentIndex();
       }
       final at = snap.resumeAt;
@@ -545,7 +585,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       chartTracks: chartWithRank,
       favorites: _likedSongs,
       recentlyPlayed: _recentlyPlayed,
-      newReleases: _newReleases,
+      // The shelf is mostly albums; a pick has to be a song.
+      newReleases: _newReleases.where((t) => t.id.length == 11).toList(),
       profile: _buildTasteProfile(),
       searchQueries: List.unmodifiable(_recentSearchQueries),
       generation: _quickPicksGeneration,
@@ -685,6 +726,7 @@ for (final track in releases)
   int _searchGeneration = 0;
 
   void _beginSearchSession(String query, {SearchKind kind = SearchKind.songs}) {
+    _searchAheadTimer?.cancel();
     _searchGeneration++;
     _searchPhase = SearchPhase.loading;
     _activeSearchQuery = query;
@@ -695,6 +737,42 @@ for (final track in releases)
 
   bool _isCurrentSearchSession(int gen) => gen == _searchGeneration;
 
+  // The first result of a search is the likeliest tap: its link is looked for
+  // once the results have stood still for a moment.
+  static const Duration _searchSettle = Duration(milliseconds: 600);
+  Timer? _searchAheadTimer;
+  String? _searchAheadQuery;
+
+  /// One quiet request, and none offline, in low-data mode, off Wi-Fi or while
+  /// a song is loading.
+  Future<void> _prepareFirstResult(int gen) async {
+    bool wanted() =>
+        !_disposed &&
+        _isCurrentSearchSession(gen) &&
+        !_isOfflineMode &&
+        !_isLowDataMode &&
+        !_audioService.isLoading;
+    if (!wanted() || _searchedTracks.isEmpty) return;
+    final query = _activeSearchQuery.trim().toLowerCase();
+    if (query == _searchAheadQuery) return;
+    final track = _searchedTracks.first;
+    if (track.source != 'youtube' || track.id == _currentTrack?.id) return;
+    try {
+      if (await _isOnDisk(track)) return;
+      if (!await AnalysisPlatform.networkAllowed(allowCellular: false)) return;
+      if (!wanted()) return;
+      _searchAheadQuery = query;
+      await _streamResolution.prefetch(ResolveRequest(
+        videoId: track.id,
+        title: track.trackName,
+        artist: track.artistName,
+        durationMs: track.durationMs,
+      ));
+    } catch (e) {
+      if (kDebugMode) debugPrint('MusicProvider: Search prefetch failed: $e');
+    }
+  }
+
   void _finishSearchSession(
     int gen, {
     required bool hasResults,
@@ -704,10 +782,24 @@ for (final track in releases)
     _searchPhase = error != null
         ? SearchPhase.error
         : (hasResults ? SearchPhase.results : SearchPhase.empty);
+    _searchAheadTimer?.cancel();
+    if (hasResults && error == null && _activeSearchKind == SearchKind.songs) {
+      _searchAheadTimer =
+          Timer(_searchSettle, () => unawaited(_prepareFirstResult(gen)));
+    }
     notifyListeners();
   }
 
+  /// A retry of a search is only for the search still on screen: run after a
+  /// newer one, it would open a session of its own and replace it.
+  void _retrySearch(String description, Future<dynamic> Function() run) {
+    final gen = _searchGeneration;
+    _addToRetryQueue(_RetryOperation(description,
+        () => _isCurrentSearchSession(gen) ? run() : Future<void>.value()));
+  }
+
   void _resetSearchSession() {
+    _searchAheadTimer?.cancel();
     _searchGeneration++;
     _searchPhase = SearchPhase.idle;
     _activeSearchQuery = '';
@@ -735,11 +827,12 @@ for (final track in releases)
   Future<void> setAutoplayEnabled(bool enabled) async {
     if (_autoplayEnabled == enabled) return;
     _autoplayEnabled = enabled;
-    notifyListeners();
+    if (!enabled) _clearStation(refused: true);
+    _queueEdited();
     final p = await SharedPreferences.getInstance();
     await p.setBool('autoQueueEnabled', enabled);
     await p.setBool('autoplayEnabled', enabled);
-    if (enabled && _queue.isEmpty && _currentTrack != null) {
+    if (enabled && _currentTrack != null) {
       unawaited(_autoFillQueue(_currentTrack!, generation: _playbackGeneration));
     }
   }
@@ -827,7 +920,68 @@ for (final track in releases)
 
   // Error Tracking for auto-failover
   int _consecutiveErrors = 0;
-  final List<String> _failedTrackIds = [];
+
+  /// The listener picked the song on screen (a tap, Next, Previous, a restored
+  /// session). Only a song the queue moved to by itself may be skipped when it
+  /// cannot play.
+  bool _currentChosen = true;
+
+  /// The next move inside the player's window is the listener's.
+  bool _listenerStepped = false;
+
+  /// The song that could not be loaded: trying it again starts from nothing.
+  String? _failedSongId;
+
+  /// [_playbackGeneration] of the load the audio service is holding a wish for.
+  int _loadingGeneration = -1;
+
+  bool get _loadingCurrent =>
+      _loadingGeneration == _playbackGeneration && _audioService.isLoading;
+
+  /// A song is on its way and will play: the play button shows it is loading.
+  bool get isLoadingTrack => _loadingCurrent && _audioService.loadWanted;
+
+  void _beginLoad(Track track) {
+    _loadingGeneration = _playbackGeneration;
+    _audioService.beginLoad(
+      id: track.id,
+      title: track.trackName,
+      artist: track.artistName,
+      artUri: track.albumArtUrl,
+      duration: track.durationMs == null
+          ? null
+          : Duration(milliseconds: track.durationMs!),
+    );
+  }
+
+  /// The loading song is in the player. Callers announce it with whatever else
+  /// changed.
+  void _endLoad() => _audioService.endLoad();
+
+  /// A load that was overtaken by something that started no load of its own
+  /// must not leave the song "loading" for ever.
+  void _dropLoad(int gen) {
+    if (_disposed) return;
+    if (gen != _playbackGeneration && _loadingGeneration == gen) {
+      _endLoad();
+      notifyListeners();
+    }
+  }
+
+  /// The media session stays on the current song, paused.
+  void _holdCurrentSong() {
+    final track = _currentTrack;
+    if (track == null) return;
+    _audioService.holdSong(
+      id: track.id,
+      title: track.trackName,
+      artist: track.artistName,
+      artUri: track.albumArtUrl,
+    );
+  }
+
+  /// How many songs in a row the queue may skip by itself.
+  static const int _maxAutoSkips = 3;
 
   // Discovery Caching (TTL based)
   final Map<String, DateTime> _discoveryCacheTimes = {};
@@ -836,15 +990,18 @@ for (final track in releases)
   // Search Caching (Speed up back/forth)
   final Map<String, List<Track>> _searchCache = {};
 
+  /// Stands in for the device scan, for tests.
+  @visibleForTesting
+  void debugSetLocalTracks(List<Track> tracks) => _localTracks = tracks;
+
   // Services
-  final AudioService _audioService = AudioService();
+  final AudioService _audioService;
   final SpotifyService _spotifyService = SpotifyService();
   final LocalMusicService _localMusicService = LocalMusicService();
   final NetworkService _networkService = NetworkService();
-  final InnerTubeService _innerTubeService = InnerTubeService.instance;
-  final StreamResolutionService _streamResolution =
-      StreamResolutionService.instance;
-  final CastService _castService = CastService(); // Cast Service Instance
+  final InnerTubeService _innerTubeService;
+  final StreamResolutionService _streamResolution;
+  final CastService _castService; // Cast Service Instance
 
   /// Download engine (state owner). MusicProvider stays the façade.
   late final DownloadManager _downloads = DownloadManager(
@@ -873,6 +1030,7 @@ for (final track in releases)
     },
     cachedStreamFile: (id) => _audioService.cachedAudioFile(id),
     onStaleStream: (streamId) => _streamResolution.invalidate(streamId),
+    onNoSpace: () => _tell('Not enough space on this phone'),
   );
   DownloadManager get downloads => _downloads;
 
@@ -958,6 +1116,8 @@ for (final track in releases)
   }
 
   Future<void> _backfillDownloadedArtwork(Track track) async {
+    // Asked for every song that plays; only a downloaded one keeps its cover.
+    if (!_downloads.metadata.containsKey(track.id)) return;
     final dDir = await _downloads.getDownloadsDirectory();
     final aP = '${dDir.path}/${track.id}.jpg';
     if (track.albumArtUrl.isEmpty) return;
@@ -1005,6 +1165,10 @@ for (final track in releases)
           : null;
   bool get isLoadingLyrics => _isLoadingLyrics;
   String? get lyricsError => _lyricsError;
+
+  /// A lookup for the current song has come back. Without that (a restored
+  /// session, say) there is nothing to say, least of all that there are none.
+  bool get lyricsAnswered => currentLyrics != null || lyricsError != null;
   bool get hasSyncedLyrics =>
       currentLyrics != null && currentLyrics!.isNotEmpty;
   String? get lyricsTrackId => _lyricsTrackId;
@@ -1077,6 +1241,15 @@ for (final track in releases)
     _currentTrack = track;
   }
 
+  /// Makes [tracks] the playing collection with [current] on screen, without
+  /// starting playback, for tests of what a song start prefetches.
+  @visibleForTesting
+  void debugSetPlaybackContext(List<Track> tracks, Track current) {
+    _setPlaybackContext(tracks);
+    _currentTrack = current;
+    _updateCurrentIndex();
+  }
+
   /// Whether a callback from lookup [generation] still describes the track on
   /// screen.
   bool _lyricsCurrent(int generation) =>
@@ -1095,7 +1268,7 @@ for (final track in releases)
       onStarted: (provider) {
         if (!_lyricsCurrent(generation)) return;
         _lyricsProviderStates[provider] = ProviderState.fetching;
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
       onResult: (provider, entries) {
         if (!_lyricsCurrent(generation)) return;
@@ -1115,7 +1288,7 @@ for (final track in releases)
             return;
           }
         }
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
       onCancelled: (provider) {
         if (!_lyricsCurrent(generation)) return;
@@ -1133,7 +1306,7 @@ for (final track in releases)
             unawaited(_fetchSelectedProvider(provider, generation));
           }
         }
-        _notifyLyrics();
+        _notifyLyricsProgress();
       },
     );
   }
@@ -1167,13 +1340,24 @@ for (final track in releases)
     notifyListeners();
   }
 
-  /// Notifies for provider-sheet progress.
-  ///
-  /// Deliberately a plain [notifyListeners]. It fires several times per lookup as
-  /// providers report, and the listener that cares about that is the live sheet -
-  /// which selects on the maps above and rebuilds only when they change.
+  /// Notifies for a failed dedicated fetch.
   void _notifyLyrics() {
     notifyListeners();
+  }
+
+  /// Ticks when a provider in the race starts, answers, or is given up on.
+  /// Those change only the live sheet's rows ("Fetching...", "Found", "Not
+  /// found"); what is on screen changes through [_applyProviderLyrics].
+  ///
+  /// A lookup reports twice per provider and a dozen providers race, so routing
+  /// these through [notifyListeners] made one track start rebuild every broad
+  /// listener ~25 extra times for a sheet that is rarely open. The sheet listens
+  /// here as well as to the provider; nothing else reads those states.
+  final ValueNotifier<int> lyricsProgress = ValueNotifier<int>(0);
+
+  void _notifyLyricsProgress() {
+    if (_disposed) return;
+    lyricsProgress.value++;
   }
 
   /// The provider sheet's manual choice.
@@ -1284,7 +1468,6 @@ for (final track in releases)
     final targetTrack = _currentTrack;
     if (targetTrack == null) return;
     final targetTrackId = targetTrack.id;
-    final int playbackGeneration = _playbackGeneration;
 
     // Return if already loaded for this track AND not forcing refresh
     if (!forceRefresh &&
@@ -1334,7 +1517,6 @@ for (final track in releases)
         unawaited(_runLyricsLookup(
           targetTrack: targetTrack,
           generation: generation,
-          playbackGeneration: playbackGeneration,
           skipLyricsCache: skipLyricsCache,
         ));
       });
@@ -1344,7 +1526,6 @@ for (final track in releases)
     await _runLyricsLookup(
       targetTrack: targetTrack,
       generation: generation,
-      playbackGeneration: playbackGeneration,
       skipLyricsCache: skipLyricsCache,
     );
   }
@@ -1352,13 +1533,13 @@ for (final track in releases)
   Future<void> _runLyricsLookup({
     required Track targetTrack,
     required int generation,
-    required int playbackGeneration,
     required bool skipLyricsCache,
   }) async {
     final targetTrackId = targetTrack.id;
+    // Not the playback generation: previous, next and stop move it while the
+    // same song stays on screen, and its lyrics would then never land.
     bool stale() =>
         generation != _lyricsGeneration ||
-        playbackGeneration != _playbackGeneration ||
         _currentTrack == null ||
         _currentTrack!.id != targetTrackId;
 
@@ -1476,6 +1657,10 @@ for (final track in releases)
       _currentMusicSource; // Music source getter
   NetworkQuality get networkQuality => _networkService.networkQuality;
   Map<String, double> get downloadProgress => _downloads.downloadProgress;
+
+  /// Listen to this to follow [downloadProgress]: the provider does not notify
+  /// for it (see [DownloadManager.progressChanges]).
+  Listenable get downloadProgressChanges => _downloads.progressChanges;
   Map<String, bool> get isDownloading => _downloads.isDownloading;
   List<Track> get currentlyDownloadingTracks =>
       _downloads.currentlyDownloadingTracks;
@@ -1497,14 +1682,14 @@ for (final track in releases)
   /// elements between a list that had already been torn down and tripped
   /// `_elements.contains(element): is not true` on the way in.
   List<Track> get upNext {
-    final key = '${_queue.length}:${_autoplayQueue.length}:'
+    final key = '${_queue.length}:${_station.length}:'
         '${_queue.map((t) => t.id).join()}'
-        '|${_autoplayQueue.map((t) => t.id).join()}';
+        '|${_station.map((t) => t.id).join()}';
     if (key == _upNextKey && _upNextCache != null) return _upNextCache!;
 
     final out = <Track>[];
     final seen = <String>{};
-    for (final t in [..._queue, ..._autoplayQueue]) {
+    for (final t in [..._queue, ..._station]) {
       if (seen.add(t.id)) out.add(t);
     }
     _upNextKey = key;
@@ -1515,14 +1700,37 @@ for (final track in releases)
   String? _upNextKey;
   List<Track>? _upNextCache;
 
+  static const _from = 'from:';
+
+  /// The context of a collection known by [name], for [playTrackList]. The name
+  /// is in the id, so it is still known after a restart.
+  static String contextNamed(String name) => '$_from$name';
+
+  /// The name of the list being played; null when it has none of its own.
+  String? get collectionName {
+    final id = _currentPlaylistId;
+    if (_isAutoQueueContext || id == null) return null;
+    if (id.startsWith(_from)) return id.substring(_from.length);
+    for (final p in _userPlaylists) {
+      if (p.id == id) return p.name;
+    }
+    return null;
+  }
+
   /// Where the current queue comes from, for the sheet's provenance line
-  /// ("Playing from X"). Falls back to generic but truthful labels: tracks
-  /// carry no playlist title, so an unnamed curated context is just Playlist.
+  /// ("Playing from X"): the collection's own name when it is known, else a
+  /// generic but truthful label.
   String get queueSourceLabel {
     final id = _currentPlaylistId;
     if (_isAutoQueueContext || id == 'auto_queue') return 'Autoplay';
     if (id == 'jump_back_in') return 'Jump Back In';
     if (id == 'recently_played') return 'Recently Played';
+    if (id == kOnDeviceContextId) return 'This phone';
+    if (id == 'liked_songs') return 'Liked songs';
+    if (id != null && id.startsWith(_from)) return id.substring(_from.length);
+    for (final p in _userPlaylists) {
+      if (p.id == id) return p.name;
+    }
     if (_isRealCuratedPlaylist) return 'Playlist';
     return 'My Music';
   }
@@ -1531,7 +1739,11 @@ for (final track in releases)
   bool isAutoplayQueued(String trackId) => _autoplayTrackIds.contains(trackId);
 
   /// The radio station in running order, for the sheet's Autoplay section.
-  List<Track> get autoplayQueue => List.unmodifiable(_autoplayQueue);
+  List<Track> get autoplayQueue => List.unmodifiable(_station);
+
+  /// Asks for the station of [seed] as the player does when a song starts, for tests.
+  @visibleForTesting
+  Future<void> debugAutoFill(Track seed) => _autoFillQueue(seed);
 
   /// The collection tracks still ahead of the current one, for the sheet's
   /// "Playing Next" section. Empty when there is no ordered context, which is
@@ -1539,21 +1751,157 @@ for (final track in releases)
   List<Track> get upcomingCollection {
     final list = _getActivePlaylist();
     if (!_isRealCuratedPlaylist || list.isEmpty) return const [];
-    final i = _currentTrack == null
-        ? -1
-        : list.indexWhere((t) => t.id == _currentTrack!.id);
+    final i = _placeInContext();
     if (i < 0 || (i + 1) >= list.length) return const [];
     return List.unmodifiable(list.sublist(i + 1));
   }
+
+  /// Where the collection is: the last song of it that played, and its place.
+  /// A song put in between leaves the collection where it was, also when it is
+  /// one the collection has further on.
+  String? _contextId;
+  int _contextAt = -1;
+
+  /// The song playing was picked by hand or came from the station, not from
+  /// the collection.
+  bool _currentIsPick = false;
+
+  /// On the way back: of a song the collection has twice, the one before.
+  bool _steppedBack = false;
+
+  /// The row a pick is played from, until it is on. See [_takePick].
+  Track? _pickRow;
+
+  /// The place of the playing song in the collection, or where the collection
+  /// was left. -1 before it has been anywhere.
+  int _placeInContext() {
+    final list = _getActivePlaylist();
+    final current = _currentTrack?.id;
+    if (_contextId != null &&
+        (_contextAt < 0 ||
+            _contextAt >= list.length ||
+            list[_contextAt].id != _contextId)) {
+      // The order changed.
+      _contextAt = _nearest(list, _contextAt, (t) => t.id == _contextId);
+    }
+    if (current == null || _currentIsPick) return _contextAt;
+    if (current == _contextId && _contextAt >= 0) return _contextAt;
+    var at = _steppedBack && _contextAt > 0
+        ? list.lastIndexWhere((t) => t.id == current, _contextAt - 1)
+        : -1;
+    if (at < 0) at = list.indexWhere((t) => t.id == current, _contextAt + 1);
+    if (at < 0) at = list.indexWhere((t) => t.id == current);
+    if (at < 0) return _contextAt;
+    _contextId = current;
+    return _contextAt = at;
+  }
+
+  static int _nearest(List<Track> list, int near, bool Function(Track) test) {
+    var found = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (test(list[i]) &&
+          (found < 0 || (i - near).abs() < (found - near).abs())) {
+        found = i;
+      }
+    }
+    return found;
+  }
+
+  /// The row [track] is being played from, if it is a pick; asked once.
+  Track? _takePick(Track track) {
+    if (!identical(_pickRow, track)) return null;
+    _pickRow = null;
+    return track;
+  }
+
+  /// [row] is on: it is not coming up any more. That row only, for the same
+  /// song may be queued twice.
+  void _usePick(Track? row) {
+    _currentIsPick = row != null;
+    _updateCurrentIndex();
+    _steppedBack = false;
+    if (row == null) return;
+    for (final list in [_queue, _autoplayQueue]) {
+      final i = list.indexWhere((t) => identical(t, row));
+      if (i < 0) continue;
+      list.removeAt(i);
+      return;
+    }
+  }
+
+  /// Plays [track], a row of the queue on screen. The rest of what is coming up
+  /// stays.
+  Future<void> playQueued(Track track) async {
+    MiniPlayerVisibility.instance.restore();
+    if (_queue.any((t) => identical(t, track)) ||
+        _autoplayQueue.any((t) => identical(t, track))) {
+      _pickRow = track;
+    }
+    if (_currentTrack?.id == track.id) {
+      // Playing already, and once more here: from the top, that row used up.
+      _usePick(_takePick(track));
+      await _playAgain();
+      return;
+    }
+    await playTrack(track, setContext: false, clearQueue: false);
+  }
+
+  /// The song that is on, from its start, as the next song.
+  Future<void> _playAgain() async {
+    listeningStats.onTrackChanged(null);
+    listeningStats.onTrackChanged(_currentTrack);
+    _dryRepairFor = null;
+    _queueEdited();
+    await seekTo(Duration.zero);
+    if (!_isPlaying) await resumeTrack();
+  }
+
+  /// The next song is the one that just played: takes it from where it was
+  /// coming from.
+  void _useRepeated(String id) {
+    if (_queue.isNotEmpty) {
+      _usePick(_queue.first);
+      return;
+    }
+    final list = _getActivePlaylist();
+    final at = _placeInContext() + 1;
+    final next = at < list.length ? at : 0;
+    if (_isRealCuratedPlaylist && list.isNotEmpty && list[next].id == id) {
+      _currentIsPick = false;
+      _contextId = id;
+      _contextAt = next;
+      _updateCurrentIndex();
+    } else if (_station.isNotEmpty && _station.first.id == id) {
+      _usePick(_station.first);
+    }
+  }
+
+  /// The radio's songs, when it is what goes on after the queue and the
+  /// collection.
+  List<Track> get _station => !_autoplayEnabled ||
+          (_repeatMode == RepeatMode.all && _isRealCuratedPlaylist)
+      ? const []
+      : _autoplayQueue;
+
+  /// Counts the times the station was emptied: what was taken out of it before
+  /// has no place to go back to.
+  int _stationCleared = 0;
+
+  /// Counts the times the listener did away with it: songs still on their way
+  /// are not wanted any more.
+  int _stationRefused = 0;
+
+  void _clearStation({bool refused = false}) {
+    _stationCleared++;
+    if (refused) _stationRefused++;
+    _autoplayQueue.clear();
+    _autoplayTrackIds.clear();
+    _rearmAutoplay();
+  }
   bool get isLoggedIn => AuthService().isLoggedIn;
   int get currentIndex => _currentIndex;
-  @override
   List<Track>? get currentPlayingTracks => _currentPlayingTracks;
 
-  /// Immutable playback projection for shell/player/queue/lyrics surfaces.
-  /// Shares the same AudioService instance as playback itself.
-  late final PlaybackController playback = PlaybackController(_audioService);
-  late final PlaybackController _playback = playback;
   late final LofiController _lofi = LofiController(
     onChanged: (enabled) {
       unawaited(_audioService.setSpeed(
@@ -1568,10 +1916,131 @@ for (final track in releases)
   );
   LofiController get lofi => _lofi;
   bool get isLofiEnabled => _lofi.enabled;
-  Stream<Duration> get positionStream => _audioService.onPositionChanged;
+
+  /// Where the song is: as the player reports it, and where the listener put
+  /// it while there was no player to report.
+  Stream<Duration> get positionStream => Stream.multi((out) {
+        final played = _audioService.onPositionChanged
+            .map(_presentPosition)
+            .listen(out.addSync, onError: out.addErrorSync);
+        final placed =
+            _placed.stream.listen(out.addSync, onDone: out.closeSync);
+        out.onCancel = () => Future.wait([played.cancel(), placed.cancel()]);
+      }, isBroadcast: true);
+  final StreamController<Duration> _placed = StreamController.broadcast();
+
+  // --- A native mix between its handoff and the player's own splice ---
+  //
+  // The sink renders the incoming song inside the outgoing item's tail; the player only moves to
+  // the clipped incoming item when the outgoing one ends. From the handoff (TransitionEngine.handoffAt)
+  // the title, times and scrubber show the incoming song and its real position instead of an
+  // outgoing item that runs into -0:00. See native_handoff.dart.
+  late final NativeHandoffView _nativeView = NativeHandoffView(
+    nowMs: () => debugNowMs?.call() ?? _viewTime.elapsedMilliseconds,
+    // Told the way a seek is: only an announced jump may move the words at once.
+    onCorrection: (position) {
+      if (!_seekEvents.isClosed) _seekEvents.add(position);
+    },
+  );
+  final Stopwatch _viewTime = Stopwatch()..start();
+
+  // The transition moving the session on, as the pictures are told of it.
+  final ValueNotifier<SessionHandover?> _sessionHandover = ValueNotifier<SessionHandover?>(null);
+  int _handoverSerial = 0;
+
+  /// The last time a transition (not a listener) moved the session to another
+  /// song. The bar, the times and the titles animate their change for this.
+  ValueListenable<SessionHandover?> get sessionHandover => _sessionHandover;
+
+  /// The window item the player is on; tests stand in for the player.
+  @visibleForTesting
+  String? Function()? debugPlayerWindowId;
+  String? _playerWindowId() => debugPlayerWindowId != null
+      ? debugPlayerWindowId!()
+      : _audioService.currentWindowId;
+
+  /// The handoff view's time source; tests stand in for it.
+  @visibleForTesting
+  int Function()? debugNowMs;
+  Duration _presentPosition(Duration raw) =>
+      _nativeView.position(raw, _playerWindowId(), playing: _isPlaying);
+
+  /// The player reported [raw] as its position (the audio service's clock, mapped through the handoff).
+  void _onPlayerPosition(Duration raw) {
+    // FIX: Skip position updates when not playing to save battery
+    // Except while a mix is being seen through: paused in it, the one reading that says where the
+    // song stopped (or that the player's clock has stepped since) must not be lost.
+    if (!_isPlaying && !_nativeView.watching) return;
+    final pos = _presentPosition(raw);
+    if (_position != pos) {
+      _position = pos;
+      if (pos > const Duration(seconds: 2)) {
+        _hasPlayedCurrentTrack = true;
+      }
+    }
+    _syncNextSong();
+  }
+
+  @visibleForTesting
+  void debugOnPlayerPosition(Duration raw) => _onPlayerPosition(raw);
+
+  @visibleForTesting
+  void debugSetPlaying(bool playing) => _isPlaying = playing;
+
+  @visibleForTesting
+  void debugRegisterWindowed(Track t) => _rememberWindowedTrack(t);
+
+  /// The engine reported the native handoff: the session moves to the incoming song now.
+  void _onNativeHandoff() {
+    final h = transitions.nativeHandoff.value;
+    if (h == null || _disposed) return;
+    if (_currentTrack?.id != h.outgoingId || _windowedTracks[h.incomingId] == null) return;
+    _position = h.incomingPosition(_position);
+    if (h.incomingDurationMs > 0) _duration = h.incomingDuration;
+    _nativeView.begin(h);
+    unawaited(_onPlayerAdvancedTo(h.incomingId));
+  }
+
+  /// The player says which window item it is on: usually a new one, and that is a new song.
+  @visibleForTesting
+  void debugOnWindowItem(String? id) {
+    if (id == null) return;
+    final onOutgoing = _nativeView.active(id); // (ends the handoff when the player has left the item)
+    if (_currentTrack?.id == id) {
+      // Our own head, already applied. At the end of a mix the player gets to
+      // it only now: what was changed meanwhile can go in.
+      if (_windowOutOfOrder) unawaited(_extendWindowFrom(_currentTrack!));
+      return;
+    }
+    // Between a native mix's handoff and its splice the player IS on the outgoing item, and says so
+    // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
+    // put the outgoing song back on screen, in the history and in the statistics until the splice.
+    if (onOutgoing) return;
+    unawaited(_onPlayerAdvancedTo(id));
+  }
+
+  /// Puts the player on the song the screen already shows, before a seek or skip acts on it: while
+  /// the handoff is in force the player is still on the outgoing item.
+  /// True when the player was moved.
+  Future<bool> _landNativeHandoff() async {
+    final onOutgoing = _nativeView.handoff != null && _nativeView.active(_playerWindowId());
+    // Also with the player already over: whatever moves it now must be shown as it is.
+    _nativeView.clear();
+    if (!onOutgoing) return false;
+    _position = Duration.zero;
+    await _audioService.seekToNextInWindow();
+    return true;
+  }
+
+  /// A "next" this soon after a mix changed the title was meant for the song that
+  /// was leaving: the title changed under the finger. It goes to the new song, not
+  /// past it.
+  static const Duration _handoffGrace = Duration(seconds: 1);
+  final Stopwatch _sinceHandoff = Stopwatch();
 
   /// Every seek the APP makes (a scrub, a line tap, skip-to-start), as the
-  /// position it landed on.
+  /// position it landed on. Also a clock correction after a native mix (see
+  /// [NativeHandoffView.onCorrection]).
   ///
   /// The lyric clock needs to be told a jump is on purpose: the player's own
   /// readings cannot distinguish a seek from a glitch, and only an announced
@@ -1582,13 +2051,21 @@ for (final track in releases)
   Stream<Duration> get seekEvents => _seekEvents.stream;
 
   // --- Initialization & Setup ---
-  DateTime? _lastPositionNotify;
   MusicProvider({
     AccentController? accentController,
     @visibleForTesting LyricsService? lyricsService,
     @visibleForTesting TransitionSettings? transitionSettings,
     @visibleForTesting SessionStore? sessionStore,
+    @visibleForTesting InnerTubeService? innerTubeService,
+    @visibleForTesting AudioService? audioService,
+    @visibleForTesting StreamResolutionService? streamResolution,
+    @visibleForTesting CastService? castService,
   })  : _accentController = accentController,
+        _castService = castService ?? CastService(),
+        _audioService = audioService ?? AudioService(),
+        _streamResolution =
+            streamResolution ?? StreamResolutionService.instance,
+        _innerTubeService = innerTubeService ?? InnerTubeService.instance,
         _sessionStore = sessionStore ?? SessionStore.instance,
         _lyricsService = lyricsService ?? LyricsService(),
         transitionSettings = transitionSettings ?? TransitionSettings.shared {
@@ -1600,6 +2077,7 @@ for (final track in releases)
     _downloads.addListener(notifyListeners);
     // Attach auth-flip session reset (owned handle; detached in dispose).
     _authSessionReset;
+    _authNotices = AuthService().notices.listen(_tell);
     _bindMediaSession();
     _bindTransitions();
     _initialize();
@@ -1618,14 +2096,183 @@ for (final track in releases)
       stopAfter: () => _stopAfterCurrentTrack,
       build: _incomingSourceFor,
       handoff: _onTransitionHandoff,
-      settled: (completed) {},
+      settled: (completed) {
+        final current = _currentTrack;
+        if (_windowOutOfOrder && current != null && !_disposed) {
+          unawaited(_extendWindowFrom(current));
+        }
+      },
       sleepDone: _onSleepFadeDone,
       analysis: (id, durationMs) => analysisService.lookup(id, durationMs),
-      requestOf: (id) => analysisService.request(id,
-          durationMs: _windowedTracks[id]?.durationMs ?? 0),
+      requestOf: (id) =>
+          analysisService.request(id, durationMs: _windowedTracks[id]?.durationMs ?? 0),
     ),
     settings: transitionSettings,
+    // AutoMix v2's native mixer, only in a build made with --dart-define=AUTOMIX_NATIVE=true.
+    native: kAutomixNative
+        ? NativeMixHost(
+            audio: _audioService,
+            mixer: NativeMixer.shared,
+            fileFor: _nativeFileFor,
+            prefetchFor: (id, timeout) => _nativePrefetchFor(id, timeout: timeout),
+            prefetchHeadFor: _nativePrefetchHeadFor,
+          )
+        : null,
   );
+
+  /// Where to read [trackId]'s audio for a native mix: a file on this device (downloaded, local,
+  /// or already cached by playback), never a stream. Null sends the pair to the legacy engine.
+  Future<String?> _nativeFileFor(String trackId) async {
+    final t = _windowedTracks[trackId];
+    if (t == null) return null;
+    try {
+      if (t.source == 'local' || await isTrackDownloaded(t.id)) {
+        final path = await _localFileFor(t);
+        return path == null || path.isEmpty ? null : path;
+      }
+      return await _audioService.cachedAudioFile(t.id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Makes the next song of a native mix a complete file on this device, ahead of the takeover: ExoPlayer
+  /// only prepares the next queue item late (lazy preparation), so a streamed song would never be a cache
+  /// file in time. A streamed song is downloaded through the audio proxy, the download the player's own
+  /// request would have started, under the analysis's own rules: not offline, not in low-data mode, not
+  /// over a metered link unless the listener allowed it, and not on a phone at THERMAL_STATUS_SEVERE.
+  /// Null (the player may still cache it by itself) when a rule says no or the download did not finish;
+  /// [NativePrefetch.why] says which, for the AUTOMIX log line.
+  Future<NativePrefetch> _nativePrefetchFor(String trackId, {Duration? timeout}) async {
+    final have = await _nativeFileFor(trackId);
+    if (have != null) return NativePrefetch(have, 'cached', fetch: const NativeFetch(kind: 'cached'));
+    final t = _windowedTracks[trackId];
+    if (t == null) return const NativePrefetch(null, 'no_track');
+    if (t.source == 'local') return const NativePrefetch(null, 'no_file');
+    try {
+      final refused = await _nativeFetchRefusal();
+      if (refused != null) return NativePrefetch(null, refused);
+      final clock = Stopwatch()..start();
+      final got = await _audioService.prefetchAudioDetailed(
+        t.id,
+        timeout: timeout ?? const Duration(seconds: 40),
+        // The window has not built this song (or its registration was pruned): the same url and
+        // headers the window would have resolved for it.
+        resolveUpstream: () => _nativeUpstreamFor(t),
+      );
+      final file = got.file;
+      return NativePrefetch(
+        file,
+        got.why,
+        fetch: NativeFetch(
+          kind: 'full',
+          bytes: file == null ? 0 : await File(file).length(),
+          ms: clock.elapsedMilliseconds,
+          chunks: 1,
+          coverMs: t.durationMs ?? 0,
+        ),
+      );
+    } catch (_) {
+      return const NativePrefetch(null, 'error');
+    }
+  }
+
+  /// The first [wantMs] of the next song as a file of its own, fetched with Range requests (a few
+  /// hundred KB, not the song), under the same data rules as [_nativePrefetchFor]. A song whose complete file is
+  /// on the device answers with that. `no_range` (the host ignores Range) and every other why with a null file send
+  /// the engine to the whole-file path.
+  Future<NativePrefetch> _nativePrefetchHeadFor(String trackId, int wantMs, Duration? timeout) async {
+    final have = await _nativeFileFor(trackId);
+    if (have != null) return NativePrefetch(have, 'cached', fetch: const NativeFetch(kind: 'cached'));
+    final t = _windowedTracks[trackId];
+    if (t == null) return const NativePrefetch(null, 'no_track');
+    if (t.source == 'local') return const NativePrefetch(null, 'no_file');
+    try {
+      final refused = await _nativeFetchRefusal();
+      if (refused != null) return NativePrefetch(null, refused);
+      final durationMs = t.durationMs ?? 0;
+      final got = await _audioService.prefetchHeadDetailed(
+        t.id,
+        wantMs: wantMs,
+        durationMs: durationMs,
+        timeout: timeout ?? const Duration(seconds: 40),
+        resolveUpstream: () => _nativeUpstreamFor(t),
+      );
+      final f = got.fetch;
+      final file = got.file;
+      if (file == null || f == null) return NativePrefetch(null, got.why);
+      if (got.why == 'whole') return NativePrefetch(file, 'cached', fetch: const NativeFetch(kind: 'cached'));
+      // What the head covers: its share of the song, less the container's header it also carries.
+      final payload = f.bytes - 64 * 1024;
+      final coverMs = f.total <= 0 || durationMs <= 0
+          ? 0
+          : (f.bytes >= f.total ? durationMs : (payload * durationMs / f.total).floor().clamp(0, durationMs));
+      unawaited(_regionAnalyses(t, headFile: file));
+      return NativePrefetch(
+        file,
+        'done',
+        fetch: NativeFetch(
+          kind: 'head',
+          bytes: f.bytes,
+          ms: f.ms,
+          ttfbMs: f.ttfbMs,
+          ranged: f.ranged,
+          chunks: f.chunks,
+          coverMs: coverMs,
+        ),
+      );
+    } catch (_) {
+      return const NativePrefetch(null, 'error');
+    }
+  }
+
+  /// A fast first pass over what a mix needs of each song while the full analyses are still waiting for
+  /// their downloads (the evidence: after a seek the incoming song's whole file never arrived, so it was
+  /// never measured and the pair fell back to a plain fade): the incoming song's HEAD, from the head file
+  /// just fetched, and the playing song's last 75 s, from its cache file when that is already whole. A
+  /// partial cache file of the playing song, or a ranged tail fetch, is NOT used: the resolver keeps no
+  /// init/index ranges of the container, so a tail cannot be cut at a fragment boundary. Skipped, and the
+  /// full analysis stays the way it was. Rows are `src=region`; a full measurement replaces them.
+  Future<void> _regionAnalyses(Track incoming, {required String headFile}) async {
+    try {
+      if (_disposed || !transitionSettings.wantsAnalysis) return;
+      analysisService.requestRegion(incoming.id,
+          path: headFile, tail: false, durationMs: incoming.durationMs ?? 0);
+      final playing = _currentTrack;
+      if (playing == null || playing.id == incoming.id) return;
+      final cached = await _audioService.cachedAudioFile(playing.id);
+      if (cached != null && !_disposed) {
+        analysisService.requestRegion(playing.id, path: cached, tail: true, durationMs: playing.durationMs ?? 0);
+      }
+    } catch (_) {
+      // A fast first pass is a bonus.
+    }
+  }
+
+  /// Why the next song may not be fetched now (the analysis's own rules: not offline, not in low-data mode, not
+  /// over a metered link unless the listener allowed it, not on a phone at THERMAL_STATUS_SEVERE), or null.
+  Future<String?> _nativeFetchRefusal() async {
+    if (_disposed) return 'disposed';
+    if (_isOfflineMode) return 'offline';
+    if (_isLowDataMode) return 'low_data';
+    if (!await AnalysisPlatform.networkAllowed(allowCellular: transitionSettings.analyzeOnCellular)) {
+      return 'network';
+    }
+    await ThermalService.instance.refresh();
+    if (ThermalService.instance.status.value.isSevere) return 'thermal';
+    return null;
+  }
+
+  Future<({String url, Map<String, String>? headers})?> _nativeUpstreamFor(Track t) async {
+    final r = await _streamResolution.resolve(ResolveRequest(
+      videoId: t.id,
+      title: t.trackName,
+      artist: t.artistName,
+      durationMs: t.durationMs,
+    ));
+    if (r == null || r.url.isEmpty) return null;
+    return (url: r.url, headers: r.userAgent == null ? null : <String, String>{'User-Agent': r.userAgent!});
+  }
 
   /// What AutoMix knows about songs: measured once, on this device, kept.
   late final AnalysisService analysisService = AnalysisService(
@@ -1681,10 +2328,57 @@ for (final track in releases)
   /// whose artwork the screen shows before the session moves to it.
   Track? windowedTrack(String id) => _windowedTracks[id];
 
+  // --- Read ahead ---
+
+  /// The song that follows, from when a mix names it or the playing one is
+  /// nearly over; null before then and in the background. Whoever draws its
+  /// cover reads it from here, ahead of the change.
+  ValueListenable<NextSong?> get nextSong => _nextSong;
+  final ValueNotifier<NextSong?> _nextSong = ValueNotifier<NextSong?>(null);
+
+  /// How much of a song is left when the next one is read.
+  static const Duration _readAheadLead = Duration(seconds: 30);
+
+  /// Cheap, and called often: only another song to read does anything.
+  void _syncNextSong() {
+    if (_disposed) return;
+    final next = _trackToReadAhead();
+    if (next?.id == _nextSong.value?.track.id) return;
+    _nextSong.value = next == null ? null : NextSong(next);
+    if (next == null) return;
+    unawaited(_paletteService.prepare(next).then((palette) {
+      final wanted = _nextSong.value?.track.id == next.id;
+      if (!_disposed && wanted && palette != null) {
+        _nextSong.value = NextSong(next, palette);
+      }
+    }));
+  }
+
+  Track? _trackToReadAhead() {
+    final current = _currentTrack;
+    if (current == null || isInBackground || !_windowHasNext) return null;
+    final nextId = _audioService.nextWindowTrackId;
+    if (nextId == null || nextId == current.id) return null;
+    // Once read it stays, wherever the listener seeks to.
+    if (_nextSong.value case final known? when known.track.id == nextId) {
+      return known.track;
+    }
+    final mix = transitions.upcoming.value;
+    final named = mix != null &&
+        !mix.isNone &&
+        mix.currentId == current.id &&
+        mix.nextId == nextId;
+    final near = _duration > Duration.zero && _duration - _position <= _readAheadLead;
+    return named || near ? _windowedTracks[nextId] : null;
+  }
+
   void _bindTransitions() {
     _audioService.beforeTransport = transitions.bail;
     _audioService.engineEvent = transitions.poke;
+    transitions.nativeHandoff.addListener(_onNativeHandoff);
+    transitions.upcoming.addListener(_syncNextSong);
     transitionSettings.addListener(_applyTransitionPrefs);
+    unawaited(removeDownloadedBeatModel()); // ~15 MB an older version downloaded
     unawaited(() async {
       try {
         await transitionSettings.load();
@@ -1748,8 +2442,7 @@ for (final track in releases)
   }
 
   void _onSleepFadeDone() {
-    _stopAfterCurrentTrack = false;
-    unawaited(stopTrack());
+    unawaited(_stopForSleep());
     notifyListeners();
   }
 
@@ -1783,6 +2476,8 @@ for (final track in releases)
   }
 
   /// Session reset handle for YouTube login/logout flips (owned).
+  late final StreamSubscription<String> _authNotices;
+
   late final AuthSessionReset _authSessionReset = AuthSessionReset(
     onIdentityFlipped: _refreshFeedForNewIdentity,
   );
@@ -1817,22 +2512,24 @@ for (final track in releases)
   Future<void> _initialize() async {
     if (kDebugMode) debugPrint('MusicProvider: Initializing...');
 
-    await _loadSettings();
+    // Settings come first: the session is restored in their shuffle order, and
+    // offline mode decides what the network steps below do.
+    final settings = _loadSettings();
+    // The mini player needs nothing else, so it waits for nothing else.
+    final restored = settings.then((_) => _restoreSession());
     unawaited(listeningStats.load());
-    await _loadLikedSongs();
-    await _loadRecentlyPlayed();
-    // Before the network, before the playlists: the mini player should be on
-    // screen with the last song in the time it takes to read one preference.
-    await _restoreSession();
-    await loadUserPlaylists();
-    await _downloads.loadMetadata();
-    await _loadRecentlyShownIds(); // For You diversity persistence
-
-    // Initialize lyrics service (disk cache)
-    await _lyricsService.initialize();
-
-    // Initialize recommendation engine
-    await _recommendationService.initialize();
+    // None of these reads what another loads. All are in before the player is
+    // listened to and the feeds are asked for.
+    await Future.wait([
+      restored,
+      _loadLikedSongs(),
+      _loadRecentlyPlayed(),
+      loadUserPlaylists(),
+      _downloads.loadMetadata(),
+      _loadRecentlyShownIds(), // For You diversity persistence
+      _lyricsService.initialize(), // disk cache
+      _recommendationService.initialize(),
+    ]);
 
     _setupAudioListeners();
     _startRetryTimer();
@@ -1916,8 +2613,10 @@ for (final track in releases)
       case AppLifecycleState.resumed:
         // App returning to foreground - resume normal operation
         _startRetryTimer();
+        _downloads.processQueue(); // the listener may have made room
         // Force refresh palette if track changed while in background
-        if (_currentTrack != null && paletteGenerator == null) {
+        if (_currentTrack != null &&
+            _paletteService.trackId != _currentTrack!.id) {
           updatePalette();
         }
         break;
@@ -1926,6 +2625,7 @@ for (final track in releases)
         unawaited(_session.flush());
         break;
     }
+    _syncNextSong();
   }
 
   void _setupAudioListeners() {
@@ -1933,22 +2633,14 @@ for (final track in releases)
 
     // FIX: Store all subscriptions for proper cleanup
     // Position stream
-    _audioSubscriptions.add(_audioService.onPositionChanged.listen((pos) {
-      // FIX: Skip position updates when not playing to save battery
-      if (!_isPlaying) return;
-
-      if (_position != pos) {
-        _position = pos;
-        if (pos > const Duration(seconds: 2)) {
-          _hasPlayedCurrentTrack = true;
-        }
-      }
-    }, onError: (e) {
+    _audioSubscriptions.add(_audioService.onPositionChanged.listen(_onPlayerPosition, onError: (e) {
       if (kDebugMode) debugPrint("MusicProvider: Position stream error: $e");
     }));
 
     // Duration stream
     _audioSubscriptions.add(_audioService.onDurationChanged.listen((dur) {
+      // The outgoing item's length is not the song on screen between the handoff and the splice.
+      if (_nativeView.active(_playerWindowId())) return;
       if ((_duration - dur).abs() > const Duration(milliseconds: 500) &&
           dur > Duration.zero) {
         if (kDebugMode) debugPrint('MusicProvider: Duration updated: $dur');
@@ -2023,6 +2715,8 @@ for (final track in releases)
       if (state.processingState == ProcessingState.completed &&
           _currentTrack != null &&
           !_isStopping &&
+          // Another song is on its way: the one that ended is left behind.
+          !_audioService.isLoading &&
           hasPlayedMeaningfully) {
         _hasPlayedCurrentTrack = false;
         unawaited(_onSequenceRanDry());
@@ -2041,11 +2735,7 @@ for (final track in releases)
     // is the primary "the track changed" signal — not a synthetic skip event.
     // Everything the old dummy machine used to drive (current track, lyrics,
     // palette, history, prefetch) is driven from here instead.
-    _audioSubscriptions.add(_audioService.windowIndexStream.listen((id) {
-      if (id == null) return;
-      if (_currentTrack?.id == id) return; // our own head, already applied
-      unawaited(_onPlayerAdvancedTo(id));
-    }));
+    _audioSubscriptions.add(_audioService.windowIndexStream.listen(debugOnWindowItem));
 
     _audioSubscriptions.add(_audioService.onSkipToNext.listen((_) {
       if (kDebugMode)
@@ -2061,35 +2751,126 @@ for (final track in releases)
       skipToPrevious();
     }));
 
-    // Listen for Critical Playback Errors (Corrupt Files)
-    _audioSubscriptions.add(_audioService.onPlaybackError.listen((error) async {
-      if (error == "Source error" && _currentTrack != null) {
-        if (kDebugMode)
-          debugPrint(
-              "MusicProvider: Source error detected for ${_currentTrack!.trackName}");
-        final id = _currentTrack!.id;
-        final isDownloaded = _downloads.metadata.containsKey(id);
+    // Playback errors are recovered inside AudioService. What needs to know
+    // the app (a fresh stream, moving on, telling the listener) comes back here.
+    _audioService.freshSource = _freshSourceFor;
+    _audioService.onRecoveryStopped = _onRecoveryStopped;
+    _audioService.onIncomingDeckError = () => transitions.incomingFailed();
+    _audioService.onLoadWishChanged = () {
+      if (!_disposed) notifyListeners();
+    };
+  }
 
-        if (isDownloaded || _currentTrack!.source == 'local') {
-          final path = _currentTrack!.source == 'local'
-              ? _currentTrack!.previewUrl
-              : (_downloads.metadata[id]?['filePath'] ?? '');
+  /// The song at the head of the player, as it was resolved. For a Spotify
+  /// song this is the YouTube track standing in for it.
+  Track? _playableHead;
 
-          if (path.isNotEmpty) {
-            await _downloads.handleMissingFile(id, path);
-            if (!_isOfflineMode && _networkService.isConnected) {
-              playTrack(_currentTrack!);
-            } else {
-              await stopTrack();
-            }
-          }
-        } else {
-          _handlePlaybackError("Source error: Stream unrecognized.");
+  Future<IndexedAudioSource?> _freshSourceFor(String id,
+      {required bool fileFailed}) async {
+    final head = _playableHead;
+    final track = head?.id == id
+        ? head
+        : _windowedTracks[id] ??
+            (_currentTrack?.id == id ? _currentTrack : null);
+    if (track == null) return null;
+    _streamResolution.invalidate(id);
+    final local = track.source == 'local';
+    if (_isOfflineMode && !local && !await isTrackDownloaded(id)) return null;
+    // A download the player could not read is streamed instead when it can be;
+    // the file is kept. The listener's own file has nowhere else to come from.
+    return _sourceForTrack(track,
+        remember: false,
+        preferStream: fileFailed && !local && !_isOfflineMode);
+  }
+
+  // --- Without a connection ----------------------------------------------
+
+  final StreamController<String> _notices = StreamController<String>.broadcast();
+
+  /// One line for the listener about what they just asked for. The shell shows
+  /// it over whatever is on screen.
+  Stream<String> get notices => _notices.stream;
+
+  void _tell(String message) {
+    _errorMessage = message;
+    if (!_notices.isClosed) _notices.add(message);
+    notifyListeners();
+  }
+
+  /// Cut off, by the listener's choice or by the world.
+  bool get _cutOff => _isOfflineMode || !_networkService.isConnected;
+
+  bool _isOnPhone(Track t) =>
+      t.source == 'local' || _downloads.metadata.containsKey(t.id);
+
+  /// Left whole in the stream cache by an earlier play: it needs no link and
+  /// no connection.
+  Future<String?> _cachedFileFor(Track t) async => t.source == 'spotify'
+      ? null // cached under the YouTube song standing in for it
+      : _audioService.cachedAudioFile(t.id);
+
+  Future<bool> _canPlayCutOff(Track t) async =>
+      _isOnPhone(t) || await _cachedFileFor(t) != null;
+
+  String get _offlineReason => _isOfflineMode && _userManuallySetOffline
+      ? 'Offline mode is on.'
+      : "You're offline.";
+
+  /// The song that was due when the music stopped for want of a connection. It
+  /// starts when there is one, unless the listener has done something since.
+  ({Track track, int generation})? _awaitingNetwork;
+
+  /// [track] is due and nothing else is left to play.
+  Future<void> _waitForNetwork(Track track) async {
+    _holdCurrentSong();
+    if (_audioService.hasLoadedSource) await _audioService.stop();
+    _isPlaying = false;
+    _awaitingNetwork = (track: track, generation: _playbackGeneration);
+    _tell('$_offlineReason Music continues when you are back online.');
+  }
+
+  void _playAwaited() {
+    final due = _awaitingNetwork;
+    _awaitingNetwork = null;
+    if (due == null || due.generation != _playbackGeneration || _isPlaying) return;
+    unawaited(_playTrackInternal(due.track,
+        setContext: false, clearQueue: false, byListener: _currentChosen));
+  }
+
+  /// Whether what a skip leads to can sound without a connection. Asked before
+  /// the skip changes anything: it used to take the song out of the queue, stop
+  /// the one playing, and only then find out.
+  Future<bool> _nextIsOnPhone() async {
+    final windowed = _windowHasNext ? _audioService.nextWindowTrackId : null;
+    if (windowed != null) {
+      final track = _windowedTracks[windowed];
+      return (track != null && _isOnPhone(track)) ||
+          _downloads.metadata.containsKey(windowed) ||
+          await _audioService.cachedAudioFile(windowed) != null;
+    }
+    final next = _peekNextAfter(_currentTrack?.id);
+    // Nothing queued: only the radio could go on, and it needs a connection.
+    if (next == null) return !_autoplayEnabled || _suppressAutoplayOnce;
+    return _canPlayCutOff(next);
+  }
+
+  void _onRecoveryStopped(String id, RecoveryStop why) {
+    if (_disposed) return;
+    switch (why) {
+      case RecoveryStop.unplayable:
+        if (_currentChosen) {
+          unawaited(_stayOnFailed(_couldNotPlay));
+          return;
         }
-      } else {
-        _handlePlaybackError(error);
-      }
-    }));
+        _tell("Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.");
+        // The window holds the dead item: build a new one from the queue.
+        _windowIsStale = true;
+        unawaited(skipToNext(byListener: false));
+      case RecoveryStop.repeatedFailures:
+        _tell("Several songs in a row couldn't be played. Playback paused.");
+      case RecoveryStop.unreachable:
+        _tell("Can't reach this song. Press play to try again.");
+    }
   }
 
   // --- Settings Persistence ---
@@ -2111,6 +2892,7 @@ for (final track in releases)
       _animatedCanvasEnabled = p.getBool('animated_canvas') ?? false;
       _canvasOverCellular = p.getBool('canvas_over_cellular') ?? false;
       _fullBleedArtwork = p.getBool('full_bleed_artwork') ?? true;
+      _artistPhotosFromApple = p.getBool('apple_artist_photos') ?? true;
       _syncedLyricsEnabled = p.getBool('synced_lyrics') ?? true;
       // The same constant the service defaults to, so the value is identical
       // before and after this line - a field that started `true` while the pref
@@ -2148,7 +2930,6 @@ for (final track in releases)
       // The player is the one that has to know, so push the restored modes
       // onto it rather than waiting for the user to toggle.
       unawaited(_audioService.applyRepeatMode(repeatOne: _repeatMode == RepeatMode.one));
-      unawaited(_audioService.setShuffleOn(_shuffleEnabled));
       try {
         _localTracksSortCriteria = SortCriteria.values[
             p.getInt('localSortCriteria') ?? SortCriteria.nameAsc.index];
@@ -2199,15 +2980,20 @@ for (final track in releases)
     _shuffleEnabled = !_shuffleEnabled;
     if (_shuffleEnabled && _currentPlayingTracks != null) {
       _shufflePlaylist();
+      // What is before the song playing would never come.
+      final at = _placeInContext();
+      if (at > 0) {
+        _shuffledPlaylist.insert(0, _shuffledPlaylist.removeAt(at));
+        _updateCurrentIndex();
+      }
     } else {
       _updateCurrentIndex();
     }
-    // Hand the ordering to the player too, so the window it holds is walked in
-    // the order the UI is showing. Dart keeps _shuffledPlaylist for what the
-    // queue means; the player keeps the window consistent with it.
-    unawaited(_audioService.setShuffleOn(_shuffleEnabled));
+    // The order is [_shuffledPlaylist]'s, and the window is laid out in it. The
+    // player is not told: a shuffle of its own would play the window in yet
+    // another order than the one the queue shows.
     _saveSettings();
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Shuffle and play a list of tracks immediately
@@ -2242,9 +3028,10 @@ for (final track in releases)
     // the player was parked on a silent dummy. Repeat-all stays here — the
     // window is only a few tracks, so the player would loop the window rather
     // than the playlist.
-    unawaited(_audioService.applyRepeatMode(repeatOne: mode == RepeatMode.one));
+    unawaited(_audioService.applyRepeatMode(
+        repeatOne: mode == RepeatMode.one && !_stopAfterCurrentTrack));
     _saveSettings();
-    notifyListeners();
+    _queueEdited(); // the last song leads to the first, or not
   }
 
   void _shufflePlaylist() {
@@ -2254,24 +3041,11 @@ for (final track in releases)
       return;
     }
     _shuffledPlaylist = List.from(_currentPlayingTracks!)..shuffle(Random());
-    _rebuildTrackIndex();
     _updateCurrentIndex(); /* Preload handled by toggleShuffle or setPlaybackContext */
   }
 
   List<Track> _getActivePlaylist() =>
       _shuffleEnabled ? _shuffledPlaylist : (_currentPlayingTracks ?? []);
-
-  /// id -> position for the active playlist.
-  ///
-  /// Rebuilt only when the active list changes, not per lookup. This used to be
-  /// a linear `indexWhere` on every track advance and every context set, which
-  /// is O(playlist) on the hot path and noticeable on a large library.
-  Map<String, int> _trackIndex = const {};
-
-  void _rebuildTrackIndex() {
-    final list = _getActivePlaylist();
-    _trackIndex = {for (var i = 0; i < list.length; i++) list[i].id: i};
-  }
 
   void _updateCurrentIndex() {
     final id = _currentTrack?.id;
@@ -2279,15 +3053,11 @@ for (final track in releases)
       _currentIndex = -1;
       return;
     }
-    final i = _trackIndex[id];
-    if (i == null) {
-      // The active list changed under us (shuffle toggled, context replaced);
-      // rebuild once rather than scanning on every call.
-      _rebuildTrackIndex();
-      _currentIndex = _trackIndex[id] ?? -1;
-      return;
-    }
-    _currentIndex = i;
+    final at = _placeInContext();
+    _currentIndex =
+        !_currentIsPick && at >= 0 && _getActivePlaylist()[at].id == id
+            ? at
+            : -1;
   }
 
   // --- Advance-race protection ---
@@ -2325,10 +3095,13 @@ for (final track in releases)
     final t = _currentTrack;
     if (t == null) return;
     _currentTrack = null; // force playTrack full path
+    if (_currentIsPick) _pickRow = t;
     // A replay of the same track is a new play, not more of the last one.
     listeningStats.onTrackChanged(null);
     await playTrack(t,
-        playlistTracks: _currentPlayingTracks, playlistId: _currentPlaylistId);
+        playlistTracks: _currentPlayingTracks,
+        playlistId: _currentPlaylistId,
+        byListener: false);
   }
 
   void _setPlaybackContext(List<Track>? tracks,
@@ -2340,6 +3113,8 @@ for (final track in releases)
           "Setting playback context. ID: $playlistId, Tracks: ${tracks?.length ?? 0}, ClearQueue: $clearQueue");
       _currentPlayingTracks = tracks != null ? List.from(tracks) : null;
       _currentPlaylistId = playlistId;
+      _contextId = null;
+      _contextAt = -1;
       if (clearQueue && _queue.isNotEmpty) {
         _queue.clear();
         debugPrint("Playback context changed, queue cleared.");
@@ -2347,17 +3122,14 @@ for (final track in releases)
       // A new collection is a new seed. Keeping the station that was built for
       // the old one would start the listener off in music they did not choose.
       if (clearQueue && _autoplayQueue.isNotEmpty) {
-        _autoplayQueue.clear();
-        _rearmAutoplay();
+        _clearStation();
       }
       if (_shuffleEnabled && _currentPlayingTracks != null) {
         _shufflePlaylist();
       } else {
-        _rebuildTrackIndex();
         _updateCurrentIndex();
       }
     } else {
-      _rebuildTrackIndex();
       _updateCurrentIndex();
     }
   }
@@ -2366,15 +3138,8 @@ for (final track in releases)
   /// next-track). The dummy-item auto-advance that used to arrive here is gone:
   /// the player now holds real tracks and reports its own index changes.
   Future<void> _handleAutoSkipToNext() async {
-    // Sleep timer is honored here, at the authoritative advance signal —
-    // ProcessingState.completed only ever fires on padding items, so the
-    // old completed-path stop check was effectively unreachable.
-    if (_stopAfterCurrentTrack) {
-      _stopAfterCurrentTrack = false;
-      stopTrack();
-      return;
-    }
-
+    // "End of Track" is not looked at here: a skip is not the song ending, and
+    // the choice stays for the song skipped to.
     _recordListenSignal();
 
     if (_repeatMode == RepeatMode.one && _currentTrack != null) {
@@ -2420,8 +3185,7 @@ for (final track in releases)
           'MusicProvider: _onTrackComplete event for ${_currentTrack?.trackName}');
 
     if (_stopAfterCurrentTrack) {
-      _stopAfterCurrentTrack = false;
-      stopTrack();
+      await _stopForSleep();
       return;
     }
 
@@ -2448,13 +3212,13 @@ for (final track in releases)
       final isFirstAutoplay = _autoplayTrackIds.contains(_queue.first.id);
       final list = _getActivePlaylist();
       final hasUpcomingPlaylistTracks =
-          isRealCuratedPlaylist && (_currentIndex + 1) < list.length;
+          isRealCuratedPlaylist && (_placeInContext() + 1) < list.length;
 
       // Only advance playlist first if the upcoming queue item is an AUTOPLAY track
       // and we are actively inside a curated playlist/album.
       // (User-added queue tracks have priority over the remaining playlist!)
       if (!isFirstAutoplay || !hasUpcomingPlaylistTracks) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         if (kDebugMode) {
           debugPrint("MusicProvider: Playing next from queue: ${next.trackName}");
         }
@@ -2468,7 +3232,7 @@ for (final track in releases)
     final list = _getActivePlaylist();
     if (!isRealCuratedPlaylist || list.isEmpty) {
       if (_queue.isNotEmpty) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         _playTrackInternal(next, setContext: false, clearQueue: false);
         notifyListeners();
         return;
@@ -2481,13 +3245,13 @@ for (final track in releases)
       return;
     }
 
-    int nextIdx = _currentIndex + 1;
+    int nextIdx = _placeInContext() + 1;
     if (nextIdx < list.length) {
       if (kDebugMode) debugPrint('MusicProvider: Advancing to index $nextIdx');
       _playTrackInternal(list[nextIdx], setContext: false, clearQueue: false);
     } else {
       if (_queue.isNotEmpty) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         if (kDebugMode) {
           debugPrint(
               'MusicProvider: Playlist finished -> Advancing to autoplay queue: ${next.trackName}');
@@ -2529,10 +3293,10 @@ for (final track in releases)
           debugPrint(
               'MusicProvider: End of Downloaded List -> Looping to start');
         _playOfflineTrackInternal(list[0],
-            setContext: false, clearQueue: false);
+            setContext: false, clearQueue: false, byListener: false);
       } else if (_autoplayEnabled && !_suppressAutoplayOnce) {
         if (_queue.isNotEmpty) {
-          final next = _queue.removeAt(0);
+          final next = _pickRow = _queue.removeAt(0);
           if (kDebugMode) {
             debugPrint(
                 'MusicProvider: End of Playlist -> Continuing with autoplay queue: ${next.trackName}');
@@ -2740,21 +3504,22 @@ for (final track in releases)
   /// wraps around does not replay what the listener just heard.
   final Set<String> _autoplaySessionHistory = {};
 
-  /// The track the in-flight radio request was seeded with.
+  /// The track the station was last filled for.
   ///
-  /// One queue edit fires several player callbacks, so without this a single
-  /// refill would be requested repeatedly. Released again when the response
-  /// comes back empty — an empty or failed response is exactly the case where
-  /// a latched seed would leave the toggle on with nothing to play.
+  /// One queue edit fires several player callbacks, so without this a song
+  /// that already has its station would ask again for every one of them.
+  /// Released when the fill finds nothing (an empty or failed response is
+  /// exactly the case where a latched seed would leave the toggle on with
+  /// nothing to play) and by [_rearmAutoplay].
   String? _autoplaySeed;
 
-  /// Retry delay before re-arming an empty station.
-  static const Duration _autoplayEmptyRetryDelay = Duration(seconds: 2);
+  /// One radio fill at a time, retried with backoff while the song plays.
+  /// See [AutoplayFillRunner] for the hang this replaced.
+  final AutoplayFillRunner _autoplayRunner = AutoplayFillRunner();
 
-  bool _autoplayEmptyRetried = false;
-
-  /// Guarded by [_playbackGeneration]; only one radio request at a time.
-  Future<void>? _autoplayFillJob;
+  /// Shortens the waits between radio retries, for tests.
+  @visibleForTesting
+  set debugAutoplayBackoff(List<Duration> waits) => _autoplayRunner.backoff = waits;
 
   /// Whether the station has enough queued ahead of the current track.
   bool _autoplayStationIsFull() => _autoplayQueueLength >= _autoplayQueueTarget;
@@ -2762,11 +3527,14 @@ for (final track in releases)
   /// Releases the seed latch so the next request re-arms the station.
   void _rearmAutoplay() {
     _autoplaySeed = null;
-    _autoplayEmptyRetried = false;
   }
 
   /// Automatically populates the queue with the best and related tracks
   /// using InnerTube's official RDAMVM radio mix and BitChord's QueueBuilder algorithm.
+  ///
+  /// Completes when the station has tracks or the retries are used up. A call for a song whose fill
+  /// is already running joins it, so a caller that needs the result (the end of the song) waits for
+  /// it rather than reading an empty station.
   Future<void> _autoFillQueue(Track seedTrack, {int? generation}) async {
     final gen = generation ?? _playbackGeneration;
     if (kDebugMode) {
@@ -2783,26 +3551,20 @@ for (final track in releases)
 
     // The seed latch: several callbacks from one queue edit must not each
     // start a request.
-    if (_autoplaySeed == seedTrack.id) return;
-    _autoplaySeed = seedTrack.id;
-    _autoplayEmptyRetried = false;
+    if (_autoplaySeed == seedTrack.id && !_autoplayRunner.isRunning) return;
 
-    // One request at a time. A newer caller wins; the older one is dropped.
-    final running = _autoplayFillJob;
-    if (running != null) await running;
-
-    final job = _fillAutoplayQueue(seedTrack, gen);
-    _autoplayFillJob = job;
-    try {
-      await job;
-    } finally {
-      if (identical(_autoplayFillJob, job)) _autoplayFillJob = null;
-    }
+    final found = await _autoplayRunner.run(
+      seedTrack.id,
+      () => _fillAutoplayQueue(seedTrack),
+      stillWanted: () => !_disposed && _autoplayEnabled && gen == _playbackGeneration,
+    );
+    _autoplaySeed = found ? seedTrack.id : null;
   }
 
-  /// The actual radio request and insert. Split from [_autoFillQueue] so the
-  /// latch and the single-flight guard above have a Future to hand around.
-  Future<void> _fillAutoplayQueue(Track seedTrack, int gen) async {
+  /// One radio request and insert; true when the station has tracks after it. Split from
+  /// [_autoFillQueue] so [AutoplayFillRunner] has an attempt to repeat.
+  Future<bool> _fillAutoplayQueue(Track seedTrack) async {
+    final refused = _stationRefused;
     try {
       List<Track> recommendations;
       if (seedTrack.id.length == 11 && seedTrack.source != 'local') {
@@ -2841,10 +3603,9 @@ for (final track in releases)
         ].where((t) => _isPlayableAutoplayCandidate(t) && seen.add(t.id)).toList();
       }
 
-      if (filtered.isEmpty) {
-        await _retryEmptyAutoplay(seedTrack, gen);
-        return;
-      }
+      if (filtered.isEmpty) return false;
+      // Switched off, or cleared, while the radio was asked.
+      if (_disposed || refused != _stationRefused) return false;
 
       // Apply BitChord QueueBuilder: deduplicate recordings and enforce artist diversity caps
       final existingTracks = <Track>[
@@ -2856,14 +3617,11 @@ for (final track in releases)
       ]..removeWhere((t) => t.id == seedTrack.id);
 
       final needed = _autoplayQueueTarget - _autoplayQueueLength;
-      if (needed <= 0) return;
+      if (needed <= 0) return true;
 
       final extended =
           QueueBuilder.extend(existingTracks, filtered, limit: needed);
-      if (extended.isEmpty) {
-        await _retryEmptyAutoplay(seedTrack, gen);
-        return;
-      }
+      if (extended.isEmpty) return false;
 
       // Deliberately NOT gated on the current track or the playback generation.
       //
@@ -2894,25 +3652,11 @@ for (final track in releases)
         debugPrint(
             'MusicProvider: Auto-filled queue with ${extended.length} BitChord-curated tracks for ${seedTrack.trackName}');
       }
+      return true;
     } catch (e) {
       if (kDebugMode) debugPrint('MusicProvider: Auto-fill queue error: $e');
-      await _retryEmptyAutoplay(seedTrack, gen);
+      return false;
     }
-  }
-
-  /// Re-arms an empty station once.
-  ///
-  /// An empty radio response would otherwise leave the toggle on with nothing
-  /// to play: the seed stays latched, so nothing ever asks again. One delayed
-  /// retry heals a flaky response without hammering the endpoint.
-  Future<void> _retryEmptyAutoplay(Track seedTrack, int gen) async {
-    if (_autoplayEmptyRetried) return;
-    _autoplayEmptyRetried = true;
-    _autoplaySeed = null;
-    await Future<void>.delayed(_autoplayEmptyRetryDelay);
-    if (gen != _playbackGeneration) return;
-    if (!_autoplayEnabled || _autoplayStationIsFull()) return;
-    await _autoFillQueue(seedTrack, generation: gen);
   }
 
   int get _autoplayQueueLength => _autoplayQueue.length;
@@ -2970,7 +3714,8 @@ for (final track in releases)
   Future<void> _playTrackInternal(Track track,
       {bool setContext = true,
       bool clearQueue = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = false}) async {
     if (setContext) {
       _setPlaybackContext(_currentPlayingTracks,
           playlistId: _currentPlaylistId, clearQueue: clearQueue);
@@ -2979,6 +3724,7 @@ for (final track in releases)
       // Updating it here causes playTrack to think we are toggling the current song.
       // _currentTrack = track;
       _updateCurrentIndex();
+      if (_cutOff && !await _canPlayCutOff(track)) return _waitForNetwork(track);
     }
 
     // Check offline status
@@ -2989,17 +3735,23 @@ for (final track in releases)
         await playOfflineTrack(track,
             setContext: setContext,
             clearQueue: setContext ? clearQueue : false,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
       } else {
         await playTrack(track,
             playlistTracks: _currentPlayingTracks,
             playlistId: _currentPlaylistId,
             setContext: setContext,
             clearQueue: setContext ? clearQueue : false,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
       }
     } catch (e) {
       debugPrint("Error in _playTrackInternal: $e");
+      // The connection went while it was loading.
+      if (!setContext && _cutOff && _currentTrack?.id == track.id && !_isPlaying) {
+        if (!await _canPlayCutOff(track)) await _waitForNetwork(track);
+      }
     }
   }
 
@@ -3054,10 +3806,13 @@ for (final track in releases)
   }
 
   Future<IndexedAudioSource?> _sourceForTrack(Track t,
-      {bool forTransition = false}) async {
-    _rememberWindowedTrack(t);
+      {bool forTransition = false,
+      bool remember = true,
+      bool preferStream = false}) async {
+    if (remember) _rememberWindowedTrack(t);
     try {
-      if (t.source == 'local' || await isTrackDownloaded(t.id)) {
+      if (!preferStream &&
+          (t.source == 'local' || await isTrackDownloaded(t.id))) {
         final path = await _localFileFor(t);
         if (path == null || path.isEmpty) return null;
         // A local file's cover lives in the file: give the lock screen and the
@@ -3068,12 +3823,25 @@ for (final track in releases)
                   .timeout(const Duration(milliseconds: 1500), onTimeout: () => null) ??
               '';
         }
-        return _audioService.buildSource(
+        // Awaited so that a failure lands in the catch below.
+        return await _audioService.buildSource(
           url: path,
           isLocal: true,
           title: t.trackName,
           artist: t.artistName,
           artUri: art,
+          id: t.id,
+          cacheWrites: !forTransition,
+        );
+      }
+      final cached = preferStream ? null : await _cachedFileFor(t);
+      if (cached != null) {
+        return await _audioService.buildSource(
+          url: cached,
+          isLocal: true,
+          title: t.trackName,
+          artist: t.artistName,
+          artUri: t.albumArtUrl,
           id: t.id,
           cacheWrites: !forTransition,
         );
@@ -3085,7 +3853,7 @@ for (final track in releases)
         durationMs: t.durationMs,
       ));
       if (r == null || r.url.isEmpty) return null;
-      return _audioService.buildSource(
+      return await _audioService.buildSource(
         url: r.url,
         headers: r.userAgent == null ? null : {'User-Agent': r.userAgent!},
         title: t.trackName,
@@ -3110,7 +3878,13 @@ for (final track in releases)
     if (_currentTrack?.id != head.id) return; // the user moved on
     final gen = _playbackGeneration;
 
-    final prev = _precedingTrack(head);
+    final before = _precedingTrack(head);
+    // Already in front of it (a mix moved the player on inside its own window).
+    final at = _audioService.windowIndex;
+    final inPlace = before != null &&
+        at > 0 &&
+        _audioService.windowTrackIds.elementAtOrNull(at - 1) == before.id;
+    final prev = inPlace ? null : before;
 
     // Both halves run concurrently and neither is awaited before the other.
     // Awaiting the preceding track's resolve first meant a slow resolve left
@@ -3153,6 +3927,21 @@ for (final track in releases)
     }
   }
 
+  /// How [track] is encoded, as far as its file or the link in use says. Null
+  /// when neither is there to ask: a song that has not been played has no
+  /// format yet.
+  Future<AudioFacts?> audioFactsFor(Track track) async {
+    final file = await _localFileFor(track) ?? await _cachedFileFor(track);
+    if (file != null) {
+      // Search results come without a length; the player knows its own song's.
+      final playing = _currentTrack?.id == track.id && _duration > Duration.zero;
+      return AudioFacts.ofFile(file,
+          length: playing ? _duration : track.length);
+    }
+    final link = _streamResolution.cachedUrlFor(track.id)?.url;
+    return link == null ? null : AudioFacts.fromUrl(link);
+  }
+
   /// True when playback context is a real ordered list of tracks, as opposed to
   /// an autoplay seed.
   ///
@@ -3169,6 +3958,11 @@ for (final track in releases)
       _currentPlaylistId != null &&
       _currentPlaylistId != 'auto_queue' &&
       !_isAutoQueueContext;
+
+  /// Runs the player's own advance to [id], as the engine reports it, for tests
+  /// of what a track start announces.
+  @visibleForTesting
+  Future<void> debugAdvanceTo(String id) => _onPlayerAdvancedTo(id);
 
   /// The player moved to a windowed track on its own.
   ///
@@ -3215,8 +4009,7 @@ for (final track in releases)
     if (_stopAfterCurrentTrack &&
         _duration > Duration.zero &&
         _position >= _duration - const Duration(seconds: 3)) {
-      _stopAfterCurrentTrack = false;
-      unawaited(stopTrack());
+      unawaited(_stopForSleep());
       notifyListeners();
       return;
     }
@@ -3237,12 +4030,20 @@ for (final track in releases)
     // A track that came from the user queue is consumed now that it is
     // actually playing. _peekNextAfter deliberately does not consume it, so
     // this is the one place that does.
-    if (_queue.isNotEmpty && _queue.first.id == next.id) {
-      _queue.removeAt(0);
-    } else if (_autoplayQueue.isNotEmpty && _autoplayQueue.first.id == next.id) {
+    final picked =
+        _steppedBack ? -1 : _queue.indexWhere((t) => t.id == next.id);
+    var isPick = picked >= 0;
+    if (isPick) {
+      // The ones before it could not be played (no file, no connection): the
+      // player went past them, unless it has yet to be told of them.
+      _queue.removeRange(_windowOutOfOrder ? picked : 0, picked + 1);
+    } else if (!_steppedBack &&
+        _station.firstOrNull?.id == next.id &&
+        !upcomingCollection.any((t) => t.id == next.id)) {
       // Same for the station, or it would keep offering a track already playing
       // and the queue would drift one entry behind the audio forever.
       _autoplayQueue.removeAt(0);
+      isPick = true;
     }
 
     // History before the move, so "previously played" records the track that
@@ -3255,43 +4056,82 @@ for (final track in releases)
       }
     }
 
+    // The player moving to the song the engine is mixing in, while the mix
+    // runs, is the transition's own move (a skip abandons the mix first).
+    final mix = transitions.ui.value;
+    final mixedInto = previous != null &&
+        mix.phase == TransitionPhase.fading &&
+        mix.outgoingId == previous.id &&
+        mix.incomingId == next.id;
+
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
+    _currentIsPick = isPick;
+    _currentChosen = _listenerStepped;
+    _listenerStepped = false;
+    _windowIsStale = false; // the player moved there itself
+    // Gone back inside the window: what follows now must not start either.
+    if (_stopAfterCurrentTrack) unawaited(_holdAtEndOfTrack());
     listeningStats.onTrackChanged(_currentTrack);
     // A new current track clears the dry-window latch, so whichever track
     // finishes next gets its own repair rather than being skipped as "already
     // handled".
     _dryRepairFor = null;
-    // -1 when the track is not in the context list, which is the honest index:
-    // prev/next then come from the window rather than from a list position.
-    _currentIndex = idx;
-    _paletteService.clear();
-    _isOfflineTrack = next.source == 'local';
-    _currentLyrics = null;
-    _lyricsTrackId = null;
-    _isLoadingLyrics = true;
-    _lyricsError = null;
-    notifyListeners();
-
-    if (!_isOfflineMode) {
-      unawaited(fetchLyrics());
+    // -1 when the track is not from the context list, which is the honest
+    // index: prev/next then come from the window rather than from a list
+    // position.
+    _updateCurrentIndex();
+    _steppedBack = false;
+    if (mixedInto) {
+      // The two-deck engine has swapped decks: the session's clock is the new
+      // deck's already, while the last reading held is the song that left. (A
+      // native mix has set the position itself, see _onNativeHandoff.)
+      if (_nativeView.handoff?.incomingId != next.id) _position = _audioService.activePosition;
+      _sinceHandoff
+        ..reset()
+        ..start();
+      _sessionHandover.value = SessionHandover(
+          serial: ++_handoverSerial, fromId: previous.id, toId: next.id);
     }
-    updatePalette();
-    _updateRecentlyPlayed(_currentTrack!);
-    _recordSearchFollowup(_currentTrack!);
+    _announceOnce(() {
+      _isOfflineTrack = next.source == 'local';
+      // The length still held is the song before's: the lyric lookup must not take it.
+      // After a native handoff the player is still on the song before too, so its
+      // length is not this one's: the handoff's is, until the splice.
+      final handoff = _nativeView.handoff;
+      _duration = handoff != null && handoff.incomingId == next.id && handoff.incomingDurationMs > 0
+          ? handoff.incomingDuration
+          : _audioService.currentDuration ??
+              Duration(
+                microseconds:
+                    (next.durationMs ?? 0) * Duration.microsecondsPerMillisecond,
+              );
+      _currentLyrics = null;
+      _lyricsTrackId = null;
+      _isLoadingLyrics = true;
+      _lyricsError = null;
+      notifyListeners();
 
-    // Keep the window topped up so the player never runs dry.
-    unawaited(_extendWindowFrom(_currentTrack!));
+      if (!_isOfflineMode) {
+        unawaited(fetchLyrics());
+      }
+      updatePalette();
+      _updateRecentlyPlayed(_currentTrack!);
+      _recordSearchFollowup(_currentTrack!);
 
-    // Re-seed the station from the track that is actually playing now. Without
-    // this the radio is frozen on whatever was playing when it was first
-    // filled, so the queue keeps recommending music for a track that ended
-    // minutes ago. The latch inside makes the extra callbacks from one queue
-    // edit cost nothing.
-    _autoplaySessionHistory.add(next.id);
-    if (_autoplayEnabled && !_isOfflineMode) {
-      unawaited(_autoFillQueue(_currentTrack!, generation: gen));
-    }
-    notifyListeners();
+      // Keep the window topped up so the player never runs dry.
+      unawaited(_extendWindowFrom(_currentTrack!));
+
+      // Re-seed the station from the track that is actually playing now. Without
+      // this the radio is frozen on whatever was playing when it was first
+      // filled, so the queue keeps recommending music for a track that ended
+      // minutes ago. The latch inside makes the extra callbacks from one queue
+      // edit cost nothing.
+      _autoplaySessionHistory.add(next.id);
+      if (_autoplayEnabled && !_isOfflineMode) {
+        unawaited(_autoFillQueue(_currentTrack!, generation: gen));
+      }
+      notifyListeners();
+    });
 
     if (gen != _playbackGeneration) return;
   }
@@ -3320,6 +4160,11 @@ for (final track in releases)
     // radio requests.
     final finishedId = _currentTrack?.id;
     if (finishedId == null) return;
+    if (_stopAfterCurrentTrack) {
+      _hasPlayedCurrentTrack = false;
+      await _stopForSleep();
+      return;
+    }
     if (_dryRepairFor == finishedId) return;
     _dryRepairFor = finishedId;
     _hasPlayedCurrentTrack = false;
@@ -3337,7 +4182,10 @@ for (final track in releases)
         autoplayGen != _autoplayGeneration || userGen != _playbackGeneration;
 
     try {
-      if (_autoplayEnabled && !_isOfflineMode) {
+      // Only when there is nothing else: the radio can take its time.
+      if (_autoplayEnabled &&
+          !_isOfflineMode &&
+          _peekNextAfter(finishedId) == null) {
         await _autoFillQueue(_currentTrack!, generation: userGen);
         if (superseded()) return;
       }
@@ -3352,13 +4200,20 @@ for (final track in releases)
         return;
       }
 
+      if (next.id == finishedId) {
+        _useRepeated(finishedId);
+        await _playAgain();
+        return;
+      }
+
       // The window can still hold the next entry when the player reports
       // `completed` - an entry that fails to load leaves the sequence finished
       // with its successor queued behind it. Appending a second copy of a track
       // the window already has is exactly how one song came to play twice: once
       // from its original slot, then again from the duplicate. So check first
       // and move the cursor onto the copy that is already there.
-      if (_audioService.windowTrackIds.contains(next.id)) {
+      if (_aheadInWindow(next.id)) {
+        if (!_audioService.activePlaying) return;
         _dryRepairFor = null;
         if (kDebugMode) {
           debugPrint('MusicProvider: next "${next.trackName}" is already in '
@@ -3370,26 +4225,33 @@ for (final track in releases)
 
       final source = await _sourceForTrack(next);
       if (superseded()) return;
+      // Chosen while this was resolving.
+      if (_stopAfterCurrentTrack) {
+        await _stopForSleep();
+        return;
+      }
       if (source == null) {
         // Could not resolve the one thing we meant to play. Try once more via
         // the queue decision so a single bad resolve does not end the session.
         _dryRepairFor = null;
-        await _onTrackComplete();
+        if (_audioService.activePlaying) await _onTrackComplete();
         return;
       }
 
-      await _audioService.appendWindow([source]);
+      // The window fill may have added it while it was being resolved here.
+      if (!_aheadInWindow(next.id)) {
+        await _audioService.appendWindow([source]);
+      }
       if (kDebugMode) {
         debugPrint('MusicProvider: appended "${next.trackName}" '
             '- the player will move on by itself');
       }
 
-      // Appending to a finished sequence does not restart it. The repair only
-      // runs when the track genuinely finished while playing - a paused player
-      // never reaches `completed` - so moving on here cannot override a pause
-      // the listener asked for. Stepping the cursor rather than resuming is
-      // what keeps the finished track from being replayed from zero.
-      if (superseded()) return;
+      // Appending to a finished sequence does not restart it. Stepping the
+      // cursor rather than resuming is what keeps the finished track from being
+      // replayed from zero. Paused (or interrupted) while the next song was
+      // looked for, it stays quiet, and Play carries on from here.
+      if (superseded() || !_audioService.activePlaying) return;
       try {
         final advanced = await _audioService.advanceIntoWindow();
         if (!advanced && kDebugMode) {
@@ -3406,6 +4268,9 @@ for (final track in releases)
       _dryRepairFor = null;
     }
   }
+
+  bool _aheadInWindow(String id) =>
+      _audioService.windowTrackIds.skip(_audioService.windowIndex + 1).contains(id);
 
   /// The track whose dry-window repair is already in flight, if any.
   ///
@@ -3427,11 +4292,19 @@ for (final track in releases)
   Future<void> _extendWindowFrom(Track current) => _windowFiller.extend(
         owner: current.id,
         currentOwner: () => _currentTrack?.id,
+        prepare: () => _reorderWindow(current),
         upcoming: () => _upcomingTracks(current, _windowUpcoming),
         idOf: (t) => t.id,
-        loaded: () => _audioService.windowTrackIds.toSet(),
+        // From the playing song on. One BEHIND it (the song it came from) is not
+        // loaded as far as what follows goes, and it was dropped from the queue
+        // it was also next in.
+        loaded: () {
+          final at = _audioService.windowIndex;
+          return _audioService.windowTrackIds.skip(at < 0 ? 0 : at).toSet();
+        },
         resolve: _sourceForTrack,
         append: (source) async {
+          if (_stopAfterCurrentTrack) return; // see _holdAtEndOfTrack
           await _audioService.appendWindow([source]);
           if (kDebugMode) {
             debugPrint('MusicProvider: window filled -> '
@@ -3439,15 +4312,6 @@ for (final track in releases)
           }
         },
       );
-
-  /// The playlist track that follows the current one, or null at the end.
-  Track? _nextPlaylistTrack() {
-    final list = _getActivePlaylist();
-    if (!_isRealCuratedPlaylist || list.isEmpty) return null;
-    final i = _currentIndex + 1;
-    if (i < 0 || i >= list.length) return null;
-    return list[i];
-  }
 
   /// The playlist track that precedes the current one, or null at the start.
   Track? _previousPlaylistTrack() {
@@ -3478,30 +4342,65 @@ for (final track in releases)
     // runs out, never a reason to step over a track the listener can already
     // see queued. Keeping it in the same list as [_queue] made it outrank the
     // collection, which sounded like the app skipping a track on purpose.
-    if (_queue.isNotEmpty) return _queue.first;
-
-    final list = _getActivePlaylist();
-    if (_isRealCuratedPlaylist && list.isNotEmpty) {
-      final nextId = fromId ?? _currentTrack?.id;
-      final i = nextId == null ? -1 : list.indexWhere((t) => t.id == nextId);
-      if (i >= 0 && (i + 1) < list.length) return list[i + 1];
-    }
-
-    return _autoplayQueue.isEmpty ? null : _autoplayQueue.first;
+    return _comingUp().firstOrNull;
   }
 
-  /// The tracks to place after [current] in the window.
-  List<Track> _upcomingTracks(Track current, int count) {
-    final out = <Track>[];
-    final seen = {current.id};
-    var cursor = current;
-    for (var i = 0; i < count; i++) {
-      final next = _peekNextAfter(cursor.id);
-      if (next == null || !seen.add(next.id)) break;
-      out.add(next);
-      cursor = next;
+  /// Everything that comes after the current song, in order, as far as it is
+  /// known. The one place it is decided.
+  Iterable<Track> _comingUp() sync* {
+    yield* _queue;
+    if (_isRealCuratedPlaylist) {
+      final list = _getActivePlaylist();
+      final at = _placeInContext();
+      if (at >= 0) yield* list.skip(at + 1);
+      if (_repeatMode == RepeatMode.all) yield* list.take(at + 1);
     }
-    return out;
+    // One of the station is enough: it is still being worked out while its
+    // first song plays.
+    yield* _station.take(1);
+  }
+
+  /// The tracks to place after [current] in the window, in the order of
+  /// [_peekNextAfter]. As far as the first one that is there already: the
+  /// player and the mixes tell songs apart by id. It goes in once the other
+  /// has played.
+  List<Track> _upcomingTracks(Track current, int count) {
+    final seen = {current.id};
+    return _comingUp().takeWhile((t) => seen.add(t.id)).take(count).toList();
+  }
+
+  /// Set when what comes next is no longer what the player was handed.
+  bool _windowOutOfOrder = false;
+
+  /// The listener changed what comes next: the player's window follows.
+  void _queueEdited() {
+    _windowOutOfOrder = true;
+    final current = _currentTrack;
+    if (current != null) unawaited(_extendWindowFrom(current));
+    notifyListeners();
+  }
+
+  /// Takes the songs that no longer come next out of the window; the fill that
+  /// runs this puts the right ones in. A mix that can be heard keeps its song,
+  /// and the next fill comes back to it.
+  Future<void> _reorderWindow(Track current) async {
+    if (!_windowOutOfOrder || _windowIsStale) return;
+    final ids = _audioService.windowTrackIds;
+    final at = _audioService.windowIndex;
+    if (at < 0 || at >= ids.length || ids[at] != current.id) return;
+    final want = _upcomingTracks(current, _windowUpcoming);
+    var same = 0;
+    while (at + same + 1 < ids.length &&
+        same < want.length &&
+        ids[at + same + 1] == want[same].id) {
+      same++;
+    }
+    final wrong = at + same + 1 < ids.length;
+    if (wrong && same == 0 && !transitions.nextChanged()) return;
+    _windowOutOfOrder = false;
+    if (wrong) {
+      await _audioService.dropWindowAfter(ids[at + same]!);
+    }
   }
 
   /// The track to place before [current], so prev/next are real rather than
@@ -3518,10 +4417,39 @@ for (final track in releases)
     return null;
   }
 
-  Future<void> skipToNext() async {
+  /// True from the moment the screen moves to a new song until the player
+  /// holds it. Until then the player's queue, neighbours and position are the
+  /// previous song's (stop() keeps them), so skip and previous must not use them.
+  bool _windowIsStale = false;
+
+  /// The player holds the song that comes next.
+  bool get _windowHasNext =>
+      !_windowIsStale &&
+      _audioService.hasNextInWindow &&
+      (!_windowOutOfOrder ||
+          _audioService.nextWindowTrackId ==
+              _peekNextAfter(_currentTrack?.id)?.id);
+
+  Future<void> skipToNext({bool byListener = true}) async {
     debugPrint('MusicProvider: SkipNext requested.');
-    _playbackGeneration++; // invalidate stale async continuations
+    if (_currentTrack != null && _cutOff && !await _nextIsOnPhone()) {
+      _tell("$_offlineReason The next song isn't on this phone.");
+      return;
+    }
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
+    _audioService.abandonRecovery();
     if (_currentTrack == null) return;
+    final fresh = _sinceHandoff.isRunning && _sinceHandoff.elapsed < _handoffGrace;
+    _sinceHandoff
+      ..stop()
+      ..reset();
+    if (await _landNativeHandoff() && fresh) {
+      // The player is on this song's clipped item, at its resume point: a move like any seek.
+      _position = _audioService.activePosition;
+      if (!_seekEvents.isClosed) _seekEvents.add(_position);
+      notifyListeners();
+      return;
+    }
 
     // The window holds user picks, then the collection, then the station, in
     // the order they will actually play. If the player has a next item, that
@@ -3533,8 +4461,11 @@ for (final track in releases)
     // playlist's next, which is almost never what a station-fed window holds,
     // so nearly every skip took the slow, wrong path - and the station had no
     // branch at all, so it was skipped over entirely.
-    if (_audioService.hasNextInWindow) {
+    // Unless the listener has just changed what comes next and the player does
+    // not hold it yet.
+    if (_windowHasNext) {
       if (kDebugMode) debugPrint('MusicProvider: skip inside window');
+      _listenerStepped = byListener;
       await _audioService.seekToNextInWindow();
       return;
     }
@@ -3550,10 +4481,6 @@ for (final track in releases)
       // skip honors that rather than handing them a station track.
       next = null;
     }
-    if (next == null && _repeatMode == RepeatMode.all) {
-      final list = _getActivePlaylist();
-      if (_isRealCuratedPlaylist && list.isNotEmpty) next = list.first;
-    }
     if (next == null &&
         _autoplayEnabled &&
         !_suppressAutoplayOnce &&
@@ -3561,6 +4488,8 @@ for (final track in releases)
       // Last resort before stopping dead: seed the station from the current
       // track, then read the decision again.
       await _autoFillQueue(_currentTrack!);
+      // The radio can take seconds: a tap meanwhile wins.
+      if (gen != _playbackGeneration) return;
       next = _peekNextAfter(_currentTrack?.id);
     }
     if (next == null) {
@@ -3568,39 +4497,58 @@ for (final track in releases)
       return;
     }
     final resolved = next;
+    if (resolved.id == _currentTrack?.id && !_windowIsStale) {
+      _useRepeated(resolved.id);
+      await _playAgain();
+      return;
+    }
 
     // Consume from whichever tier supplied it, and only when it is the head.
     // Anything deeper stays queued; the player reaches it in order, and the
     // sheet never disagrees with the audio about what was taken.
-    if (_queue.isNotEmpty && _queue.first.id == resolved.id) {
-      _queue.removeAt(0);
-    } else if (_autoplayQueue.isNotEmpty &&
-        _autoplayQueue.first.id == resolved.id) {
-      _autoplayQueue.removeAt(0);
+    if (_queue.isNotEmpty) {
+      _pickRow = _queue.removeAt(0);
+    } else if (identical(_station.firstOrNull, resolved)) {
+      _pickRow = _autoplayQueue.removeAt(0);
     }
-    await _playTrackInternal(resolved, setContext: false, clearQueue: false);
+    await _playTrackInternal(resolved,
+        setContext: false, clearQueue: false, byListener: byListener);
     notifyListeners();
   }
 
   Future<void> skipToPrevious() async {
     debugPrint('SkipPrevious requested.');
+    // With nothing before a song still on its way, "previous" is its start,
+    // which is where it will begin: the load is not thrown away.
+    final list = _getActivePlaylist();
+    final isRealCuratedPlaylist = _isRealCuratedPlaylist && list.isNotEmpty;
+    if (_loadingCurrent &&
+        _playbackHistory.isEmpty &&
+        !(isRealCuratedPlaylist &&
+            (_currentIndex > 0 || _repeatMode != RepeatMode.off))) {
+      await resumeTrack();
+      return;
+    }
     _playbackGeneration++;
+    _audioService.abandonRecovery();
     if (_currentTrack == null) return;
-    if (_position > const Duration(seconds: 3)) {
+    await _landNativeHandoff();
+    if (!_windowIsStale && _position > const Duration(seconds: 3)) {
       await seekTo(Duration.zero);
       if (!_isPlaying) await resumeTrack();
       return;
     }
 
-    final list = _getActivePlaylist();
-    final isRealCuratedPlaylist = _isRealCuratedPlaylist && list.isNotEmpty;
-
     _updateCurrentIndex();
 
     // 0. If the player already holds the preceding track, going back is a
     // seek inside its own window — instant, and no re-resolve.
-    if (_audioService.hasPreviousInWindow) {
+    if (!_windowIsStale && _audioService.hasPreviousInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: previous inside window');
+      _listenerStepped = true;
+      _steppedBack = true;
+      // A pick is up again after the song gone back to.
+      if (_currentIsPick) _queue.insert(0, _currentTrack!);
       await _audioService.seekToPreviousInWindow();
       return;
     }
@@ -3608,32 +4556,47 @@ for (final track in releases)
     // 1. If in a real curated playlist with a previous index, go back in that playlist
     if (isRealCuratedPlaylist && _currentIndex > 0) {
       final prevTrack = list[_currentIndex - 1];
-      await _playTrackInternal(prevTrack, setContext: false);
+      if (_cutOff && await _refusedOffline(prevTrack)) return;
+      _steppedBack = true;
+      await _playTrackInternal(prevTrack, setContext: false, byListener: true);
       return;
     }
 
     // 2. If we have a session playback history stack (e.g. from autoplay, queue, jump back in, search)
     if (_playbackHistory.isNotEmpty) {
+      if (_cutOff && await _refusedOffline(_playbackHistory.last)) return;
       final prevTrack = _playbackHistory.removeLast();
+      _steppedBack = true;
       // Put current track back into the front of queue so 'next' goes back to it
       if (_currentTrack != null) {
         _queue.insert(0, _currentTrack!);
       }
       await _playTrackInternal(prevTrack,
-          setContext: false, clearQueue: false, recordHistory: false);
+          setContext: false,
+          clearQueue: false,
+          recordHistory: false,
+          byListener: true);
       notifyListeners();
       return;
     }
 
     // 3. Fallback: if in curated playlist and repeat is on, wrap around to last track
     if (isRealCuratedPlaylist && _repeatMode != RepeatMode.off && list.isNotEmpty) {
-      await _playTrackInternal(list.last, setContext: false);
+      await _playTrackInternal(list.last, setContext: false, byListener: true);
       return;
     }
 
     // 4. Default: restart current song
     await seekTo(Duration.zero);
     if (!_isPlaying) await resumeTrack();
+  }
+
+  /// Going back to [track] needs a connection there is not: said, and what is
+  /// playing plays on.
+  Future<bool> _refusedOffline(Track track) async {
+    if (!_cutOff || await _canPlayCutOff(track)) return false;
+    _tell("$_offlineReason The song before isn't on this phone.");
+    return true;
   }
 
   // --- Helper Methods for Navigation State ---
@@ -3672,8 +4635,14 @@ for (final track in releases)
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+    bool byListener = true,
   }) async {
+    // A song or a list the listener starts, never the queue moving on.
+    if (setContext && byListener && !_reloading) {
+      MiniPlayerVisibility.instance.restore();
+    }
     final isQueueRowPlayback = !setContext && !clearQueue;
+    final row = _takePick(track);
 
     if (kDebugMode) {
       debugPrint(
@@ -3691,13 +4660,6 @@ for (final track in releases)
       await resumeTrack();
       return;
     }
-
-    final gen = ++_playbackGeneration; // invalidate stale async continuations
-
-    // Resume audio service if it was stopped
-    // await _audioService.resume(); // (Not needed, play() handles it)
-
-    _clearError();
 
     // FIX: Early validation for non-playable track IDs
     // Playlist/Album/Channel IDs cannot be streamed - they need to be browsed first
@@ -3720,10 +4682,36 @@ for (final track in releases)
       }
       return; // Don't try to play, don't skip - just return early
     }
+
+    // A new pick that cannot be had without a connection leaves what is playing,
+    // and its queue, alone.
+    if (_cutOff && !await _canPlayCutOff(track)) {
+      final message = "$_offlineReason ${track.trackName} isn't on this phone.";
+      _tell(message);
+      if (isQueueRowPlayback) throw StateError(message); // its row stays queued
+      return;
+    }
+
+    // Only a song that can play supersedes the one loading.
+    final gen = ++_playbackGeneration; // invalidate stale async continuations
+    // From here a pause is a pause of THIS song, whatever is still to be done.
+    _beginLoad(track);
+    // The old song is being left: its recovery must not skip over this request.
+    _audioService.abandonRecovery();
+    // "Once": clearing an autoplay context stops THAT session at its end. A new context the
+    // listener starts (Search, a card, an album) gets autoplay again.
+    if (setContext) _suppressAutoplayOnce = false;
+    // ...and a list started here is not the downloaded list played before it.
+    if (setContext) _isOfflineContext = false;
+    _nativeView.clear(); // a new play ends the mix the screen was showing the end of
+    _playPrefetchTimer?.cancel(); // a newer play supersedes the pending prefetch
+    _clearError();
+
     try {
-      // Stop current playback if any
-      if (_isPlaying) {
-        await _audioService.stop();
+      // The song before goes silent now, not when the new one is ready. The
+      // player is kept: building a new one costs the new song that long.
+      if (_isPlaying || _audioService.hasLoadedSource) {
+        await _audioService.silence();
       }
 
       // Set context before attempting playback
@@ -3735,20 +4723,28 @@ for (final track in releases)
       // Check if should play offline version
       bool playOffline = await _shouldPlayOffline(track);
       if (playOffline) {
+        _pickRow = row;
         await playOfflineTrack(track,
-            setContext: setContext,
+            setContext: false, // set above: a playlist stays that playlist
             clearQueue: clearQueue,
-            recordHistory: recordHistory);
+            recordHistory: recordHistory,
+            byListener: byListener);
         return;
       }
 
-      // Check network availability for online playback
-      if (_isOfflineMode) {
-        throw Exception('Offline mode enabled. Track not available offline.');
-      }
+      // Already whole on disk: no link to find, and no connection needed.
+      String? cachedFile = await _cachedFileFor(track);
+      if (gen != _playbackGeneration) return;
 
-      if (!_networkService.isConnected) {
-        throw Exception('No internet connection available.');
+      // Check network availability for online playback
+      if (cachedFile == null) {
+        if (_isOfflineMode) {
+          throw Exception('Offline mode enabled. Track not available offline.');
+        }
+
+        if (!_networkService.isConnected) {
+          throw Exception('No internet connection available.');
+        }
       }
 
       // Update current track state
@@ -3763,26 +4759,38 @@ for (final track in releases)
       }
 
       _currentTrack = sanitizedTrack;
+      _usePick(row);
+      _currentChosen = byListener;
+      _listenerStepped = false;
+      _windowIsStale = true;
+      // Time and length belong to the song before: the lyric lookup below must
+      // not take its length, nor the scrubber its position.
+      _position = _resumeStartFor(sanitizedTrack.id);
+      _duration = Duration(
+        microseconds: (sanitizedTrack.durationMs ?? 0) *
+            Duration.microsecondsPerMillisecond,
+      );
       listeningStats.onTrackChanged(sanitizedTrack);
-      _paletteService.clear(); // Reset palette immediately
-      _isOfflineTrack = false;
-      _updateCurrentIndex();
+      _announceOnce(() {
+        _isOfflineTrack = false;
+        _updateCurrentIndex();
 
-      // Immediately clear previous lyrics so normal screen preview snippet
-      // never displays stale lyrics from the previous song while the new song loads.
-      _currentLyrics = null;
-      _lyricsTrackId = null;
-      _isLoadingLyrics = true;
-      _lyricsError = null;
-      notifyListeners();
+        // Immediately clear previous lyrics so normal screen preview snippet
+        // never displays stale lyrics from the previous song while the new song loads.
+        _currentLyrics = null;
+        _lyricsTrackId = null;
+        _isLoadingLyrics = true;
+        _lyricsError = null;
+        notifyListeners();
 
-      // Start fetching lyrics in PARALLEL early
-      if (!_isOfflineMode) {
-        unawaited(fetchLyrics());
-      }
+        // Start fetching lyrics in PARALLEL early
+        if (!_isOfflineMode) {
+          unawaited(fetchLyrics());
+        }
 
-      // Start generating palette in parallel (don't await)
-      updatePalette();
+        // Start generating palette in parallel (don't await)
+        updatePalette();
+      });
 
       String playableId = sanitizedTrack.id;
       Track effectiveTrack = sanitizedTrack; // Restored
@@ -3811,9 +4819,25 @@ for (final track in releases)
         }
       }
 
+      _playableHead = effectiveTrack;
+
+      // Tried again after failing: no link, no session id and no verdict is
+      // carried over from the last time.
+      if (_failedSongId == sanitizedTrack.id) {
+        _failedSongId = null;
+        _streamResolution.forget(playableId);
+        _innerTubeService.forgetPlaybackSession();
+      }
+
+      // A Spotify song's file is under the id just found for it.
+      if (track.source == 'spotify') {
+        cachedFile = await _cachedFileFor(effectiveTrack);
+        if (gen != _playbackGeneration) return;
+      }
+
       // Await the bitrate that was started earlier
       final bitrate = await bitrateFuture;
-      if (bitrate == 0) {
+      if (bitrate == 0 && cachedFile == null) {
         throw Exception('Cannot determine bitrate - check network connection.');
       }
 
@@ -3831,17 +4855,21 @@ for (final track in releases)
       // used to end in [_handlePlaybackError] -> `skipToNext()`, which threw the
       // listener's own song away one second after they asked for it. The skip is
       // still the fallback; it just is not the first thing we reach for.
-      ResolvedStream? resolved;
+      ResolvedStream? resolved = cachedFile == null
+          ? null
+          : ResolvedStream(url: cachedFile, source: 'disk');
       Object? lastResolveError;
-      for (var attempt = 0; attempt < 3; attempt++) {
+      for (var attempt = 0; resolved == null && attempt < 3; attempt++) {
         if (gen != _playbackGeneration) return;
         try {
-          resolved = await _streamResolution.resolve(ResolveRequest(
-            videoId: playableId,
-            title: effectiveTrack.trackName,
-            artist: effectiveTrack.artistName,
-            durationMs: effectiveTrack.durationMs,
-          ));
+          resolved = await _streamResolution.resolve(
+              ResolveRequest(
+                videoId: playableId,
+                title: effectiveTrack.trackName,
+                artist: effectiveTrack.artistName,
+                durationMs: effectiveTrack.durationMs,
+              ),
+              checkBeside: true);
         } catch (e) {
           lastResolveError = e;
           resolved = null;
@@ -3887,6 +4915,7 @@ for (final track in releases)
           // it is resolved alongside so a slow entry cannot delay first audio.
           final headSource = await _audioService.buildSource(
             url: current.url,
+            isLocal: current.source == 'disk',
             headers: headers.isNotEmpty ? headers : null,
             title: effectiveTrack.trackName,
             artist: effectiveTrack.artistName,
@@ -3906,17 +4935,27 @@ for (final track in releases)
           // the window first would cost first-audio latency (and a slow entry
           // would stop the track starting at all), so the window is completed
           // in the background once this is audible.
+          final start = _resumeStartFor(effectiveTrack.id);
           await _audioService.playSources(
             [headSource],
             initialIndex: 0,
-            initialPosition: _resumeStartFor(effectiveTrack.id),
+            initialPosition: start,
             title: effectiveTrack.trackName,
             artist: effectiveTrack.artistName,
             artUri: effectiveTrack.albumArtUrl,
             id: effectiveTrack.id,
+            confirm: current.confirmed,
           );
-          // Used: the player started there.
-          if (_resumeStart?.trackId == effectiveTrack.id) _resumeStart = null;
+          if (gen == _playbackGeneration) _windowIsStale = false;
+          // Used: the player started there, unless the bar was dragged on
+          // while it was getting ready.
+          if (_resumeStart?.trackId == effectiveTrack.id) {
+            final wanted = _resumeStartFor(effectiveTrack.id);
+            _resumeStart = null;
+            if (wanted != start && gen == _playbackGeneration) {
+              await seekTo(wanted);
+            }
+          }
           break;
         } catch (e) {
           if (gen != _playbackGeneration) return;
@@ -3925,13 +4964,20 @@ for (final track in releases)
             debugPrint(
                 'MusicProvider: Playback failed ($e). Re-resolving (attempt ${attempt + 1}/3)...');
           }
+          // A cached file the player cannot open would be picked up for ever.
+          if (current.source == 'disk') {
+            await _audioService.dropCachedAudio(playableId);
+            if (gen != _playbackGeneration) return;
+          }
           _streamResolution.invalidate(playableId);
-          final retry = await _streamResolution.resolve(ResolveRequest(
-            videoId: playableId,
-            title: effectiveTrack.trackName,
-            artist: effectiveTrack.artistName,
-            durationMs: effectiveTrack.durationMs,
-          ));
+          final retry = await _streamResolution.resolve(
+              ResolveRequest(
+                videoId: playableId,
+                title: effectiveTrack.trackName,
+                artist: effectiveTrack.artistName,
+                durationMs: effectiveTrack.durationMs,
+              ),
+              checkBeside: true);
           if (gen != _playbackGeneration) return;
           if (retry == null || retry.url.isEmpty) rethrow;
           current = retry;
@@ -3939,6 +4985,7 @@ for (final track in releases)
       }
 
       if (gen != _playbackGeneration) return;
+      _endLoad();
 
       // Update state - Note: _isPlaying will be updated by the stream listener
       // Don't set _isPlaying = true here to avoid race condition
@@ -3951,11 +4998,15 @@ for (final track in releases)
       _updateCurrentIndex();
       notifyListeners();
 
+      // The head is a windowed song like the others: a mix out of it needs its
+      // analysis, which is looked up here.
+      _rememberWindowedTrack(effectiveTrack);
       // Window is filled in the background; the head is already playing.
       unawaited(_fillWindowAround(sanitizedTrack));
 
-      // Start fetching lyrics in PARALLEL (don't wait)
-      if (!_isOfflineMode) {
+      // Ask again only if the early lookup has already come back with nothing;
+      // one still running needs no second start.
+      if (!_isOfflineMode && !_isLoadingLyrics && _currentLyrics == null) {
         unawaited(fetchLyrics());
       }
 
@@ -3987,13 +5038,9 @@ for (final track in releases)
       }
       unawaited(_autoFillQueue(effectiveTrack, generation: gen));
 
-      // Prefetch Metadata (Artist & Album) for Instant Navigation (suppressed in Explore to save battery/data)
-      if (prefetchMetadata) {
-        this.prefetchMetadata(effectiveTrack);
-      }
-
-      // Lyrics prefetch for upcoming tracks
-      _prefetchUpcomingLyrics();
+      // Artist & album pages (suppressed in Explore to save battery/data) and
+      // the lyrics of upcoming tracks, once the player has opened.
+      schedulePlayPrefetch(effectiveTrack, metadata: prefetchMetadata);
 
       // Palette updated earlier in parallel
 
@@ -4002,7 +5049,6 @@ for (final track in releases)
             'MusicProvider: Successfully started playback of ${effectiveTrack.trackName}');
       }
       _consecutiveErrors = 0; // Reset error count on success
-      _failedTrackIds.remove(effectiveTrack.id);
     } catch (e, s) {
       if (gen != _playbackGeneration) {
         if (kDebugMode) {
@@ -4018,13 +5064,14 @@ for (final track in releases)
         debugPrint('Stack trace: $s');
       }
       final message = 'Failed to play ${track.trackName}: ${e.toString()}';
-      if (isQueueRowPlayback) {
-        _errorMessage =
-            message.length > 150 ? '${message.substring(0, 147)}...' : message;
-        notifyListeners();
-        rethrow;
+      if (_cutOff && !_isOnPhone(track) && !isQueueRowPlayback) {
+        return _waitForNetwork(track);
       }
-      await _handlePlaybackError(message);
+      await _handlePlaybackError(message, chosen: byListener);
+      // A queue row the listener tapped stays in the queue.
+      if (isQueueRowPlayback && byListener) rethrow;
+    } finally {
+      _dropLoad(gen);
     }
   }
 
@@ -4032,7 +5079,9 @@ for (final track in releases)
       {bool setContext = true,
       bool clearQueue = true,
       List<Track>? contextList,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = true}) async {
+    if (setContext && byListener) MiniPlayerVisibility.instance.restore();
     bool knownOffline =
         track.source == 'local' || _downloads.metadata.containsKey(track.id);
 
@@ -4042,7 +5091,8 @@ for (final track in releases)
           playlistId: _currentPlaylistId,
           setContext: setContext,
           clearQueue: clearQueue,
-          recordHistory: recordHistory);
+          recordHistory: recordHistory,
+          byListener: byListener);
       return;
     }
 
@@ -4051,29 +5101,40 @@ for (final track in releases)
       return;
     }
 
+    if (setContext) _suppressAutoplayOnce = false; // a new context gets autoplay again (see playTrack)
+
     if (_currentTrack?.id == track.id && !_isPlaying && _currentTrack != null) {
       await resumeTrack();
       return;
     }
 
     _isOfflineContext = true; // Set explicit offline flag
+    // Before the song loads, so that its window is built from this list.
+    if (setContext && contextList != null) {
+      _setPlaybackContext(contextList,
+          playlistId: kOnDeviceContextId, clearQueue: clearQueue);
+    }
     await _playOfflineTrackInternal(track,
         setContext: setContext,
         clearQueue: clearQueue,
         contextList: contextList,
-        recordHistory: recordHistory);
-
-    if (setContext && contextList != null) {
-      _setPlaybackContext(contextList, clearQueue: clearQueue);
-    }
+        recordHistory: recordHistory,
+        byListener: byListener);
   }
 
   Future<void> _playOfflineTrackInternal(Track track,
       {bool setContext = true,
       bool clearQueue = true,
       List<Track>? contextList,
-      bool recordHistory = true}) async {
+      bool recordHistory = true,
+      bool byListener = true}) async {
+    // A file started from the Library screens comes straight here: an online
+    // song still resolving must not replace it.
+    final gen = ++_playbackGeneration;
+    _audioService.abandonRecovery();
+    _playPrefetchTimer?.cancel();
     _clearError();
+    _nativeView.clear();
 
     // Record playback history before changing track
     if (recordHistory && _currentTrack != null && _currentTrack!.id != track.id) {
@@ -4085,22 +5146,32 @@ for (final track in releases)
 
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
-    _paletteService.clear();
-    _isOfflineTrack = true;
-    _updateCurrentIndex();
+    _usePick(_takePick(track));
+    _currentChosen = byListener;
+    _listenerStepped = false;
+    _windowIsStale = true;
+    _beginLoad(track);
+    _announceOnce(() {
+      _isOfflineTrack = true;
+      _updateCurrentIndex();
 
-    // FIX 1: Immediately clear previous lyrics for offline tracks
-    _currentLyrics = null;
-    _lyricsTrackId = track.id;
-    _isLoadingLyrics = false;
-    _lyricsError = null;
-    notifyListeners();
+      // FIX 1: Immediately clear previous lyrics for offline tracks
+      _currentLyrics = null;
+      _lyricsTrackId = track.id;
+      _isLoadingLyrics = false;
+      _lyricsError = null;
+      notifyListeners();
 
-    // Start palette generation in parallel
-    updatePalette();
+      // Start palette generation in parallel
+      updatePalette();
+    });
 
     try {
-      if (_isPlaying) await _audioService.stop();
+      // A song still loading over a paused one leaves that one loaded too.
+      if (_isPlaying || _audioService.hasLoadedSource) {
+        await _audioService.silence();
+      }
+      if (gen != _playbackGeneration) return;
 
       String filePath;
       bool isDownloaded = _downloads.metadata.containsKey(track.id);
@@ -4122,6 +5193,7 @@ for (final track in releases)
       // Validate Existence AND Size
       bool fileExists = await file.exists();
       int fileSize = fileExists ? await file.length() : 0;
+      if (gen != _playbackGeneration) return;
 
       if (!fileExists || fileSize < 50 * 1024) {
         // Check for validity (< 50KB assumed corrupt)
@@ -4152,7 +5224,8 @@ for (final track in releases)
                   : null,
               playlistId: _currentPlaylistId,
               setContext: setContext,
-              clearQueue: clearQueue);
+              clearQueue: clearQueue,
+              byListener: byListener);
           return;
         }
 
@@ -4160,14 +5233,14 @@ for (final track in releases)
       }
 
       _currentTrack = track;
-      _paletteService.clear(); // Reset palette immediately
       _isOfflineTrack = true;
 
-      if (setContext) {
+      if (setContext && contextList == null) {
         List<Track> contextTracks;
         String contextDesc;
         if (isDownloaded) {
           contextTracks = await getDownloadedTracks();
+          if (gen != _playbackGeneration) return;
           contextDesc = "Downloads";
         } else {
           contextTracks = _localTracks;
@@ -4195,10 +5268,24 @@ for (final track in releases)
         hasNext: _hasNext(),
         hasPrevious: _hasPrevious(),
       );
+      if (gen != _playbackGeneration) return;
+      _windowIsStale = false;
+      _endLoad();
 
       _updateRecentlyPlayed(track);
       notifyListeners();
+
+      // As for a streamed song: what follows goes into the player now, so that
+      // it can be mixed or joined without a gap, and the lock screen has a next.
+      _rememberWindowedTrack(track);
+      unawaited(_fillWindowAround(track));
+      if (track.source != 'local' &&
+          !_isOfflineMode &&
+          _networkService.isConnected) {
+        unawaited(_autoFillQueue(track, generation: gen));
+      }
     } catch (e, s) {
+      if (gen != _playbackGeneration) return;
       if (kDebugMode) {
         debugPrint('MusicProvider: ERROR PLAYING OFFLINE TRACK');
         debugPrint('Track: ${track.trackName}');
@@ -4206,7 +5293,10 @@ for (final track in releases)
         debugPrint('Stack trace: $s');
       }
       await _handlePlaybackError(
-          'Failed to play offline track: ${e.toString()}');
+          'Failed to play offline track: ${e.toString()}',
+          chosen: byListener);
+    } finally {
+      _dropLoad(gen);
     }
   }
 
@@ -4223,6 +5313,8 @@ for (final track in releases)
     notifyListeners();
   }
 
+  bool _reloading = false;
+
   Future<void> resumeTrack() async {
     if (_isCasting) {
       await _castService.play();
@@ -4230,15 +5322,34 @@ for (final track in releases)
       notifyListeners();
       return;
     }
+    // A song still on its way starts when it arrives; loading it again would
+    // only start over.
+    if (_audioService.isLoading) {
+      await _audioService.resume();
+      if (_loadingCurrent) {
+        notifyListeners();
+        return;
+      }
+    }
     // Stopped-but-loaded (error-stop or natural stop with autoplay off):
     // resume means replay from the top through the full pipeline — the
     // audio service has no loaded source anymore.
     if (_currentTrack != null && !_audioService.hasLoadedSource) {
       final t = _currentTrack!;
+      if (_cutOff && !_isOnPhone(t)) {
+        // Kept on screen, and started when it can be.
+        return _waitForNetwork(_awaitingNetwork?.track ?? t);
+      }
       _currentTrack = null; // force playTrack full path
-      await playTrack(t,
+      if (_currentIsPick) _pickRow = t;
+      // Play pressed again, not a song picked. The flag is read before
+      // playTrack first waits.
+      _reloading = true;
+      final again = playTrack(t,
           playlistTracks: _currentPlayingTracks,
           playlistId: _currentPlaylistId);
+      _reloading = false;
+      await again;
       // A restored session starts where it was left. The streamed path hands the
       // position to the player with the source (no blip from zero); a local file
       // takes this fallback.
@@ -4297,9 +5408,8 @@ for (final track in releases)
     if (!next) {
       // Switching the station off means taking back what it queued and has not
       // played yet, not merely stopping new suggestions.
-      _autoplayQueue.clear();
-      _autoplayTrackIds.clear();
-      _rearmAutoplay();
+      _clearStation(refused: true);
+      _queueEdited();
     } else if (_currentTrack != null) {
       unawaited(_autoFillQueue(_currentTrack!, generation: _playbackGeneration));
     }
@@ -4340,6 +5450,16 @@ for (final track in releases)
     await p.setBool('full_bleed_artwork', value);
   }
 
+  /// Whether an artist page may look the artist up on Apple's public pages.
+  bool _artistPhotosFromApple = true;
+  bool get artistPhotosFromApple => _artistPhotosFromApple;
+  Future<void> setArtistPhotosFromApple(bool value) async {
+    _artistPhotosFromApple = value;
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('apple_artist_photos', value);
+  }
+
   bool _syncedLyricsEnabled = true;
   bool get syncedLyricsEnabled => _syncedLyricsEnabled;
   Future<void> setSyncedLyricsEnabled(bool value) async {
@@ -4371,10 +5491,21 @@ for (final track in releases)
       return;
     }
     if (_currentTrack == null) return;
+    await _landNativeHandoff();
     final dur = _duration;
     final clamped = position.isNegative
         ? Duration.zero
         : (dur > Duration.zero && position > dur ? dur : position);
+    if (!_audioService.hasLoadedSource) {
+      // Nothing to seek in yet (a restored session, a song still loading): the
+      // song starts here when it does.
+      _resumeStart = (trackId: _currentTrack!.id, at: clamped);
+      _position = clamped;
+      if (!_placed.isClosed) _placed.add(clamped);
+      if (!_seekEvents.isClosed) _seekEvents.add(clamped);
+      notifyListeners();
+      return;
+    }
     try {
       await _audioService.seekTo(clamped);
       _position = clamped;
@@ -4387,9 +5518,12 @@ for (final track in releases)
   }
 
   Future<void> stopTrack() async {
+    // A song still loading must not start after this.
+    _stopGeneration = ++_playbackGeneration;
     if (_isStopping) return;
     _isStopping = true;
-
+    _nativeView.clear();
+    _audioService.endLoad();
     if (_isCasting) {
       await _castService.stop();
       _isPlaying = false;
@@ -4403,33 +5537,43 @@ for (final track in releases)
     } catch (e) {
       debugPrint('Error stopping service: $e');
     } finally {
-      _isPlaying = false;
-      // Keep _currentTrack: the pill mini player keys off it, so nulling
-      // here made the pill vanish after error-stop cascades ("mini player
-      // goes off when I change songs"). A stopped-but-loaded track is the
-      // honest state — user taps play on the pill to restart.
-      _isOfflineTrack = false;
-      _position = Duration.zero;
-      _duration = Duration.zero;
-      _currentIndex = -1;
-      _currentPlayingTracks = null;
-      _currentPlaylistId = null;
-      _shuffledPlaylist = [];
-      _queue.clear();
-      _autoplayQueue.clear();
-
-      // FIX: Ensure UI is minimized when track stops
-      _isPlayerExpanded = false;
-
       _isStopping = false;
+      // A song asked for while the player was stopping keeps its own state.
+      if (_stopGeneration == _playbackGeneration) _resetStopped();
       notifyListeners();
     }
+  }
+
+  int _stopGeneration = 0;
+
+  void _resetStopped() {
+    _isPlaying = false;
+    // Keep _currentTrack: the pill mini player keys off it, so nulling
+    // here made the pill vanish after error-stop cascades ("mini player
+    // goes off when I change songs"). A stopped-but-loaded track is the
+    // honest state — user taps play on the pill to restart.
+    _isOfflineTrack = false;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    _currentIndex = -1;
+    _currentPlayingTracks = null;
+    _currentPlaylistId = null;
+    _shuffledPlaylist = [];
+    _queue.clear();
+    _clearStation(refused: true);
+
+    // FIX: Ensure UI is minimized when track stops
+    _isPlayerExpanded = false;
   }
 
   /// Full reset — only for logout/account switches and user-initiated
   /// "close player" flows. Clears the pill too.
   Future<void> stopAndClearTrack() async {
-    await stopTrack();
+    final stopping = stopTrack();
+    final stop = _stopGeneration;
+    await stopping;
+    // A song picked while the player was closing stays.
+    if (stop != _playbackGeneration) return;
     _currentTrack = null;
     _resumeStart = null;
     await _session.clear();
@@ -4463,32 +5607,35 @@ for (final track in releases)
     final success = await _castService.connect(device);
     if (success) {
       // If we are currently playing something, transfer it
-      if (_currentTrack != null) {
-        // Build high quality URL
-        String? streamUrl;
-        if (_currentTrack!.source == 'youtube' ||
-            _currentTrack!.source == 'piped') {
+      var track = _currentTrack;
+      String? streamUrl;
+      // Resolving takes seconds: cast what is on screen when it answers.
+      while (track != null) {
+        // Local file casting would need a local HTTP server: remote only.
+        streamUrl = null;
+        if (track.source == 'youtube' || track.source == 'piped') {
+          // Build high quality URL
           final castResolved = await _streamResolution.resolve(ResolveRequest(
-            videoId: _currentTrack!.id,
-            title: _currentTrack!.trackName,
-            artist: _currentTrack!.artistName,
-            durationMs: _currentTrack!.durationMs,
+            videoId: track.id,
+            title: track.trackName,
+            artist: track.artistName,
+            durationMs: track.durationMs,
           ));
           streamUrl = castResolved?.url;
-        } else {
-          // Local file casting might require a local HTTP server, omitting for simple scope
-          // For now, assume remote URLs only or just remote tracks
-          streamUrl = null;
         }
+        if (track.id == _currentTrack?.id) break;
+        track = _currentTrack;
+      }
 
+      if (track != null) {
         if (streamUrl != null) {
           _isCasting = true;
           unawaited(_audioService.pause()); // Pause local playback
           await _castService.loadMedia(
             url: streamUrl,
-            title: _currentTrack!.trackName,
-            artist: _currentTrack!.artistName,
-            imageUrl: _currentTrack!.albumArtUrl,
+            title: track.trackName,
+            artist: track.artistName,
+            imageUrl: track.albumArtUrl,
           );
         } else {
           _errorMessage = 'Casting unavailable for this track.';
@@ -4514,7 +5661,14 @@ for (final track in releases)
     }
   }
 
-  Future<void> _handlePlaybackError(String message) async {
+  static const String _couldNotPlay =
+      "Couldn't play this song. Tap play to try again.";
+
+  /// A song that cannot play. One the listener picked stays on screen, paused,
+  /// for them to try again: it is never replaced with another. One the queue
+  /// reached by itself is skipped, a few in a row at most.
+  Future<void> _handlePlaybackError(String message,
+      {required bool chosen}) async {
     debugPrint("Playback Error: $message");
 
     // Dummy padding sources (silent WAV) must never count as track failures —
@@ -4525,50 +5679,72 @@ for (final track in releases)
       return;
     }
 
-    // Same track already failed recently: do not loop on it.
-    if (_failedTrackIds.contains(id)) {
-      await stopTrack();
-      return;
-    }
-    _failedTrackIds.add(id);
-    if (_failedTrackIds.length > 20)
-      _failedTrackIds.remove(_failedTrackIds.first);
+    // A pause while it loaded holds: nothing else is started over it.
+    final paused = _audioService.isLoading && !_audioService.loadWanted;
 
-    _errorMessage =
-        message.length > 150 ? '${message.substring(0, 147)}...' : message;
-
-    // Automatic Failover: If it's an online track and we have a next one, try skipping
-    if (!_isOfflineTrack && !_isOfflineMode && _networkService.isConnected) {
-      _consecutiveErrors++;
-      if (_consecutiveErrors <= 1) {
-        if (kDebugMode)
-          debugPrint("MusicProvider: Attempting auto-skip after error...");
-        skipToNext();
+    if (!chosen &&
+        !paused &&
+        !_isOfflineTrack &&
+        !_isOfflineMode &&
+        _networkService.isConnected) {
+      if (++_consecutiveErrors <= _maxAutoSkips) {
+        _tell("Couldn't play ${_currentTrack?.trackName ?? 'this song'}. Skipping.");
+        _windowIsStale = true;
+        unawaited(skipToNext(byListener: false));
         return;
       }
+      _consecutiveErrors = 0;
+      await _stayOnFailed(
+          "Several songs in a row couldn't be played. Playback paused.");
+      return;
     }
+    await _stayOnFailed(_couldNotPlay);
+  }
 
-    await stopTrack();
-    _consecutiveErrors = 0; // Reset
+  /// Stops on the current song, its queue and context as they are.
+  Future<void> _stayOnFailed(String message) async {
+    final gen = _playbackGeneration;
+    _failedSongId = _currentTrack?.id;
+    // Whatever the player holds is not this song.
+    _windowIsStale = true;
+    _holdCurrentSong();
+    if (_audioService.hasLoadedSource) await _audioService.stop();
+    if (gen != _playbackGeneration) return; // something else was picked
+    _isPlaying = false;
+    _position = Duration.zero;
+    notifyListeners(); // no longer loading
+    _tell(message);
   }
 
   // --- Queue Management ---
+  /// [track] as a row of its own: rows are told apart by their object, and the
+  /// same song may be coming up already.
+  Track _newRow(Track track) => [
+        ..._queue,
+        ..._autoplayQueue,
+        ..._getActivePlaylist(),
+      ].any((t) => identical(t, track))
+          ? track.copyWith()
+          : track;
+
+  void _queueLast(Track track) => _queue.add(_newRow(track));
+
   void addToQueue(Track track) {
-    _queue.add(track);
+    _queue.add(_newRow(track));
     debugPrint("Added to queue: ${track.trackName}. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void addListToQueue(List<Track> tracks) {
-    _queue.addAll(tracks);
+    tracks.forEach(_queueLast);
     debugPrint("Added ${tracks.length} to queue. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void playNext(Track track) {
-    _queue.insert(0, track);
+    _queue.insert(0, _newRow(track));
     debugPrint("Play next: ${track.trackName}. Size: ${_queue.length}");
-    notifyListeners();
+    _queueEdited();
   }
 
   void reorderQueueItem(int oldIndex, int newIndex) {
@@ -4576,7 +5752,7 @@ for (final track in releases)
     final int iIdx = newIndex > oldIndex ? newIndex - 1 : newIndex;
     final tr = _queue.removeAt(oldIndex);
     _queue.insert(iIdx.clamp(0, _queue.length), tr);
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Reorders the station within itself. A drag never leaves its section, and
@@ -4591,7 +5767,7 @@ for (final track in releases)
     final int iIdx = newIndex > oldIndex ? newIndex - 1 : newIndex;
     final tr = _autoplayQueue.removeAt(oldIndex);
     _autoplayQueue.insert(iIdx.clamp(0, _autoplayQueue.length), tr);
-    notifyListeners();
+    _queueEdited();
   }
 
   /// Reorders the collection (context) section within itself.
@@ -4610,7 +5786,7 @@ for (final track in releases)
     if (current == null || list.isEmpty || !_isRealCuratedPlaylist) return;
 
     // Same anchor the getter uses, so row N here is row N there.
-    final base = list.indexWhere((t) => t.id == current.id);
+    final base = _placeInContext();
     if (base < 0) return;
     final start = base + 1;
     final windowLength = list.length - start;
@@ -4640,12 +5816,93 @@ for (final track in releases)
     }
 
     // _currentIndex still points at the current track: nothing before `start`
-    // moved. Only the id -> position map is now stale.
-    _rebuildTrackIndex();
-    notifyListeners();
+    // moved.
+    _queueEdited();
   }
 
-  // Updated to accept Track object or index
+  /// Takes the song at [index] of [upcomingCollection] out of what is played.
+  /// The album or playlist it is from stays as it is. Returns what puts it
+  /// back, or null when there was nothing to take.
+  VoidCallback? removeCollectionItem(int index) {
+    final context = _currentPlayingTracks;
+    final active = _getActivePlaylist();
+    final base = _placeInContext();
+    final i = base + 1 + index;
+    if (context == null || !_isRealCuratedPlaylist) return null;
+    if (base < 0 || index < 0 || i >= active.length) return null;
+
+    final track = active[i];
+    final backs = [_takeOut(active, i)];
+    if (!identical(active, context)) {
+      var j = context.indexWhere((t) => identical(t, track));
+      if (j < 0) j = context.indexWhere((t) => t.id == track.id);
+      if (j >= 0) backs.add(_takeOut(context, j));
+    }
+    _updateCurrentIndex();
+    _queueEdited();
+    return () {
+      // Something else is played from by now.
+      if (!identical(_currentPlayingTracks, context)) return;
+      for (final back in backs) {
+        back();
+      }
+      // Shuffled in the meantime: its place is as good as any.
+      final now = _getActivePlaylist();
+      if (!now.any((t) => identical(t, track))) now.add(track);
+      _updateCurrentIndex();
+      _queueEdited();
+    };
+  }
+
+  /// Removes [list]'s song at [i] and returns what puts it back behind the one
+  /// it followed, but never among what has been played.
+  VoidCallback _takeOut(List<Track> list, int i) {
+    final before = i > 0 ? list[i - 1] : null;
+    final next = i + 1 < list.length ? list[i + 1] : null;
+    final track = list.removeAt(i);
+    return () {
+      // The one it followed, not the same song elsewhere in the list.
+      final after = _nearest(list, i - 1, (t) => identical(t, before));
+      final ahead = _nearest(list, i, (t) => identical(t, next));
+      var at = after >= 0
+          ? after + 1
+          : ahead >= 0
+              ? ahead
+              : i;
+      if (identical(list, _getActivePlaylist())) {
+        at = max(at, _placeInContext() + 1);
+      }
+      list.insert(at.clamp(0, list.length), track);
+    };
+  }
+
+  /// Takes the song at [index] of [queue] out of it. Returns what puts it back.
+  VoidCallback? removeQueueItem(int index) {
+    if (index < 0 || index >= _queue.length) return null;
+    final back = _takeOut(_queue, index);
+    _queueEdited();
+    return () {
+      back();
+      _queueEdited();
+    };
+  }
+
+  /// Takes the song at [index] of [autoplayQueue] off the station at once, so
+  /// that it is not what plays next. Returns what puts it back.
+  VoidCallback? removeStationItem(int index) {
+    if (index < 0 || index >= _station.length) return null;
+    final back = _takeOut(_autoplayQueue, index);
+    final cleared = _stationCleared;
+    _queueEdited();
+    return () {
+      if (cleared != _stationCleared) return;
+      back();
+      _queueEdited();
+    };
+  }
+
+  /// Accepts a row's own [Track], an id, or an index of [queue]. A row is that
+  /// row: the same song may be queued twice, or be in the album too.
   void removeFromQueue(dynamic item) {
     bool removed = false;
     if (item is int && item >= 0 && item < _queue.length) {
@@ -4654,21 +5911,22 @@ for (final track in releases)
           "Removed from queue by index: ${rTr.trackName}. Size: ${_queue.length}");
       removed = true;
     } else if (item is Track) {
-      final initialLength = _queue.length;
-      _queue.removeWhere((t) => t.id == item.id);
-      if (_queue.length < initialLength) {
-        debugPrint(
-            "Removed from queue by track: ${item.trackName}. Size: ${_queue.length}");
-        removed = true;
-      } else {
+      for (final same in <bool Function(Track)>[
+        (t) => identical(t, item),
+        (t) => t.id == item.id,
+      ]) {
+        final picked = _queue.indexWhere(same);
+        if (picked >= 0) {
+          _queue.removeAt(picked);
+          removed = true;
+          break;
+        }
         // Not a manual pick - it may be a station entry, which lives in its
         // own tier. Dismissing it there (rather than silently doing nothing)
         // is what makes the sheet's swipe actually work on radio tracks.
-        final stationLength = _autoplayQueue.length;
-        _autoplayQueue.removeWhere((t) => t.id == item.id);
-        if (_autoplayQueue.length < stationLength) {
-          debugPrint("Removed station track: ${item.trackName}.");
-          removed = true;
+        if (removeStationItem(_station.indexWhere(same)) != null) return;
+        if (removeCollectionItem(upcomingCollection.indexWhere(same)) != null) {
+          return;
         }
       }
     } else if (item is String) {
@@ -4689,18 +5947,13 @@ for (final track in releases)
       }
     }
 
-    if (removed) {
-      notifyListeners();
-      // Also call after removing from queue
-    }
+    if (removed) _queueEdited();
   }
 
   void clearQueue() {
     if (_queue.isEmpty && !_isAutoQueueContext) return;
     _queue.clear();
-    _autoplayQueue.clear();
-    _autoplayTrackIds.clear();
-    _rearmAutoplay();
+    _clearStation(refused: true);
     // v5.2 semantics: clearing during an autoplay (autoqueue) context also
     // empties the upcoming autoqueue — the context shrinks to just the
     // active song, and the player stops after it.
@@ -4719,7 +5972,7 @@ for (final track in releases)
     }
     debugPrint(
         "Queue cleared (autoqueue upcoming ${_isAutoQueueContext ? 'kept' : 'emptied'}).");
-    notifyListeners();
+    _queueEdited();
   }
 
   /// v5.2: clear affordance enabled only while something is actually
@@ -4774,6 +6027,23 @@ for (final track in releases)
         syncedOnly: _syncedLyricsEnabled,
       );
     }
+  }
+
+  /// Artist and album pages and the lyrics of the next songs are large
+  /// documents decoded on the UI isolate. Run the instant a song starts they
+  /// land inside the player opening and the track-change animations, so they
+  /// wait until those have settled. A newer play replaces the pending run, so
+  /// skipping through songs prefetches only for the one that stays.
+  Timer? _playPrefetchTimer;
+
+  @visibleForTesting
+  void schedulePlayPrefetch(Track track, {bool metadata = true}) {
+    _playPrefetchTimer?.cancel();
+    _playPrefetchTimer = Timer(const Duration(seconds: 2), () {
+      if (_disposed) return;
+      if (metadata) unawaited(prefetchMetadata(track));
+      _prefetchUpcomingLyrics();
+    });
   }
 
   // --- Internal Metadata Fetchers (with Caching) ---
@@ -4839,8 +6109,11 @@ for (final track in releases)
 
     try {
       // 2. Fetch Logic (Legacy implementation for valid tracks)
-      final tracks = await _innerTubeService
-          .searchSongs('$albumName $artistName', limit: 30);
+      final tracks = songsFromAlbum(
+          await _innerTubeService
+              .searchSongs('$albumName $artistName', limit: 30),
+          albumName,
+          artistName);
 
       if (tracks.isNotEmpty) {
         final first = tracks.first;
@@ -4866,6 +6139,21 @@ for (final track in releases)
       return null;
     }
   }
+
+  /// The browse id of the album called [albumName] by [artistName], or null if
+  /// the catalogue has no such album.
+  Future<String?> findAlbumId(String albumName, String artistName) async =>
+      albumIdNamed(
+          await _innerTubeService
+              .searchAlbums('$albumName $artistName'.trim(), limit: 10),
+          albumName,
+          artistName);
+
+  /// The album behind a name, returned to the caller. Unlike [navigateToAlbum]
+  /// nothing is left on the provider, so two pages loading at once cannot show
+  /// each other's songs.
+  Future<Album?> loadAlbumByName(String albumName, String artistName) =>
+      _fetchAlbumInternal(albumName, artistName);
 
   // --- Public Prefetcher ---
   Future<void> prefetchMetadata(Track track) async {
@@ -5124,6 +6412,8 @@ for (final track in releases)
       _saveSettings();
       _errorMessage = 'You are now online.';
       notifyListeners();
+      _playAwaited();
+      FallbackNetworkImage.retryFailed();
       if (wasOffline) _refreshDataOnReconnect();
       _processRetryQueue();
       _downloads.processQueue();
@@ -5180,16 +6470,34 @@ for (final track in releases)
   }
 
   Future<bool> _switchToOfflineVersionIfAvailable() async {
-    if (_currentTrack == null || _isOfflineTrack) return false;
-    final downloadedPath = await getDownloadedTrackPath(_currentTrack!.id);
-    final isLocalSource = _currentTrack!.source == 'local';
+    final track = _currentTrack;
+    if (track == null || _isOfflineTrack) return false;
+    // Only what is sounding moves over. A paused or just-restored song stays
+    // quiet: a dropped connection is not a press of play.
+    if (!_isPlaying) return false;
+    // A song picked while this works wins.
+    final gen = _playbackGeneration;
+    bool superseded() => gen != _playbackGeneration;
+    final downloadedPath = await getDownloadedTrackPath(track.id);
+    if (superseded() || !_isPlaying) return false;
+    final isLocalSource = track.source == 'local';
     final String? offlinePath =
-        isLocalSource ? _currentTrack!.previewUrl : downloadedPath;
+        isLocalSource ? track.previewUrl : downloadedPath;
     if (offlinePath != null && offlinePath.isNotEmpty) {
       try {
         final currentPosition = _position;
         await _audioService.stop();
-        await _audioService.playLocalFile(offlinePath);
+        if (superseded()) return true;
+        await _audioService.playLocalFile(
+          offlinePath,
+          title: track.trackName,
+          artist: track.artistName,
+          artUri: track.albumArtUrl,
+          id: track.id,
+          hasNext: _hasNext(),
+          hasPrevious: _hasPrevious(),
+        );
+        if (superseded()) return true;
         _isOfflineTrack = true;
         _isPlaying = true;
         if (currentPosition > Duration.zero &&
@@ -5199,15 +6507,17 @@ for (final track in releases)
         notifyListeners();
         return true;
       } catch (e) {
-        await _handlePlaybackError("Error playing offline file.");
+        if (!superseded()) {
+          await _handlePlaybackError("Error playing offline file.",
+              chosen: true);
+        }
         return true;
       }
-    } else {
-      await pauseTrack();
-      _errorMessage = "Playback paused: Offline & not downloaded.";
-      notifyListeners();
-      return true;
     }
+    // Not downloaded: it plays on from what is already here, nearly always the
+    // whole song. If that runs out, the player's recovery waits for the
+    // connection and picks up there.
+    return false;
   }
 
   // --- Liked Songs ---
@@ -5227,13 +6537,17 @@ for (final track in releases)
   List<RemovedLike> unlikeSongs(Iterable<String> trackIds) {
     final ids = trackIds.toSet();
     if (ids.isEmpty) return const [];
+    final unread = _likes.forget(ids);
     final removed = <RemovedLike>[];
     for (var i = 0; i < _likedSongs.length; i++) {
       if (ids.contains(_likedSongs[i].id)) {
         removed.add(RemovedLike(index: i, track: _likedSongs[i]));
       }
     }
-    if (removed.isEmpty) return const [];
+    if (removed.isEmpty) {
+      if (unread) _saveLikedSongs();
+      return const [];
+    }
     _likedSongs.removeWhere((t) => ids.contains(t.id));
     _saveLikedSongs();
     notifyListeners();
@@ -5258,26 +6572,35 @@ for (final track in releases)
 
   void toggleLike(Track track) =>
       isSongLiked(track.id) ? unlikeSong(track.id) : likeSong(track);
-  Future<void> _loadLikedSongs() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      final s = p.getString('likedSongs');
-      if (s != null)
-        _likedSongs = (await compute(_jsonDecode, s))
-            .map((j) => Track.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
-    } catch (_) {
-      _likedSongs = [];
-    }
+  late final StoredList<Track> _likes = StoredList(
+    key: 'likedSongs',
+    parse: storedTrack,
+    toJson: (t) => t.toJson(),
+    idOf: (t) => t.id,
+    items: () => _likedSongs,
+    replace: (all) => _likedSongs = all,
+    write: _writeLibraryList,
+    newFirst: true,
+  );
+
+  Future<void> _loadLikedSongs() => _likes.load();
+
+  /// The library lists are encoded on another isolate, so an older, larger
+  /// save can finish after a newer one: only the newest save of a list is
+  /// written. (Not a queue: nothing here waits on an earlier save.)
+  final Map<String, int> _librarySaves = {};
+
+  Future<void> _writeLibraryList(
+      String key, List<Object?> Function() snapshot) async {
+    final save = _librarySaves[key] = (_librarySaves[key] ?? 0) + 1;
+    final p = await SharedPreferences.getInstance();
+    final encoded = await compute(_jsonEncode, snapshot());
+    if (save == _librarySaves[key]) await p.setString(key, encoded);
   }
 
   Future<void> _saveLikedSongs() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'likedSongs',
-          await compute(
-              _jsonEncode, _likedSongs.map((t) => t.toJson()).toList()));
+      await _likes.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save liked', _saveLikedSongs));
     }
@@ -5318,12 +6641,16 @@ for (final track in releases)
   /// [restoreRecentlyPlayed]. One save, one notify.
   List<RemovedPlaylistTrack> removeRecentlyPlayed(Iterable<String> trackIds) {
     final ids = trackIds.toSet();
+    final unread = _history.forget(ids);
     final removed = <RemovedPlaylistTrack>[
       for (var i = 0; i < _recentlyPlayed.length; i++)
         if (ids.contains(_recentlyPlayed[i].id))
           RemovedPlaylistTrack(index: i, track: _recentlyPlayed[i]),
     ];
-    if (removed.isEmpty) return const [];
+    if (removed.isEmpty) {
+      if (unread) unawaited(_saveRecentlyPlayed());
+      return const [];
+    }
     _recentlyPlayed.removeWhere((t) => ids.contains(t.id));
     unawaited(_saveRecentlyPlayed());
     notifyListeners();
@@ -5344,34 +6671,31 @@ for (final track in releases)
   }
 
   void removeFromRecentlyPlayed(String trackId) {
+    final unread = _history.forget([trackId]);
     int count = _recentlyPlayed.length;
     _recentlyPlayed.removeWhere((t) => t.id == trackId);
-    if (_recentlyPlayed.length < count) {
-      _saveRecentlyPlayed();
-      notifyListeners();
-    }
+    final removed = _recentlyPlayed.length < count;
+    if (removed || unread) _saveRecentlyPlayed();
+    if (removed) notifyListeners();
   }
 
-  Future<void> _loadRecentlyPlayed() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      final s = p.getString('recentlyPlayed');
-      if (s != null)
-        _recentlyPlayed = (await compute(_jsonDecode, s))
-            .map((j) => Track.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
-    } catch (_) {
-      _recentlyPlayed = [];
-    }
-  }
+  late final StoredList<Track> _history = StoredList(
+    key: 'recentlyPlayed',
+    parse: storedTrack,
+    toJson: (t) => t.toJson(),
+    idOf: (t) => t.id,
+    items: () => _recentlyPlayed,
+    replace: (all) => _recentlyPlayed = all,
+    write: _writeLibraryList,
+    newFirst: true,
+    limit: 20,
+  );
+
+  Future<void> _loadRecentlyPlayed() => _history.load();
 
   Future<void> _saveRecentlyPlayed() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'recentlyPlayed',
-          await compute(
-              _jsonEncode, _recentlyPlayed.map((t) => t.toJson()).toList()));
+      await _history.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save recent', _saveRecentlyPlayed));
     }
@@ -5573,14 +6897,21 @@ for (final track in releases)
   }
 
   // --- Playlist Management ---
+
+  late final StoredList<Playlist> _playlists = StoredList(
+    key: 'userPlaylists',
+    parse: storedPlaylist,
+    toJson: (pl) => pl.toJson(),
+    idOf: (pl) => pl.id,
+    items: () => _userPlaylists,
+    replace: (all) => _userPlaylists = all,
+    write: _writeLibraryList,
+  );
+
   Future<void> loadUserPlaylists() async {
+    await _playlists.load();
     try {
       final p = await SharedPreferences.getInstance();
-      final s = p.getString('userPlaylists');
-      if (s != null)
-        _userPlaylists = (await compute(_jsonDecode, s))
-            .map((j) => Playlist.fromJson(Map<String, dynamic>.from(j as Map)))
-            .toList();
       final played = p.getString(_kPlaylistPlayedKey);
       if (played != null) {
         final m = jsonDecode(played);
@@ -5593,19 +6924,15 @@ for (final track in releases)
             });
         }
       }
-      _bumpHomeContent();
-    } catch (_) {
-      _userPlaylists = [];
+    } catch (e) {
+      debugPrint('MusicProvider: playlist play times could not be read: $e');
     }
+    _bumpHomeContent();
   }
 
   Future<void> saveUserPlaylists() async {
     try {
-      final p = await SharedPreferences.getInstance();
-      await p.setString(
-          'userPlaylists',
-          await compute(
-              _jsonEncode, _userPlaylists.map((pl) => pl.toJson()).toList()));
+      await _playlists.save();
     } catch (e) {
       _addToRetryQueue(_RetryOperation('Save playlists', saveUserPlaylists));
     }
@@ -5686,16 +7013,11 @@ for (final track in releases)
     }
     final i = _userPlaylists.indexWhere((p) => p.id == playlistId);
     if (i < 0) return;
-    try {
-      _userPlaylists[i] = _userPlaylists[i]
-          .copyWith(name: newName.trim(), updatedAtMs: _nowMs());
-      await saveUserPlaylists();
-      _errorMessage = "Renamed.";
-      notifyListeners();
-    } catch (e) {
-      _errorMessage = "Failed to rename (${e.runtimeType}): $e";
-      notifyListeners();
-    }
+    _userPlaylists[i] = _userPlaylists[i]
+        .copyWith(name: newName.trim(), updatedAtMs: _nowMs());
+    _errorMessage = "Renamed.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   Future<void> addTrackToPlaylist(String playlistId, Track track) async {
@@ -5711,42 +7033,24 @@ for (final track in releases)
       notifyListeners();
       return;
     }
-    try {
-      // Create a clean copy of the track to ensure no transient fields cause issues
-      final cleanTrack = track.copyWith();
-      _userPlaylists[i] = pl.copyWith(
-          tracks: [...pl.tracks, cleanTrack], updatedAtMs: _nowMs());
-      await saveUserPlaylists();
-      _errorMessage = "Added to ${pl.name}.";
-      notifyListeners();
-    } catch (e, stack) {
-      debugPrint("Error adding to playlist: $e\n$stack");
-      _errorMessage = 'Failed to add track (${e.runtimeType}): $e';
-      notifyListeners();
-    }
+    // Create a clean copy of the track to ensure no transient fields cause issues
+    final cleanTrack = track.copyWith();
+    _userPlaylists[i] = pl.copyWith(
+        tracks: [...pl.tracks, cleanTrack], updatedAtMs: _nowMs());
+    _errorMessage = "Added to ${pl.name}.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   Future<void> removeTrackFromPlaylist(
       String playlistId, String trackId) async {
-    final i = _userPlaylists.indexWhere((p) => p.id == playlistId);
-    if (i < 0) return;
-    final pl = _userPlaylists[i];
-    final tN =
-        pl.tracks.firstWhereOrNull((t) => t.id == trackId)?.trackName ?? '?';
-    try {
-      final uT = pl.tracks.where((t) => t.id != trackId).toList();
-      if (uT.length < pl.tracks.length) {
-        _userPlaylists[i] = pl.copyWith(tracks: uT, updatedAtMs: _nowMs());
-        await saveUserPlaylists();
-        _errorMessage = "Removed '$tN'.";
-        if (_currentPlaylistId == playlistId && _currentTrack?.id == trackId)
-          await skipToNext();
-        notifyListeners();
-      }
-    } catch (e) {
-      _errorMessage = 'Failed to remove track: $e';
-      notifyListeners();
-    }
+    final track = playlistById(playlistId)
+        ?.tracks
+        .firstWhereOrNull((t) => t.id == trackId);
+    if (track == null) return;
+    _errorMessage = "Removed '${track.trackName}'.";
+    // What is playing keeps playing: the queue holds its own copy.
+    removeTracksFromPlaylist(playlistId, [trackId]);
   }
 
   // --- YouTube Music library playlists (signed-in, read-only) ----------------
@@ -6017,22 +7321,15 @@ for (final track in releases)
       createdAtMs: playlist.createdAtMs ?? now,
       updatedAtMs: now,
     );
-    try {
-      final i = _userPlaylists.indexWhere((p) => p.id == playlist.id);
-      if (i >= 0) {
-        _userPlaylists[i] = playlist;
-      } else {
-        _userPlaylists.add(playlist);
-      }
-      await saveUserPlaylists();
-      _errorMessage = "Imported '${playlist.name}'.";
-      notifyListeners();
-    } catch (e) {
-      _errorMessage = 'Failed to import playlist.';
-      _addToRetryQueue(_RetryOperation(
-          'Import: ${playlist.name}', () => importPlaylist(playlist)));
-      notifyListeners();
+    final i = _userPlaylists.indexWhere((p) => p.id == playlist.id);
+    if (i >= 0) {
+      _userPlaylists[i] = playlist;
+    } else {
+      _userPlaylists.add(playlist);
     }
+    _errorMessage = "Imported '${playlist.name}'.";
+    notifyListeners();
+    unawaited(saveUserPlaylists());
   }
 
   // --- Downloading (delegates to DownloadManager) ---
@@ -6066,6 +7363,7 @@ for (final track in releases)
   /// Batch download multiple tracks - adds to queue efficiently
   Future<void> downloadTracks(List<Track> tracks,
       {bool skipDownloaded = true}) async {
+    _downloads.resume(); // what was waiting for room goes first
     int added = 0;
     for (final track in tracks) {
       if (skipDownloaded && await isTrackDownloaded(track.id)) continue;
@@ -6370,9 +7668,12 @@ for (final track in releases)
         limit: 20,
       );
       _fullTrendingTracks = picked.map((c) => c.track).toList();
-      _cachedTracks[k] = _fullTrendingTracks;
-      _capCache(_cachedTracks, 60);
-      _discoveryCacheTimes[k] = now;
+      // An empty chart is not kept: the next visit asks again.
+      if (_fullTrendingTracks.isNotEmpty) {
+        _cachedTracks[k] = _fullTrendingTracks;
+        _capCache(_cachedTracks, 60);
+        _discoveryCacheTimes[k] = now;
+      }
       _trendingTracks = _fullTrendingTracks.take(5).toList();
       _bumpHomeContent();
       // Chart arrival → recompute picks so the popularity prior is real
@@ -6468,8 +7769,8 @@ for (final track in releases)
       if (onlineFailed && localResults.isEmpty) {
         _errorMessage = 'Search failed for "$query". Check your connection.';
         _searchedTracks = [];
-        _addToRetryQueue(_RetryOperation('Search tracks: $query',
-            () => searchTracks(query, forceRefresh: true)));
+        _retrySearch('Search tracks: $query',
+            () => searchTracks(query, forceRefresh: true));
         _finishSearchSession(gen, hasResults: false, error: _errorMessage);
         return [];
       }
@@ -6477,11 +7778,14 @@ for (final track in releases)
       // Combine results (Local first)
       _searchedTracks = [...localResults, ...onlineResults];
 
-      // Update Search Cache (limit size to 10 entries)
-      if (_searchCache.length >= 10) {
-        _searchCache.remove(_searchCache.keys.first);
+      // Update Search Cache (limit size to 10 entries). Not when the network
+      // half failed: the local matches alone would answer this query from now on.
+      if (!onlineFailed) {
+        if (_searchCache.length >= 10) {
+          _searchCache.remove(_searchCache.keys.first);
+        }
+        _searchCache[cacheKey] = _searchedTracks;
       }
-      _searchCache[cacheKey] = _searchedTracks;
 
       if (kDebugMode) {
         debugPrint(
@@ -6494,8 +7798,8 @@ for (final track in releases)
       if (!_isCurrentSearchSession(gen)) return _searchedTracks;
       _errorMessage = 'Search failed for "$query": ${e.toString()}';
       _searchedTracks = []; // Clear results on error
-      _addToRetryQueue(_RetryOperation('Search tracks: $query',
-          () => searchTracks(query, forceRefresh: true)));
+      _retrySearch('Search tracks: $query',
+          () => searchTracks(query, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
       return []; // Return empty list on error
     }
@@ -6581,8 +7885,8 @@ for (final track in releases)
     } catch (e) {
       if (!_isCurrentSearchSession(gen)) return;
       _errorMessage = 'Failed for $artistName.';
-      _addToRetryQueue(_RetryOperation('Fetch artist: $artistName',
-          () => fetchArtistTracks(artistName, forceRefresh: true)));
+      _retrySearch('Fetch artist: $artistName',
+          () => fetchArtistTracks(artistName, forceRefresh: true));
       _finishSearchSession(gen, hasResults: false, error: _errorMessage);
     }
   }
@@ -6742,9 +8046,13 @@ for (final track in releases)
     return _innerTubeService.getAlbumTracks(albumBrowseId);
   }
 
+  /// The genre last asked for; a slower, older answer is only cached.
+  String? _genreShown;
+
   Future<void> fetchGenreTracks(String genre,
       {bool forceRefresh = false}) async {
     final k = 'genre_$genre';
+    _genreShown = genre;
     if (!forceRefresh && _cachedTracks.containsKey(k)) {
       _genreTracks = _cachedTracks[k]!;
       notifyListeners();
@@ -6760,28 +8068,36 @@ for (final track in releases)
         debugPrint(
             'MusicProvider: Fetching genre tracks for "$genre" using ${_currentMusicSource.displayName}');
       }
+      final List<Track> found;
 
       // Use appropriate service based on current music source
       if (_currentMusicSource == MusicSource.local) {
         // For local, we don't have genre metadata, so search in album/track names
-        _genreTracks = _localTracks.where((track) {
+        found = _localTracks.where((track) {
           final searchLower = genre.toLowerCase();
           return track.trackName.toLowerCase().contains(searchLower) ||
               track.albumName.toLowerCase().contains(searchLower);
         }).toList();
       } else {
         // Use InnerTube for genre tracks
-        _genreTracks =
+        found =
             await _innerTubeService.searchSongs('$genre music', limit: 30);
       }
 
-      _cachedTracks[k] = _genreTracks;
+      _cachedTracks[k] = found;
       _capCache(_cachedTracks, 60);
+      if (genre != _genreShown) return;
+      _genreTracks = found;
       notifyListeners();
     } catch (e) {
+      // Not queued for a genre already left: the retry would bring it back.
+      if (genre != _genreShown) return;
       _errorMessage = 'Failed for $genre.';
-      _addToRetryQueue(_RetryOperation('Fetch genre: $genre',
-          () => fetchGenreTracks(genre, forceRefresh: true)));
+      _addToRetryQueue(_RetryOperation(
+          'Fetch genre: $genre',
+          () => genre == _genreShown
+              ? fetchGenreTracks(genre, forceRefresh: true)
+              : Future<void>.value()));
       notifyListeners();
     }
   }
@@ -6821,12 +8137,25 @@ for (final track in releases)
           !_isOfflineMode &&
           _networkService.isConnected) {
         final op = _retryQueue.removeAt(0);
+        var failed = false;
         try {
           await op.execute();
         } catch (e) {
+          failed = true;
+        }
+        // Most operations do not throw: they catch, and queue themselves again.
+        // That is the same failure, and counts against the same attempts.
+        var next = op;
+        final again =
+            _retryQueue.indexWhere((o) => o.description == op.description);
+        if (again >= 0) {
+          next = _retryQueue.removeAt(again);
+          failed = true;
+        }
+        if (failed) {
           if (op.attempts < _maxRetryAttempts) {
-            op.attempts++;
-            _retryQueue.add(op);
+            next.attempts = op.attempts + 1;
+            _retryQueue.add(next);
           } else {
             _errorMessage = "Failed ${op.description}.";
             notifyListeners();
@@ -6848,11 +8177,13 @@ for (final track in releases)
   }
 
   void clearSearchResults() {
-    _searchedTracks.clear();
-    _artistTracks.clear();
-    _playlistSearchResults.clear();
-    _videoSearchResults.clear();
-    _albumSearchResults.clear();
+    // New lists, not clear(): the caches hold these very objects, and some of
+    // the service's empty answers are const.
+    _searchedTracks = [];
+    _artistTracks = [];
+    _playlistSearchResults = [];
+    _videoSearchResults = [];
+    _albumSearchResults = [];
     _searchSuggestions = const [];
     _resetSearchSession();
     notifyListeners();
@@ -6883,12 +8214,21 @@ for (final track in releases)
 
   // --- Sleep Timer ---
   Timer? _sleepTimer;
+  int? _sleepChoice;
+
+  /// The sleep setting in force: minutes, 0 for "End of Track", null when off.
+  int? get sleepTimerChoice => _sleepChoice;
 
   void setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
     transitions.cancelSleepFade();
+    // The newest choice is the only one in force.
+    final held = _stopAfterCurrentTrack;
+    _stopAfterCurrentTrack = minutes == 0;
+    _sleepChoice = minutes >= 0 ? minutes : null;
     if (minutes > 0) {
       _sleepTimer = Timer(Duration(minutes: minutes), () {
+        _sleepChoice = null;
         // Fade out instead of cutting, when the listener allows it.
         if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
           transitions.fadeOutNow();
@@ -6899,22 +8239,53 @@ for (final track in releases)
       });
       _errorMessage = "Sleep timer set for $minutes minutes.";
     } else if (minutes == 0) {
-      // Logic for "End of Track" could be handled in _onTrackComplete
-      // For now, we'll just treat 0 as "cancel" if passed explicitly, or handle "End of Track" differently if needed.
-      // If the UI sends 0 for "End of Track", we might need a flag.
-      // Let's assume 0 means cancel for now based on typical UI, or we can add a specific flag.
-      // If the UI meant "End of Track", we'd need a bool flag _stopAfterCurrentTrack.
-      // Let's implement _stopAfterCurrentTrack logic.
-      _stopAfterCurrentTrack = true;
       _errorMessage = "Playback will stop after this track.";
-      transitions.poke(); // it fades the song out as it ends
+      unawaited(_holdAtEndOfTrack());
     } else {
       _errorMessage = "Sleep timer cancelled.";
     }
+    if (held && !_stopAfterCurrentTrack) _releaseEndOfTrack();
+    transitions.poke();
     notifyListeners();
   }
 
   bool _stopAfterCurrentTrack = false;
+
+  /// "End of Track": the player is left with nothing to move on to, so the song
+  /// ends by itself. Once the next one has started it is too late.
+  Future<void> _holdAtEndOfTrack() async {
+    final id = _currentTrack?.id;
+    if (id == null) return;
+    try {
+      // A looping song never ends.
+      await _audioService.applyRepeatMode(repeatOne: false);
+      if (_stopAfterCurrentTrack) await _audioService.dropWindowAfter(id);
+    } catch (e) {
+      debugPrint('MusicProvider: could not hold at end of track: $e');
+    }
+  }
+
+  /// "End of Track" is no longer wanted: the loop and the queue come back.
+  void _releaseEndOfTrack() {
+    unawaited(_audioService.applyRepeatMode(
+        repeatOne: _repeatMode == RepeatMode.one));
+    final current = _currentTrack;
+    if (current != null) unawaited(_extendWindowFrom(current));
+  }
+
+  /// The sleep timer's stop. The choice is spent.
+  Future<void> _stopForSleep() async {
+    final held = _stopAfterCurrentTrack;
+    _sleepTimer?.cancel();
+    _sleepChoice = null;
+    _stopAfterCurrentTrack = false;
+    await stopTrack();
+    // After the stop: a loop set on a finished player could start it again.
+    if (held && !_disposed) {
+      await _audioService.applyRepeatMode(
+          repeatOne: _repeatMode == RepeatMode.one);
+    }
+  }
 
   // --- Palette (delegates to PaletteService) ---
   /// Feed the dominant palette color to the app accent when album-adaptive
@@ -6957,12 +8328,21 @@ for (final track in releases)
   void dispose() {
     debugPrint('MusicProvider: Disposing...');
     _disposed = true;
+    unawaited(_authNotices.cancel());
+    unawaited(_notices.close());
     _session.dispose();
     WidgetsBinding.instance.removeObserver(this); // Stop lifecycle updates
     _unbindMediaSession();
     transitionSettings.removeListener(_applyTransitionPrefs);
     _audioService.beforeTransport = null;
     _audioService.engineEvent = null;
+    _audioService.freshSource = null;
+    _audioService.onRecoveryStopped = null;
+    _audioService.onIncomingDeckError = null;
+    transitions.nativeHandoff.removeListener(_onNativeHandoff);
+    transitions.upcoming.removeListener(_syncNextSong);
+    _sessionHandover.dispose();
+    _nextSong.dispose();
     transitions.dispose();
     analysisService.dispose();
     _authSessionReset.dispose();
@@ -6975,7 +8355,9 @@ for (final track in releases)
     _audioSubscriptions.clear();
     _notifyDebouncer?.cancel();
     _lyricsDurationTimer?.cancel();
+    lyricsProgress.dispose();
     unawaited(_seekEvents.close());
+    unawaited(_placed.close());
 
     _audioService.dispose();
     _lyricsService.dispose();
@@ -6985,51 +8367,54 @@ for (final track in releases)
     _networkQualitySubscription?.cancel();
     _connectivityStatusSubscription?.cancel();
     _sleepTimer?.cancel();
+    _playPrefetchTimer?.cancel();
+    _searchAheadTimer?.cancel();
     _downloads.dispose();
-    _playback.dispose();
     debugPrint('MusicProvider: Disposed.');
     super.dispose();
   }
 
-  // --- Playback projection sync ---
-  // Single sync point: every provider notification re-projects queue,
-  // context, and track identity into the immutable PlaybackState consumed
-  // by shell/player/queue/lyrics surfaces. Position/duration/buffering
-  // ticks stream directly into PlaybackController without going through
-  // here.
+  int _holdingNotifications = 0;
+  bool _notificationHeld = false;
+
+  /// Runs [changes], which all happen in this turn, and announces them once.
+  /// Listeners hear them before anything asynchronous can.
+  void _announceOnce(VoidCallback changes) {
+    _holdingNotifications++;
+    try {
+      changes();
+    } finally {
+      if (--_holdingNotifications == 0 && _notificationHeld) {
+        _notificationHeld = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  // --- Notification hook ---
+  // Single place every provider notification passes through: refreshes local
+  // art, notifies listeners, then notes the session.
   @override
   void notifyListeners() {
     // Unawaited async paths (init, local-music scan) can outlive dispose;
     // notifying a dead controller crashes. Drop late notifications.
     if (_disposed) return;
+    if (_holdingNotifications > 0) {
+      _notificationHeld = true;
+      return;
+    }
     _ensureCurrentLocalArt();
-    _playback.projectFromProvider(this);
     super.notifyListeners();
     // Every change the provider announces is also a chance to note the session.
     // One hook rather than a call at each of the dozens of places the queue or
     // track can change; the recorder keeps only what actually differs.
     _session.note(playing: _isPlaying);
+    _syncNextSong();
   }
 
   // --- Preloading Logic ---
   Future<void> _prefetchNextTrack() async {
-    Track? nextTrack;
-
-    // Determine Next Track based on Shuffle/Repeat/Queue
-    if (_queue.isNotEmpty) {
-      nextTrack = _queue.first;
-    } else {
-      final list = _getActivePlaylist();
-      if (list.isNotEmpty) {
-        int nextIndex = _currentIndex + 1;
-        if (nextIndex >= list.length) {
-          nextIndex = (_repeatMode == RepeatMode.all) ? 0 : -1;
-        }
-        if (nextIndex >= 0 && nextIndex < list.length) {
-          nextTrack = list[nextIndex];
-        }
-      }
-    }
+    final nextTrack = _peekNextAfter(_currentTrack?.id);
 
     if (nextTrack == null) return;
     if (nextTrack.id == _currentTrack?.id) return;
@@ -7040,22 +8425,9 @@ for (final track in releases)
 
     if (!_isOfflineMode && !_isOfflineTrack && nextTrack.source != 'spotify') {
       // Audio prefetch — warms the StreamResolutionService cache so the
-      // next track starts without a network round-trip.
-      _streamResolution
-          .resolve(ResolveRequest(
-        videoId: nextTrack.id,
-        title: nextTrack.trackName,
-        artist: nextTrack.artistName,
-        durationMs: nextTrack.durationMs,
-      ))
-          .then((resolved) {
-        if (kDebugMode && resolved != null) {
-          debugPrint(
-              'MusicProvider: Stream URL prefetched for ${nextTrack!.trackName}');
-        }
-      }).catchError((e) {
-        if (kDebugMode) debugPrint('MusicProvider: Stream prefetch failed: $e');
-      });
+      // next track starts without a network round-trip. A song already on
+      // disk needs no link.
+      unawaited(_prefetchLink(nextTrack));
 
       // Lyrics Prefetch
       //
@@ -7083,6 +8455,23 @@ for (final track in releases)
       });
     }
   }
+
+  Future<void> _prefetchLink(Track track) async {
+    try {
+      if (await _isOnDisk(track)) return;
+      await _streamResolution.resolve(ResolveRequest(
+        videoId: track.id,
+        title: track.trackName,
+        artist: track.artistName,
+        durationMs: track.durationMs,
+      ));
+    } catch (e) {
+      if (kDebugMode) debugPrint('MusicProvider: Stream prefetch failed: $e');
+    }
+  }
+
+  Future<bool> _isOnDisk(Track track) async =>
+      _isOnPhone(track) || await _cachedFileFor(track) != null;
 
   // --- Smart Artist Recommendations ---
   Future<List<dynamic>> getSmartLibraryArtists() async {

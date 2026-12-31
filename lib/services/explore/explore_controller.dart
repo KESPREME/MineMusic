@@ -64,6 +64,11 @@ class ExploreController extends ChangeNotifier {
   int _emptyStreak = 0;
   String? _error;
   int _playbackGeneration = 0;
+
+  /// The latest request for a session. An older one that answers late has
+  /// nothing to say any more.
+  int _sessionRun = 0;
+  bool _disposed = false;
   DateTime? _settledAt;
   DateTime? _lastSettledAt;
   DateTime? _lastRefillAttemptAt;
@@ -77,6 +82,18 @@ class ExploreController extends ChangeNotifier {
   String? get error => _error;
   int get playbackGeneration => _playbackGeneration;
   Track? get activeTrack => _session?.active?.track;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _sessionRun++;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
 
   Future<void> start({Track? seed, bool forceNew = false}) async {
     // Restore (spec #122): an existing, non-exhausted session returns
@@ -92,11 +109,13 @@ class ExploreController extends ChangeNotifier {
       _lastRefillAttemptAt = null;
     }
     final gen = ++_playbackGeneration;
+    final run = ++_sessionRun;
     _isLoading = true;
     _error = null;
     notifyListeners();
     try {
       final sources = await _fetchSources(seed);
+      if (run != _sessionRun) return;
       _session ??= ExploreSession(
         sessionId: _nextSessionId(),
         startedAt: DateTime.now(),
@@ -110,6 +129,7 @@ class ExploreController extends ChangeNotifier {
         limit: ExplorePolicy.initialBatch,
         generation: _session!.generation,
       );
+      if (run != _sessionRun) return;
       _session!.appendBatch(items);
       if (_session!.items.isEmpty) {
         _exhausted = true;
@@ -127,6 +147,7 @@ class ExploreController extends ChangeNotifier {
           'remaining=${_session!.remaining.length} '
           'gen=$gen exhausted=$_exhausted');
     } catch (e) {
+      if (run != _sessionRun) return;
       _isLoading = false;
       _error = 'Could not load Explore';
       _log('EXPLORE_SESSION start failed: $e');
@@ -253,6 +274,8 @@ class ExploreController extends ChangeNotifier {
         );
       }
 
+      // Refreshed meanwhile: these belong to the session before.
+      if (!identical(s, _session)) return;
       if (items.isEmpty) {
         _emptyStreak++;
         if (_emptyStreak >= 2) {
@@ -269,6 +292,7 @@ class ExploreController extends ChangeNotifier {
           'refill=${items.length} remaining=${s.remaining.length} '
           'exhausted=$_exhausted');
     } catch (e) {
+      if (!identical(s, _session)) return;
       // Network hiccup: back off and don't retry in an unthrottled loop.
       _emptyStreak++;
       if (_emptyStreak >= 3) {

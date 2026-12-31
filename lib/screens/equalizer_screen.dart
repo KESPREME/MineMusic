@@ -34,6 +34,8 @@ import '../widgets/jelly_icon_button.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/liquid_switch.dart';
 import '../widgets/settings/glass_settings_group.dart';
+import '../widgets/edge_scrim.dart';
+import '../widgets/sheet_safe_area.dart';
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({super.key, this.service});
@@ -84,13 +86,17 @@ class _EqualizerScreenState extends State<EqualizerScreen>
   }
 
   Future<void> _userPresetMenu(UserEqPreset preset) async {
-    final action = await showModalBottomSheet<String>(
+    // Null to delete; the new name once it has one.
+    final action = await showModalBottomSheet<({String? rename})>(
       context: context,
       backgroundColor: AmoledTheme.surfaceOf(context, const Color(0xFF161616)),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (context) => SafeArea(
-        child: Column(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SheetSafeArea(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 10),
@@ -114,25 +120,29 @@ class _EqualizerScreenState extends State<EqualizerScreen>
             ListTile(
               leading: const Icon(Icons.edit_rounded, color: Colors.white70),
               title: Text('Rename', style: AppFont.style(color: Colors.white)),
-              onTap: () => Navigator.pop(context, 'rename'),
+              onTap: () async {
+                // Named over this menu; left alone, the menu is still there.
+                final name = await _askName(context, title: 'Rename preset', initial: preset.name);
+                if (name != null && context.mounted) Navigator.pop(context, (rename: name));
+              },
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFF6B6B)),
               title: Text('Delete',
                   style: AppFont.style(color: const Color(0xFFFF6B6B))),
-              onTap: () => Navigator.pop(context, 'delete'),
+              onTap: () => Navigator.pop(context, (rename: null)),
             ),
             const SizedBox(height: 8),
           ],
+          ),
         ),
       ),
     );
-    if (!mounted) return;
-    if (action == 'delete') {
+    if (!mounted || action == null) return;
+    if (action.rename case final name?) {
+      _eq.renameUserPreset(preset.id, name);
+    } else {
       _eq.deleteUserPreset(preset.id);
-    } else if (action == 'rename') {
-      final name = await _askName(context, title: 'Rename preset', initial: preset.name);
-      if (name != null) _eq.renameUserPreset(preset.id, name);
     }
   }
 
@@ -173,8 +183,7 @@ class _EqualizerScreenState extends State<EqualizerScreen>
                 ),
               ),
             ),
-            SafeArea(
-              bottom: false,
+            ScrollEdgeFade(
               child: ListenableBuilder(
                 listenable: _eq,
                 builder: (context, _) => _content(context, accent),
@@ -198,6 +207,9 @@ class _EqualizerScreenState extends State<EqualizerScreen>
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+        ),
         SliverToBoxAdapter(
           child: _Reveal(
             intro: _intro,
@@ -664,36 +676,28 @@ class _CompareButton extends StatelessWidget {
           ),
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          // Shares the row with Reset + Save. FittedBox + ConstrainedBox keeps
-          // the longer "Hearing…" from spilling into its neighbour on 320dp.
-          child: LayoutBuilder(
-            builder: (context, c) => ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: c.maxWidth),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.hearing_rounded,
-                      size: 18,
-                      color: enabled ? Colors.white : Colors.white30),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        held ? 'Hearing the original' : 'Hold to compare',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppFont.style(
-                          color: enabled ? Colors.white : Colors.white30,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+          // Shares the row with Reset + Save: the whole label (icon included)
+          // scales down when the button is too narrow for it.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.hearing_rounded,
+                    size: 18,
+                    color: enabled ? Colors.white : Colors.white30),
+                const SizedBox(width: 6),
+                Text(
+                  held ? 'Hearing the original' : 'Hold to compare',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppFont.style(
+                    color: enabled ? Colors.white : Colors.white30,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

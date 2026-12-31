@@ -171,6 +171,7 @@ Future<void> _notes(Map<String, String> o) async {
         : 'https://github.com/$repo/compare/${Uri.encodeComponent(prev)}...${Uri.encodeComponent(tag)}',
     sha256: sha,
   );
+  _refuseAsterisks('notes.md', body);
   File('${out.path}/notes.md').writeAsStringSync(body);
 
   // 4. update.json for the app.
@@ -193,13 +194,25 @@ Future<void> _notes(Map<String, String> o) async {
     gallery: gallery,
     extraApks: extra,
   ));
-  File('${out.path}/update.json').writeAsStringSync(encodeManifest(manifest));
+  final manifestText = encodeManifest(manifest);
+  _refuseAsterisks('update.json', manifestText);
+  File('${out.path}/update.json').writeAsStringSync(manifestText);
 
   stdout
     ..writeln('apk=${target.path}')
     ..writeln('sha256=$sha')
     ..writeln('arm64=${extra.isEmpty ? 'none' : extra.first.name}')
     ..writeln('images=${[if (bannerName != null) bannerName, ...gallery.map((g) => g.$1)].length}');
+}
+
+/// The published notes are plain text with hyphen bullets. Text is cleaned on
+/// the way in; this catches the rest (a caption, a heading of our own).
+void _refuseAsterisks(String name, String text) {
+  for (final line in const LineSplitter().convert(text)) {
+    if (line.contains('*')) {
+      throw FormatException('$name must not contain an asterisk: ${line.trim()}');
+    }
+  }
 }
 
 File? _findBanner(Directory dir, String? override) {

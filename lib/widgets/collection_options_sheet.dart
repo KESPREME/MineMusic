@@ -22,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../core/navigation/root_navigator.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
@@ -31,10 +32,12 @@ import '../utils/image_quality_utils.dart';
 import '../utils/share_text.dart';
 import 'artist_picker_sheet.dart';
 import 'collection_play_disc.dart' show CollectionPlay;
+import 'download_message.dart';
 import 'glass_snackbar.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 import 'playlist/add_to_playlist_sheet.dart';
+import 'sheet_safe_area.dart';
 import 'themed_artist_detail_screen.dart';
 
 /// What an extra row of the sheet is handed when it runs.
@@ -42,6 +45,7 @@ class CollectionSheetCall {
   const CollectionSheetCall({required this.host, required this.provider, required this.tracks});
 
   /// The navigator's context: it outlives the sheet, which has closed by now.
+  /// For a row that opens over the sheet, the sheet itself.
   final BuildContext host;
   final MusicProvider provider;
 
@@ -58,7 +62,17 @@ class CollectionSheetRow {
     required this.onTap,
     this.destructive = false,
     this.needsTracks = false,
-  });
+  }) : over = null;
+
+  /// Opens something over the sheet, which waits. [over] answers true once the
+  /// job is done, and the sheet closes too.
+  const CollectionSheetRow.over({
+    required this.icon,
+    required this.label,
+    required Future<bool> Function(CollectionSheetCall call) this.over,
+  })  : onTap = null,
+        destructive = false,
+        needsTracks = false;
 
   final IconData icon;
   final String label;
@@ -66,7 +80,8 @@ class CollectionSheetRow {
 
   /// Wait for the songs before running (a spinner shows meanwhile).
   final bool needsTracks;
-  final Future<void> Function(CollectionSheetCall call) onTap;
+  final Future<void> Function(CollectionSheetCall call)? onTap;
+  final Future<bool> Function(CollectionSheetCall call)? over;
 }
 
 /// Opens the sheet for one album or playlist.
@@ -99,8 +114,9 @@ Future<void> showCollectionOptionsSheet(
   final wasExpanded = provider.isPlayerExpanded;
   if (!wasExpanded) provider.setHideMiniPlayer(true);
   try {
-    await showModalBottomSheet<void>(
+    await showStackedSheet<void>(
       context: context,
+      radius: 32,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.28),
       isScrollControlled: true,
@@ -188,8 +204,10 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   }
 
   /// Runs [action] with the songs once they are in. Closes the sheet first so the
-  /// answer (playback, a toast, the next sheet) is what the listener sees.
-  Future<void> _withTracks(String key, Future<void> Function(List<Track> tracks) action) async {
+  /// answer (playback, a toast) is what the listener sees; with [stays] the sheet
+  /// waits for it instead.
+  Future<void> _withTracks(String key, Future<void> Function(List<Track> tracks) action,
+      {bool stays = false}) async {
     if (_waiting != null) return;
     HapticFeedback.lightImpact();
     if (_failed) {
@@ -215,8 +233,20 @@ class _CollectionSheetState extends State<_CollectionSheet> {
       });
       return;
     }
-    Navigator.pop(context);
+    // The songs may have taken a while, and something else may be up by now.
+    final front = ModalRoute.of(context)?.isCurrent ?? false;
+    if (!stays && front) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _waiting = null);
+      // What opens over this sheet waits for it to be in front.
+      if (stays && !front) return;
+    }
     await action(tracks);
+  }
+
+  void _close() {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.pop(context);
   }
 
   void _toast(String message) {
@@ -238,8 +268,20 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   /// A row a kind of collection adds. It closes the sheet first (so what it opens is
   /// what the listener sees) and runs with the navigator's context.
   Widget _extra(CollectionSheetRow r) {
+    if (r.over case final over?) {
+      return _Row(
+        icon: r.icon,
+        label: r.label,
+        onTap: () async {
+          HapticFeedback.lightImpact();
+          if (await over(CollectionSheetCall(host: context, provider: widget.provider, tracks: const []))) {
+            _close();
+          }
+        },
+      );
+    }
     Future<void> run(List<Track> tracks) =>
-        r.onTap(CollectionSheetCall(host: widget.host, provider: widget.provider, tracks: tracks));
+        r.onTap!(CollectionSheetCall(host: widget.host, provider: widget.provider, tracks: tracks));
     return _Row(
       icon: r.icon,
       label: r.label,
@@ -269,13 +311,13 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   }
 
   Future<void> _download(List<Track> tracks) async {
-    _toast('Downloading ${_songs(tracks.length)}');
-    await widget.provider.downloadTracks(tracks);
+    final todo = widget.provider.notYetDownloaded(tracks);
+    _toast(downloadMessage(tracks, todo));
+    if (todo.isNotEmpty) await widget.provider.downloadTracks(todo);
   }
 
   Future<void> _addToPlaylist(List<Track> tracks) async {
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    if (widget.host.mounted) await showAddToPlaylistSheet(widget.host, tracks);
+    if (await showAddToPlaylistSheet(context, tracks)) _close();
   }
 
   void _share() {
@@ -288,12 +330,13 @@ class _CollectionSheetState extends State<_CollectionSheet> {
   void _goToArtist() {
     final name = widget.artistName;
     if (name == null || name.isEmpty) return;
-    Navigator.pop(context);
-    // "A & B" credits ask which artist first, like the song sheet does.
+    final navigator = Navigator.of(context);
+    // "A & B" credits ask which artist first, over this sheet, like the song sheet does.
     if (ArtistPickerSheet.hasMultipleArtists(name)) {
-      ArtistPickerSheet.showIfNeeded(widget.host, widget.provider, name);
+      ArtistPickerSheet.showIfNeeded(widget.host, widget.provider, name, onLeaving: navigator.pop);
       return;
     }
+    navigator.pop();
     widget.provider.setHideMiniPlayer(false);
     final nav = mainNavigatorKey.currentState ?? rootNavigatorKey.currentState ?? Navigator.of(widget.host);
     nav.push(MaterialPageRoute<void>(
@@ -369,8 +412,7 @@ class _CollectionSheetState extends State<_CollectionSheet> {
             GlassSurface(
               tier: GlassTier.sheet,
               borderRadius: 32,
-              child: SafeArea(
-                top: false,
+              child: SheetSafeArea(
                 child: Material(
                   type: MaterialType.transparency,
                   child: Column(
@@ -508,7 +550,7 @@ class _CollectionSheetState extends State<_CollectionSheet> {
                                 icon: Icons.playlist_add_rounded,
                                 label: 'Add to a playlist...',
                                 busy: _waiting == 'playlist',
-                                onTap: () => _withTracks('playlist', _addToPlaylist),
+                                onTap: () => _withTracks('playlist', _addToPlaylist, stays: true),
                               ),
                               _Row(
                                 icon: Icons.file_download_outlined,
@@ -587,9 +629,11 @@ class _Row extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = destructive ? scheme.error : scheme.onSurface;
+    void tap() => tapSheetRow(context, onTap);
     return Semantics(
       button: true,
       label: label,
+      onTap: tap,
       excludeSemantics: true,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 22),
@@ -609,7 +653,7 @@ class _Row extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: AppFont.style(color: color, fontWeight: FontWeight.w500, fontSize: 15.5),
         ),
-        onTap: onTap,
+        onTap: tap,
       ),
     );
   }
@@ -637,6 +681,7 @@ class _ActionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: JellyPress(
         profile: JellyProfile.pill,

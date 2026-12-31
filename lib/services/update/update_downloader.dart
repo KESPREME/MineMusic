@@ -19,6 +19,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -75,7 +76,25 @@ sealed class DownloadOutcome {
 
   /// A transport or storage problem; [message] is for a person. The `.part`
   /// is kept so the next attempt resumes.
-  factory DownloadOutcome.failed(String message) = DownloadFailed;
+  factory DownloadOutcome.failed(
+    String message, {
+    UpdateProblem? problem,
+    bool transient,
+  }) = DownloadFailed;
+
+  /// The network let us down; asking again may well work.
+  factory DownloadOutcome._dropped({required bool offline}) => DownloadFailed(
+        offline ? kOfflineMessage : kDownloadInterruptedMessage,
+        problem: offline ? UpdateProblem.offline : UpdateProblem.interrupted,
+        transient: true,
+      );
+
+  /// What an exception from the network or the disk means.
+  factory DownloadOutcome._from(Object error) => looksLikeNoSpace(error)
+      ? const DownloadFailed(kNoSpaceMessage, problem: UpdateProblem.noSpace)
+      : error is FileSystemException
+          ? const DownloadFailed('The update could not be saved on this phone.')
+          : DownloadOutcome._dropped(offline: looksOffline(error));
 
   /// The caller cancelled; the `.part` is kept.
   static const DownloadOutcome cancelled = DownloadCancelled();
@@ -98,8 +117,13 @@ final class DownloadCorrupt extends DownloadOutcome {
 }
 
 final class DownloadFailed extends DownloadOutcome {
-  const DownloadFailed(this.message);
+  const DownloadFailed(this.message, {this.problem, this.transient = false});
   final String message;
+  final UpdateProblem? problem;
+
+  /// Worth trying again without asking the person (a dropped connection, a
+  /// server having a bad moment); the `.part` picks up where it stopped.
+  final bool transient;
 }
 
 /// Bytes per second over a sliding [window]. Pure; time is passed in.
@@ -130,13 +154,14 @@ class SpeedMeter {
 enum _Step { done, cancelled, restart, failed }
 
 class _Transfer {
-  const _Transfer(this.step, [this.message]);
+  const _Transfer(this.step, [this.failure]);
   final _Step step;
-  final String? message;
+
+  /// Set when [step] is [_Step.failed].
+  final DownloadOutcome? failure;
 }
 
 final RegExp _contentRange = RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+|\*)$', caseSensitive: false);
-final RegExp _safeFileName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+\-]*$');
 
 class UpdateDownloader {
   UpdateDownloader({
@@ -182,7 +207,7 @@ class UpdateDownloader {
       return await _download(asset, dir, onProgress, onVerifying, cancel);
     } catch (e) {
       logUpdate('download crashed: $e');
-      return DownloadOutcome.failed(looksOffline(e) ? kOfflineMessage : kDownloadInterruptedMessage);
+      return DownloadOutcome._from(e);
     }
   }
 
@@ -203,8 +228,20 @@ class UpdateDownloader {
   }
 
   /// Hex SHA-256 of [file], streamed - the file is never held in memory.
-  Future<String> sha256Of(File file) async =>
-      (await crypto.sha256.bind(file.openRead()).first).toString();
+  ///
+  /// A real APK takes a second or so of pure arithmetic, which on the main
+  /// isolate would freeze whatever is moving on screen, so anything big is
+  /// hashed on its own isolate.
+  Future<String> sha256Of(File file) async {
+    final path = file.path;
+    if (await file.length() < _hashAsideFrom) return _hashFile(path);
+    return Isolate.run(() => _hashFile(path), debugName: 'update-sha256');
+  }
+
+  static const int _hashAsideFrom = 1 << 20;
+
+  static Future<String> _hashFile(String path) async =>
+      (await crypto.sha256.bind(File(path).openRead()).first).toString();
 
   // ---------------------------------------------------------------------------
 
@@ -219,7 +256,7 @@ class UpdateDownloader {
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       return DownloadOutcome.failed('The update link is not secure, so it was not downloaded.');
     }
-    if (!_safeFileName.hasMatch(asset.name) || asset.name.contains('..')) {
+    if (!asset.hasSafeName) {
       return DownloadOutcome.failed('The update file has an unusable name.');
     }
 
@@ -262,7 +299,7 @@ class UpdateDownloader {
         if (t.step == _Step.done) break;
         if (t.step == _Step.cancelled) return DownloadOutcome.cancelled;
         if (t.step == _Step.failed) {
-          return DownloadOutcome.failed(t.message ?? kDownloadInterruptedMessage);
+          return t.failure ?? DownloadOutcome._dropped(offline: false);
         }
         // restart: the offset was refused. Once, from zero.
         if (restarted) return DownloadOutcome.failed(kDownloadInterruptedMessage);
@@ -295,7 +332,9 @@ class UpdateDownloader {
       await part.rename(target.path);
     } catch (e) {
       logUpdate('rename failed: $e');
-      return DownloadOutcome.failed('The update could not be saved on this phone.');
+      return looksLikeNoSpace(e)
+          ? DownloadOutcome._from(e)
+          : DownloadOutcome.failed('The update could not be saved on this phone.');
     }
     return DownloadOutcome.completed(target);
   }
@@ -318,10 +357,21 @@ class UpdateDownloader {
 
     final http.StreamedResponse res;
     try {
-      res = await _http.send(request).timeout(connectTimeout);
+      final sending = _http.send(request).timeout(connectTimeout);
+      final answer = await Future.any<http.StreamedResponse?>([
+        sending,
+        if (cancel != null) cancel.onCancel.then((_) => null),
+      ]);
+      if (answer == null) {
+        // Cancelled before the server answered: hang up if it ever does.
+        unawaited(sending.then<void>((r) => r.stream.listen(null).cancel(),
+            onError: (Object _) {}));
+        return const _Transfer(_Step.cancelled);
+      }
+      res = answer;
     } catch (e) {
       logUpdate('connect failed: $e');
-      return _Transfer(_Step.failed, looksOffline(e) ? kOfflineMessage : kDownloadInterruptedMessage);
+      return _Transfer(_Step.failed, DownloadOutcome._from(e));
     }
 
     if (cancel?.isCancelled ?? false) {
@@ -356,13 +406,21 @@ class UpdateDownloader {
         await _drain(res);
         return have > 0
             ? const _Transfer(_Step.restart)
-            : const _Transfer(_Step.failed, kDownloadInterruptedMessage);
+            : const _Transfer(_Step.failed, DownloadFailed(kDownloadInterruptedMessage));
       case 404 || 410:
         await _drain(res);
-        return const _Transfer(_Step.failed, 'This update is no longer available.');
-      default:
+        return const _Transfer(
+            _Step.failed, DownloadFailed('This update is no longer available.'));
+      case final code:
         await _drain(res);
-        return const _Transfer(_Step.failed, kDownloadInterruptedMessage);
+        return _Transfer(
+          _Step.failed,
+          DownloadFailed(
+            kDownloadInterruptedMessage,
+            problem: UpdateProblem.interrupted,
+            transient: code >= 500 || code == 408 || code == 429,
+          ),
+        );
     }
 
     final total = asset.size > 0 ? asset.size : serverTotal;
@@ -392,7 +450,7 @@ class UpdateDownloader {
         try {
           more = await it.moveNext().timeout(idleTimeout);
         } on TimeoutException {
-          result = const _Transfer(_Step.failed, kDownloadInterruptedMessage);
+          result = _Transfer(_Step.failed, DownloadOutcome._dropped(offline: false));
           break;
         }
         if (!more) break;
@@ -407,10 +465,7 @@ class UpdateDownloader {
       }
     } catch (e) {
       logUpdate('transfer interrupted: $e');
-      result = _Transfer(
-        _Step.failed,
-        looksOffline(e) ? kOfflineMessage : kDownloadInterruptedMessage,
-      );
+      result = _Transfer(_Step.failed, DownloadOutcome._from(e));
     } finally {
       try {
         await it.cancel();

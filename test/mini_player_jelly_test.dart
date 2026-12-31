@@ -29,7 +29,7 @@ class _Fake extends MusicProvider {
   @override
   Stream<Duration> get positionStream => const Stream<Duration>.empty();
   @override
-  Future<void> skipToNext() async => next++;
+  Future<void> skipToNext({bool byListener = true}) async => next++;
   @override
   Future<void> skipToPrevious() async => prev++;
   @override

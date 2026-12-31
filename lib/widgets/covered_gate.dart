@@ -28,6 +28,12 @@
 //
 // The asymmetry is the point: closing must show the page the instant the card
 // starts to leave, while a quick open/close/open must not thrash the page.
+//
+// Paint alone has a faster, finer switch: [CoveredGate.visibleTop], the screen row
+// where an opaque card begins. The overlay sets it from the frame the dock draws
+// the player opaque, and to 0 from the frame it lands, so the page is not painted
+// under the card for the settle delay as well. Nothing but paint hangs on it (no
+// ticker, no scope), so it needs no delay: a page uncovered again is a composite.
 
 import 'dart:async';
 
@@ -129,9 +135,16 @@ class CoveredScope extends InheritedNotifier<ValueListenable<bool>> {
 /// is skipped. Painting resumes from the child's retained layer, so uncovering
 /// costs a composite, not a repaint of the page.
 class CoveredGate extends StatelessWidget {
-  const CoveredGate({super.key, required this.covered, required this.child});
+  const CoveredGate({super.key, required this.covered, this.visibleTop, required this.child});
 
   final ValueListenable<bool> covered;
+
+  /// Where an opaque card above the page begins, on the screen, while the page is
+  /// not wholly covered: only what is above this line can show, so only that is
+  /// painted. Null paints it all; 0 or less paints none. Read by the render object
+  /// itself, so moving it repaints the gate and rebuilds nothing.
+  final ValueListenable<double?>? visibleTop;
+
   final Widget child;
 
   @override
@@ -143,24 +156,27 @@ class CoveredGate extends StatelessWidget {
       child: child,
       builder: (context, isCovered, page) => TickerMode(
         enabled: !isCovered,
-        child: _PaintGate(covered: isCovered, child: page),
+        child: _PaintGate(covered: isCovered, visibleTop: visibleTop, child: page),
       ),
     );
   }
 }
 
 class _PaintGate extends SingleChildRenderObjectWidget {
-  const _PaintGate({required this.covered, super.child});
+  const _PaintGate({required this.covered, this.visibleTop, super.child});
 
   final bool covered;
+  final ValueListenable<double?>? visibleTop;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      RenderPaintGate(covered: covered);
+      RenderPaintGate(covered: covered, visibleTop: visibleTop);
 
   @override
   void updateRenderObject(BuildContext context, RenderPaintGate renderObject) {
-    renderObject.covered = covered;
+    renderObject
+      ..covered = covered
+      ..visibleTop = visibleTop;
   }
 }
 
@@ -170,7 +186,9 @@ class _PaintGate extends SingleChildRenderObjectWidget {
 /// everything under it on every flip.
 @visibleForTesting
 class RenderPaintGate extends RenderProxyBox {
-  RenderPaintGate({required bool covered}) : _covered = covered;
+  RenderPaintGate({required bool covered, ValueListenable<double?>? visibleTop})
+      : _covered = covered,
+        _visibleTop = visibleTop;
 
   bool _covered;
   bool get covered => _covered;
@@ -180,10 +198,50 @@ class RenderPaintGate extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  ValueListenable<double?>? _visibleTop;
+  ValueListenable<double?>? get visibleTop => _visibleTop;
+  set visibleTop(ValueListenable<double?>? value) {
+    if (identical(value, _visibleTop)) return;
+    if (attached) _visibleTop?.removeListener(markNeedsPaint);
+    _visibleTop = value;
+    if (attached) _visibleTop?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _visibleTop?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _visibleTop?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     if (_covered) return;
-    super.paint(context, offset);
+    final top = _visibleTop?.value;
+    if (top == null) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    // The line is in screen space; this box may sit anywhere under it.
+    final rows = top - localToGlobal(Offset.zero).dy;
+    if (rows <= 0) {
+      layer = null;
+      return;
+    }
+    layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & Size(size.width, rows < size.height ? rows : size.height),
+      super.paint,
+      oldLayer: layer as ClipRectLayer?,
+    );
   }
 
   @override

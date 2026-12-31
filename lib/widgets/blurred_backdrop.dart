@@ -25,13 +25,13 @@
 // only at a smaller scale, so it is the same picture, not an approximation of
 // its look. test/blurred_backdrop_test.dart compares the two pixel for pixel.
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../design/tokens/motion.dart';
 import '../utils/image_quality_utils.dart';
 
 /// How many logical pixels one baked pixel covers (per axis).
@@ -46,6 +46,39 @@ const double kBackdropBakeCell = 4.0;
 /// ~100 logical px, so a 256px thumbnail carries all the information the result
 /// has - and is a third of the memory of the hero's 800px decode.
 const int kBackdropSourcePx = 256;
+
+/// How many finished washes are kept for the next [BlurredBackdrop] that asks
+/// for the same one. A wash is ~25-75 KB (a screen is ~1/16 of its pixels), so
+/// this is a few hundred KB at most.
+const int kBackdropBakeCacheSize = 4;
+
+/// What makes one baked wash different from another: the artwork, the size it
+/// was baked for (to the pixel) and the blur, scale and alignment applied.
+typedef _BakeKey = (ImageProvider, int, int, double, double, Alignment);
+
+/// The last few washes, newest last, shared by every [BlurredBackdrop].
+///
+/// The cache owns the images it holds; a widget takes its own `clone()`, so
+/// evicting an entry never frees a picture that is still on screen.
+class _BakeCache {
+  final Map<_BakeKey, ui.Image> _entries = <_BakeKey, ui.Image>{};
+
+  ui.Image? get(_BakeKey key) {
+    final hit = _entries.remove(key);
+    if (hit != null) _entries[key] = hit;
+    return hit;
+  }
+
+  void put(_BakeKey key, ui.Image image) {
+    _entries.remove(key)?.dispose();
+    _entries[key] = image;
+    while (_entries.length > kBackdropBakeCacheSize) {
+      _entries.remove(_entries.keys.first)!.dispose();
+    }
+  }
+}
+
+final _BakeCache _bakeCache = _BakeCache();
 
 /// Renders [source] as the player renders its backdrop - cover-fitted into
 /// [size], blurred with [sigma], then scaled by [scale] about [alignment] - into
@@ -104,6 +137,11 @@ Future<ui.Image> bakeBlurredBackdrop({
   }
 }
 
+/// Local artwork files already seen to exist, so a build does not stat the disk
+/// again for the same file. Only hits are kept: a file that is not there yet may
+/// be written a moment later. Small on purpose; emptied when it fills.
+final Set<String> _knownArtFiles = <String>{};
+
 /// The artwork provider the wash is made from, or null when there is none.
 ///
 /// Decoded small ([kBackdropSourcePx]) - and for a local file too, which used to
@@ -113,7 +151,9 @@ ImageProvider? backdropArtProvider(String albumArtUrl) {
   if (art.isEmpty) return null;
   if (!art.contains('://')) {
     final file = File(art);
-    if (file.existsSync()) {
+    if (_knownArtFiles.contains(art) || file.existsSync()) {
+      if (_knownArtFiles.length >= 32) _knownArtFiles.clear();
+      _knownArtFiles.add(art);
       return ResizeImage(
         FileImage(file),
         width: kBackdropSourcePx,
@@ -142,9 +182,10 @@ class BlurredBackdrop extends StatefulWidget {
     required this.sigma,
     required this.scale,
     this.alignment = Alignment.center,
-    this.fade = const Duration(milliseconds: 450),
+    this.fade = Motion.colour,
+    this.opacity = 1.0,
     this.errorColor,
-  });
+  }) : assert(opacity >= 0 && opacity <= 1);
 
   /// What to wash. Compared by value, so rebuilding with an equal provider is
   /// free.
@@ -153,6 +194,11 @@ class BlurredBackdrop extends StatefulWidget {
   final double scale;
   final Alignment alignment;
   final Duration fade;
+
+  /// How opaque the whole wash is, cross-fade included - as if the backdrop were
+  /// wrapped in `Opacity(opacity: ...)`, but folded into the paint of each image
+  /// so there is no offscreen layer (see [crossFadeAlphas]).
+  final double opacity;
 
   /// Shown when the image cannot be loaded.
   final Color? errorColor;
@@ -184,7 +230,6 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
 
   /// Images that were replaced while their fade-out may still be painting.
   final List<ui.Image> _retired = <ui.Image>[];
-  Timer? _retireTimer;
 
   @override
   void didChangeDependencies() {
@@ -209,7 +254,6 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
   void dispose() {
     _detach();
     _generation++;
-    _retireTimer?.cancel();
     _source?.dispose();
     _baked?.dispose();
     for (final i in _retired) {
@@ -261,21 +305,57 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
     _stream = stream;
     _listener = listener;
     stream.addListener(listener);
+
+    // A wash baked earlier for this artwork needs no source: show it now rather
+    // than after the decode.
+    final size = _size;
+    if (size != null && !size.isEmpty) _adoptShared(size);
+  }
+
+  _BakeKey _keyFor(Size size) => (
+        widget.image,
+        size.width.round(),
+        size.height.round(),
+        widget.sigma,
+        widget.scale,
+        widget.alignment,
+      );
+
+  /// Takes the shared wash for [size], if one was baked. Changes fields only:
+  /// the caller is inside a build, or calls setState itself.
+  bool _adoptShared(Size size) {
+    final shared = _bakeCache.get(_keyFor(size));
+    if (shared == null) return false;
+    _generation++; // abandons a bake still in flight
+    final newWash = _baked == null || _washPending;
+    final old = _baked;
+    if (old != null) _retire(old);
+    _baked = shared.clone();
+    _bakedFor = size;
+    if (newWash) _washId++;
+    _washPending = false;
+    return true;
   }
 
   void _maybeBake() {
-    final source = _source;
     final size = _size;
-    if (source == null || size == null || size.isEmpty) return;
+    if (size == null || size.isEmpty) return;
     final done = _bakedFor;
     if (done != null &&
         (done.width - size.width).abs() < 1 &&
         (done.height - size.height).abs() < 1) {
       return;
     }
+    if (_adoptShared(size)) {
+      if (mounted) setState(() {});
+      return;
+    }
+    final source = _source;
+    if (source == null) return;
     _bakedFor = size;
     final generation = ++_generation;
     final newWash = _baked == null || _washPending;
+    final key = _keyFor(size);
     bakeBlurredBackdrop(
       source: source,
       size: size,
@@ -283,14 +363,14 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
       scale: widget.scale,
       alignment: widget.alignment,
     ).then((image) {
-      if (!mounted || generation != _generation) {
-        image.dispose();
-        return;
-      }
+      // Whoever asks for this wash next gets it for free, even if this widget
+      // has moved on or gone.
+      _bakeCache.put(key, image);
+      if (!mounted || generation != _generation) return;
       setState(() {
         final old = _baked;
         if (old != null) _retire(old);
-        _baked = image;
+        _baked = image.clone();
         if (newWash) _washId++;
         _washPending = false;
       });
@@ -304,14 +384,26 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
   /// True from a change of image until its first bake lands.
   bool _washPending = true;
 
-  void _retire(ui.Image image) {
-    _retired.add(image);
-    _retireTimer?.cancel();
-    _retireTimer = Timer(widget.fade + const Duration(milliseconds: 250), () {
-      for (final i in _retired) {
+  void _retire(ui.Image image) => _retired.add(image);
+
+  /// Frees the replaced washes that no picture of the cross-fade holds any more.
+  ///
+  /// Not on a timer: a fade stands still while its tickers are off (a page under
+  /// the open player), so how long an old picture is still drawn is not known.
+  void _release(List<Widget> layers) {
+    if (_retired.isEmpty) return;
+    final held = <ui.Image?>{for (final w in layers) _fadingIn(w).pic.image};
+    final free = <ui.Image>[
+      for (final i in _retired)
+        if (!held.contains(i)) i,
+    ];
+    if (free.isEmpty) return;
+    _retired.removeWhere(free.contains);
+    // After the frame: the RawImage that drew one of these is updated in it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final i in free) {
         i.dispose();
       }
-      _retired.clear();
     });
   }
 
@@ -322,40 +414,162 @@ class _BlurredBackdropState extends State<BlurredBackdrop> {
         final size = constraints.biggest;
         if (_size != size) {
           _size = size;
-          // After this frame: baking starts a future, which must not run
-          // inside layout.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _maybeBake();
-          });
+          // A wash baked before is taken right here, so the first frame has it.
+          // Otherwise, after this frame: baking starts a future, which must not
+          // run inside layout.
+          if (size.isEmpty || !_adoptShared(size)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _maybeBake();
+            });
+          }
         }
         final baked = _baked;
         final Widget child;
         if (_failed) {
-          child = ColoredBox(
+          child = _Pic(
             key: const ValueKey<int>(-2),
             color: widget.errorColor ?? Colors.grey.shade900,
           );
         } else if (baked == null) {
-          child = const SizedBox.expand(key: ValueKey<int>(-1));
+          child = const _Pic(key: ValueKey<int>(-1));
         } else {
-          child = RawImage(
-            key: ValueKey<int>(_washId),
-            image: baked,
-            fit: BoxFit.fill,
-            filterQuality: FilterQuality.medium,
-          );
+          child = _Pic(key: ValueKey<int>(_washId), image: baked);
         }
         return AnimatedSwitcher(
           duration: widget.fade,
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
-          layoutBuilder: (current, previous) => Stack(
-            fit: StackFit.expand,
-            children: <Widget>[...previous, if (current != null) current],
-          ),
+          transitionBuilder: (pic, fade) =>
+              _Fading(fade: fade, pic: pic as _Pic),
+          layoutBuilder: (current, previous) {
+            final layers = <Widget>[...previous, if (current != null) current];
+            _release(layers);
+            return _FadeStack(opacity: widget.opacity, layers: layers);
+          },
           child: child,
         );
       },
     );
   }
+}
+
+/// One picture of the cross-fade, as data: the baked wash, or the flat colour
+/// shown when the image cannot load, or neither (nothing yet).
+///
+/// Never built: [_FadeStack] reads it and draws it at the alpha its place in the
+/// stack calls for, which is what lets a fade be folded into the paint.
+class _Pic extends StatelessWidget {
+  const _Pic({super.key, this.image, this.color});
+
+  final ui.Image? image;
+  final Color? color;
+
+  bool get paints => image != null || color != null;
+
+  Widget paint(double alpha) {
+    final image = this.image;
+    if (image != null) {
+      return RawImage(
+        image: image,
+        fit: BoxFit.fill,
+        filterQuality: FilterQuality.medium,
+        opacity: alpha < 1 ? AlwaysStoppedAnimation<double>(alpha) : null,
+      );
+    }
+    final color = this.color!;
+    return ColoredBox(
+      color: alpha < 1 ? color.withValues(alpha: color.a * alpha) : color,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// A [_Pic] and the clock of its fade, as [AnimatedSwitcher] hands them over.
+/// Never built either.
+class _Fading extends StatelessWidget {
+  const _Fading({required this.fade, required this.pic});
+
+  final Animation<double> fade;
+  final _Pic pic;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// The picture inside what [AnimatedSwitcher] hands its layout.
+_Fading _fadingIn(Widget w) => (w is KeyedSubtree ? w.child : w) as _Fading;
+
+/// Draws the pictures of a cross-fade, bottom to top, each at the alpha that
+/// makes the stack come out as [opacity] applied to the whole of it
+/// ([crossFadeAlphas]), without an offscreen layer.
+///
+/// Rebuilds only while a fade runs, and then only these few `RawImage`s.
+class _FadeStack extends StatelessWidget {
+  const _FadeStack({required this.opacity, required this.layers});
+
+  final double opacity;
+
+  /// What [AnimatedSwitcher] passes its layout: each [_Fading], wrapped in the
+  /// [KeyedSubtree] it keys them with.
+  final List<Widget> layers;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = <(Key?, _Fading)>[];
+    for (final w in layers) {
+      final fading = _fadingIn(w);
+      if (fading.pic.paints) shown.add((w.key, fading));
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        for (final (_, fading) in shown) fading.fade,
+      ]),
+      builder: (context, _) {
+        final alphas = crossFadeAlphas(opacity, <double>[
+          for (final (_, fading) in shown) fading.fade.value,
+        ]);
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (var i = 0; i < shown.length; i++)
+              KeyedSubtree(key: shown[i].$1, child: shown[i].$2.pic.paint(alphas[i])),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The alpha to draw each picture of a cross-fade with ([fades] bottom to top,
+/// each picture's own fade in 0..1), so that drawing them one by one over the
+/// background (src-over) gives exactly what drawing the whole stack at [fades]
+/// into a group and then the group at [opacity] gives.
+///
+/// This replaces an `Opacity` around the stack, which is a full-screen offscreen
+/// layer for as long as two pictures overlap. Giving each picture `opacity *
+/// fade` is NOT the same: the picture below shows through the one above, and
+/// the background through both, by different amounts.
+///
+/// Working from the top down: the top picture is `opacity * fade`. A picture
+/// below must leave, of what is under it, the same share the group would -
+/// `opacity * fade * (what the group leaves over it) / (what the pictures drawn
+/// so far leave over it)`. At [opacity] 1 that ratio is exactly 1, so every
+/// picture keeps its own fade, as before.
+@visibleForTesting
+List<double> crossFadeAlphas(double opacity, List<double> fades) {
+  final alphas = List<double>.filled(fades.length, 0);
+  var groupLeaves = 1.0; // product of (1 - fade) of the pictures above
+  var drawnLeaves = 1.0; // product of (1 - alpha) of the pictures above
+  for (var i = fades.length - 1; i >= 0; i--) {
+    // drawnLeaves hits 0 only at opacity 1 under a fully opaque picture: what is
+    // below it is not seen at all.
+    alphas[i] = drawnLeaves <= 0
+        ? 0
+        : opacity * fades[i] * (groupLeaves / drawnLeaves);
+    groupLeaves *= 1 - fades[i];
+    drawnLeaves *= 1 - alphas[i];
+  }
+  return alphas;
 }

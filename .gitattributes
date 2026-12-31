@@ -1,0 +1,2 @@
+tool/perf/*.sh text eol=lf
+tool/release/*.sh text eol=lf

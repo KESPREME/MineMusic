@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -229,6 +230,106 @@ void main() {
     });
   });
 
+  group('CoveredGate.visibleTop', () {
+    // The page, 100 x 100 and red, on black, with the gate [gateTop] down the
+    // screen. Reads the red channel at [y] of the 100 x 200 shot.
+    final shot = GlobalKey();
+    var builds = 0;
+
+    Future<void> mount(
+      WidgetTester tester,
+      ValueListenable<double?>? visibleTop, {
+      double gateTop = 0,
+    }) async {
+      builds = 0;
+      tester.view.physicalSize = const Size(100, 200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: RepaintBoundary(
+          key: shot,
+          child: ColoredBox(
+            color: const Color(0xFF000000),
+            child: Stack(children: [
+              Positioned(
+                left: 0,
+                top: gateTop,
+                width: 100,
+                height: 100,
+                child: CoveredGate(
+                  covered: ValueNotifier<bool>(false),
+                  visibleTop: visibleTop,
+                  child: RepaintBoundary(
+                    child: Builder(builder: (_) {
+                      builds++;
+                      return const ColoredBox(color: Color(0xFFFF0000));
+                    }),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ));
+    }
+
+    Future<int> red(WidgetTester tester, int y) async => (await tester.runAsync(() async {
+          final boundary = shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          final data = await image.toByteData();
+          final i = (y * image.width + 50) * 4;
+          final r = data!.getUint8(i);
+          image.dispose();
+          return r;
+        }))!;
+
+    testWidgets('null paints all of the page', (tester) async {
+      await mount(tester, ValueNotifier<double?>(null));
+      expect(await red(tester, 10), 255);
+      expect(await red(tester, 90), 255);
+    });
+
+    testWidgets('a height paints the page above it and nothing below', (tester) async {
+      await mount(tester, ValueNotifier<double?>(40));
+      expect(await red(tester, 20), 255, reason: 'above the player\'s edge');
+      expect(await red(tester, 60), 0, reason: 'under the player');
+    });
+
+    testWidgets('zero paints nothing', (tester) async {
+      await mount(tester, ValueNotifier<double?>(0));
+      expect(await red(tester, 10), 0);
+    });
+
+    testWidgets('the height is the screen\'s: a gate lower down is cut where the screen is', (tester) async {
+      // The gate sits at y = 50; the player's top edge is at y = 80 on the
+      // screen, so 30 of the gate's rows are above it.
+      await mount(tester, ValueNotifier<double?>(80), gateTop: 50);
+      expect(await red(tester, 70), 255);
+      expect(await red(tester, 90), 0);
+      // An edge above the gate leaves none of it.
+      await mount(tester, ValueNotifier<double?>(40), gateTop: 50);
+      expect(await red(tester, 70), 0);
+    });
+
+    testWidgets('moving the edge repaints the page, and rebuilds nothing', (tester) async {
+      final top = ValueNotifier<double?>(30);
+      await mount(tester, top);
+      expect(await red(tester, 60), 0);
+      final built = builds;
+
+      top.value = 70;
+      await tester.pump();
+      expect(await red(tester, 60), 255, reason: 'the edge moved down');
+      top.value = null;
+      await tester.pump();
+      expect(await red(tester, 90), 255);
+      top.value = 0;
+      await tester.pump();
+      expect(await red(tester, 10), 0);
+      expect(builds, built, reason: 'the page is repainted, never rebuilt');
+    });
+  });
   group('CoveredScope', () {
     testWidgets('is false with no scope, so a widget used alone is unchanged',
         (tester) async {

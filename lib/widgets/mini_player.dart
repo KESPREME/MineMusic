@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -7,17 +8,25 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:provider/provider.dart';
 
 import '../design/glass/chrome_glass.dart';
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
 import '../utils/color_utils.dart';
 import '../utils/app_image_cache.dart';
 import 'covered_gate.dart';
 import 'jelly_press.dart';
+import 'player/loading_glyph.dart';
 import 'player_dock.dart';
 import 'seek_zone.dart';
 import 'track_swap.dart';
+import 'art_placeholder.dart';
+import 'art_hold.dart';
+import 'collection/collection_kit.dart' show showCollectionToast;
+import 'mini_player_swipe.dart';
 
 /// Floating liquid-glass mini player matching Muzo sizing (Image 2)
 /// with Previous, Play/Pause, Next inline controls and soft dynamic
@@ -37,6 +46,7 @@ class MiniPlayer extends StatelessWidget {
           p.isPlaying,
           p.paletteGenerator,
           p.duration,
+          p.isLoadingTrack,
         ));
     final musicProvider = context.read<MusicProvider>();
     final currentTrack = musicProvider.currentTrack;
@@ -56,7 +66,12 @@ class MiniPlayer extends StatelessWidget {
 /// listening to the position would rebuild a bar nobody can see five times a
 /// second; unsubscribing keeps the last value, and it catches up on the first
 /// reading after the pill is uncovered.
-class _PillProgress extends StatelessWidget {
+///
+/// The line is drawn from whole seconds, so it rebuilds on a change of second
+/// and not on every position reading (about five a second): a rebuild of an
+/// identical bar still schedules a frame that re-rasterises the whole scene,
+/// glass lens included.
+class _PillProgress extends StatefulWidget {
   const _PillProgress({
     required this.musicProvider,
     required this.accent,
@@ -68,44 +83,96 @@ class _PillProgress extends StatelessWidget {
   final double radius;
 
   @override
-  Widget build(BuildContext context) {
-    final covered = CoveredScope.of(context);
-    return StreamBuilder<Duration>(
-      stream: covered ? null : musicProvider.positionStream,
-      initialData: musicProvider.position,
-      builder: (context, snapshot) {
-        final position = snapshot.data ?? Duration.zero;
-        final duration = musicProvider.duration;
-        double progress = 0.0;
-        if (duration.inSeconds > 0) {
-          progress = (position.inSeconds / duration.inSeconds).clamp(0.0, 1.0);
-        }
+  State<_PillProgress> createState() => _PillProgressState();
+}
 
-        // The same transition zone as the player's scrubber: the last stretch
-        // is tinted, and the fill is dyed as it passes through.
-        return SeekZoneHost(
-          upcoming: musicProvider.upcomingMix,
-          ui: musicProvider.transitionState,
-          totalMs: duration.inMilliseconds,
-          mixColor: accent,
-          builder: (context, zone) => SizedBox(
-            height: 2,
-            width: double.infinity,
-            child: ClipRRect(
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(radius),
-              ),
-              child: CustomPaint(
-                painter: _HairlinePainter(
-                  progress: progress,
-                  fill: Color.lerp(Colors.white, accent, 0.75)!,
-                  zone: zone,
-                ),
-              ),
+class _PillProgressState extends State<_PillProgress> {
+  /// The position's whole seconds: all the bar draws.
+  late int _seconds = widget.musicProvider.position.inSeconds;
+
+  /// The song [_seconds] was last checked against.
+  String? _trackId;
+  StreamSubscription<Duration>? _positions;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(_PillProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.musicProvider != widget.musicProvider) _listen();
+  }
+
+  /// Listens unless covered. Called when the cover flag flips (it is the only
+  /// inherited dependency) or the provider changes.
+  void _listen() {
+    _positions?.cancel();
+    _positions = CoveredScope.of(context)
+        ? null
+        : widget.musicProvider.positionStream.listen(_onPosition);
+  }
+
+  void _onPosition(Duration position) {
+    final seconds = position.inSeconds;
+    if (seconds != _seconds) setState(() => _seconds = seconds);
+  }
+
+  @override
+  void dispose() {
+    _positions?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final musicProvider = widget.musicProvider;
+    final duration = musicProvider.duration;
+    final trackId = musicProvider.currentTrack?.id;
+    final covered = CoveredScope.of(context);
+    if (trackId != _trackId) {
+      _trackId = trackId;
+      // A transition moved on: the reading held is the old song's, and the new
+      // length under it would put the line somewhere neither song is.
+      if (musicProvider.sessionHandover.value?.toId == trackId) {
+        _seconds = musicProvider.position.inSeconds;
+      }
+    }
+    double progress = 0.0;
+    if (duration.inSeconds > 0) {
+      progress = (_seconds / duration.inSeconds).clamp(0.0, 1.0);
+    }
+
+    // The same transition zone as the player's scrubber: the last stretch is
+    // tinted, and the fill is dyed as it passes through.
+    return SeekZoneHost(
+      upcoming: musicProvider.upcomingMix,
+      ui: musicProvider.transitionState,
+      totalMs: duration.inMilliseconds,
+      mixColor: widget.accent,
+      handover: musicProvider.sessionHandover,
+      trackId: trackId,
+      fraction: progress,
+      enabled: !covered,
+      seeks: musicProvider.seekEvents,
+      builder: (context, zone) => SizedBox(
+        height: 2,
+        width: double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.vertical(
+            bottom: Radius.circular(widget.radius),
+          ),
+          child: CustomPaint(
+            painter: _HairlinePainter(
+              progress: progress,
+              fill: Color.lerp(Colors.white, widget.accent, 0.75)!,
+              zone: zone,
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -127,6 +194,12 @@ class _HairlinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final track = Offset.zero & size;
     canvas.drawRect(track, Paint()..color = Colors.white.withValues(alpha: 0.07));
+    // The same baton pass as the player's scrubber, on two pixels.
+    final baton = zone.baton;
+    if (baton != null) {
+      SeekZonePaint.baton(canvas, track, baton, fraction: progress, fill: fill);
+      return;
+    }
     SeekZonePaint.under(canvas, track, zone);
     if (progress > 0) {
       canvas.drawRect(
@@ -188,188 +261,228 @@ class _PillBody extends StatelessWidget {
 
     final placement = lgw.GlassTabBarAccessoryPlacementScope.of(context);
     final isInline = placement == lgw.GlassTabBarAccessoryPlacement.inline;
-    final isHostedInTabBar = placement != null;
     final glassSpec = ChromeGlassSpec.of(context);
 
-    final outerPadding = isHostedInTabBar
-        ? EdgeInsets.zero
-        : const EdgeInsets.symmetric(horizontal: 16.0);
     const double pillRadius = 26.0;
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: isHostedInTabBar ? 1.0 : 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child:
-            Transform.translate(offset: Offset(0, 18 * (1 - t)), child: child),
+    return MiniPlayerSwipe(
+      spring: Motion.panelSpring,
+      reduced: MediaQuery.disableAnimationsOf(context),
+      // An upward pull brings the player up under the finger (the overlay
+      // follows it through the dock); without an overlay, a fling opens it.
+      onPull: (dy) => PlayerDock.instance.onPull?.call(dy),
+      onPullEnd: (vel) {
+        final pullEnd = PlayerDock.instance.onPullEnd;
+        if (pullEnd != null) {
+          pullEnd(vel);
+        } else if (vel < -200) {
+          _openFullPlayer(context);
+        }
+      },
+      onDismissed: () => showCollectionToast(
+        context,
+        'Mini player hidden',
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: MiniPlayerVisibility.instance.restore,
+        ),
       ),
-      child: Padding(
-        padding: outerPadding,
-        child: _PressSquish(
-          onTap: () => _openFullPlayer(context),
-          onHorizontalDragEnd: (details) {
-            final vel = details.primaryVelocity;
-            if (vel != null) {
-              if (vel < -200) {
-                musicProvider.skipToNext();
-              } else if (vel > 200) {
-                musicProvider.skipToPrevious();
-              }
-            }
-          },
-          // An upward pull brings the player up under the finger (the overlay
-          // follows it through the dock); without an overlay, a fling opens it.
-          onVerticalDragUpdate: (details) =>
-              PlayerDock.instance.onPull?.call(details.primaryDelta ?? 0),
-          onVerticalDragEnd: (details) {
-            final vel = details.primaryVelocity;
-            final pullEnd = PlayerDock.instance.onPullEnd;
-            if (pullEnd != null) {
-              pullEnd(vel ?? 0);
-            } else if (vel != null && vel < -200) {
-              _openFullPlayer(context);
-            }
-          },
-          child: SizedBox(
-            height: 52.0, // Aligns with 52dp tab and search circle height
-            child: TweenAnimationBuilder<Color?>(
-              tween: ColorTween(
-                begin: vibrantColor,
-                end: vibrantColor,
-              ),
-              duration: const Duration(milliseconds: 380),
-              curve: Curves.easeOutCubic,
-              builder: (context, animColor, _) {
-                final activeVibrant = animColor ?? vibrantColor;
-                return LiquidGlassLens(
-                  key: const ValueKey('mini_player_lens'),
-                  style: LiquidGlassStyle(
-                    shape: LiquidGlassShape.continuousRoundedRectangle(
-                      cornerRadius: pillRadius,
-                      borderWidth: 0.85,
-                      borderColor: Color.lerp(
-                        Colors.white.withValues(alpha: 0.18),
-                        activeVibrant,
-                        0.22,
-                      ),
-                      lightDirection: 135.0,
-                      lightIntensity: 1.15,
-                    ),
-                    appearance: LiquidGlassAppearance(
-                      color: glassSpec.lensTint,
-                      blur: LiquidGlassBlur(
-                          sigmaX: glassSpec.lensBlur, sigmaY: glassSpec.lensBlur),
-                      saturation: glassSpec.frosted ? 1.0 : 1.15,
-                    ),
-                    // Frosted: lite glass (frost + tint + rim) with no
-                    // refraction shader. The lens is the one piece of chrome
-                    // that does not go through lgw, so it needs its own switch.
-                    liteGlass: glassSpec.lensLite,
-                    refraction: const LiquidGlassRefraction(
-                      distortion: 0.08,
-                      distortionWidth: 24,
-                      magnification: 1.02,
-                      chromaticAberration: 0.002,
-                    ),
+      child: _PressSquish(
+      onTap: () => _openFullPlayer(context),
+      onHorizontalDragEnd: (details) {
+        final vel = details.primaryVelocity;
+        if (vel != null) {
+          if (vel < -200) {
+            musicProvider.skipToNext();
+          } else if (vel > 200) {
+            musicProvider.skipToPrevious();
+          }
+        }
+      },
+      child: SizedBox(
+        height: 52.0, // Aligns with 52dp tab and search circle height
+        child: TweenAnimationBuilder<Color?>(
+          tween: ColorTween(
+            begin: vibrantColor,
+            end: vibrantColor,
+          ),
+          duration: Motion.colour,
+          curve: Motion.standard,
+          builder: (context, animColor, _) {
+            final activeVibrant = animColor ?? vibrantColor;
+            return LiquidGlassLens(
+              key: const ValueKey('mini_player_lens'),
+              style: LiquidGlassStyle(
+                shape: LiquidGlassShape.continuousRoundedRectangle(
+                  cornerRadius: pillRadius,
+                  borderWidth: 0.85,
+                  borderColor: Color.lerp(
+                    Colors.white.withValues(alpha: 0.18),
+                    activeVibrant,
+                    0.22,
                   ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(pillRadius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 16,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
+                  lightDirection: 135.0,
+                  lightIntensity: 1.15,
+                ),
+                appearance: LiquidGlassAppearance(
+                  color: glassSpec.lensTint,
+                  blur: LiquidGlassBlur(
+                      sigmaX: glassSpec.lensBlur, sigmaY: glassSpec.lensBlur),
+                  saturation: glassSpec.frosted ? 1.0 : 1.15,
+                ),
+                // Frosted: lite glass (frost + tint + rim) with no
+                // refraction shader. The lens is the one piece of chrome
+                // that does not go through lgw, so it needs its own switch.
+                liteGlass: glassSpec.lensLite,
+                refraction: const LiquidGlassRefraction(
+                  distortion: 0.08,
+                  distortionWidth: 24,
+                  magnification: 1.02,
+                  chromaticAberration: 0.002,
+                ),
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(pillRadius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 16,
+                      offset: const Offset(0, 5),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(pillRadius),
-                      child: Stack(
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(pillRadius),
+                  child: Stack(
+                    children: [
+                      // ── Soft Color Flowing & Leaking ──
+                      // 1. Soft radial bloom leaking from album art on the left
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(pillRadius),
+                            gradient: RadialGradient(
+                              center: const Alignment(-0.85, -0.2),
+                              radius: 1.45,
+                              colors: [
+                                activeVibrant.withValues(alpha: 0.28),
+                                activeVibrant.withValues(alpha: 0.14),
+                                activeVibrant.withValues(alpha: 0.04),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.32, 0.68, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // 2. Soft horizontal ambient wash bleeding across pill
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(pillRadius),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                activeVibrant.withValues(alpha: 0.12),
+                                activeVibrant.withValues(alpha: 0.03),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.40, 0.85],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // ── Pill Content (Artwork + Metadata + Controls) ──
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          // ── Soft Color Flowing & Leaking ──
-                          // 1. Soft radial bloom leaking from album art on the left
-                          Positioned.fill(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(pillRadius),
-                                gradient: RadialGradient(
-                                  center: const Alignment(-0.85, -0.2),
-                                  radius: 1.45,
-                                  colors: [
-                                    activeVibrant.withValues(alpha: 0.28),
-                                    activeVibrant.withValues(alpha: 0.14),
-                                    activeVibrant.withValues(alpha: 0.04),
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0.0, 0.32, 0.68, 1.0],
-                                ),
+                          Expanded(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                opacity: animation,
+                                child: child,
                               ),
+                              child: isInline
+                                  ? _buildInlineContent(
+                                      currentTrack, musicProvider)
+                                  : _buildExpandedContent(
+                                      currentTrack, musicProvider),
                             ),
                           ),
 
-                          // 2. Soft horizontal ambient wash bleeding across pill
-                          Positioned.fill(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(pillRadius),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    activeVibrant.withValues(alpha: 0.12),
-                                    activeVibrant.withValues(alpha: 0.03),
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0.0, 0.40, 0.85],
-                                ),
+                          // Thin bottom progress bar (only in expanded mode)
+                          if (!isInline)
+                            RepaintBoundary(
+                              child: _PillProgress(
+                                musicProvider: musicProvider,
+                                accent: activeVibrant,
+                                radius: pillRadius,
                               ),
                             ),
-                          ),
-
-                          // ── Pill Content (Artwork + Metadata + Controls) ──
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 200),
-                                  switchInCurve: Curves.easeOutCubic,
-                                  switchOutCurve: Curves.easeInCubic,
-                                  transitionBuilder: (child, animation) =>
-                                      FadeTransition(
-                                    opacity: animation,
-                                    child: child,
-                                  ),
-                                  child: isInline
-                                      ? _buildInlineContent(
-                                          currentTrack, musicProvider)
-                                      : _buildExpandedContent(
-                                          currentTrack, musicProvider),
-                                ),
-                              ),
-
-                              // Thin bottom progress bar (only in expanded mode)
-                              if (!isInline)
-                                RepaintBoundary(
-                                  child: _PillProgress(
-                                    musicProvider: musicProvider,
-                                    accent: activeVibrant,
-                                    radius: pillRadius,
-                                  ),
-                                ),
-                            ],
-                          ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ),
+    );
+  }
+
+  /// Play, pause, or the song on its way (a tap then pauses it).
+  Widget _playPause(MusicProvider musicProvider) {
+    final loading = !musicProvider.isPlaying && musicProvider.isLoadingTrack;
+    final sounding = musicProvider.isPlaying || loading;
+    return Semantics(
+      label: loading ? 'Loading' : (sounding ? 'Pause' : 'Play'),
+      button: true,
+      child: _MiniGlyph(
+        icon: sounding ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        loading: loading,
+        target: 36,
+        size: 28,
+        onTap: () {
+          if (sounding) {
+            musicProvider.pauseTrack();
+          } else {
+            musicProvider.resumeTrack();
+          }
+        },
+      ),
+    );
+  }
+
+  /// The cover, changing with the title when a transition moves the session on.
+  /// The cover before stays until this one can be drawn.
+  Widget _cover(Track track, MusicProvider musicProvider, double size) {
+    final handover = musicProvider.sessionHandover.value;
+    final handedOver = handover?.toId == track.id;
+    return ArtAhead<NextSong>(
+      next: musicProvider.nextSong,
+      identity: (next) => next.track.albumArtUrl,
+      providers: (next) => _pillArtProviders(next.track.albumArtUrl),
+      child: ArtHold<Track>(
+        value: track,
+        identity: track.albumArtUrl,
+        providers: (track) => _pillArtProviders(track.albumArtUrl),
+        builder: (context, shown, _) => CoverDissolve(
+          // The song too, so that a picture that comes late dissolves in as
+          // well.
+          identity: (handover?.serial, shown.id),
+          animate: handedOver,
+          child: _pillArt(shown.albumArtUrl, size),
         ),
       ),
     );
@@ -386,7 +499,7 @@ class _PillBody extends StatelessWidget {
             corner: 8.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(8.0),
-            child: _pillArt(currentTrack.albumArtUrl, 32),
+            child: _cover(currentTrack, musicProvider, 32),
           ),
           ),
           const SizedBox(width: 8),
@@ -414,24 +527,7 @@ class _PillBody extends StatelessWidget {
           const SizedBox(width: 4),
 
           // Play / Pause button
-          Semantics(
-            label: musicProvider.isPlaying ? 'Pause' : 'Play',
-            button: true,
-            child: _MiniGlyph(
-              icon: musicProvider.isPlaying
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
-              target: 36,
-              size: 28,
-              onTap: () {
-                if (musicProvider.isPlaying) {
-                  musicProvider.pauseTrack();
-                } else {
-                  musicProvider.resumeTrack();
-                }
-              },
-            ),
-          ),
+          _playPause(musicProvider),
         ],
       ),
     );
@@ -451,7 +547,7 @@ class _PillBody extends StatelessWidget {
             corner: 10.0,
             child: ClipRRect(
             borderRadius: BorderRadius.circular(10.0),
-            child: _pillArt(currentTrack.albumArtUrl, 36),
+            child: _cover(currentTrack, musicProvider, 36),
           ),
           ),
           const SizedBox(width: 10),
@@ -510,24 +606,7 @@ class _PillBody extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 2),
-              Semantics(
-                label: musicProvider.isPlaying ? 'Pause' : 'Play',
-                button: true,
-                child: _MiniGlyph(
-                  icon: musicProvider.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  target: 36,
-                  size: 28,
-                  onTap: () {
-                    if (musicProvider.isPlaying) {
-                      musicProvider.pauseTrack();
-                    } else {
-                      musicProvider.resumeTrack();
-                    }
-                  },
-                ),
-              ),
+              _playPause(musicProvider),
               const SizedBox(width: 2),
               Semantics(
                 label: 'Next track',
@@ -556,12 +635,14 @@ class _MiniGlyph extends StatelessWidget {
     required this.target,
     required this.size,
     required this.onTap,
+    this.loading = false,
   });
 
   final IconData icon;
   final double target;
   final double size;
   final VoidCallback onTap;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -572,7 +653,14 @@ class _MiniGlyph extends StatelessWidget {
       child: SizedBox(
         width: target,
         height: target,
-        child: Icon(icon, color: Colors.white, size: size),
+        child: Center(
+          child: LoadingGlyph(
+            loading: loading,
+            size: size,
+            color: Colors.white,
+            child: Icon(icon, color: Colors.white, size: size),
+          ),
+        ),
       ),
     );
   }
@@ -583,15 +671,11 @@ class _PressSquish extends StatefulWidget {
   const _PressSquish({
     required this.onTap,
     required this.onHorizontalDragEnd,
-    this.onVerticalDragUpdate,
-    this.onVerticalDragEnd,
     required this.child,
   });
 
   final VoidCallback onTap;
   final GestureDragEndCallback onHorizontalDragEnd;
-  final GestureDragUpdateCallback? onVerticalDragUpdate;
-  final GestureDragEndCallback? onVerticalDragEnd;
   final Widget child;
 
   @override
@@ -607,8 +691,6 @@ class _PressSquishState extends State<_PressSquish> {
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
       onHorizontalDragEnd: widget.onHorizontalDragEnd,
-      onVerticalDragUpdate: widget.onVerticalDragUpdate,
-      onVerticalDragEnd: widget.onVerticalDragEnd,
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) => setState(() => _pressed = false),
       onTapCancel: () => setState(() => _pressed = false),
@@ -623,10 +705,29 @@ class _PressSquishState extends State<_PressSquish> {
 }
 
 
+/// The glass bar's Now playing button, standing in for the pill: the cover
+/// alone, round.
+Widget nowPlayingCover(Track track, double size) =>
+    ClipOval(child: _pillArt(track.albumArtUrl, size));
+
+/// What [_pillArt] draws [url] through: the same keys, so it is decoded once.
+List<ImageProvider> _pillArtProviders(String url) {
+  const px = AppImageCache.thumbnailMemCache;
+  if (url.isEmpty) return const [];
+  if (url.contains('://')) {
+    return [
+      ResizeImage.resizeIfNeeded(px, px, CachedNetworkImageProvider(url))
+    ];
+  }
+  final f = File(url);
+  if (!f.existsSync()) return const [];
+  return [ResizeImage.resizeIfNeeded(px, null, FileImage(f))];
+}
+
 /// The pill's cover: a URL from the network cache, or a file on the device
 /// (a local song's embedded cover, a download's saved art).
 Widget _pillArt(String url, double size) {
-  final placeholder = Container(width: size, height: size, color: Colors.grey[900]);
+  final placeholder = SizedBox.square(dimension: size, child: const ArtPlaceholder());
   if (url.isEmpty) return placeholder;
   if (!url.contains('://')) {
     final f = File(url);

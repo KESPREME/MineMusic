@@ -19,11 +19,9 @@ import 'package:music_streaming_app/services/lyrics/lyrics_cache_db.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_http.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_plus_provider.dart';
 import 'package:music_streaming_app/services/lyrics/lyrics_service.dart';
-import 'package:music_streaming_app/services/lyrics/musixmatch_provider.dart';
-import 'package:music_streaming_app/services/lyrics/paxsenix_key_store.dart';
-import 'package:music_streaming_app/services/lyrics/paxsenix_provider.dart';
 import 'package:music_streaming_app/services/lyrics/unison_provider.dart';
 import 'package:music_streaming_app/services/lyrics/youtube_music_provider.dart';
+import 'package:music_streaming_app/services/lyrics/youtube_transcript_provider.dart';
 
 /// One call a fake received.
 class Call {
@@ -192,19 +190,6 @@ class _Unison extends UnisonProvider {
       s.run({'title': title, 'artist': artist, 'album': album});
 }
 
-class _Musixmatch extends MusixmatchProvider {
-  _Musixmatch(this.s);
-  final Script s;
-
-  @override
-  Future<List<LyricsEntry>?> getLyrics({
-    required String title,
-    required String artist,
-    int? durationMs,
-  }) =>
-      s.run({'title': title, 'artist': artist});
-}
-
 class _Genius extends GeniusProvider {
   _Genius(this.s);
   final Script s;
@@ -219,6 +204,15 @@ class _Genius extends GeniusProvider {
 
 class _YouTubeMusic extends YouTubeMusicLyricsProvider {
   _YouTubeMusic(this.s);
+  final Script s;
+
+  @override
+  Future<List<LyricsEntry>?> getLyrics({required String? videoId}) =>
+      s.run({'videoId': videoId});
+}
+
+class _Transcript extends YouTubeTranscriptProvider {
+  _Transcript(this.s);
   final Script s;
 
   @override
@@ -245,33 +239,6 @@ class _LrcLib extends LrcLibProvider {
     });
     return world.lrcLibAnswer;
   }
-}
-
-class _PaxSenix extends PaxSenixProvider {
-  _PaxSenix(this.apple, this.spotify, this.musixmatch);
-  final Script apple, spotify, musixmatch;
-
-  @override
-  Future<List<LyricsEntry>?> getLyrics(AppleLyricsQuery query) =>
-      apple.run({'title': query.title});
-
-  @override
-  Future<List<LyricsEntry>?> getSpotifyLyrics({
-    required String title,
-    required String artist,
-    int? durationMs,
-    required String apiKey,
-  }) =>
-      spotify.run({'title': title, 'apiKey': apiKey});
-
-  @override
-  Future<List<LyricsEntry>?> getMusixmatchLyrics({
-    required String title,
-    required String artist,
-    int? durationMs,
-    required String apiKey,
-  }) =>
-      musixmatch.run({'title': title, 'apiKey': apiKey});
 }
 
 /// An in-memory cache standing in for the SQLite one.
@@ -314,19 +281,6 @@ class FakeLyricsCache extends LyricsCacheDb {
   Future<void> close() async {}
 }
 
-class MemorySecrets implements PaxSenixSecretStorage {
-  final Map<String, String> values = {};
-
-  @override
-  Future<String?> read(String key) async => values[key];
-
-  @override
-  Future<void> write(String key, String value) async => values[key] = value;
-
-  @override
-  Future<void> delete(String key) async => values.remove(key);
-}
-
 /// A service wired to fakes, with every provider's script exposed by name.
 class FakeLyricsWorld {
   FakeLyricsWorld() {
@@ -334,8 +288,6 @@ class FakeLyricsWorld {
       for (final p in LyricsProvider.values) p: Script(log, p),
     };
     cache = FakeLyricsCache();
-    secrets = MemorySecrets();
-    keys = PaxSenixKeyStore(storage: secrets);
     documentRequests = [];
     documentBody = '<tt/>';
     final client = MockClient((request) async {
@@ -350,17 +302,12 @@ class FakeLyricsWorld {
       bini: _Bini(scripts[LyricsProvider.biniLyrics]!, this),
       lyricsPlus: _LyricsPlus(scripts[LyricsProvider.lyricsPlus]!),
       unison: _Unison(scripts[LyricsProvider.unison]!),
-      musixmatch: _Musixmatch(scripts[LyricsProvider.musixmatch]!),
       genius: _Genius(scripts[LyricsProvider.genius]!),
       youtubeMusic: _YouTubeMusic(scripts[LyricsProvider.youtubeMusic]!),
       lrcLib: _LrcLib(this),
-      paxSenix: _PaxSenix(
-        scripts[LyricsProvider.paxSenix]!,
-        scripts[LyricsProvider.paxSenixSpotify]!,
-        scripts[LyricsProvider.paxSenixMusixmatch]!,
-      ),
+      transcript: _Transcript(scripts[LyricsProvider.youtubeTranscript]!),
       cache: cache,
-      keys: keys,
+      forgetSecret: (key) async => forgottenSecrets.add(key),
       http: LyricsHttp(client: client),
     );
   }
@@ -368,8 +315,8 @@ class FakeLyricsWorld {
   final List<Call> log = [];
   late final Map<LyricsProvider, Script> scripts;
   late final FakeLyricsCache cache;
-  late final MemorySecrets secrets;
-  late final PaxSenixKeyStore keys;
+  /// Keys the service asked the device to delete.
+  final List<String> forgottenSecrets = [];
   late final LyricsService service;
   late final FakeLrcRed lrcRed;
 

@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../models/playlist.dart';
 import '../../models/track.dart';
 import '../../presentation/playlists/playlist_query.dart';
@@ -19,49 +20,32 @@ import '../../providers/music_provider.dart';
 import '../collection/collection_kit.dart';
 import '../glass_surface.dart';
 import '../home_sections.dart' show PressableScale;
+import '../sheet_safe_area.dart';
 import 'playlist_cover.dart';
 import 'playlist_edit_sheet.dart';
 
-/// Opens the sheet for [tracks]. Resolves when it closes.
-Future<void> showAddToPlaylistSheet(BuildContext context, List<Track> tracks) async {
-  if (tracks.isEmpty) return;
-  // Hold the NAVIGATOR's context, not the caller's. The caller is usually the song
-  // options sheet, which closes itself before opening this one and is gone about
-  // 300 ms later - long before the listener has chosen. A check like
-  // caller.mounted afterwards could only ever be false, so "New playlist" and the
-  // "Added to ..." confirmation were silently dropped. The navigator outlives every
-  // sheet it shows, and Navigator.of(...) accepts the navigator's own context.
+/// Opens the sheet for [tracks]. True once they are in, false if it was closed
+/// without.
+Future<bool> showAddToPlaylistSheet(BuildContext context, List<Track> tracks) async {
+  if (tracks.isEmpty) return false;
+  // Hold the NAVIGATOR's context, not the caller's: the caller may be gone by the
+  // time the listener has chosen, and the "Added to ..." confirmation with it. The
+  // navigator outlives every sheet it shows, and Navigator.of(...) accepts the
+  // navigator's own context.
   final outer = Navigator.of(context).context;
-  final createdOrAdded = await showModalBottomSheet<_Outcome>(
+  final message = await showStackedSheet<String>(
     context: outer,
+    radius: 24,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (sheet) => _AddBody(tracks: tracks),
   );
-  if (createdOrAdded == null || !outer.mounted) return;
-  if (createdOrAdded.wantsNew) {
-    final made = await showPlaylistEditSheet(outer, initialTracks: tracks);
-    if (made != null && outer.mounted) {
-      showCollectionToast(
-        outer,
-        'Created "${made.name}"${tracks.length == 1 ? '' : ' with ${tracks.length} songs'}',
-        icon: Icons.playlist_add_check_rounded,
-      );
-    }
-    return;
+  if (message == null) return false;
+  if (outer.mounted) {
+    showCollectionToast(outer, message, icon: Icons.playlist_add_check_rounded);
   }
-  showCollectionToast(outer, createdOrAdded.message, icon: Icons.playlist_add_check_rounded);
-}
-
-class _Outcome {
-  const _Outcome.add(this.message) : wantsNew = false;
-  const _Outcome.create()
-      : wantsNew = true,
-        message = '';
-
-  final bool wantsNew;
-  final String message;
+  return true;
 }
 
 class _AddBody extends StatefulWidget {
@@ -112,7 +96,15 @@ class _AddBodyState extends State<_AddBody> {
         : names.length == 1
             ? 'Added to ${names.first}'
             : 'Added to ${names.length} playlists';
-    Navigator.pop(context, _Outcome.add(message));
+    Navigator.pop(context, message);
+  }
+
+  /// The new one is named over this sheet, which is there again if it is not.
+  Future<void> _create() async {
+    final made = await showPlaylistEditSheet(context, initialTracks: widget.tracks);
+    if (made == null || !mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final n = widget.tracks.length;
+    Navigator.pop(context, 'Created "${made.name}"${n == 1 ? '' : ' with $n songs'}');
   }
 
   @override
@@ -137,8 +129,7 @@ class _AddBodyState extends State<_AddBody> {
         borderRadius: 24,
         child: Material(
           type: MaterialType.transparency,
-          child: SafeArea(
-            top: false,
+          child: SheetSafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.78),
               child: Column(
@@ -175,7 +166,7 @@ class _AddBodyState extends State<_AddBody> {
                       shrinkWrap: true,
                       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                       children: [
-                        _NewRow(onTap: () => Navigator.pop(context, const _Outcome.create())),
+                        _NewRow(onTap: _create),
                         if (all.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 18),
@@ -232,12 +223,14 @@ class _NewRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void tap() => tapSheetRow(context, onTap);
     return Semantics(
       button: true,
       label: 'New playlist',
+      onTap: tap,
       excludeSemantics: true,
       child: PressableScale(
-        onTap: onTap,
+        onTap: tap,
         child: Container(
           height: 68,
           color: Colors.transparent,
@@ -293,6 +286,7 @@ class _PlaylistRow extends StatelessWidget {
       enabled: !complete,
       selected: picked || complete,
       label: '${playlist.name}, $meta',
+      onTap: complete ? null : onTap,
       excludeSemantics: true,
       child: PressableScale(
         onTap: onTap,

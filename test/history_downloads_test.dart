@@ -40,13 +40,13 @@ class _Rec extends MusicProvider {
       bool setContext = true,
       bool clearQueue = true,
       bool prefetchMetadata = true,
-      bool recordHistory = true}) async {
+      bool recordHistory = true, bool byListener = true}) async {
     played.add((track.id, [for (final t in playlistTracks ?? const <Track>[]) t.id], playlistId));
   }
 
   @override
   Future<void> playOfflineTrack(Track track,
-      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true}) async {
+      {bool setContext = true, bool clearQueue = true, List<Track>? contextList, bool recordHistory = true, bool byListener = true}) async {
     playedOffline.add((track.id, [for (final t in contextList ?? const <Track>[]) t.id]));
   }
 
@@ -62,6 +62,11 @@ class _Rec extends MusicProvider {
 
   @override
   Map<String, double> get downloadProgress => fakeProgress;
+
+  final progressTicks = ValueNotifier<int>(0);
+
+  @override
+  Listenable get downloadProgressChanges => progressTicks;
 
   @override
   void cancelDownload(String trackId) => cancelled.add(trackId);
@@ -288,6 +293,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(p.fakeDownloads.map((t) => t.id), ['c']);
       expect(find.text('2 downloads removed'), findsOneWidget);
+    });
+
+    testWidgets('removing all is asked over the menu, which stays', (tester) async {
+      p.fakeDownloads = [_t('a'), _t('b')];
+      await pump(tester, const DownloadedSongsScreen());
+      await tester.tap(find.bySemanticsLabel('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove all downloads'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove all downloads?'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(p.fakeDownloads, hasLength(2));
+
+      await tester.tap(find.text('Remove all downloads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(p.fakeDownloads, isEmpty);
+    });
+
+    testWidgets('the progress bar follows the download without a provider notify',
+        (tester) async {
+      p.fakeActive = [_t('z', 'Arriving')];
+      p.fakeProgress = {'z': 0.25};
+      await pump(tester, const DownloadedSongsScreen());
+      await settle(tester);
+      expect(find.textContaining('25%'), findsOneWidget);
+
+      p.fakeProgress = {'z': 0.75};
+      p.progressTicks.value++;
+      await tester.pump();
+
+      expect(find.textContaining('75%'), findsOneWidget);
     });
 
     testWidgets('in-progress downloads show a bar and can be cancelled', (tester) async {

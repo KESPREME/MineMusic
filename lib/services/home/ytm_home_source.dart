@@ -537,19 +537,6 @@ class YouTubeMusicHomeSource {
     return null;
   }
 
-  static String? _thumbFrom(dynamic thumbnails) {
-    if (thumbnails is! List || thumbnails.isEmpty) return null;
-    final last = thumbnails.last;
-    final url = last?['url'];
-    if (url is! String || url.isEmpty) return null;
-    // Centralized resolution policy: upgrade Googleusercontent art to a
-    // consistent display size (widgets stay resolution-agnostic).
-    if (url.contains('googleusercontent.com')) {
-      return url.replaceAll(RegExp(r'=w\d+-h\d+.*$'), '=w544-h544');
-    }
-    return url;
-  }
-
   static HomeItem? _itemFromResponsive(Map<String, dynamic> r) {
     try {
       final id = _idFrom(r);
@@ -811,9 +798,15 @@ class FallbackHomeSource {
 
   Future<HomeFeed?> fetch() async {
     try {
-      final trending = await _innerTube
-          .getTrendingTracks(limit: 20)
-          .timeout(const Duration(seconds: 12));
+      // The charts failing must not take the new releases with them.
+      var trending = const <Track>[];
+      try {
+        trending = await _innerTube
+            .getTrendingTracks(limit: 20)
+            .timeout(const Duration(seconds: 12));
+      } catch (e) {
+        if (kDebugMode) debugPrint('FallbackHomeSource: charts failed: $e');
+      }
       final releases = await _innerTube
           .getNewReleases(limit: 12)
           .timeout(const Duration(seconds: 12));
@@ -1269,6 +1262,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
         // serve fresh value by enriching the thin native response for the
         // NEXT attempt only if enrichment would bring it above the floor.
         final enriched = await _enrichSparse(feed);
+        if (_identityTag() != identity) return _current;
         if (enriched != null &&
             enriched.sections.length >= _bestKnown!.sections.length / 2) {
           _current = enriched;
@@ -1301,7 +1295,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       final acceptedItems =
           feed.sections.fold<int>(0, (n, s) => n + s.items.length);
       final bestItems = _bestKnown?.sections
-              .fold<int>(0, (n, s) => n + s.items.length ?? 0) ??
+              .fold<int>(0, (n, s) => n + s.items.length) ??
           0;
       if (_bestKnown == null || acceptedItems > bestItems) {
         _bestKnown = feed;
@@ -1312,6 +1306,9 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       // stamped, native shelves always first and untouched.
       if (feed.sections.length < _sparseFloorSections) {
         final enriched = await _enrichSparse(feed);
+        // Checked again: the account can change while the extra shelves are
+        // fetched, and this feed is still the old one's.
+        if (_identityTag() != identity) return _current;
         if (enriched != null) feed = enriched;
       }
 

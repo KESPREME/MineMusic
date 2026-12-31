@@ -220,5 +220,29 @@ void main() {
       source.calls[1].complete(_feed('b'));
       expect(await joined, same(await forB));
     });
+
+    test('an account that changes while a thin feed is being filled gets none of it',
+        () async {
+      HomeRepository.debugIdentity = 'user_a';
+      final source = _ScriptedSource();
+      final repo = _repo(source);
+      final forA = repo.refresh();
+
+      // Two shelves: below the floor, so the repository goes to fetch more.
+      source.calls.single.complete(HomeFeed(
+        sections: [_shelf('Quick picks', 'a'), _shelf('Listen again', 'a')],
+        fetchedAt: DateTime.now(),
+        source: 'ytm_home',
+      ));
+      await Future<void>.microtask(() {}); // A's answer is in, more is out
+      HomeRepository.debugIdentity = 'user_b';
+
+      expect(await forA, isNull);
+      await _settle();
+      expect(repo.current, isNull);
+      expect(repo.memoryForTest, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().where((k) => k.startsWith('home_')), isEmpty);
+    });
   });
 }

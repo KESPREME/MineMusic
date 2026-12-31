@@ -52,6 +52,11 @@ class Track {
     return '$minutes:$seconds';
   }
 
+  /// How long it is, from whichever of the two fields is there.
+  Duration? get length =>
+      duration ??
+      (durationMs == null ? null : Duration(milliseconds: durationMs!));
+
   factory Track.fromJson(Map<String, dynamic> json) {
     return Track(
       id: json['id'] ??

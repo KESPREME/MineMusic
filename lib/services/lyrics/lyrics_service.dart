@@ -7,16 +7,17 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/lyrics_entry.dart';
 import '../../utils/lyrics_utils.dart';
-import '../innertube/innertube_service.dart';
 import 'apple_lyrics_common.dart';
 import 'better_lyrics_provider.dart';
 import 'bini_lyrics_provider.dart';
 import 'genius_provider.dart';
 import 'kugou_provider.dart';
+import 'lyric_credits.dart';
 import 'lrc_red_provider.dart';
 import 'lrclib_provider.dart';
 import 'lyric_timings_codec.dart';
@@ -25,29 +26,23 @@ import 'lyrics_http.dart';
 import 'lyrics_plus_provider.dart';
 import 'lyrics_query.dart';
 import 'megalobiz_provider.dart';
-import 'musixmatch_provider.dart';
-import 'paxsenix_key_store.dart';
-import 'paxsenix_provider.dart';
 import 'provider_race.dart';
 import 'simp_music_provider.dart';
 import 'unison_provider.dart';
 import 'youtube_music_provider.dart';
+import 'youtube_transcript_provider.dart';
 
 /// Provider types for lyrics matching BitChord LyricsSource
 enum LyricsProvider {
   lrcRed,
   betterLyrics,
   biniLyrics,
-  paxSenix,
-  paxSenixSpotify,
-  paxSenixMusixmatch,
   betterLyricsPortato,
   lyricsPlus,
   simpMusic,
   kugou,
   lrclib,
   unison,
-  musixmatch,
   youtubeTranscript,
   youtubeMusic,
   megalobiz,
@@ -78,12 +73,6 @@ extension LyricsProviderExtension on LyricsProvider {
         return 'BetterLyrics';
       case LyricsProvider.biniLyrics:
         return 'BiniLyrics';
-      case LyricsProvider.paxSenix:
-        return 'PaxSenix';
-      case LyricsProvider.paxSenixSpotify:
-        return 'PaxSenix: Spotify';
-      case LyricsProvider.paxSenixMusixmatch:
-        return 'PaxSenix: Musixmatch';
       case LyricsProvider.betterLyricsPortato:
         return 'BetterLyrics Portato';
       case LyricsProvider.youtubeMusic:
@@ -100,8 +89,6 @@ extension LyricsProviderExtension on LyricsProvider {
         return 'LRCLIB';
       case LyricsProvider.unison:
         return 'Unison';
-      case LyricsProvider.musixmatch:
-        return 'Musixmatch';
       case LyricsProvider.genius:
         return 'Genius';
       case LyricsProvider.youtubeTranscript:
@@ -117,16 +104,10 @@ extension LyricsProviderExtension on LyricsProvider {
         return 'Apple Music TTML syllable sync';
       case LyricsProvider.biniLyrics:
         return 'The same Apple timings, matched on the recording';
-      case LyricsProvider.paxSenix:
-        return 'Apple catalog search, then the same TTML';
-      case LyricsProvider.paxSenixSpotify:
-        return 'Spotify lyrics. Needs your own PaxSenix API key';
-      case LyricsProvider.paxSenixMusixmatch:
-        return 'Musixmatch timings. Needs your own PaxSenix API key';
       case LyricsProvider.betterLyricsPortato:
         return 'QQ Music karaoke timings, sung note by note';
       case LyricsProvider.youtubeMusic:
-        return 'Plain lyrics from the playing video\'s Lyrics tab';
+        return 'The playing video\'s Lyrics tab, timed when it can be';
       case LyricsProvider.megalobiz:
         return 'Community-made, whole-line LRC';
       case LyricsProvider.lyricsPlus:
@@ -139,12 +120,10 @@ extension LyricsProviderExtension on LyricsProvider {
         return 'Community synced lyrics';
       case LyricsProvider.unison:
         return 'Multi-catalogue mirror, TTML or LRC';
-      case LyricsProvider.musixmatch:
-        return 'Rich-sync word timing, needs a rotating token';
       case LyricsProvider.genius:
         return 'Plain text only. Last resort';
       case LyricsProvider.youtubeTranscript:
-        return 'Video transcript fallback';
+        return 'The playing video\'s own captions';
     }
   }
 
@@ -158,15 +137,11 @@ extension LyricsProviderExtension on LyricsProvider {
         LyricsProvider.lrcRed ||
         LyricsProvider.betterLyrics ||
         LyricsProvider.biniLyrics ||
-        LyricsProvider.paxSenix ||
-        LyricsProvider.paxSenixMusixmatch ||
         LyricsProvider.betterLyricsPortato ||
         LyricsProvider.lyricsPlus ||
         LyricsProvider.simpMusic ||
-        LyricsProvider.unison ||
-        LyricsProvider.musixmatch =>
+        LyricsProvider.unison =>
           true,
-        LyricsProvider.paxSenixSpotify ||
         LyricsProvider.kugou ||
         LyricsProvider.lrclib ||
         LyricsProvider.genius ||
@@ -183,15 +158,6 @@ extension LyricsProviderExtension on LyricsProvider {
   /// actually synchronise have answered.
   bool get isLazy =>
       this == LyricsProvider.genius || this == LyricsProvider.megalobiz;
-
-  /// Whether the provider needs a key the listener supplies themselves.
-  ///
-  /// Shown in the sheet either way, but disabled and labelled "API key
-  /// required" without one - and never raced, because a request that cannot
-  /// succeed is not made.
-  bool get requiresApiKey =>
-      this == LyricsProvider.paxSenixSpotify ||
-      this == LyricsProvider.paxSenixMusixmatch;
 
   /// Kept in code but off the list: never shown, never asked - not even by
   /// someone whose saved choices still name it.
@@ -260,17 +226,15 @@ class LyricsService {
         _kugou = KuGouProvider(),
         _lrcRed = LrcRedProvider(),
         _bini = BiniLyricsProvider(),
-        _paxSenix = PaxSenixProvider(),
         _lyricsPlus = LyricsPlusProvider(),
         _unison = UnisonProvider(),
-        _musixmatch = MusixmatchProvider(),
         _genius = GeniusProvider(),
         _youtubeMusic = YouTubeMusicLyricsProvider(),
         _megalobiz = MegalobizProvider(),
         _lrcLib = LrcLibProvider(),
-        _innerTube = InnerTubeService(),
+        _transcript = YouTubeTranscriptProvider(),
         _diskCache = LyricsCacheDb(),
-        _keys = PaxSenixKeyStore(),
+        _forgetSecret = _deleteSecret,
         _documentHttp = LyricsHttp.shared;
 
   /// A service over fakes, for tests of the lookup itself.
@@ -280,32 +244,29 @@ class LyricsService {
     KuGouProvider? kugou,
     LrcRedProvider? lrcRed,
     BiniLyricsProvider? bini,
-    PaxSenixProvider? paxSenix,
     LyricsPlusProvider? lyricsPlus,
     UnisonProvider? unison,
-    MusixmatchProvider? musixmatch,
     GeniusProvider? genius,
     YouTubeMusicLyricsProvider? youtubeMusic,
     LrcLibProvider? lrcLib,
+    YouTubeTranscriptProvider? transcript,
     LyricsCacheDb? cache,
-    PaxSenixKeyStore? keys,
+    Future<void> Function(String key)? forgetSecret,
     LyricsHttp? http,
   })  : _better = better ?? BetterLyricsProvider(),
         _simpMusic = SimpMusicProvider(),
         _kugou = kugou ?? KuGouProvider(),
         _lrcRed = lrcRed ?? LrcRedProvider(),
         _bini = bini ?? BiniLyricsProvider(),
-        _paxSenix = paxSenix ?? PaxSenixProvider(),
         _lyricsPlus = lyricsPlus ?? LyricsPlusProvider(),
         _unison = unison ?? UnisonProvider(),
-        _musixmatch = musixmatch ?? MusixmatchProvider(),
         _genius = genius ?? GeniusProvider(),
         _youtubeMusic = youtubeMusic ?? YouTubeMusicLyricsProvider(),
         _megalobiz = MegalobizProvider(),
         _lrcLib = lrcLib ?? LrcLibProvider(),
-        _innerTube = InnerTubeService(),
+        _transcript = transcript ?? YouTubeTranscriptProvider(),
         _diskCache = cache ?? LyricsCacheDb(),
-        _keys = keys ?? PaxSenixKeyStore(),
+        _forgetSecret = forgetSecret ?? _deleteSecret,
         _documentHttp = http ?? LyricsHttp.shared;
 
   /// Declaration order IS the default priority, and it is not arbitrary.
@@ -320,12 +281,13 @@ class LyricsService {
   /// It sits behind the Apple hosts rather than in front, so a track does not wait
   /// on a mirror that is down to be told what three other hosts already had.
   ///
-  /// The two keyed PaxSenix routes sit right behind the keyless one, as in the
-  /// reference. Without a key they are never asked, so their place costs nothing.
+  /// YouTube Music's timed lines are tied to the exact video being played, so it
+  /// leads the sources that only time whole lines and follows every one that can
+  /// time words. Its plain text does not use this place: it is the last resort
+  /// whatever the order says (see [ProviderRaceSpec.plainIsLastResort]).
   ///
-  /// Genius and the YouTube transcript can only produce whole lines. They are last
-  /// because nothing here can synchronise, and showing unsynced words beats showing
-  /// nothing only once the synchronised sources have genuinely missed.
+  /// Genius and the YouTube captions are near the end: neither can time words,
+  /// and captions are only there when somebody wrote them.
   ///
   /// EVERY member of [LyricsProvider] must appear here, and there is a test that
   /// says so. Three of them once did not: `betterLyricsPortato`, `youtubeMusic`
@@ -337,18 +299,14 @@ class LyricsService {
     LyricsProvider.lrcRed,
     LyricsProvider.betterLyrics,
     LyricsProvider.biniLyrics,
-    LyricsProvider.paxSenix,
-    LyricsProvider.paxSenixSpotify,
-    LyricsProvider.paxSenixMusixmatch,
     LyricsProvider.betterLyricsPortato,
     LyricsProvider.lyricsPlus,
     LyricsProvider.simpMusic,
+    LyricsProvider.unison,
+    LyricsProvider.youtubeMusic,
     LyricsProvider.kugou,
     LyricsProvider.lrclib,
-    LyricsProvider.unison,
-    LyricsProvider.musixmatch,
     LyricsProvider.youtubeTranscript,
-    LyricsProvider.youtubeMusic,
     LyricsProvider.megalobiz,
     LyricsProvider.genius,
   ];
@@ -406,58 +364,43 @@ class LyricsService {
   final KuGouProvider _kugou;
   final LrcRedProvider _lrcRed;
   final BiniLyricsProvider _bini;
-  final PaxSenixProvider _paxSenix;
   final LyricsPlusProvider _lyricsPlus;
   final UnisonProvider _unison;
-  final MusixmatchProvider _musixmatch;
   final GeniusProvider _genius;
   final YouTubeMusicLyricsProvider _youtubeMusic;
   final MegalobizProvider _megalobiz;
   final LrcLibProvider _lrcLib;
-  final InnerTubeService _innerTube;
+  final YouTubeTranscriptProvider _transcript;
   final LyricsCacheDb _diskCache;
-  final PaxSenixKeyStore _keys;
+  final Future<void> Function(String key) _forgetSecret;
   final LyricsHttp _documentHttp;
 
   // ---------------------------------------------------------------------------
-  // The PaxSenix API key
+  // What a removed source left behind
   // ---------------------------------------------------------------------------
 
-  String _paxKey = '';
+  /// Where the listener's own key for a removed source was kept.
+  static const String removedKeyName = 'paxsenix_api_key';
+  static const String _removedKeyGonePref = 'lyrics_removed_key_deleted';
 
-  /// Whether a PaxSenix key is stored. Drives the settings row and the
-  /// "API key required" labels in the provider sheet.
-  ValueListenable<bool> get paxSenixKeyConfigured => _keys.hasKey;
+  static Future<void> _deleteSecret(String key) =>
+      const FlutterSecureStorage().delete(key: key);
 
-  bool get hasPaxSenixKey => _paxKey.isNotEmpty;
-
-  /// Stores (or, when blank, clears) the listener's PaxSenix key.
-  ///
-  /// Saving a key switches the two keyed sources on: somebody who went and got
-  /// a key meant to use it, and a saved enabled-set from before these sources
-  /// existed would otherwise leave them off with nothing to say why.
-  Future<void> setPaxSenixKey(String value) async {
-    await _keys.write(value);
-    _paxKey = await _keys.read();
-    if (_paxKey.isEmpty) return;
-    var changed = false;
-    for (final p in const [
-      LyricsProvider.paxSenixSpotify,
-      LyricsProvider.paxSenixMusixmatch,
-    ]) {
-      changed = _enabledProviders.add(p) || changed;
-    }
-    if (changed) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-          _enabledPrefKey, _enabledProviders.map((e) => e.name).toList());
+  /// Deletes that key from the device, once. A delete that fails is tried again
+  /// at the next start.
+  Future<void> _forgetRemovedKey(SharedPreferences prefs) async {
+    if (prefs.getBool(_removedKeyGonePref) ?? false) return;
+    try {
+      await _forgetSecret(removedKeyName);
+      await prefs.setBool(_removedKeyGonePref, true);
+    } catch (e) {
+      // Only the type: a storage error's message is not guaranteed to be free
+      // of what it was storing.
+      if (kDebugMode) {
+        debugPrint('LyricsService: old key not deleted (${e.runtimeType})');
+      }
     }
   }
-
-  /// Whether [provider] can be asked right now: it is offered, and if it needs
-  /// a key there is one.
-  bool isAvailable(LyricsProvider provider) =>
-      provider.isOffered && (!provider.requiresApiKey || hasPaxSenixKey);
 
   // ---------------------------------------------------------------------------
   // Caches
@@ -578,9 +521,9 @@ class LyricsService {
   Future<void> initialize() async {
     if (_isInitialized) return;
     await _diskCache.initialize();
-    _paxKey = await _keys.read();
 
     final prefs = await SharedPreferences.getInstance();
+    await _forgetRemovedKey(prefs);
     final savedOrder = prefs.getStringList(_orderPrefKey);
     if (savedOrder != null && savedOrder.isNotEmpty) {
       final parsed = <LyricsProvider>[];
@@ -798,7 +741,8 @@ class LyricsService {
     }
 
     if (kDebugMode) debugPrint('LyricsService: Disk cache hit for "$title"');
-    final withGaps = withInstrumentalGaps(entries);
+    // Rows saved before their words were cleaned still need it.
+    final withGaps = withInstrumentalGaps(cleanLyrics(entries));
     _storeMemory(cacheKey, withGaps, diskEntry.provider);
     return LyricsLookupResult(
       entries: withGaps,
@@ -829,13 +773,10 @@ class LyricsService {
     required bool cacheUnsynced,
   }) async {
     // A provider kept in code but off the list is never asked, whatever a saved
-    // order or a stale enabled-set still says about it. One that needs a key is
-    // not asked without one.
+    // order or a stale enabled-set still says about it.
     final sequence = onlyProvider != null
         ? <LyricsProvider>[onlyProvider]
-        : _providerOrder
-            .where((p) => isEnabled(p) && isAvailable(p))
-            .toList(growable: false);
+        : _providerOrder.where(isEnabled).toList(growable: false);
     if (sequence.isEmpty) return const LyricsLookupResult.none();
 
     final context = _LookupContext(
@@ -874,7 +815,11 @@ class LyricsService {
           // providers ahead of it already had the words. An explicit request for
           // it is eager on purpose - the listener asked for it by name.
           lazy: provider.isLazy && onlyProvider == null,
-          fetch: () => _fetchFrom(provider, context, cacheKey),
+          plainIsLastResort: provider == LyricsProvider.youtubeMusic,
+          fetch: () async {
+            final entries = await _fetchFrom(provider, context, cacheKey);
+            return entries == null ? null : cleanLyrics(entries);
+          },
         ),
     ];
 
@@ -1009,27 +954,6 @@ class LyricsService {
             onIsrc: (value) => _rememberIsrc(cacheKey, value),
           );
 
-        case LyricsProvider.paxSenix:
-          return await _paxSenix.getLyrics(c.appleQuery());
-
-        case LyricsProvider.paxSenixSpotify:
-          if (!hasPaxSenixKey) return null;
-          return await _paxSenix.getSpotifyLyrics(
-            title: c.title,
-            artist: c.artist,
-            durationMs: c.durationMs,
-            apiKey: _paxKey,
-          );
-
-        case LyricsProvider.paxSenixMusixmatch:
-          if (!hasPaxSenixKey) return null;
-          return await _paxSenix.getMusixmatchLyrics(
-            title: c.title,
-            artist: c.artist,
-            durationMs: c.durationMs,
-            apiKey: _paxKey,
-          );
-
         case LyricsProvider.lyricsPlus:
           final isrc = await c.resolveIsrc();
           return await _lyricsPlus.getLyrics(
@@ -1046,13 +970,6 @@ class LyricsService {
             artist: c.artist,
             durationMs: c.durationMs,
             album: c.album,
-          );
-
-        case LyricsProvider.musixmatch:
-          return await _musixmatch.getLyrics(
-            title: c.title,
-            artist: c.artist,
-            durationMs: c.durationMs,
           );
 
         case LyricsProvider.genius:
@@ -1085,10 +1002,7 @@ class LyricsService {
           return _parseLrcAnswer(lrc);
 
         case LyricsProvider.youtubeTranscript:
-          final id = c.videoId;
-          if (id == null || id.isEmpty) return null;
-          final transcript = await _innerTube.getTranscript(id);
-          return _parseLrcAnswer(transcript);
+          return await _transcript.getLyrics(videoId: c.videoId);
       }
     } catch (e) {
       // A dead host is a miss, not a crash: one unreachable source must not take
@@ -1253,6 +1167,8 @@ class LyricsService {
     bool prioritizeSyllable = prioritizeSyllableDefault,
     bool syncedOnly = false,
   }) {
+    // [tracks] is what is coming up now: what was waiting is no longer that.
+    _prefetchQueue.clear();
     for (final track in tracks) {
       final title = track['title'] ?? '';
       final artist = track['artist'] ?? '';

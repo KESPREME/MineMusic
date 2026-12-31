@@ -146,14 +146,21 @@ class SessionRecorder {
     required this.store,
     required this.capture,
     required this.positionMs,
+    String? Function()? signature,
     this.debounce = const Duration(milliseconds: 1500),
     this.tick = const Duration(seconds: 5),
-  });
+  }) : _signature = signature ?? (() => capture()?.signature);
 
   final SessionStore store;
 
-  /// The current core, or null when nothing is loaded.
+  /// The current core, or null when nothing is loaded. Copies the lists, so it
+  /// runs only when a write is due.
   final SessionCore? Function() capture;
+
+  /// [SessionCore.signature] of the current state without building the core,
+  /// null when nothing is loaded. Runs on every [note], so it must stay cheap.
+  /// Defaults to deriving it from [capture].
+  final String? Function() _signature;
   final int Function() positionMs;
   final Duration debounce;
   final Duration tick;
@@ -177,8 +184,7 @@ class SessionRecorder {
         unawaited(flush());
       }
     }
-    final core = capture();
-    final signature = core?.signature;
+    final signature = _signature();
     if (signature == _lastSignature) return;
     _lastSignature = signature;
     _debounceTimer?.cancel();
@@ -198,7 +204,7 @@ class SessionRecorder {
   }
 
   void _writePosition() {
-    if (_disposed || capture() == null) return;
+    if (_disposed || _signature() == null) return;
     unawaited(store.savePosition(positionMs()));
   }
 

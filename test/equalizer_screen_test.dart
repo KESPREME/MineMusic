@@ -180,7 +180,7 @@ void main() {
     await svc.selectPreset('rock');
     await tester.pump();
 
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(find.text('Save preset'), findsOneWidget);
 
@@ -196,7 +196,7 @@ void main() {
   testWidgets('Save and Reset are disabled while the curve is flat',
       (tester) async {
     await pumpScreen(tester);
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save').last);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Save preset'), findsNothing);
     await settle(tester);
@@ -281,5 +281,35 @@ void main() {
     expect(find.textContaining('Lowering everything by'), findsOneWidget);
     expect(svc.headroomDb, greaterThan(0));
     await settle(tester);
+  });
+
+  testWidgets('a preset of your own is renamed over its menu', (tester) async {
+    final (svc, _) = await pumpScreen(tester);
+    svc.saveUserPreset('Mine');
+    Future<void> wait() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await wait();
+    await tester.longPress(find.text('Mine'));
+    await wait();
+    await tester.tap(find.text('Rename'));
+    await wait();
+    expect(find.byType(BottomSheet), findsOneWidget, reason: 'the menu stays');
+    await tester.tap(find.text('Cancel'));
+    await wait();
+    expect(find.text('Rename'), findsOneWidget);
+
+    await tester.tap(find.text('Rename'));
+    await wait();
+    await tester.enterText(find.byType(TextField), 'Ours');
+    await tester.tap(find.text('Save').last);
+    await wait();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(svc.userPresets.single.name, 'Ours');
+    // The service saves after a moment.
+    await tester.pump(const Duration(seconds: 5));
   });
 }

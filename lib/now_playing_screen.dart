@@ -8,11 +8,18 @@ import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:palette_generator/palette_generator.dart';
 
+import 'core/gestures/fine_scrub.dart';
+import 'design/tokens/motion.dart';
+import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
 import '../core/perf_trace.dart';
+import '../core/navigation/root_navigator.dart';
+import '../providers/lyrics_hiding.dart';
 import '../providers/music_provider.dart';
 import '../services/audio_output_service.dart';
+import '../services/screen_reader.dart';
 import '../services/canvas_video_manager.dart';
 import '../utils/app_image_cache.dart';
 import '../widgets/artist_picker_sheet.dart';
@@ -29,6 +36,7 @@ import '../widgets/audio_output_sheet.dart';
 import '../widgets/liquid_glass_pill.dart';
 import '../widgets/lyric_caption.dart';
 import '../widgets/lyric_providers_sheet.dart';
+import '../widgets/edge_fade_mask.dart';
 import '../widgets/lower_half_tap.dart';
 import '../widgets/lyric_strip.dart';
 import '../widgets/scroll_collapse_tracker.dart';
@@ -38,11 +46,16 @@ import '../widgets/stagger_in.dart';
 import '../widgets/jelly_press.dart';
 import '../widgets/in_place_canvas_player.dart';
 import '../widgets/player_dock.dart';
+import '../widgets/player/loading_glyph.dart';
+import '../widgets/player/morph_hero.dart';
+import '../widgets/player/morph_title.dart';
 import '../screens/lyrics_screen.dart';
 import '../screens/queue_screen.dart';
 import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import 'widgets/fallback_network_image.dart';
+import 'widgets/art_placeholder.dart';
+import 'widgets/art_hold.dart';
 
 /// Full-screen Now Playing experience matching Apple Music / Muzo liquid glass UI/UX
 /// and BitChord full-bleed hero artwork architecture.
@@ -149,15 +162,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   int _currentTab = -1; // Default: Album mode has no active bottom tab
   double? _draggedPositionSec;
   bool _isScrubbing = false;
+  SeekSpeed _seekSpeed = SeekSpeed.full;
   String? _lastAttachedTrackId;
   bool? _lastAttachedCanvasEnabled;
 
-  // Gesture-phase collapse drivers (stable State fields, never rebuilt):
-  // the queue list and the lyrics body share one threshold language, so a
-  // collapse works the same whether words or rows are scrolling.
-  final ScrollCollapseTracker _queueCollapse = ScrollCollapseTracker();
-  // The lyric panel's dialect: direction only - 20dp one way hides, 20dp the other
-  // way reveals, and the tally resets when the finger changes its mind.
+  // Gesture-phase collapse driver for the lyrics body (a stable State field,
+  // never rebuilt), in the lyric panel's dialect: direction only - 20dp one way
+  // hides, 20dp the other way reveals, and the tally resets when the finger
+  // changes its mind. The queue and the song view give nothing up.
   final ScrollCollapseTracker _lyricsCollapse =
       ScrollCollapseTracker.directional();
 
@@ -174,8 +186,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // ONE answer to "are the controls on screen": the deck AND the mode discs read
   // it, and every way of hiding or revealing them writes it through
-  // _setControlsShown - the 5s lyrics idle, a finger scrolling the lyric, a tap
-  // in the lower half of the panel, the queue list's scroll, a new track.
+  // _setControlsShown - the lyrics idle, a finger scrolling the lyric, a tap
+  // on the words, a new track.
   //
   // It was two flags (a scroll flag and an idle flag) ANDed together. That let
   // the deck come back from an idle hide while a scroll still held it away, and
@@ -208,11 +220,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final ValueNotifier<LyricTransformStatus> _transformStatus =
       ValueNotifier<LyricTransformStatus>(LyricTransformStatus.none);
 
-  // Lyrics idle chrome (BitChord 5s rule): while lyrics are open and the
-  // finger has been still for 5s, the bottom chrome fades and the words
-  // own the screen. Any tap/scroll/track change wakes it back up. The
-  // timer is one-shot and only ever runs while lyrics are open.
-  static const Duration _kLyricsIdleTimeout = Duration(seconds: 5);
+  // Lyrics idle chrome: while lyrics are open and nothing has been touched for
+  // the time set in Settings (5s unless changed, or Off), the bottom chrome
+  // leaves and the words own the screen. Any tap/scroll back/track change wakes
+  // it up. The timer is one-shot and only ever runs while something can hide.
+  MusicProvider? _provider;
+
+  /// Fingers on the player: a scrub, a slider, a pull on the whole sheet.
+  int _fingers = 0;
+
+  /// Playing, or a song on its way.
+  bool _sounding = false;
+  bool _talkBack = false;
+
+  /// A sheet, menu or dialog is over the player.
+  bool _covered = false;
 
   /// Horizontal travel on the artwork that counts as "show me the lyrics".
   static const double _kArtSwipeThreshold = 56;
@@ -221,16 +243,44 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// radius rather than holding it, so the small end reads as a card.
   static const double _kHeroStartRadius = 20;
 
-  /// Hoisted so the fade shaders are not re-allocated per frame.
-  static const LinearGradient _kOpaqueFade = LinearGradient(
-    colors: [Colors.white, Colors.white],
-  );
+  /// Hoisted so the fade shader's gradient is not re-allocated per frame.
   static const LinearGradient _kBottomFade = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [Colors.white, Colors.white, Colors.transparent],
     stops: [0.0, 0.58, 1.0],
   );
+
+  static Shader _heroBottomMask(Rect bounds) => _kBottomFade.createShader(bounds);
+
+  /// The shape of the hero's picture, read from its decode (see ArtAspectProbe).
+  /// Decides whether the morph can fly it by transform.
+  late final ArtAspectProbe _heroArtAspect = ArtAspectProbe(() {
+    if (mounted) setState(() {});
+  });
+
+  /// Which path the hero is drawn on, held through a flight: it changes only at
+  /// rest, never between two frames of the same morph.
+  bool _fixedHero = false;
+
+  /// The provider the hero's picture is read through: the one
+  /// [_buildAlbumArtImage] draws, so the decode is shared. Null when it draws
+  /// the placeholder.
+  ImageProvider? _heroArtProvider(Track track) {
+    final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
+    if (art.isEmpty) return null;
+    if (!art.contains('://')) {
+      final f = File(art);
+      if (f.existsSync()) {
+        return ResizeImage.resizeIfNeeded(
+            AppImageCache.heroMemCache, null, FileImage(f));
+      }
+    }
+    final urls = ImageQualityUtils.candidates(track.albumArtUrl);
+    if (urls.isEmpty) return null;
+    return FallbackNetworkImage.providerFor(urls.first,
+        memCacheWidth: AppImageCache.heroMemCache);
+  }
 
   /// Accumulated artwork drag. Read only on pointer-up, so a swipe that the
   /// PageView also claims cannot double-fire.
@@ -345,6 +395,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       duration: _kDeckRevealDuration,
       value: 1.0,
     );
+    ScreenReader.instance.changes.addListener(_onConditions);
+    ModalRouteTracker.anyModalOpen.addListener(_onConditions);
+    LyricsHiding.instance.addListener(_onHidingSetting);
+  }
+
+  static bool _soundOf(MusicProvider p) => p.isPlaying || p.isLoadingTrack;
+
+  void _onPlayback() {
+    final sounding = _soundOf(_provider!);
+    if (sounding == _sounding) return;
+    _sounding = sounding;
+    _syncLyricsHide();
+  }
+
+  /// The screen reader, or what stands over the player, may have changed.
+  void _onConditions() {
+    final talkBack = ScreenReader.instance.isOn(context);
+    // A sheet of the player's own navigator, or one over the whole app.
+    final covered = ModalRoute.of(context)?.isCurrent == false ||
+        ModalRouteTracker.anyModalOpen.value;
+    if (talkBack == _talkBack && covered == _covered) return;
+    _talkBack = talkBack;
+    _covered = covered;
+    _syncLyricsHide();
+  }
+
+  /// A new setting counts at once, and from the start.
+  void _onHidingSetting() {
+    _setControlsShown(true);
+    _syncLyricsHide();
   }
 
   /// How long the artwork takes to collapse into the header.
@@ -381,12 +461,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // standing deck costs no frames.
     _lyricFeed ??= LyricClockFeed(clock: _lyricClock, provider: provider)
       ..start();
+    if (_provider == null) {
+      _provider = provider..addListener(_onPlayback);
+      _sounding = _soundOf(provider);
+    }
+    _onConditions();
   }
 
   @override
   void dispose() {
     _pageController.dispose();
+    _heroArtAspect.dispose();
     _queueMorphController.dispose();
+    ScreenReader.instance.changes.removeListener(_onConditions);
+    ModalRouteTracker.anyModalOpen.removeListener(_onConditions);
+    LyricsHiding.instance.removeListener(_onHidingSetting);
+    _provider?.removeListener(_onPlayback);
     _lyricsIdleTimer?.cancel();
     _lyricFeed?.dispose();
     _lyricClock.dispose();
@@ -509,14 +599,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
   }
 
-  // Lyrics idle: 5s of stillness puts the controls away so the words own the
-  // screen. One-shot timer, lyrics-only, so there is no background cost
-  // anywhere else.
+  // Lyrics idle: the chosen stretch of stillness puts the controls away so the
+  // words own the screen. One-shot timer, lyrics-only, so there is no
+  // background cost anywhere else.
   //
   // THE COUNTDOWN ONLY EVER HIDES. It restarts on activity (_pokeLyricsIdle) and
   // on every reveal, and it is not running at all while the controls are away -
   // so a touch on a hidden panel cannot bring them back by accident. Reveal is a
-  // decision (a lower-half tap, a scroll back the other way), taken in
+  // decision (a tap, a scroll back the other way), taken in
   // _setControlsShown. It used to be a side effect of restarting the timer:
   // every pointer-down un-hid the chrome, so "scroll up to hide" flickered the
   // controls back in on the touch that started the scroll.
@@ -524,19 +614,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Scrubbing and dragging the volume SUSPEND it rather than being activity:
   // those are held gestures, and a reader holding the scrubber to find a line
   // should not have the discs disappear under their finger because the gesture
-  // outlasted five seconds. The reference keys its own timer on
+  // outlasted the count. The reference keys its own timer on
   // `(lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging)` and
   // refuses to count those two (NowPlayingScreen.kt:1119-1124).
   void _startLyricsIdle() {
     _cancelLyricsIdle();
-    if (!_isLyricsOpen || !_controlsShown) return;
-    if (_isScrubbing || _isVolumeDragging) return;
+    if (!_mayHideLyrics || !_controlsShown) return;
+    if (_fingers > 0 || _isScrubbing || _isVolumeDragging) return;
     final provider = Provider.of<MusicProvider>(context, listen: false);
     _idleTrackId = provider.currentTrack?.id ?? widget.track.id;
-    _lyricsIdleTimer = Timer(_kLyricsIdleTimeout, () {
-      if (!mounted || !_isLyricsOpen) return;
+    final after = LyricsHiding.instance.after;
+    if (after == null) return;
+    _lyricsIdleTimer = Timer(after, () {
+      if (!mounted || !_mayHideLyrics) return;
       _setControlsShown(false);
     });
+  }
+
+  /// Only the lyrics give anything up, and never while the song is paused, a
+  /// screen reader is on or something is over the player.
+  bool get _mayHideLyrics =>
+      _isLyricsOpen && _sounding && !_talkBack && !_covered;
+
+  /// After any of those changed: everything back, or the count from the start.
+  void _syncLyricsHide() {
+    if (_mayHideLyrics) {
+      _startLyricsIdle();
+      return;
+    }
+    _cancelLyricsIdle();
+    if (_isLyricsOpen) _setControlsShown(true);
   }
 
   /// Stops the countdown. Does NOT reveal anything: it is called on the way out
@@ -769,6 +876,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         final palette = data.palette;
         final accentColor =
             ColorUtils.getVibrantAccent(palette, _defaultPrimaryColor);
+        // The washes below are painted in the accent, so anything drawn in it on
+        // top needs lifting off them (a red mark on a red cover vanishes).
+        final glyphAccent = ColorUtils.readableOn(
+            accentColor, ColorUtils.playerBackdrop(palette, accentColor));
         final backdropImage = _backdropProviderFor(currentTrack);
         final isPlaying = data.isPlaying;
         final mq = MediaQuery.of(context);
@@ -828,10 +939,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         else
                           const ColoredBox(color: Color(0xFF101010)),
 
-                        // During a mix: the incoming song's wash, dissolving
-                        // in on the audio's own progress. Stays until the mix
-                        // ends so the handoff underneath is never visible.
-                        MixIncomingBackdrop(
+                        // During a mix, after the handoff: the outgoing song's
+                        // wash, fading away over ~4 s on the audio's own
+                        // progress. Stays until the mix ends.
+                        MixOutgoingBackdrop(
                           state: musicProvider.transitionState,
                           trackFor: musicProvider.windowedTrack,
                         ),
@@ -894,8 +1005,8 @@ child: Transform.scale(
               Positioned.fill(
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(begin: accentColor, end: accentColor),
-                  duration: const Duration(milliseconds: 800),
-                  curve: Curves.easeOutCubic,
+                  duration: Motion.colour,
+                  curve: Motion.standard,
                   builder: (context, color, child) {
                     final dynColor = color ?? accentColor;
                     return Stack(
@@ -982,20 +1093,24 @@ child: Transform.scale(
               // timer could never fire while words scroll by themselves.
               Listener(
                 behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) => _pokeLyricsIdle(),
+                // A finger that stays down is holding something: a slider,
+                // the lyrics, the whole sheet. The count waits for the lift.
+                onPointerDown: (_) {
+                  _fingers++;
+                  _cancelLyricsIdle();
+                },
+                onPointerUp: (_) => _liftFinger(),
+                onPointerCancel: (_) => _liftFinger(),
                   child: NotificationListener<ScrollNotification>(
                     onNotification: (n) {
                       if (n is ScrollUpdateNotification &&
                           n.dragDetails != null) {
                         _pokeLyricsIdle();
                       }
-                      // Deck collapse routing: the queue page follows its
-                      // list, the lyrics screen its body. The tracker admits
-                      // only finger-phase gestures (see its docs) and reports
+                      // Deck collapse routing: the lyrics screen follows its
+                      // body; nothing else hides. The tracker admits only
+                      // finger-phase gestures (see its docs) and reports
                       // through the single setState gate below.
-                      if (_currentTab == 3) {
-                        return _queueCollapse.handle(n, _onDeckCollapse);
-                      }
                       // Vertical only: the pager's own horizontal drag is a
                       // scroll too, and its pixels are not reading-on.
                       if (_isLyricsOpen && n.metrics.axis == Axis.vertical) {
@@ -1027,7 +1142,6 @@ child: Transform.scale(
                         // across a page change is what made a queue the
                         // listener had scrolled down come back with the deck
                         // already hidden and no way to tell why.
-                        _queueCollapse.reset();
                         _lyricsCollapse.reset();
                         setState(() {
                           _applyControlsShown(true);
@@ -1074,7 +1188,7 @@ child: Transform.scale(
                                   context,
                                   currentTrack,
                                   musicProvider,
-                                  accentColor,
+                                  glyphAccent,
                                   isPlaying,
                                   heroH,
                                 ),
@@ -1158,7 +1272,7 @@ child: Transform.scale(
                   _buildPlayerDeck(
                     context,
                     musicProvider,
-                    accentColor,
+                    glyphAccent,
                     isPlaying,
                     currentTrack,
                   ),
@@ -1208,6 +1322,63 @@ child: Transform.scale(
     );
   }
 
+  // ── Lyric panel (built once per change of its inputs) ───────────────────
+
+  Widget? _lyricsPanelWidget;
+  Object? _lyricsPanelInputs;
+
+  /// The lyric panel, built once per change of what it is built from.
+  ///
+  /// The morph's builder runs every tick of the 420ms collapse and the 200ms
+  /// fade. Constructing a LyricsScreen inside it handed the panel a fresh widget
+  /// on every one of them, so the whole lyric list rebuilt per frame even while
+  /// the panel was still offstage. Only the track, the discs (which arrive when
+  /// the fade lands and leave on close), the lower-half tap and the host's
+  /// minimize callback ever change what it shows, so the same widget is handed
+  /// back until one of them does and the framework skips its subtree.
+  ///
+  /// The callbacks are this State's own methods and notifiers, which never
+  /// change, so they are not part of the key.
+  Widget _lyricsPanel({
+    required String trackId,
+    required bool discsVisible,
+    required bool lowerHalfTap,
+  }) {
+    final inputs = (trackId, discsVisible, lowerHalfTap, widget.onMinimize);
+    if (_lyricsPanelWidget != null && _lyricsPanelInputs == inputs) {
+      return _lyricsPanelWidget!;
+    }
+    _lyricsPanelInputs = inputs;
+    return _lyricsPanelWidget = LowerHalfTap(
+      // A tap on the words brings the controls back when they are away. Raw
+      // pointer events, so it never competes with a lyric row's seek or the
+      // list's drag.
+      anywhere: true,
+      enabled: lowerHalfTap,
+      onTap: () => _setControlsShown(true),
+      child: LyricsScreen(
+        onMinimize: widget.onMinimize,
+        onReturnToAlbum: _closeLyrics,
+        onTabTap: _navigateToTab,
+        isEmbedded: true,
+        showHeader: false,
+        // Deck below owns seek/volume: one set only.
+        showBottomScrubber: false,
+        // The ONE clock, shared with the seek-bar strip.
+        clock: _lyricClock,
+        // The discs belong to the controls: they arrive with the deck and leave
+        // with it, on this one decision.
+        discsVisible: discsVisible,
+        // The caption under the lyric says what the panel is doing to the words.
+        onTransformStatusChanged: (status) => _transformStatus.value = status,
+        onDisplayLinesChanged: (lines) => _displayLines.value = lines,
+        // Ties the transform to this track, so a slow answer cannot land under
+        // the next song.
+        trackKey: trackId,
+      ),
+    );
+  }
+
   // ── Page 1: Main Player (BitChord Hero Full Bleed Artwork & Compact Controls) ─
 
   Widget _buildMainPlayerPage(
@@ -1221,10 +1392,92 @@ child: Transform.scale(
     final mq = MediaQuery.of(context);
     final statusBarHeight = mq.padding.top;
     final isLiked = musicProvider.isSongLiked(currentTrack.id);
+    _heroArtAspect.watch(
+        currentTrack.albumArtUrl, () => _heroArtProvider(currentTrack));
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final totalW = constraints.maxWidth;
+
+        // Built once per build of this page, NOT once per tick of the morph. The
+        // artwork's own subtree never changes while it flies; only the window it
+        // is seen through does.
+        final heroStack = Stack(
+          fit: StackFit.expand,
+          children: [
+            SizedBox.expand(
+              // The cover before stays until this one can be drawn, under the
+              // one MixOutgoingArt fades away after a mix's handoff. The next
+              // song's is read in good time, so the wait is seldom needed.
+              child: ArtAhead<NextSong>(
+                next: musicProvider.nextSong,
+                identity: (next) => next.track.albumArtUrl,
+                providers: (next) => _artProviders(next.track),
+                child: ArtHold<Track>(
+                  value: currentTrack,
+                  identity: currentTrack.albumArtUrl,
+                  providers: _artProviders,
+                  builder: (context, shown, skip) => _buildAlbumArtImage(
+                    shown,
+                    // One decode for the whole flight. Another size is another
+                    // ImageCache key: a second decode on an animated frame, and
+                    // the placeholder until it lands. That costs more than
+                    // resampling 800px into a 46dp box.
+                    cacheSize: AppImageCache.heroMemCache,
+                    skip: skip,
+                  ),
+                ),
+              ),
+            ),
+            // During a mix, after the handoff: the outgoing artwork fading
+            // away over this one (see mix_overlays.dart).
+            MixOutgoingArt(
+              state: musicProvider.transitionState,
+              trackFor: musicProvider.windowedTrack,
+              buildArt: (incoming) => _buildAlbumArtImage(
+                incoming,
+                cacheSize: AppImageCache.heroMemCache,
+              ),
+            ),
+            // In-place animated motion canvas overlay
+            if (musicProvider.animatedCanvasEnabled)
+              Positioned.fill(
+                child: InPlaceCanvasPlayer(
+                  track: currentTrack,
+                  isPlaying: isPlaying,
+                ),
+              ),
+          ],
+        );
+        // Own repaint boundary. Without one this subtree is re-rasterised on
+        // every frame of the flight; with one, the artwork rasterises once and
+        // only the layer matrix changes. This is the single biggest win for the
+        // morph. The mask callback is static so that a tick hands the render
+        // object the SAME callback and it does not repaint the boundary.
+        // Past the first 5% the picture has hard edges, so no mask layer at all.
+        Widget heroArt(double t) => RepaintBoundary(
+              child: EdgeFadeMask(
+                faded: t < 0.05,
+                shaderCallback: _heroBottomMask,
+                child: heroStack,
+              ),
+            );
+        // A transform reproduces the flight only for a picture that is square or
+        // wider than the box it is cropped to (see MorphFixedLayout), and never
+        // for a canvas video, whose crop depends on the box it fills. The first
+        // picture, while its shape is not known yet, takes the layout that is right
+        // for any.
+        final canFixWindow = !musicProvider.animatedCanvasEnabled &&
+            MorphFixedLayout.canReproduce(Size(totalW, heroH));
+        final heroAspect = _heroArtAspect.aspect;
+        final canFixHero =
+            canFixWindow && MorphFixedLayout.canReproduceArt(heroAspect);
+        // The aspect is unknown again on every track change until the new
+        // picture's decode lands. That decides nothing: the hero keeps the path
+        // it is on rather than dropping to the layout path and back, which
+        // remounts its subtree twice. The very first picture has no path to
+        // keep, and _fixedHero starts on the layout one.
+        final keepHeroPath = canFixWindow && heroAspect == null;
 
         return AnimatedBuilder(
           // Both stages. The morph drives the artwork; the panel fade drives the
@@ -1234,6 +1487,13 @@ child: Transform.scale(
           builder: (context, _) {
             final t = _morphAnim.value;
             final fade = _panelFadeController.value;
+            // Only at rest: swapping the layout under a moving picture is a jump.
+            if (!_morphController.isAnimating &&
+                (t == 0.0 || t == 1.0) &&
+                !keepHeroPath) {
+              _fixedHero = canFixHero;
+            }
+            final fixedHero = _fixedHero;
 
             // The panel exists only once the artwork has LANDED. Not scaled up
             // from 0.96, not slid in from below: the morph is carried by the
@@ -1252,9 +1512,15 @@ child: Transform.scale(
                 // is offstage, its tickers are muted (so its lines drop off the
                 // clock and nothing schedules a frame for it), and it takes no
                 // touches.
-                if (_panelWarm)
-                  Positioned.fill(
-                    child: Offstage(
+                //
+                // Its slot in the Stack is there from the start, empty until
+                // then: a child that appears at the front of an unkeyed list
+                // moves every sibling one place along, and the framework
+                // answers by rebuilding the artwork under the one before it.
+                Positioned.fill(
+                    child: !_panelWarm
+                        ? const SizedBox.shrink()
+                        : Offstage(
                       offstage: !panelVisible,
                       child: TickerMode(
                         enabled: panelVisible,
@@ -1275,32 +1541,13 @@ child: Transform.scale(
                             // A tap in the lower half brings the controls back
                             // when they are away. Raw pointer events, so it never
                             // competes with a lyric row's seek or the list's drag.
-                            child: LowerHalfTap(
-                              enabled: _isLyricsOpen && !_controlsShown,
-                              onTap: () => _setControlsShown(true),
-                              child: LyricsScreen(
-                                onMinimize: widget.onMinimize,
-                                onReturnToAlbum: _closeLyrics,
-                                onTabTap: _navigateToTab,
-                                isEmbedded: true,
-                                showHeader: false,
-                                // Deck below owns seek/volume: one set only.
-                                showBottomScrubber: false,
-                                // The ONE clock, shared with the seek-bar strip.
-                                clock: _lyricClock,
-                                // The discs belong to the controls: they arrive
-                                // with the deck and leave with it, on this one
-                                // decision.
-                                discsVisible: fade >= 1.0 && _controlsShown,
-                                // The caption under the lyric says what the panel
-                                // is doing to the words.
-                                onTransformStatusChanged: (status) =>
-                                    _transformStatus.value = status,
-      onDisplayLinesChanged: (lines) => _displayLines.value = lines,
-                                // Ties the transform to this track, so a slow
-                                // answer cannot land under the next song.
-                                trackKey: currentTrack.id,
-                              ),
+                            // Built once per change of what it is built from, NOT
+                            // once per tick of the two animations above: see
+                            // _lyricsPanel.
+                            child: _lyricsPanel(
+                              trackId: currentTrack.id,
+                              discsVisible: fade >= 1.0 && _controlsShown,
+                              lowerHalfTap: _isLyricsOpen && !_controlsShown,
                             ),
                           ),
                         ),
@@ -1346,65 +1593,27 @@ child: Transform.scale(
                         HapticFeedback.lightImpact();
                         _toggleLyrics();
                       },
-                      child: ClipRRect(
                       // Radius ramp is part of the motion: the small end has to
                       // read as a rounded card, not a shrunken rectangle.
-                      borderRadius: BorderRadius.circular(
-                        lerpDouble(_kHeroStartRadius, 8.0, t)!,
-                      ),
-                      // Own repaint boundary. Without one this subtree is
-                      // re-rasterised on every frame of the flight; with one,
-                      // the artwork rasterises once and only the layer matrix
-                      // changes. This is the single biggest win for the morph.
-                      child: RepaintBoundary(
-                        child: ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          // Hoisted: building these gradients inside the
-                          // callback allocated two shader objects per frame
-                          // for the whole flight.
-                          shaderCallback: (bounds) => (t >= 0.05
-                                  ? _kOpaqueFade
-                                  : _kBottomFade)
-                              .createShader(bounds),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              SizedBox.expand(
-                                child: _buildAlbumArtImage(
-                                  currentTrack,
-                                  // Small once it is on its way to the pill:
-                                  // an 800px bitmap resampled into a 46dp box
-                                  // is pure waste for 380ms.
-                                  cacheSize: t > 0.5
-                                      ? AppImageCache.morphMemCache
-                                      : AppImageCache.heroMemCache,
-                                ),
+                      child: fixedHero
+                          // Laid out ONCE at its resting size and flown by a
+                          // transform (see MorphFixedLayout): the picture, the
+                          // mix art and the soft edge are never laid out, nor
+                          // their boundary repainted, while the window moves.
+                          ? MorphFixedLayout(
+                              t: t,
+                              startSize: Size(totalW, heroH),
+                              endSide: 46.0,
+                              cornerRadius:
+                                  lerpDouble(_kHeroStartRadius, 8.0, t)!,
+                              child: heroArt(t),
+                            )
+                          : ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                lerpDouble(_kHeroStartRadius, 8.0, t)!,
                               ),
-                              // During a mix: the incoming artwork dissolving
-                              // in over this one (see mix_overlays.dart).
-                              MixIncomingArt(
-                                state: musicProvider.transitionState,
-                                trackFor: musicProvider.windowedTrack,
-                                buildArt: (incoming) => _buildAlbumArtImage(
-                                  incoming,
-                                  cacheSize: t > 0.5
-                                      ? AppImageCache.morphMemCache
-                                      : AppImageCache.heroMemCache,
-                                ),
-                              ),
-                              // In-place animated motion canvas overlay
-                              if (musicProvider.animatedCanvasEnabled)
-                                Positioned.fill(
-                                  child: InPlaceCanvasPlayer(
-                                    track: currentTrack,
-                                    isPlaying: isPlaying,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                              child: heroArt(t),
+                            ),
                     ),
                   ),
                   ),
@@ -1436,46 +1645,11 @@ child: Transform.scale(
                         }
                       }
                     },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // The words change hands once, at the handoff of a mix (or
-                        // on a skip): see track_swap.dart.
-                        TrackTextSwap(
-                          identity: currentTrack.id,
-                          child: Text(
-                            currentTrack.trackName,
-                            style: AppFont.style(
-                              color: Colors.white,
-                              fontSize: lerpDouble(24.0, 15.0, t)!,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: lerpDouble(-0.3, 0.0, t)!,
-                              height: 1.15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        SizedBox(height: lerpDouble(3.0, 2.0, t)!),
-                        TrackTextSwap(
-                          identity: currentTrack.id,
-                          lag: 0.18,
-                          child: Text(
-                            currentTrack.artistName,
-                            style: AppFont.style(
-                              color: Colors.white.withValues(
-                                  alpha: lerpDouble(0.68, 0.65, t)!),
-                              fontSize: lerpDouble(17.0, 13.0, t)!,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: -0.1,
-                              height: 1.15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                    child: MorphTitleBlock(
+                      t: t,
+                      identity: currentTrack.id,
+                      title: currentTrack.trackName,
+                      artist: currentTrack.artistName,
                     ),
                   ),
                 ),
@@ -1493,42 +1667,65 @@ child: Transform.scale(
                 // the two coexist without a line being drawn through a disc.
                 // Favorite Star
                 Positioned(
-                  right: lerpDouble(76.0, 58.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
-                  child: _buildCircularGlassButton(
-                    icon: isLiked
-                        ? Icons.star_rounded
-                        : Icons.star_border_rounded,
-                    iconColor: isLiked ? accentColor : Colors.white,
-                    semanticLabel: 'Favorite',
-                    size: lerpDouble(42.0, 36.0, t)!,
-                    iconSize: lerpDouble(22.0, 19.0, t)!,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      musicProvider.toggleLike(currentTrack);
-                    },
+                  // Both buttons: 4dp of touch room around the disc, taken
+                  // back out of their position (scaled with it mid-flight).
+                  right: lerpDouble(76.0, 58.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
+                  // Built at 42 and scaled while it shrinks (see MorphButton): a
+                  // frame of the flight moves it, it does not lay it out again.
+                  child: Transform.scale(
+                    scale: MorphButton.scale(t),
+                    alignment: Alignment.topRight,
+                    child: _buildCircularGlassButton(
+                      icon: isLiked
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      iconColor: isLiked ? accentColor : Colors.white,
+                      // The star changes hands with the title when the new
+                      // song's differs; a tap on it changes it at once.
+                      exchange: (currentTrack.id, isLiked),
+                      semanticLabel: 'Favorite',
+                      size: MorphButton.size(t),
+                      iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        musicProvider.toggleLike(currentTrack);
+                      },
+                    ),
                   ),
                 ),
 
                 // Options Button
                 Positioned(
-                  right: lerpDouble(24.0, 14.0, t)!,
-                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)!,
-                  child: _buildCircularGlassButton(
-                    icon: Icons.more_horiz_rounded,
-                    iconColor: Colors.white,
-                    semanticLabel: 'Options',
-                    size: lerpDouble(42.0, 36.0, t)!,
-                    iconSize: lerpDouble(22.0, 19.0, t)!,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      GlassOptionsSheet.show(
-                        context,
-                        track: currentTrack,
-                        accentColor: accentColor,
-                        origin: SongSheetOrigin.nowPlaying,
-                      );
-                    },
+                  right: lerpDouble(24.0, 14.0, t)! - 4 * MorphButton.scale(t),
+                  top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, t)! -
+                      4 * MorphButton.scale(t),
+                  child: Transform.scale(
+                    scale: MorphButton.scale(t),
+                    alignment: Alignment.topRight,
+                    child: _buildCircularGlassButton(
+                      icon: Icons.more_horiz_rounded,
+                      iconColor: Colors.white,
+                      semanticLabel: 'Options',
+                      size: MorphButton.size(t),
+                      iconSize: MorphButton.iconSize(t),
+                      hitSlop: 4,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        GlassOptionsSheet.show(
+                          context,
+                          track: currentTrack,
+                          // The sheet tints itself from the cover's own
+                          // accent, not the one lifted for this backdrop.
+                          accentColor: ColorUtils.getVibrantAccent(
+                              musicProvider.paletteGenerator,
+                              _defaultPrimaryColor),
+                          origin: SongSheetOrigin.nowPlaying,
+                        );
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -1565,22 +1762,35 @@ child: Transform.scale(
         // lookup still running).
         return ValueListenableBuilder<LyricTransformStatus>(
           valueListenable: _transformStatus,
-          builder: (context, transform, _) => LyricCaptionText(
-            data: LyricCaption.resolve(
+          builder: (context, transform, _) {
+            final data = LyricCaption.resolve(
               transform: transform,
               hasLyrics: hasLyrics,
               source: hasLyrics ? musicProv.lyricsSourceName : null,
-              loading: musicProv.isLoadingLyrics,
-            ),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              // The live switcher, not the settings list: tapping the caption is
-              // asking "show me this song's words from somewhere else", which is
-              // a request about this track rather than a standing preference
-              // about the app.
-              LyricProvidersSheet.showLive(context);
-            },
-          ),
+              // Not looked for yet is not "none found".
+              loading: musicProv.isLoadingLyrics || !musicProv.lyricsAnswered,
+            );
+            // While the words are being looked up the panel's skeleton says so;
+            // a second notice crammed under it says nothing more. The line
+            // keeps its room, so nothing moves when the source arrives.
+            final searching = data.kind == LyricCaptionKind.loading;
+            return AnimatedOpacity(
+              opacity: searching ? 0 : 1,
+              duration: Motion.resolve(context, Motion.normal),
+              curve: Motion.standard,
+              child: LyricCaptionText(
+                data: data,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  // The live switcher, not the settings list: tapping the
+                  // caption is asking "show me this song's words from somewhere
+                  // else", which is a request about this track rather than a
+                  // standing preference about the app.
+                  LyricProvidersSheet.showLive(context);
+                },
+              ),
+            );
+          },
         );
       },
     );
@@ -1607,6 +1817,7 @@ child: Transform.scale(
           introPhrase: _lyricsIntroPhrases[phraseIndex],
           isLoading: musicProv.isLoadingLyrics,
           hasLyrics: musicProv.hasSyncedLyrics,
+          asked: musicProv.lyricsAnswered,
           positionOverrideMs: _draggedPositionSec != null
               ? _draggedPositionSec!.toInt() * 1000
               : null,
@@ -1635,7 +1846,18 @@ child: Transform.scale(
       stream: provider.positionStream,
       initialData: provider.position,
       builder: (context, snapshot) {
-        final pos = snapshot.data ?? provider.position;
+        final trackId = provider.currentTrack?.id;
+        final handover = provider.sessionHandover.value;
+        final handedOver = handover != null && handover.toId == trackId;
+        // When a transition moves on, the stream's last value is still the old
+        // song's: under the new song's length it would be a place in neither.
+        if (trackId != _scrubTrackId) {
+          _scrubTrackId = trackId;
+          _scrubStale = handedOver ? snapshot.data : null;
+        }
+        final pos = identical(snapshot.data, _scrubStale)
+            ? provider.position
+            : (snapshot.data ?? provider.position);
         final dur = provider.duration;
         final double maxSec =
             dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
@@ -1659,9 +1881,15 @@ child: Transform.scale(
               ui: provider.transitionState,
               totalMs: dur.inMilliseconds,
               mixColor: accentColor ?? Theme.of(context).colorScheme.primary,
+              handover: provider.sessionHandover,
+              trackId: trackId,
+              fraction: fraction,
+              dragging: _isScrubbing,
+              seeks: provider.seekEvents,
               builder: (context, zone) => JumpSmoother(
               value: fraction,
-              enabled: !_isScrubbing,
+              // A baton pass is the bar's movement while it runs.
+              enabled: !_isScrubbing && zone.baton == null,
               builder: (context, smoothed) => ThinSlider(
               zone: zone,
               value: smoothed,
@@ -1682,6 +1910,7 @@ child: Transform.scale(
                   _draggedPositionSec = val * maxSec;
                 });
               },
+              onSpeedChanged: (speed) => setState(() => _seekSpeed = speed),
               onValueChangeFinished: () {
                 final targetSec = _draggedPositionSec;
                 if (targetSec != null) {
@@ -1702,26 +1931,67 @@ child: Transform.scale(
               offset: const Offset(0, -9.0),
               child: Stack(
                 alignment: Alignment.center,
+                // The Mixing label's glow reaches a few dp past the line.
+                clipBehavior: Clip.none,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        _formatTime(_draggedPositionSec != null
-                            ? Duration(
-                                milliseconds: _draggedPositionSec!.toInt())
-                            : pos),
-                        style: _scrubberTimeStyle,
+                      // At a transition the old song's times leave before the
+                      // new one's arrive; any other change is immediate.
+                      ExchangeSwap(
+                        identity: handover?.serial,
+                        animate: handedOver && !_isScrubbing,
+                        child: Text(
+                          _formatTime(_draggedPositionSec != null
+                              ? Duration(
+                                  milliseconds: _draggedPositionSec!.toInt())
+                              : pos),
+                          style: _scrubberTimeStyle,
+                        ),
                       ),
-                      Text(
-                        '-${_formatTime(remaining)}',
-                        style: _scrubberTimeStyle,
+                      ExchangeSwap(
+                        identity: handover?.serial,
+                        animate: handedOver && !_isScrubbing,
+                        // No length yet, no time left to tell; its place
+                        // is kept.
+                        child: Visibility(
+                          visible: dur > Duration.zero,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Text(
+                            '-${_formatTime(remaining)}',
+                            style: _scrubberTimeStyle,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                   // Between the two times, where there is room: names a real
-                  // AutoMix while it runs, and takes no layout of its own.
-                  MixBadge(state: provider.transitionState),
+                  // mix while it runs, and takes no layout of its own. A
+                  // slowed drag has the place while it lasts.
+                  Positioned.fill(
+                    child: Visibility(
+                      visible: _seekSpeed == SeekSpeed.full,
+                      maintainState: true,
+                      child: MixLabel(
+                          state: provider.transitionState,
+                          style: _scrubberTimeStyle),
+                    ),
+                  ),
+                  AnimatedSwitcher(
+                    duration: Motion.resolve(context, Motion.fast),
+                    child: _seekSpeed.label == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            _seekSpeed.label!,
+                            key: ValueKey(_seekSpeed),
+                            maxLines: 1,
+                            style: _scrubberTimeStyle.copyWith(
+                                color: Colors.white.withValues(alpha: 0.9)),
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -1731,6 +2001,11 @@ child: Transform.scale(
     ),
     );
   }
+
+  /// The song the scrubber was last built for, and the position reading that
+  /// still belonged to the one before it.
+  String? _scrubTrackId;
+  Duration? _scrubStale;
 
   String? _backdropArtKey;
   ImageProvider? _backdropProvider;
@@ -1758,7 +2033,7 @@ child: Transform.scale(
         color: Colors.white.withValues(alpha: 0.55),
         fontSize: 12,
         fontWeight: FontWeight.w600,
-      );
+      ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
     }
     return _scrubberTimeStyleCache!;
   }
@@ -1785,30 +2060,42 @@ child: Transform.scale(
         ),
 
         // Play / Pause (Image 1: Large solid white icon directly on backdrop)
-        Semantics(
-          label: isPlaying ? 'Pause' : 'Play',
-          button: true,
-          child: JellyPress(
-            profile: JellyProfile.icon,
-            haptic: JellyHaptic.light,
-            onTap: () {
-              if (isPlaying) {
-                provider.pauseTrack();
-              } else {
-                provider.resumeTrack();
-              }
-            },
-            child: Container(
-              width: 72,
-              height: 72,
-              alignment: Alignment.center,
-              child: Icon(
-                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: Colors.white,
-                size: 58,
+        Selector<MusicProvider, bool>(
+          selector: (_, p) => !p.isPlaying && p.isLoadingTrack,
+          builder: (context, loading, _) {
+            // A song on its way counts as playing: a tap pauses it.
+            final sounding = isPlaying || loading;
+            return Semantics(
+              label: loading ? 'Loading' : (sounding ? 'Pause' : 'Play'),
+              button: true,
+              child: JellyPress(
+                profile: JellyProfile.icon,
+                haptic: JellyHaptic.light,
+                onTap: () {
+                  if (sounding) {
+                    provider.pauseTrack();
+                  } else {
+                    provider.resumeTrack();
+                  }
+                },
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  alignment: Alignment.center,
+                  child: LoadingGlyph(
+                    loading: loading,
+                    size: 58,
+                    color: Colors.white,
+                    child: Icon(
+                      sounding ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 58,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
 
         // Next track (Image 1: >>)
@@ -1929,10 +2216,18 @@ onDragStart: () {
   // queue controls (shuffle/repeat/autoplay) so the queue screen carries
   // exactly one pill. An AnimatedSwitcher cross-fades the pills on settle.
 
-  // Queue-list scroll drives the shared deck (BitChord collapsePlayerOnScroll
-  // parity): list scrolling down hides the deck, scrolling back up reveals
+  // Lyrics scroll drives the deck (BitChord collapsePlayerOnScroll parity):
+  // reading on hides it, unless Settings says not to; scrolling back reveals
   // it. State-gated so a fling settling produces no rebuild storm.
-  void _onDeckCollapse(bool hide) => _setControlsShown(!hide);
+  void _onDeckCollapse(bool hide) {
+    if (hide && (!LyricsHiding.instance.onScroll || !_mayHideLyrics)) return;
+    _setControlsShown(!hide);
+  }
+
+  void _liftFinger() {
+    if (_fingers > 0) _fingers--;
+    if (_fingers == 0) _startLyricsIdle();
+  }
 
   // Shared player deck (BitChord SlidingPlayerDeck parity): lyric line,
   // scrubber, transport, volume, mode pill, output - ONE block measured at
@@ -2162,7 +2457,6 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
       if (_pageController.hasClients) _pageController.jumpToPage(0);
       setState(() => _queueMorphOpen = false);
     }));
-    _queueCollapse.reset();
   }
 
   /// Lyrics -> queue closes the lyrics silently and leaves the artwork landed
@@ -2220,25 +2514,9 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                 child: ClipRRect(
                   borderRadius:
                       BorderRadius.circular(lerpDouble(0.0, 8.0, q)!),
-                  child: ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (bounds) {
-                      if (q >= 0.05) {
-                        return const LinearGradient(
-                          colors: [Colors.white, Colors.white],
-                        ).createShader(bounds);
-                      }
-                      return const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.white,
-                          Colors.white,
-                          Colors.transparent,
-                        ],
-                        stops: [0.0, 0.58, 1.0],
-                      ).createShader(bounds);
-                    },
+                  child: EdgeFadeMask(
+                    faded: q < 0.05,
+                    shaderCallback: _heroBottomMask,
                     child: SizedBox.expand(
                       child: _buildAlbumArtImage(
                       // This copy only ever lives in flight, and it only ever
@@ -2257,7 +2535,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               left: lerpDouble(24.0, 78.0, q)!,
               top: lerpDouble(heroH + 20.0, statusBarHeight + 34.0, q)!,
               width: lerpDouble(
-                  totalW - 48.0 - 104.0, totalW - 78.0 - 228.0, q)!,
+                  totalW - 48.0 - 104.0, totalW - 78.0 - 110.0, q)!,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -2349,6 +2627,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
               child: onQueuePage
                   ? LiquidGlassSegmented(
                       key: const ValueKey('controls'),
+                      flatWhileDocking: true,
                       segments: queueControlSegments(
                         shuffleActive: musicProvider.shuffleEnabled,
                         repeatActive:
@@ -2372,6 +2651,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
                     )
                   : LiquidGlassSegmented(
                       key: const ValueKey('tabs'),
+                      flatWhileDocking: true,
                       segments: [
                         GlassSegment(
                           semanticLabel: 'Film tab',
@@ -2456,7 +2736,12 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     required VoidCallback onTap,
     double size = 44,
     double iconSize = 24,
+    double hitSlop = 0,
+    (String, bool)? exchange,
   }) {
+    // Keyed by the song: another song's star is exchanged, only a tap morphs it.
+    final glyph = SwapIcon(icon,
+        key: ValueKey(exchange?.$1), color: iconColor, size: iconSize);
     return Semantics(
       label: semanticLabel,
       button: true,
@@ -2466,27 +2751,63 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
         profile: JellyProfile.circle,
         haptic: JellyHaptic.none,
         onTap: onTap,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: 0.6,
+        child: Padding(
+          padding: EdgeInsets.all(hitSlop),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.18),
+                width: 0.6,
+              ),
             ),
+            child: exchange == null
+                ? glyph
+                : Center(
+                    child: ExchangeSwap(
+                      identity: exchange,
+                      when: (old, now) {
+                        final a = old as (String, bool);
+                        final b = now as (String, bool);
+                        return a.$1 != b.$1 && a.$2 != b.$2;
+                      },
+                      child: glyph,
+                    ),
+                  ),
           ),
-          child: Icon(icon, color: iconColor, size: iconSize),
         ),
       ),
     );
+  }
+
+  /// What [_buildAlbumArtImage] draws [track] through at hero size, best first.
+  List<ImageProvider> _artProviders(Track track) {
+    final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
+    if (art.isEmpty) return const [];
+    if (!art.contains('://')) {
+      final f = File(art);
+      if (f.existsSync()) {
+        return [
+          ResizeImage.resizeIfNeeded(
+              AppImageCache.heroMemCache, null, FileImage(f))
+        ];
+      }
+    }
+    return [
+      for (final url in ImageQualityUtils.candidates(track.albumArtUrl))
+        FallbackNetworkImage.providerFor(url,
+            memCacheWidth: AppImageCache.heroMemCache),
+    ];
   }
 
   Widget _buildAlbumArtImage(
     Track track, {
     BoxFit fit = BoxFit.cover,
     int? cacheSize,
+    int skip = 0,
   }) {
     final art = ImageQualityUtils.getHighResArtwork(track.albumArtUrl);
     if (art.isEmpty) return _buildArtPlaceholder();
@@ -2500,8 +2821,10 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
     // The upgraded link, then the one the source gave, then the placeholder. Width
     // only: with a height as well a 16:9 thumbnail is squashed to a square before
     // the crop.
-    return FallbackNetworkImage.forUrl(
-      track.albumArtUrl,
+    // [skip] links are already known to fail: trying them again would put the
+    // placeholder up on the way to the one that works.
+    return FallbackNetworkImage(
+      urls: ImageQualityUtils.candidates(track.albumArtUrl).skip(skip).toList(),
       fit: fit,
       memCacheWidth: size,
       fadeInDuration: const Duration(milliseconds: 120),
@@ -2510,12 +2833,7 @@ if (_pageController.hasClients) _pageController.jumpToPage(1);
   }
 
   Widget _buildArtPlaceholder() {
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: Icon(Icons.music_note, color: Colors.white30, size: 48),
-      ),
-    );
+    return const ArtPlaceholder();
   }
 
   String _formatTime(Duration d) {

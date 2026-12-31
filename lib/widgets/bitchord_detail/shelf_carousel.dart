@@ -1,13 +1,16 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../../theme/app_font.dart';
 
 import '../../models/bitchord_page_models.dart';
+import '../../screens/shelf_grid_screen.dart';
 import '../../utils/app_image_cache.dart';
 import '../home_sections.dart' show PressableScale;
 import '../themed_album_detail_screen.dart';
 import '../themed_artist_detail_screen.dart';
 import '../themed_playlist_detail_screen.dart';
+import '../art_placeholder.dart';
+import '../fallback_network_image.dart';
 
 /// Horizontal carousel shelf for artist discography, featured playlists, and related artists
 /// matching BitChord DetailScreen.kt and Screenshots 4, 5, 6.
@@ -17,6 +20,9 @@ class ShelfCarousel extends StatelessWidget {
 
   /// More items than the row shows at a glance: a "Show all" grid.
   static const int showAllThreshold = 5;
+
+  static const double _cardWidth = 154;
+  static const double _gap = 14;
 
   const ShelfCarousel({
     super.key,
@@ -70,38 +76,29 @@ class ShelfCarousel extends StatelessWidget {
         ),
         SizedBox(
           height: 228,
-          child: ListView.separated(
+          // A fixed extent: the scroll position is arithmetic, with no card
+          // measured before it is needed.
+          child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 20.0),
+            // Each card carries the gap after it.
+            padding: const EdgeInsets.only(left: 20, right: 20 - _gap),
+            itemExtent: _cardWidth + _gap,
+            // Two cards ahead, so a flick finds their pictures on the way.
+            scrollCacheExtent: const ScrollCacheExtent.pixels((_cardWidth + _gap) * 2),
             itemCount: shelf.items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (context, index) {
-              final item = shelf.items[index];
-              return _ShelfCard(
-                item: item,
+            itemBuilder: (context, index) => Padding(
+              padding: const EdgeInsets.only(right: _gap),
+              child: _ShelfCardBody(
+                item: shelf.items[index],
+                width: _cardWidth,
                 artistNameHint: artistNameHint,
-              );
-            },
+              ),
+            ),
           ),
         ),
       ],
     );
-  }
-}
-
-class _ShelfCard extends StatelessWidget {
-  final DetailShelfItem item;
-  final String? artistNameHint;
-
-  const _ShelfCard({
-    required this.item,
-    this.artistNameHint,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _ShelfCardBody(item: item, width: 154.0, artistNameHint: artistNameHint);
   }
 }
 
@@ -144,6 +141,44 @@ void openDetailShelfItem(BuildContext context, DetailShelfItem item, {String? ar
         }
 }
 
+/// A release's cover at rest and arriving: a quiet square until the picture is
+/// there, and no fade when it is already in memory.
+///
+/// Every cover is read through the same provider at the same width, whatever
+/// size it is drawn at, so one shown twice is one request and one decode.
+class ShelfCover extends StatelessWidget {
+  const ShelfCover({super.key, required this.imageUrl, required this.side});
+
+  final String imageUrl;
+  final double side;
+
+  @override
+  Widget build(BuildContext context) {
+    const missing = ArtPlaceholder(icon: Icons.album_rounded);
+    // BitChord's 10dp corners, for all.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: side,
+        height: side,
+        color: Colors.white.withValues(alpha: 0.08),
+        child: imageUrl.isEmpty
+            ? missing
+            : Image(
+                // Width only: a height as well squashes a picture that is not
+                // square.
+                image: FallbackNetworkImage.providerFor(imageUrl,
+                    memCacheWidth: AppImageCache.cardMemCache),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                frameBuilder: fadeInFrame,
+                errorBuilder: (_, __, ___) => missing,
+              ),
+      ),
+    );
+  }
+}
+
 class _ShelfCardBody extends StatelessWidget {
   final DetailShelfItem item;
   final double width;
@@ -161,32 +196,7 @@ class _ShelfCardBody extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Artwork / Thumbnail (Squircle for all, matching BitChord's 10dp radius)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                width: cardWidth,
-                height: cardWidth,
-                color: Colors.white.withValues(alpha: 0.08),
-                child: item.imageUrl.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: item.imageUrl,
-                        memCacheWidth: AppImageCache.cardMemCache,
-                        memCacheHeight: AppImageCache.cardMemCache,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => const Icon(
-                          Icons.album_rounded,
-                          color: Colors.white38,
-                          size: 40,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.album_rounded,
-                        color: Colors.white38,
-                        size: 40,
-                      ),
-              ),
-            ),
+            ShelfCover(imageUrl: item.imageUrl, side: cardWidth),
             const SizedBox(height: 8),
             // Title
             Text(
@@ -213,53 +223,6 @@ class _ShelfCardBody extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Every item of a shelf as a two-column grid ("Show all").
-class ShelfGridScreen extends StatelessWidget {
-  final DetailShelf shelf;
-  final String? artistNameHint;
-
-  const ShelfGridScreen({super.key, required this.shelf, this.artistNameHint});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF121212),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        title: Text(
-          shelf.title,
-          style: AppFont.style(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
-        ),
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          const gutter = 20.0;
-          const gap = 14.0;
-          final cardW = (constraints.maxWidth - gutter * 2 - gap) / 2;
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(gutter, 8, gutter, 120),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: gap,
-              mainAxisSpacing: 18,
-              // Square art + 8 gap + two caption lines.
-              childAspectRatio: cardW / (cardW + 56),
-            ),
-            itemCount: shelf.items.length,
-            itemBuilder: (context, i) => _ShelfCardBody(
-              item: shelf.items[i],
-              width: cardW,
-              artistNameHint: artistNameHint,
-            ),
-          );
-        },
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../utils/album_match.dart';
 import '../models/track.dart';
 import 'innertube/innertube_service.dart';
 
@@ -48,6 +49,8 @@ class CanvasResolutionService {
   @visibleForTesting
   Future<({String? url, bool transient})> Function(Track track)? debugResolver;
   @visibleForTesting
+  InnerTubeService? debugInnerTube;
+  @visibleForTesting
   bool debugAllowInTests = false;
   @visibleForTesting
   DateTime Function() debugNow = DateTime.now;
@@ -58,6 +61,7 @@ class CanvasResolutionService {
     _inFlight.clear();
     _failedAt.clear();
     debugResolver = null;
+    debugInnerTube = null;
     debugAllowInTests = false;
     debugNow = DateTime.now;
   }
@@ -226,8 +230,9 @@ class CanvasResolutionService {
     if (track.trackName.isNotEmpty) {
       try {
         final query = '${track.trackName} ${track.artistName} Official Video'.trim();
-        final videoResults = await InnerTubeService.instance
-            .searchVideos(query, limit: 6)
+        final videoResults = await (debugInnerTube ?? InnerTubeService.instance)
+            // Strict: a failed search must not read as "no video exists".
+            .searchVideos(query, limit: 6, strict: true)
             .timeout(const Duration(seconds: 4));
         if (videoResults.isNotEmpty) {
           // Score candidates to prioritize official artist/label videos
@@ -1023,15 +1028,13 @@ class CanvasResolutionService {
     final items = albumsObj?['items'] as List<dynamic>?;
     if (items == null || items.isEmpty) return null;
 
-    final normAlbum = _normalizeForMatch(albumName);
     for (final item in items) {
       if (item is! Map<String, dynamic>) continue;
-      final title = item['title'] as String? ?? '';
-      final normTitle = _normalizeForMatch(title);
-      if (normTitle.isEmpty) continue;
-      if (normTitle != normAlbum &&
-          !normTitle.contains(normAlbum) &&
-          !normAlbum.contains(normTitle)) {
+      final artists = [
+        for (final a in item['artists'] as List<dynamic>? ?? const [])
+          if (a is Map<String, dynamic>) a['name']?.toString() ?? '',
+      ].join(', ');
+      if (!isSameRelease(item['title'] as String? ?? '', artists, albumName, artistName)) {
         continue;
       }
 
@@ -1072,18 +1075,13 @@ class CanvasResolutionService {
     final albums = json['results']?['albums']?['data'] as List<dynamic>?;
     if (albums == null || albums.isEmpty) return null;
 
-    final normAlbum = _normalizeForMatch(albumName);
     for (final record in albums) {
       if (record is! Map<String, dynamic>) continue;
       final attrs = record['attributes'] as Map<String, dynamic>?;
       if (attrs == null) continue;
 
-      final name = attrs['name'] as String? ?? '';
-      final normName = _normalizeForMatch(name);
-      if (normName.isEmpty) continue;
-      if (normName != normAlbum &&
-          !normName.contains(normAlbum) &&
-          !normAlbum.contains(normName)) {
+      if (!isSameRelease(attrs['name'] as String? ?? '', attrs['artistName'] as String? ?? '',
+          albumName, artistName)) {
         continue;
       }
 

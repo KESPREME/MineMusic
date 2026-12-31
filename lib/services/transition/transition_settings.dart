@@ -21,6 +21,51 @@ enum TransitionStyle {
   automix,
 }
 
+/// How long an AutoMix overlap lasts: [bars] of the outgoing song's grid (a phrase of it) when the
+/// grid is trusted, seconds when it is not. Apple's mixes run 19-21 s and more, so these are long:
+/// the incoming song is audible well before the title switches at the middle.
+///
+///   quick     4 bars (16 beats), about  8 s at 120 BPM; rails 6-10 s
+///   balanced  8 bars (32 beats), about 16 s at 120 BPM; rails 12-24 s (the default)
+///   long      16 bars (64 beats), about 32 s at 120 BPM; rails 20-40 s - only when both
+///             songs are instrumental enough at the join and in near keys, else it is balanced
+///
+/// The rails (minMs..maxMs) keep an extreme tempo honest: a length whose bars run past its rail
+/// does not fit and the planner steps down to the next shorter one (see
+/// TransitionPlanner.placeMix); one that runs under it gets extra whole bars. With no grid the
+/// overlap is the middle of the rails ([gridlessMs]).
+enum MixLength {
+  quick(bars: 4, minMs: 6000, maxMs: 10000),
+  balanced(bars: 8, minMs: 12000, maxMs: 24000),
+  long(bars: 16, minMs: 20000, maxMs: 40000);
+
+  const MixLength({
+    required this.bars,
+    required this.minMs,
+    required this.maxMs,
+  });
+
+  /// The overlap, in bars of the outgoing song, when its grid is trusted.
+  final int bars;
+
+  /// The same in beats (4/4).
+  int get beats => bars * 4;
+
+  /// The shortest and the longest the overlap may run, ms.
+  final int minMs;
+  final int maxMs;
+
+  /// The overlap with no grid, ms: the middle of the rails (Quick 8 s, Balanced 18 s, Long 30 s).
+  int get gridlessMs => (minMs + maxMs) ~/ 2;
+
+  /// The next shorter length, null for [quick] (nothing is mixed shorter than Quick).
+  MixLength? get stepDown => switch (this) {
+        MixLength.quick => null,
+        MixLength.balanced => MixLength.quick,
+        MixLength.long => MixLength.balanced,
+      };
+}
+
 class TransitionSettings extends ChangeNotifier {
   TransitionSettings({SharedPreferences? preferences}) : _prefs = preferences;
 
@@ -74,11 +119,10 @@ class TransitionSettings extends ChangeNotifier {
   /// other.
   bool get crossfadeAlbums => _crossfadeAlbums;
 
-  /// AutoMix only: speed the incoming song by a few percent (never more than
-  /// 4 %) so its tempo matches the outgoing one's, and start both on a bar line.
-  /// This is what AutoMix IS in Apple Music, so it is on; without it AutoMix can
-  /// only place a fade well and align bars when two songs already agree to 1 %.
-  /// Still a judgement call on analysis, hence the beta label.
+  /// AutoMix only: both songs meet on one gliding tempo (up to about 16 % apart)
+  /// and start on a bar line. This is what AutoMix IS in Apple Music, so it is
+  /// on; without it AutoMix can only place a fade well and align bars when two
+  /// songs already agree to 1 %.
   bool get matchTempo => _matchTempo;
 
   /// The one-time hint in the queue ("Blend your songs") has been dealt with:

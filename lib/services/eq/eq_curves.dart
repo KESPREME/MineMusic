@@ -143,18 +143,6 @@ List<double> effectiveLevels(
   ];
 }
 
-/// "60 Hz", "3.6 kHz", "14 kHz".
-String formatHz(double hz) {
-  if (hz >= 1000) {
-    final k = hz / 1000;
-    final s = k >= 10 || k == k.roundToDouble()
-        ? k.round().toString()
-        : k.toStringAsFixed(1);
-    return '$s kHz';
-  }
-  return '${hz.round()} Hz';
-}
-
 /// The compact axis label: "60", "3.6k", "14k".
 String formatHzShort(double hz) {
   if (hz >= 1000) {

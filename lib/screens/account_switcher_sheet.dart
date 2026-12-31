@@ -11,6 +11,7 @@ import '../services/auth_models.dart';
 import '../services/auth_service.dart';
 import '../widgets/themed_settings_screen.dart';
 import 'login_screen.dart';
+import '../widgets/art_placeholder.dart';
 
 /// The account quick-switch, opened from the header avatar.
 ///
@@ -101,7 +102,6 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                   _GroupLabel(account),
                   for (final profile in _rowsOf(account))
                     _ProfileRow(
-                      accountId: account.accountId,
                       profile: profile,
                       avatarUrl: profile.avatarUrl ??
                           (account.activeProfile?.profileId == profile.profileId
@@ -247,7 +247,6 @@ class _GroupLabel extends StatelessWidget {
 
 class _ProfileRow extends StatelessWidget {
   const _ProfileRow({
-    required this.accountId,
     required this.profile,
     required this.avatarUrl,
     required this.selected,
@@ -255,7 +254,6 @@ class _ProfileRow extends StatelessWidget {
     required this.onTap,
   });
 
-  final String accountId;
   final YouTubeProfile profile;
   final String? avatarUrl;
   final bool selected;
@@ -339,7 +337,7 @@ class _Trailing extends StatelessWidget {
     return AnimatedScale(
       scale: selected ? 1 : 0,
       duration: Motion.normal,
-      curve: Motion.springCurve,
+      curve: Motion.standard,
       child: Icon(Icons.check_rounded, color: theme.colorScheme.primary, size: 22),
     );
   }
@@ -422,6 +420,7 @@ class _Avatar extends StatelessWidget {
         width: 40,
         height: 40,
         fit: BoxFit.cover,
+        frameBuilder: fadeInFrame,
         // Same glyph as the fallback, so a 404 and an absent URL look alike
         // instead of one reading as an error and the other as intent.
         errorBuilder: (context, error, stackTrace) => fallback,

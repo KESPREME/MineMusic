@@ -66,6 +66,14 @@ class FakeDownloader extends UpdateDownloader {
   Duration stepDelay = Duration.zero;
   Completer<void>? gate;
   int downloads = 0;
+  Completer<bool>? verification;
+  bool probing = false;
+
+  @override
+  Future<bool> isVerified(File file, ReleaseAsset asset) {
+    probing = true;
+    return verification?.future ?? super.isVerified(file, asset);
+  }
 
   @override
   Future<DownloadOutcome> download(
@@ -107,6 +115,28 @@ class FakeDownloader extends UpdateDownloader {
     final out = File(joinPath(dir, asset.name))..writeAsBytesSync(bytes);
     if (part.existsSync()) part.deleteSync();
     return DownloadOutcome.completed(out);
+  }
+}
+
+/// Hashing cannot be cancelled: the file is finished whatever happens.
+class _SlowVerify extends FakeDownloader {
+  _SlowVerify() : super(_apk);
+
+  final Completer<void> hashed = Completer<void>();
+
+  @override
+  Future<DownloadOutcome> download(
+    ReleaseAsset asset, {
+    required Directory dir,
+    void Function(DownloadProgress)? onProgress,
+    void Function()? onVerifying,
+    CancelToken? cancel,
+  }) async {
+    onVerifying?.call();
+    await hashed.future;
+    dir.createSync(recursive: true);
+    return DownloadOutcome.completed(
+        File(joinPath(dir, asset.name))..writeAsBytesSync(bytes));
   }
 }
 
@@ -188,6 +218,9 @@ void main() {
   late InstallResult installResult;
   late bool canInstall;
   late List<String> installerPaths;
+  late ApkVerdict verdict;
+  late int? free;
+  late StreamController<bool> online;
   late int appInfoCalls;
   final created = <UpdateService>[];
 
@@ -201,6 +234,9 @@ void main() {
     installResult = InstallResult.started;
     canInstall = false;
     installerPaths = [];
+    verdict = ApkVerdict.ok;
+    free = null;
+    online = StreamController<bool>.broadcast();
     appInfoCalls = 0;
     SharedPreferences.setMockInitialValues({});
   });
@@ -220,6 +256,7 @@ void main() {
     Future<AppInfo> Function()? appInfo,
     Future<Directory> Function()? dir,
     Duration interval = const Duration(hours: 6),
+    List<Duration> delays = const [],
   }) {
     final s = UpdateService(
       repository: repo,
@@ -236,8 +273,12 @@ void main() {
         return installResult;
       },
       canInstall: () async => canInstall,
+      checkApk: (_) async => verdict,
+      freeBytes: (_) async => free,
+      onlineChanges: () => online.stream,
       now: () => clock,
       minCheckInterval: interval,
+      reconnectDelays: delays,
     );
     created.add(s);
     return s;
@@ -520,13 +561,50 @@ void main() {
       expect(s.lastChecked, clock);
     });
 
-    test('304 with nothing cached is simply up to date', () async {
+    test('an ETag with no release beside it is not sent', () async {
       SharedPreferences.setMockInitialValues({'update_etag': '"old"'});
-      repo.next = const NotModified();
+      repo.next = Fetched(_rel(), '"new"');
       final s = make();
       await s.check();
-      expect(repo.requests.single.etag, '"old"');
+      expect(repo.requests.single.etag, isNull);
+      expect(s.status, UpdateStatus.available);
+    });
+
+    test('an older version put back on the phone is offered the update again', () async {
+      await available();
+      app = const AppInfo(versionName: '1.1.0', versionCode: 142, abis: ['arm64-v8a'], sdkInt: 34);
+      await make().initialize(); // the new version drops the cache, and its ETag
+      app = _installedInfo;
+      final old = make();
+      await old.check(force: true);
+      expect(repo.requests.last.etag, isNull);
+      expect(old.status, UpdateStatus.available);
+    });
+
+    test('a release still being uploaded is looked at again soon', () async {
+      repo.next = const Fetched(null, null, incomplete: true);
+      final s = make();
+      await s.check();
       expect(s.status, UpdateStatus.upToDate);
+      expect(s.lastChecked, clock);
+
+      clock = clock.add(const Duration(minutes: 10));
+      await s.check();
+      expect(repo.calls, 1);
+
+      clock = clock.add(const Duration(minutes: 11));
+      repo.next = Fetched(_rel(), '"e"');
+      await s.check();
+      expect(repo.calls, 2);
+      expect(s.status, UpdateStatus.available);
+    });
+
+    test('a release still being uploaded does not take away the one on offer', () async {
+      final s = await available();
+      repo.next = const Fetched(null, null, incomplete: true);
+      await s.check(force: true);
+      expect(s.status, UpdateStatus.available);
+      expect(s.release!.id, '1.1.0+142');
     });
 
     test('offline with nothing cached is a failure with a plain sentence', () async {
@@ -535,6 +613,7 @@ void main() {
       await s.check();
       expect(s.status, UpdateStatus.failed);
       expect(s.state.error, 'You appear to be offline.');
+      expect(s.state.problem, UpdateProblem.offline);
       expect(s.state.failedDuring, UpdateStatus.checking);
       expect(s.release, isNull);
       expect(s.hasUpdate, isFalse);
@@ -669,6 +748,18 @@ void main() {
         await s.check(force: true);
         expect(s.status, UpdateStatus.available);
       });
+
+      test('a forced check while up to date says why nothing was learned', () async {
+        app = const AppInfo(versionName: '1.1.0', versionCode: 142, abis: ['arm64-v8a'], sdkInt: 34);
+        repo.next = Fetched(_rel(), '"e"');
+        final s = make();
+        await s.check();
+        repo.next = RateLimited(clock.add(const Duration(minutes: 30)));
+        await s.check(force: true);
+        expect(s.status, UpdateStatus.upToDate);
+        expect(s.state.problem, UpdateProblem.rateLimited);
+        expect(s.state.error, contains('Try again in about 30 minutes.'));
+      });
     });
 
     group('minSdk', () {
@@ -723,6 +814,57 @@ void main() {
       expect(s.release, isNull);
     });
 
+    test('a manifest name cannot make a cache probe delete a file outside updates', () async {
+      updates.createSync();
+      final other = File(joinPath(root, 'other.apk'))..writeAsBytesSync([42]);
+      const asset = ReleaseAsset(
+        name: '../other.apk',
+        url: 'https://example.com/other.apk',
+        size: 10,
+      );
+      repo.next = Fetched(_rel().copyWith(asset: asset), null);
+      final s = make();
+      await s.check();
+      expect(s.release, isNull);
+      expect(other.readAsBytesSync(), [42]);
+    });
+
+    test('an APK without a checksum cannot be installed, even from cache', () async {
+      final r = _rel();
+      final asset = r.asset!.copyWith(sha256: '');
+      repo.next = Fetched(r.copyWith(asset: asset), '"missing"');
+      final s = make();
+      await s.initialize();
+      seedFile(asset.name, _apk);
+      await s.check();
+      expect(s.status, UpdateStatus.failed);
+      expect(s.state.failedDuring, UpdateStatus.checking);
+      expect(s.state.error, contains('checksum'));
+      await s.download();
+      expect(dl.downloads, 0);
+      expect(await s.install(), InstallResult.unavailable);
+
+      seedFile(asset.name, _apk);
+      final again = make();
+      await again.initialize();
+      expect(again.status, UpdateStatus.failed);
+      expect(again.downloadedPath, isNull);
+      repo.next = Fetched(r, '"complete"');
+      await again.check(force: true);
+      expect(repo.requests.last.etag, isNull);
+      expect(again.status, UpdateStatus.ready);
+    });
+
+    test('a changed digest on the same build invalidates the verified file', () async {
+      final s = await ready();
+      final changed = _rel().asset!.copyWith(sha256: 'a' * 64);
+      repo.next = Fetched(_rel().copyWith(asset: changed), '"e2"');
+      await s.check(force: true);
+      expect(s.status, UpdateStatus.available);
+      expect(s.downloadedPath, isNull);
+      expect(filesInUpdates(), isEmpty);
+    });
+
     test('when a verified file is already on disk the update is ready at once', () async {
       final s = make();
       await s.initialize();
@@ -760,6 +902,41 @@ void main() {
       expect(s.status, UpdateStatus.idle);
       expect(s.release, isNull);
       expect((await prefs()).getString('update_cached_release'), isNull);
+    });
+
+    test('a cached file finishing verification cannot restore the old channel', () async {
+      final s = make();
+      await s.initialize();
+      seedFile(_rel().asset!.name, _apk);
+      repo.next = Fetched(_rel(), '"e"');
+      dl.verification = Completer<bool>();
+      final checking = s.check();
+      await until(() => dl.probing);
+      await s.setChannel(UpdateChannel.beta);
+      dl.verification!.complete(true);
+      await checking;
+      expect(s.status, UpdateStatus.idle);
+      expect(s.release, isNull);
+      expect(s.downloadedPath, isNull);
+    });
+
+    test('a check cannot replace the release while download checks storage', () async {
+      final s = await available();
+      repo.next = Fetched(_rel(build: 200), null);
+      await Future.wait([s.download(), s.check(force: true)]);
+      expect(repo.calls, 1);
+      expect(s.release!.build, 142);
+      expect(s.status, UpdateStatus.ready);
+      expect(s.downloadedPath, endsWith(s.release!.asset!.name));
+    });
+
+    test('cancelling before the folder opens prevents a transfer', () async {
+      final s = await available();
+      final downloading = s.download();
+      s.cancel();
+      await downloading;
+      expect(dl.downloads, 0);
+      expect(s.status, UpdateStatus.available);
     });
 
     test('does nothing while a download is running', () async {
@@ -991,15 +1168,56 @@ void main() {
       await s.refreshAfterResume();
       expect(s.status, UpdateStatus.needsPermission);
 
-      // Back from settings having allowed it.
-      canInstall = true;
-      await s.refreshAfterResume();
-      expect(s.status, UpdateStatus.ready);
+      // An automatic check does not interfere with that.
+      final asked = repo.calls;
+      clock = clock.add(const Duration(days: 1));
+      await s.check();
+      expect(repo.calls, asked);
+      expect(s.status, UpdateStatus.needsPermission);
 
+      // Back from settings having allowed it: the install goes on by itself.
+      canInstall = true;
       installResult = InstallResult.started;
-      expect(await s.install(), InstallResult.started);
+      await s.refreshAfterResume();
       expect(s.status, UpdateStatus.installing);
       expect(installerPaths, hasLength(2));
+    });
+
+    test('the page and coordinator resuming together launch one installer', () async {
+      final s = await ready();
+      installResult = InstallResult.needsPermission;
+      await s.install();
+      installerPaths.clear();
+      canInstall = true;
+      installResult = InstallResult.started;
+      await Future.wait([s.refreshAfterResume(), s.refreshAfterResume()]);
+      expect(installerPaths, [s.downloadedPath]);
+      expect(s.status, UpdateStatus.installing);
+    });
+
+    test('install claims the file before a double tap or concurrent check', () async {
+      final s = await ready();
+      final first = s.install();
+      final again = s.install();
+      await s.check(force: true);
+      expect(await first, InstallResult.started);
+      expect(await again, InstallResult.unavailable);
+      expect(repo.calls, 1);
+      expect(installerPaths, [s.downloadedPath]);
+      expect(s.status, UpdateStatus.installing);
+    });
+
+    test('the channel and file stay together until the installer returns', () async {
+      final s = await ready();
+      await s.install();
+      await s.setChannel(UpdateChannel.beta);
+      expect(s.channel, UpdateChannel.stable);
+      expect(s.status, UpdateStatus.installing);
+      await s.refreshAfterResume();
+      await s.setChannel(UpdateChannel.beta);
+      expect(s.channel, UpdateChannel.beta);
+      expect(s.release, isNull);
+      expect(s.downloadedPath, isNull);
     });
 
     test('install() works straight from needsPermission too', () async {
@@ -1084,6 +1302,137 @@ void main() {
       final idle = make();
       await idle.refreshAfterResume();
       expect(idle.status, UpdateStatus.idle);
+    });
+  });
+
+  group('a dropped connection', () {
+    const dropped = DownloadFailed(kOfflineMessage,
+        problem: UpdateProblem.offline, transient: true);
+
+    Future<UpdateService> offered(List<Duration> delays) async {
+      repo.next = Fetched(_rel(), '"e"');
+      final s = make(delays: delays);
+      await s.check(force: true);
+      return s;
+    }
+
+    test('is picked up again by itself', () async {
+      final s = await offered(const [Duration(milliseconds: 40)]);
+      dl.forced = dropped;
+      final done = s.download();
+      await until(() => s.state.reconnecting);
+      expect(s.status, UpdateStatus.downloading);
+      expect(s.state.problem, UpdateProblem.offline);
+      expect(s.hasUpdate, isTrue);
+      dl.forced = null;
+      await done;
+      expect(dl.downloads, 2);
+      expect(s.status, UpdateStatus.ready);
+      expect(s.state.reconnecting, isFalse);
+      expect(s.state.problem, isNull);
+    });
+
+    test('is given up on in the end, and Resume still works', () async {
+      dl.steps = 0; // no byte ever arrives
+      final s = await offered(const [Duration(milliseconds: 5), Duration(milliseconds: 5)]);
+      dl.forced = dropped;
+      await s.download();
+      expect(dl.downloads, 3);
+      expect(s.status, UpdateStatus.failed);
+      expect(s.state.reconnecting, isFalse);
+      expect(s.state.error, kOfflineMessage);
+      dl.forced = null;
+      await s.download();
+      expect(s.status, UpdateStatus.ready);
+    });
+
+    test('does not wait once the phone is back online, or the app is opened again', () async {
+      final s = await offered(const [Duration(minutes: 5), Duration(minutes: 5)]);
+      dl.forced = dropped;
+      dl.steps = 0;
+      final done = s.download();
+      await until(() => s.state.reconnecting);
+      online.add(false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(dl.downloads, 1);
+      online.add(true);
+      await until(() => dl.downloads == 2 && s.state.reconnecting);
+      dl.forced = null;
+      await s.refreshAfterResume();
+      await done;
+      expect(s.status, UpdateStatus.ready);
+    });
+
+    test('can be cancelled while waiting', () async {
+      final s = await offered(const [Duration(minutes: 5)]);
+      dl.forced = dropped;
+      final done = s.download();
+      await until(() => s.state.reconnecting);
+      s.cancel();
+      expect(s.status, UpdateStatus.available);
+      expect(s.state.reconnecting, isFalse);
+      await done;
+      expect(s.status, UpdateStatus.available);
+      expect(dl.downloads, 1);
+    });
+
+    test('a failure that is not the network\'s is not retried', () async {
+      final s = await offered(const [Duration(milliseconds: 5)]);
+      dl.forced = const DownloadFailed('This update is no longer available.');
+      await s.download();
+      expect(dl.downloads, 1);
+      expect(s.status, UpdateStatus.failed);
+    });
+  });
+
+  group('before the installer opens', () {
+    test('too little storage stops the download before it starts', () async {
+      free = 1000;
+      final s = await available();
+      await s.download();
+      expect(dl.downloads, 0);
+      expect(s.status, UpdateStatus.failed);
+      expect(s.state.problem, UpdateProblem.noSpace);
+      expect(s.state.error, kNoSpaceMessage);
+      free = 1 << 30;
+      await s.download();
+      expect(s.status, UpdateStatus.ready);
+    });
+
+    test('a file signed with another key is refused with a reason', () async {
+      verdict = ApkVerdict.otherSigner;
+      final s = await available();
+      await s.download();
+      expect(s.status, UpdateStatus.failed);
+      expect(s.state.problem, UpdateProblem.incompatible);
+      expect(s.state.error, contains('different key'));
+      expect(filesInUpdates(), isEmpty);
+      expect(installerPaths, isEmpty);
+    });
+
+    test('a file Android cannot read counts as damaged', () async {
+      verdict = ApkVerdict.unreadable;
+      final s = await available();
+      await s.download();
+      expect(s.state.problem, UpdateProblem.corrupt);
+      expect(s.state.failedDuring, UpdateStatus.verifying);
+      verdict = ApkVerdict.ok;
+      await s.download();
+      expect(s.status, UpdateStatus.ready);
+    });
+
+    test('a file kept from an earlier run is asked about again', () async {
+      final s = await ready();
+      verdict = ApkVerdict.older;
+      expect(await s.install(), InstallResult.unavailable);
+      expect(installerPaths, isEmpty);
+      expect(s.state.problem, UpdateProblem.incompatible);
+    });
+
+    test('a host that cannot say leaves it to the installer', () async {
+      verdict = ApkVerdict.unknown;
+      final s = await ready();
+      expect(await s.install(), InstallResult.started);
     });
   });
 
@@ -1524,6 +1873,21 @@ void main() {
       expect(base.isBusy, isFalse);
       expect(const UpdateState(status: UpdateStatus.downloading).isBusy, isTrue);
     });
+  });
+
+  test('switching channel while a file is verified drops that download', () async {
+    final slow = _SlowVerify();
+    dl = slow;
+    final s = await available();
+    final running = s.download();
+    await until(() => s.status == UpdateStatus.verifying);
+
+    await s.setChannel(UpdateChannel.beta);
+    slow.hashed.complete();
+    await running;
+
+    expect(s.status, UpdateStatus.idle);
+    expect(s.downloadedPath, isNull);
   });
 }
 

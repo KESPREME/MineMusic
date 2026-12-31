@@ -199,9 +199,13 @@ void main() {
       );
       await tester.pump();
 
+      // Where the fade is headed; it is drawn as the text colour's alpha.
       double opacity() => tester
-          .widget<AnimatedOpacity>(find.byType(AnimatedOpacity))
-          .opacity;
+          .widget<TweenAnimationBuilder<double>>(
+              find.byKey(const ValueKey('lyric-strip-unavailable')))
+          .tween
+          .end!;
+      double drawn() => tester.widget<Text>(find.text('No lyrics found')).style!.color!.a;
 
       expect(opacity(), closeTo(0.55, 0.001));
       await tester.pump(const Duration(seconds: 4));
@@ -209,6 +213,8 @@ void main() {
       await tester.pump(const Duration(seconds: 2)); // the 5s hold ends
       expect(opacity(), 0.0, reason: 'then it fades out');
       await tester.pump(const Duration(milliseconds: 950));
+      expect(drawn(), 0.0);
+      expect(find.byType(Opacity), findsNothing, reason: 'no offscreen layer for a line of text');
     });
   });
 
@@ -321,6 +327,33 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(LyricLine), findsOneWidget);
     });
+  });
+
+  testWidgets('the two lines are never on screen at once', (tester) async {
+    clock.reset(1000);
+    await tester.pumpWidget(_host(lyrics: _lineSyncedLyric(), clock: clock));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    double shown(Element line) => line
+        .findAncestorWidgetOfExactType<FadeTransition>()!
+        .opacity
+        .value;
+
+    clock.reset(5000);
+    await tester.pump();
+    var both = 0;
+    for (var ms = 0; ms <= 360; ms += 8) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final lines = find.byType(LyricLine).evaluate().toList();
+      if (lines.length < 2) continue;
+      both++;
+      expect(lines.map(shown).reduce((a, b) => a < b ? a : b), 0.0,
+          reason: '${ms}ms: one of the two is not drawn');
+    }
+    expect(both, greaterThan(10), reason: 'the handover was watched');
+    expect(find.byType(LyricLine), findsOneWidget);
+    expect(shown(find.byType(LyricLine).evaluate().single), 1.0);
   });
 
   group('the strip cannot resize the deck', () {

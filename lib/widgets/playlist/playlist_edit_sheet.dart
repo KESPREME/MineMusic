@@ -12,12 +12,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../theme/app_font.dart';
 import '../../models/playlist.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../collection/collection_kit.dart';
 import '../home_sections.dart' show PressableScale;
+import '../sheet_safe_area.dart';
 import 'playlist_cover.dart';
 import 'playlist_cover_store.dart';
 
@@ -33,8 +35,9 @@ Future<Playlist?> showPlaylistEditSheet(
   String? initialName,
   CoverPicker? coverPicker,
 }) {
-  return showModalBottomSheet<Playlist>(
+  return showStackedSheet<Playlist>(
     context: context,
+    radius: 26,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
@@ -65,7 +68,18 @@ class _EditBody extends StatefulWidget {
 }
 
 class _EditBodyState extends State<_EditBody> {
-  late final TextEditingController _name = TextEditingController(text: widget.existing?.name ?? widget.initialName ?? '');
+  late final TextEditingController _name = TextEditingController.fromValue(_named());
+
+  /// A name offered is chosen, so that typing replaces it.
+  TextEditingValue _named() {
+    final text = widget.existing?.name ?? widget.initialName ?? '';
+    return TextEditingValue(
+      text: text,
+      selection: widget.initialName == null
+          ? const TextSelection.collapsed(offset: -1)
+          : TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+  }
   late final TextEditingController _desc = TextEditingController(text: widget.existing?.description ?? '');
   late String _image = widget.existing?.imageUrl ?? '';
   final List<String> _pickedThisSession = [];
@@ -132,6 +146,7 @@ class _EditBodyState extends State<_EditBody> {
                 label: 'Use cover ${i + 1}',
                 child: PressableScale(
                   onTap: () {
+                    HapticFeedback.selectionClick();
                     Navigator.pop(context);
                     setState(() => _image = covers[i]);
                   },
@@ -194,8 +209,7 @@ class _EditBodyState extends State<_EditBody> {
           borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.8),
         ),
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
             child: Column(
@@ -227,6 +241,7 @@ class _EditBodyState extends State<_EditBody> {
                 Semantics(
                   button: true,
                   label: 'Change image',
+                  onTap: _chooseCover,
                   excludeSemantics: true,
                   child: PressableScale(
                     onTap: _chooseCover,

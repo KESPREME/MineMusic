@@ -37,6 +37,7 @@ class WindowFiller<T, S> {
   /// [owner] is the id of the current track the run is for, and [currentOwner]
   /// reports the one that is current now. [upcoming] is evaluated when the run
   /// STARTS (not when it is requested), so it sees the queue as it is then.
+  /// [prepare] runs just before it, with no other run touching the window.
   Future<void> extend({
     required String owner,
     required String? Function() currentOwner,
@@ -45,6 +46,7 @@ class WindowFiller<T, S> {
     required Set<String?> Function() loaded,
     required Future<S?> Function(T track) resolve,
     required Future<void> Function(S source) append,
+    Future<void> Function()? prepare,
   }) {
     final run = ++_latest;
     final work = _tail.then(
@@ -57,6 +59,7 @@ class WindowFiller<T, S> {
         loaded: loaded,
         resolve: resolve,
         append: append,
+        prepare: prepare,
       ),
     );
     // The chain must survive a failed run; the caller still sees the failure.
@@ -73,8 +76,11 @@ class WindowFiller<T, S> {
     required Set<String?> Function() loaded,
     required Future<S?> Function(T track) resolve,
     required Future<void> Function(S source) append,
+    required Future<void> Function()? prepare,
   }) async {
     bool stale() => run != _latest || currentOwner() != owner;
+    if (stale()) return;
+    await prepare?.call();
     if (stale()) return;
 
     final pending = upcoming();

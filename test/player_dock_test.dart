@@ -39,6 +39,20 @@ void main() {
       expect(at((1 + kDockFadeLead) / 2).playerAlpha, closeTo(0.5, 1e-9));
     });
 
+    test('the player is drawn opaque for the last stretch, so it needs no layer of its own', () {
+      // 0.98 and over is a ghost of the page nobody can see; an opacity of 1 is
+      // free, anything under it is a full-screen offscreen pass.
+      expect(at(1 - 0.001).playerAlpha, 1.0);
+      expect(at(0.99).playerAlpha, 1.0);
+      expect(at(0.9).playerAlpha, lessThan(1.0));
+      var last = -1.0;
+      for (var i = 0; i <= 100; i++) {
+        final a = at(i / 100).playerAlpha;
+        expect(a, greaterThanOrEqualTo(last), reason: 'never fades back in at t=${i / 100}');
+        last = a;
+      }
+    });
+
     test('it never passes the cover and moves monotonically toward it', () {
       var lastTop = -double.infinity;
       for (var i = 100; i >= 0; i--) {

@@ -29,6 +29,77 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('pipeline'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
+  final bash = Platform.isWindows ? r'C:\Program Files\Git\bin\bash.exe' : 'bash';
+  test('rerunning publication leaves an already public release untouched', () async {
+    File('${tmp.path}/MineMusic-test.apk').writeAsBytesSync([1]);
+    File('${tmp.path}/update.json').writeAsStringSync('{}');
+    File('tool/release/publish.sh').copySync('${tmp.path}/publish.sh');
+    final result = await Process.run(bash, [
+      '-c',
+      r'''
+gh() {
+  echo "$1 $2" >> calls
+  [[ "$1 $2" == "release view" ]] || return 1
+  echo false
+}
+TAG=v1.2.0+105 NAME=1.2.0 BUILD=105 SHA=abc GITHUB_REPOSITORY=o/r
+source publish.sh .
+''',
+    ], workingDirectory: tmp.path);
+    expect(result.exitCode, 1, reason: '${result.stderr}');
+    expect(result.stdout, contains('already published'));
+    expect(File('${tmp.path}/calls').readAsLinesSync(), ['release view']);
+  }, skip: Platform.isWindows && !File(bash).existsSync());
+
+  for (final beta in [false, true]) {
+    for (final served in ['same', 'stale']) {
+      test('a ${beta ? 'beta' : 'stable'} release is checked as phones see it: $served file',
+          () async {
+        File('${tmp.path}/MineMusic-test.apk').writeAsBytesSync([1]);
+        File('${tmp.path}/update.json').writeAsStringSync(jsonEncode({
+          'build': 105,
+          'assets': [
+            {'url': 'https://x/MineMusic-test.apk', 'size': 1}
+          ],
+        }));
+        File('${tmp.path}/notes.md').writeAsStringSync('n');
+        File('tool/release/publish.sh').copySync('${tmp.path}/publish.sh');
+        final result = await Process.run(bash, [
+          '-c',
+          r'''
+gh() {
+  echo "$*" >> calls
+  case "$*" in
+    *isDraft*) return 1 ;;
+    *"--json assets"*) for f in MineMusic-test.apk update.json; do echo "$f $(stat -c %s $f)"; done ;;
+    api*) echo v1.2.0+105 ;;
+  esac
+}
+jq() {
+  case "$2" in
+    .build) grep -o '"build":[0-9]*' "$3" | cut -d: -f2 ;;
+    *) grep -q '"assets"' "$3" && echo "https://x/MineMusic-test.apk 1" ;;
+  esac
+}
+curl() {
+  if [ "$1" = -fsSIL ]; then echo "Content-Length: 1"; return; fi
+  if [ "$SERVED" = same ]; then cat update.json; else echo '{"build":104}'; fi
+}
+source publish.sh .
+''',
+        ], workingDirectory: tmp.path, environment: {
+          'TAG': 'v1.2.0+105', 'NAME': '1.2.0', 'BUILD': '105', 'SHA': 'abc',
+          'GITHUB_REPOSITORY': 'o/r', 'PRERELEASE': '$beta', 'SERVED': served,
+          'PUBLISH_WAIT': '0', 'GITHUB_STEP_SUMMARY': '',
+        });
+        expect(result.exitCode, served == 'same' ? 0 : 1,
+            reason: '${result.stdout}${result.stderr}');
+        final calls = File('${tmp.path}/calls').readAsStringSync();
+        expect(calls, contains(beta ? 'releases?per_page=10' : 'releases/latest'));
+      }, skip: Platform.isWindows && !File(bash).existsSync());
+    }
+  }
+
   test('what the release tool publishes is exactly what the app understands',
       () async {
     final apk = File('${tmp.path}/app-release.apk')

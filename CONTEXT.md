@@ -24,10 +24,29 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 
 ## CURRENT STATE (commit 7f6777a)
 
+### Album and artist pages, search (2026-12-30; goals: docs/GOALS.md, evidence: docs/research/)
+- **Opening.** `DetailPageLoader` + `RouteEntrance`: one load per page, applied once, after the page has
+  slid in; an answer for another load is dropped (generations). Colours (`artwork_palette_resolver`) and
+  the page JSON are worked out in background isolates; pages stay in memory for 10 min. Widget tests that
+  fake a successful InnerTube answer need `tester.runAsync`.
+- **First frame.** `DetailHeroPhoto` finds the tapped picture as it was DECODED (`cached_picture.dart`):
+  the size and the loader are part of the image cache's key. A new card size must be added to its lists.
+  Colours are `DetailPalette.neutral` until the picture is read, then ease (`DetailPaletteFade`, paint only).
+- **Header glass is painted** (`detail_glass.dart`); only the top bar is live. Its menu closes on system
+  Back (`_BackClosingMenu`): `lgw.GlassMenu` tells the navigator nothing.
+- **Swipe a row:** right is Play next, left is Add to queue.
+- **An album by name** (`utils/album_match.dart`): a song in a search result has no album id, so the
+  catalogue is asked for the album, matched on title AND artist. Never fill an album with a song search
+  unfiltered. The animated cover uses the same rule (`isSameRelease`; editions match, B-sides do not).
+- **Search is a page of the shell** (`search_stage.dart`). The overlay only fades it in and out; once
+  landed it moves, by GlobalKey, into the shell's navigator, so a page pushed by ANYONE covers it. Never
+  put a full-screen layer above that navigator that a pushed page must hide. Both looks do this.
+- Search has no browse or genre grid (the owner disliked it): recent searches, or one quiet line.
+
 ### Glass detail pages (plan: docs/PLAN-glass-detail-pages.md)
 - **Full bleed, ONE surface** (`bitchord_detail/immersive_header.dart`): album and artist use `ImmersiveHeader`.
-  `MergeBand`, `ArtworkFootFade`, `BitchordSliverAppBar` still exist (old tests pin them) but are NOT used
-  by these pages: the old stack's 88% fade + opaque `MergeBand` stripe WAS the dark band. The fade ends at
+  `MergeBand`, `ArtworkFootFade`, `BitchordSliverAppBar` were deleted:
+  the old stack's 88% fade + opaque `MergeBand` stripe WAS the dark band. The fade ends at
   alpha exactly 1.0 and ONE gradient runs `kImmersiveFootBleed` past the photo's last row.
   Never add a separate "foot" box under it: two abutting anti-aliased edges at the same fractional row
   cover only ~77% of the pixel and leak the photo (measured: a stray row of 112 between rows of 29).
@@ -67,8 +86,8 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 - Album page: framed sleeve (`releaseSleeveSize`), `releaseMetaLine` (no invented year), Play pill /
   shuffle / download (`ReleaseDownloadButton`), search + more in the top bar. Artist: 70dp Play disc,
   share (no subscribe: no write path), `LatestReleaseCard`, top songs <= 20, Show all > 5 items,
-  About + stats last. Widgets in `bitchord_detail/release_header.dart`; old `BitchordActionBar`,
-  `PlayPill` kept (tests pin them).
+  About + stats last. Widgets in `bitchord_detail/release_header.dart`; old `BitchordActionBar`
+  and `PlayPill` are deleted.
 - Fonts: every glass/common style is `AppFont.style(...)` (same signature as GoogleFonts.x). New
   code must use it, not `GoogleFonts.plusJakartaSans`. Default path is the bundled PJS, unchanged.
   Prefs `font_family` / `font_weight_delta` in ThemeProvider; families preload before applying;
@@ -134,12 +153,18 @@ lrc.red/LyricsPlus/Bini; `_SharedDocuments` fetches a shared TTML once; 100-entr
 start at once, answers consumed in PRIORITY order; word-synced accepted; line-synced HELD (prioritize ON = default, key
 `prioritize_syllable_sync_v2`; the old key was an accident, never read); plain text ranks last; 4s grace after the first hold,
 10s overall deadline; at the stop, already-settled answers are re-judged. Losers keep running and report late through
-`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Keyed PaxSenix
-Spotify/Musixmatch are listed but never raced without a key (`flutter_secure_storage`, `PaxSenixKeyStore`). Callbacks are
+`onResult` (that is how the sheet fills in); only a hung source is `onCancelled` at the deadline. Genius is lazy. Callbacks are
 PER LOOKUP (`LyricsRaceCallbacks`), replayed to a joiner of an in-flight lookup; dedup key = (track, onlyProvider).
-UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's. Musixmatch live token returned 403 from the dev IP: UNVERIFIED.
+UA is OUR OWN (`LyricsHttp.agent`) — deliberately not BitChord's.
 
-**Cache.** `LyricsCacheSchema` (v3) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
+**YouTube's two sources** (2026-12-30). YouTube Music asks `browse` as ANDROID_MUSIC first: only the phone client is served
+`timedLyricsData` (line cue ranges; some songs answer lines with NO cue range = plain), then the WEB_REMIX shelf. A line of note
+signs is a break, not text (`lyric_notes.dart`). Its place (below every word source, above KuGou/LRCLIB) is for timed answers;
+plain text is `plainIsLastResort` in the race: loses to any other plain answer and starts no grace. YouTube Transcript reads
+`player` (IOS) caption tracks: `get_transcript` answers 400 for every client. Person-written captions in the sung language only.
+Two sources were removed (owner's decision); their cache rows are dropped (cache v4) and the stored API key deleted once.
+
+**Cache.** `LyricsCacheSchema` (v4) creates AND upgrades the `timings` column (fresh installs used to cache nothing); v3 drops old
 rows. Read path = `decodeCachedLyrics` (1:1 with what was stored — `parseLrc` added a head entry and the positional timings were
 discarded). Disk only when TIMED; plain text is memory-only; prefetch never leaves an unsynced answer. `parseLrc` no longer
 invents word timings (LRCLIB/KuGou are line-synced); `parsePlainText` stamps 0.
@@ -152,7 +177,7 @@ track length (3s patience). Settings sheet re-runs the lookup on close if anythi
 **Sheets/back.** Live sheet stays on the PLAYER's navigator (a root-navigator sheet would open UNDER the player card, which the
 global overlay draws above the root navigator); it is a `DraggableScrollableSheet` (drag anywhere; pops once; snap-at-50% not
 BitChord's 25%). Back is `resolveShellBack` in `main.dart`: player routes close before the player. Settings sheet: root navigator,
-mini player hidden meanwhile, max 0.85 height, PaxSenix key dialog (opens empty). Edge-autoscroll Ticker KEPT (unverified that
+mini player hidden meanwhile, max 0.85 height. Edge-autoscroll Ticker KEPT (unverified that
 ReorderableListView's own reaches the ends).
 
 **Translate/romanize.** Port of LyricsTranslation.kt: real responses split by SENTENCE, markers come back as their own segments —
@@ -493,7 +518,8 @@ effect is not in the pipeline, which would hang init forever).
 10. **Section memory persists** (home_section_memory_v1 key) and is TTL-swept
    on load. clearHomeCache() also clears memory.
 11. **Stagger/hero/mini-player/nav are user-approved** — don't redesign without ask.
-12. **MY variant (material_you_*) is FROZEN** — 28 files untouched by agreement.
+12. **Material You is `lib/m3/`** (see 28). The old `material_you_*` files were
+    deleted on 2026-12-31 with the owner's agreement; do not bring them back.
 13. **Playlist/mood covers are SQUARE** (user: collages were too small landscape).
 14. **New releases = squareRail** not grid (user: "make slider like others").
 15. **NEVER `dart format` innertube_service.dart / home_screen.dart /
@@ -505,12 +531,128 @@ effect is not in the pipeline, which would hang init forever).
     is `Curves.easeOutBack`: it clears its target at ~60% of the clock and unwinds
     for the rest, so the motion finishes before the animation does and reads as
     "it jumped early". Reserve it for something that genuinely wants overshoot.
-    See "Layout-swap motion" above.
+    See "Layout-swap motion" above. Not in `lib/m3/`, whose spatial springs do
+    overshoot (see 28).
 17. **NEVER `Opacity`/`AnimatedOpacity` anywhere above or around a glass lens.**
     The nav bar and mini-player are backdrop lenses; a translucent layer between
     a lens and its content isolates the backdrop it samples and the glass goes
     flat for the duration. Reveal by scale/slide. Never stretch-overscroll under a
     lens either (black scroll-edge artefacts on Android).
+18. **Decorative loops never use `AnimationController.repeat()`.** A repeating
+    ticker submits a whole-scene frame on every vsync on Impeller, glass lenses
+    included. Run the loop on `AmbientLoop` / `AmbientLoopStateMixin` over the
+    shared `AmbientClock` (`lib/design/motion/`): a `Timer` that steps every
+    `Motion.ambientFrame` (25 ms), held only while `TickerMode`, reduced motion,
+    the app lifecycle and thermal status allow, and resumed at the same phase.
+    Two conditions on any loop that joins it: its fastest point moves <= ~2 dp
+    per step (stepping shows above that), and its period holds WHOLE cycles of
+    every sine in it, so the wrap has no seam. The equalizer icon's sines run
+    1.6, 2.3 and 1.9 cycles per 900 ms and snapped at the wrap until 8eeda60
+    stretched the period to 9000 ms (`AmbientPeriod.equalizerIcon`, ten times
+    900 ms, same values in time). Prove both in a test
+    (`test/equalizer_icon_test.dart`; `test/liquid_orb_wrap_test.dart` shows the
+    orb has no seam). The `.repeat()` sites left predate the clock: skeleton
+    sweeps and the Explore mesh stay at display rate on purpose (a stepped sweep
+    is visible, and they end when loading ends); `seek_zone`, `wavy_progress_bar`,
+    `update_hero`, `transition_diagram` and Explore's feed card also still
+    repeat. Add no new ones.
+19. **New durations and curves are `Motion.*` tokens**
+    (`lib/design/tokens/motion.dart`). `test/motion_literal_ratchet_test.dart`
+    counts raw `Duration(milliseconds:` and `Curves.` text in `lib/` (outside
+    `lib/design/`, the lyric engine and Material You files) and fails if either
+    count rises above its baseline. A change that removes literals lowers the
+    baseline in the same commit; the test prints the new number.
+20. **Page transitions (glass theme, Android) are transform only.**
+    `GlassPageTransitionsBuilder` (`lib/core/navigation/glass_page_transition.dart`,
+    installed in `GlassTheme`) slides the incoming page in from the right over
+    `Motion.page`, drifts the covered page 25% left, and pops over
+    `Motion.pageExit`. No fade, no colour box: the default Android builder fades
+    both pages, which flattens every lens on them (17). Pages pushed on the
+    shell's navigator are opaque at rest (the album, artist and playlist pages
+    paint an opaque `ArtworkWash` first), so no production route needs the
+    `TransparentAtRest` marker today; it is a safety marker for a future page that
+    is transparent at rest. Such a page is pushed with
+    `settings: RouteSettings(arguments: TransparentAtRest())`; the builder then
+    paints the shell's ambient backdrop behind it while it slides, or the page
+    below would show through (only `test/glass_page_transition_test.dart` passes
+    it). The Android back swipe (predictive back) previews by driving this same
+    slide: the builder registers the `WidgetsBindingObserver` that receives the
+    system gesture, which the framework's own predictive builder used to do and
+    which no longer runs for these pages. The one exception to the slide:
+    `GlassPictureRoute` (`glass_picture_flight.dart`, an album or artist opened
+    from a Home card). Its page stands still while the card's picture flies to
+    the header (`lib/widgets/picture_flight.dart`, shared with Material You);
+    the builder is given a slide only when the picture cannot go back (header
+    scrolled away, card gone). Only painted glass and gradients fade there; the
+    top bar's lenses slide. While the gesture is in progress the
+    page and the page below track the finger linearly (1:1, no curve), and the
+    route runs out the pop or the snap-back from where the finger left it. A
+    commit does not call the route's `handleCommitBackGesture`: that restarts the
+    controller from full and would throw the page back to rest. Do not install
+    another Android builder without carrying the observer over.
+21. **Morphs animate `Transform` and paint, never layout** (plan Phase 4). No
+    `Positioned`, size or `fontSize` is lerped per frame: it re-lays out the
+    subtree every frame. Lay the content out once at one size and fly it by
+    scale, translate and clip. Landed in the lyrics morph in
+    `now_playing_screen.dart`: the hero (337c511, `MorphFixedLayout` in
+    `lib/widgets/player/morph_hero.dart`: the picture is laid out in one fixed
+    square and only the clip window around it changes size), and the title,
+    artist and buttons (6217534, `MorphTitleBlock` and `MorphButton` in
+    `lib/widgets/player/morph_title.dart`, built once at one size and scaled). The
+    hero takes the transform path only for artwork that is square or wider, and not
+    over a canvas video (8490e4e); a portrait cover keeps the layout that crops it
+    in the window, and a picture whose shape is not known yet keeps the path the
+    hero is already on. Still lerped: the `Positioned` rects that place the hero
+    window and the title block, the corner radius, the hero on its layout path, and
+    the queue morph overlay (`_buildQueueMorphOverlay`), which still lerps
+    `fontSize` and `letterSpacing`. Do not copy that pattern into a new morph.
+22. **Glass hides by sliding, never by fading.** `SlideOffBottom`
+    (`lib/core/navigation/root_navigator.dart`) paints its child shifted down by
+    `progress` of the distance that carries it off the bottom edge. Nothing is
+    laid out or faded, so a lens keeps sampling what is behind it all the way
+    down (17). `StepAsideForModals` uses it to clear the nav bar and pill for a
+    sheet or dialog.
+23. **Large Dart work stays off the UI isolate around a track change.**
+    AutoMix analysis: the decoder writes PCM to a file and one background isolate
+    reads and measures it (`AnalysisService`, `analyzePcmFile`,
+    `lib/services/transition/analysis_service.dart`); no PCM crosses the UI
+    isolate. Play-time prefetch (artist and album metadata, upcoming lyrics) runs
+    2 s after a song starts and a newer play cancels it
+    (`MusicProvider.schedulePlayPrefetch`). The lyric race's progress goes
+    through `MusicProvider.lyricsProgress` (a `ValueNotifier<int>`), never
+    `notifyListeners()`; a widget that shows it listens to that notifier.
+24. **Thermal.** `ThermalService` (`lib/services/thermal_service.dart`) mirrors
+    the OS thermal status; `isSevere` is THERMAL_STATUS_SEVERE and worse. At
+    severe, `AnalysisService` starts no new analysis (the engine plans a plain
+    crossfade) and `AmbientClock` stops its timer, so ambient loops freeze in
+    place and resume at the same phase once the phone has cooled.
+25. **Flutter 3.47.1 on Android: the UI isolate runs on the platform main
+    thread, permanently.** The manifest opt-out
+    `io.flutter.embedding.android.DisableMergedPlatformUIThread` is rejected at
+    launch (the engine lists it as a disabled flag and `FlutterLoader` throws
+    `IllegalArgumentException`), so adding it kills the app. Never add it.
+    ExoPlayer, MediaSession and `MainActivity` callbacks share the thread that
+    builds frames (23).
+26. **Glass in a page is painted; glass over moving content is live.** A live
+    surface is a backdrop read on every frame drawn, and behind glass that sits
+    in a page there is only the soft ambient wash, so blurring it changes
+    nothing. `GlassPlacement` (`lib/design/glass/glass_materials.dart`) decides:
+    the card tier is content (`PaintedGlass`), every other tier floats; a call
+    site that differs passes `placement:`. `GlassCircleButton` is content by
+    default. `test/painted_glass_test.dart` keeps Home's feed and the Library
+    header free of live glass.
+27. **No blurred text or icon shadow drawn live.** Each one is a blur pass per
+    frame (two cost about 2 ms per scrolling frame on Library). Use
+    `BakedShadowText` / `BakedShadowIcon` (`lib/widgets/baked_shadow.dart`).
+    `BoxShadow` on rectangles, rounded rectangles and circles is fine.
+28. **`lib/m3/` is the Material 3 Expressive theme, and stands alone.** It takes
+    nothing from glass, and only the files named in
+    `test/m3/m3_guard_test.dart` may use it. Colours come from the scheme, never
+    `Colors.*` or a literal. Position, size and shape move on `M3SpatialSpring`
+    (may overshoot); colour and opacity on `M3EffectsSpring` (never does); both
+    from `M3Motion`, which also carries reduced motion. Material You only: glass
+    keeps 16. Look at a change in the gallery, an app of its own:
+    `flutter build apk --profile -t lib/m3/gallery/main.dart`.
 
 ---
 
@@ -611,10 +753,14 @@ The flat `youtube_cookies` jar is gone. `AuthService` now holds a registry of
 `GoogleAccountSession`, each with domain- and expiry-aware `AuthCookie`s plus
 its `YouTubeProfile` channels.
 
-- **Storage** is `flutter_secure_storage`, with a SharedPreferences mirror that
-  is *read* as well as written. A device with an unusable keystore degrades to
-  less-protected, not to signed-out. Legacy `youtube_cookies` migrates lazily
-  and is dropped only after a successful save in the new format.
+- **Storage** is `flutter_secure_storage` ONLY; cookies are never written to preferences. The
+  preferences mirror and `youtube_cookies` of earlier builds are read, moved (write, read back,
+  compare) and only then removed, so on an unusable keystore they stay and nobody is signed out.
+  A write that fails is retried once on a recreated store, then the session lives for the run and
+  `AuthService.notices` says so once (the provider shows it). The sign-in WebView's Google cookies
+  are cleared once stored, and on sign-out.
+- **Android backup** takes `FlutterSharedPreferences.xml` and nothing else
+  (`res/xml/backup_rules.xml`, `backup_extraction_rules.xml`).
 - **Account id derives from SSID/SID/HSID**, never the whole jar. Google rotates
   SAPISID and rewrites expiry metadata every sign-in, so hashing the jar minted
   a new id per login and forked duplicate accounts. Falls back to the signing
@@ -683,14 +829,24 @@ So the fixes remove work from the scene rather than caching it.
   track changes.
 - `AudioService`: the unused `AndroidLoudnessEnhancer` is gone from the
   pipeline (nothing could ever enable it; an attached effect also blocks offload).
-- `PerfTrace` prints a rolling `PERF_WINDOW` (fps, build/raster p50/p90) every
-  5s. `flutter build apk --profile --dart-define=PERF_TRACE=true`.
+- `PerfTrace` (`lib/core/perf_trace.dart`) prints a rolling `PERF_WINDOW` every
+  5s: frames, fps, `over16` (frames over the 60 Hz budget of 16.67 ms), build and
+  raster p50/p90, total p90. `PerfTrace.mark(label)` opens a region and
+  `PerfTrace.summary(label)` closes it with a `PERF_END` line: frames, `jank`
+  (over 8.33 ms), `over16`, the worst frame, build and raster p50/p90. A
+  `PERF_FRAME` line per frame is printed only when `PERF_FRAMES=true` is added
+  (it costs enough to disturb a 120 fps run).
+  `flutter build apk --profile --dart-define=PERF_TRACE=true`
+  (`--dart-define=PERF_FRAMES=true` for the per-frame lines).
+- On-device measurement: `docs/PERF-HARNESS.md` (`tool/perf/run_perf.ps1`) runs
+  fixed scenarios on a phone in profile mode and prints a table per scenario;
+  run it on master and on the branch to compare (docs/PLAN-motion-120fps.md).
 
 Deliberately NOT done (and why) is recorded in docs/PLAN-perf-battery.md.
 
 ## SONG TRANSITIONS (crossfade + AutoMix; docs/PLAN-transitions-automix.md)
 
-Off by default. Settings > Player & Playback > Song Transitions, or the chip in the
+Off by default. Settings > Transitions, or the chip in the
 queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
 
 - Playback is two `AudioPlayer`s (`DeckPair`, `services/playback/decks.dart`) under one
@@ -715,6 +871,11 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `pumpAndSettle` never settles on `TransitionDiagram` while enabled (use `pump(Duration)`);
   the queue's `LiquidGlassSegmented` thumb only highlights the FIRST active segment, which
   is why the transition toggle is a chip, not a 4th segment.
+- Sleep timer: the newest choice is the only one in force (`sleepTimerChoice`; 0 = End of Track).
+  While End of Track waits the player holds NOTHING after the current song (`dropWindowAfter`,
+  appends refused, loop-one off), so it ends by itself; checking at the advance is too late. The
+  engine mixes into nothing then, and gives up a planned mix like a bail (pair not blocked,
+  native clip restored), so Turn Off brings it back. A skip is not the song ending.
 - Quality pass (plan section 12): `loudness.dart` (BS.1770 meter, mid+side, validated against
   ffmpeg), `level_plan.dart` (pair balancing; `mixGains` is the one gain law, used by the
   engine AND the lab), `phase_lock.dart` (speed-trim beat lock), `MixTrace` / `UpcomingMix` on
@@ -730,10 +891,114 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `SeekZoneHost` owns the animations, `ThinSlider(zone:)` and the mini player's hairline paint
   them. The old bracket under the bar is gone. Material You screens (player, queue, wavy
   bar) deliberately have NO transition UI: they are being rebuilt in Material 3 Expressive.
+- Beats, bar lines and the vocal curve come from TinyBeat (`tiny_beat_net.dart`, `tiny_beat.dart`,
+  weights in `tiny_beat_weights.dart`, GENERATED): a 57k-parameter net in pure Dart, trained in
+  `tool/tiny_beat/` (README there: results, data, how to rebuild). No native runtime, no download;
+  `beat_model_cleanup.dart` deletes the model older installs downloaded. Rows are
+  `TrackAnalysis.src` `tb`, version 4; older rows are measured again. Confidence >= 0.55 means the
+  bar lines are right about 84 % of the time; 3/4 songs are capped below it on purpose. The key is
+  `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: a key
+  clash shortens the mix; an unknown or weak key keeps it at 16 s or less.
 - NOT verified on a device: any audio behaviour, the decoder on real cache files, the
   handoff, lock-screen controls, whether the beat lock lands on the beat the listener hears.
 
   Checklist: plan sections 11 and 12.
+
+### Native mixes on a real phone (2026-12-28)
+
+- AutoMix has NO length setting. The pair decides (`MixPlanner.naturalMs`: the smaller of
+  the outro and intro room, x0.75 on a key clash; 8 s with neither, 12 s at most with one,
+  up to 32 s only with both; 8 s for a weak grid or two voices). `PlanRequest.mixLength` is
+  for the lab and tests only.
+- How a mix sounds (entry, voices, bass, echo, confidence) is in docs/PLAN-automix-v4.md,
+  "Sound". A change there is judged with `tool/mix_render/measure_lab.py <before> <after>`.
+- After a mix the renderer keeps playing the incoming song (the "runway") until the
+  player's own copy is spliced in. Without it the song stopped for 3-4 s.
+- The window swap inserts the clipped item first and removes the old one second. Nothing
+  else may count or insert while `_clipInWindow` / `_clipEditsOpen` say an edit is open.
+- One clock and one title from handoff to splice: `NativeHandoffView`. Do not read the
+  player's position directly in that stretch.
+- `SessionHandover` (`lib/models/session_handover.dart`) announces a move the transition
+  itself made. The seek bar's baton pass, the cover dissolve and the text swap key on it;
+  a tap on Next does not announce one.
+- Files and downloads play in the context `kOnDeviceContextId`. A null context means
+  "one song, then radio".
+- Log lines: `AUTOMIX arm|pair|mix`; `MixSink ... corr=` near 1.0 and `underruns=0` is a
+  clean splice.
+
+- The app's position is EXTRAPOLATED in Dart from the last event. ExoPlayer's clock steps at
+  the splice without any player event, so `AudioPlayer.java` compares the two (`PositionClock`,
+  40 ms) and tells Dart. A correction reaches the lyrics as an announced jump. Do not
+  send an event with a position that was not just read.
+- `minBufferDuration` is 60 s on purpose. At 1 s, a seek inside a loaded song meant the next song
+  was opened in the last second of this one: silence after a mix that ends early.
+
+## SHEETS, MENUS AND TOASTS (2026-12-30)
+
+- A sheet's bottom inset is the system's: use `SheetSafeArea` (or `showCollectionSheet`), never
+  `SafeArea`. Inside the shell `padding.bottom` is the nav bar's height and `viewPadding.bottom`
+  is 0. With `SafeArea` the last rows were painted outside their box and ignored taps
+  ("Delete playlist does nothing").
+- A SnackBar with an action needs `persist: false`: Flutter keeps it for ever otherwise, over the
+  rows. Use `showCollectionToast`; its action must not use the page's context.
+- `GlassMenu` stays on screen only with `autoAdjustToScreen: true` (see `_BackClosingMenu`).
+- Stored lists are read entry by entry: a bad entry costs itself, never the list.
+
+## WITHOUT A CONNECTION (2026-12-28)
+
+- A dropped connection never pauses or stops a song: it is nearly always whole in the
+  cache, and `PlaybackRecovery` waits if it runs dry.
+- `skipToNext` / `skipToPrevious` ask whether the target can sound BEFORE they change the
+  queue or the player. `playTrack` for a queue row throws, so the row stays queued.
+- A song that was due but cannot load goes through `_waitForNetwork`; `goOnline` starts
+  it, unless `_playbackGeneration` has moved on.
+- `MusicProvider.notices` is the only way a playback message reaches the glass theme
+  (`GlobalMusicOverlay` shows it). `errorMessage` alone is silent there.
+- `FallbackNetworkImage.retryFailed()` reloads covers that failed.
+
+## STARTING A SONG (2026-12-30)
+
+- Links (`StreamResolutionService`): visionOS first (no token), its link handed over at once
+  and checked beside the load (a few KB just past 1 MiB); Android VR after 1.2 s, Saavn after
+  2.5 s, web + PO token only when all have failed. Saavn only ever answers with the same
+  title, version and artist. A refused anonymous id is replaced (`visitor_id`), not reused.
+  "Not a bot" is about the CONNECTION, not the id: these requests have their own, replaced when refused.
+- A song already whole in the audio cache plays from its file: no link, no connection.
+- A tapped song is never swapped for another: it stays, paused, with a notice. Only the
+  queue moving on by itself may skip, three in a row at most.
+- While a song loads, `AudioService` holds what the listener wants of it (`beginLoad` /
+  `loadWanted` / `endLoad`): every pause and play, focus loss and unplugging go there, and
+  the media session shows that song as loading. `playSources` starts it only if wanted.
+- A new song `silence()`s the old one (pause). `stop()` gives the ExoPlayer up and the next
+  song pays for building another: use it only when nothing follows.
+- The first result of a settled song search is looked up once (Wi-Fi, not low-data).
+- A change of song keeps the old cover (`ArtHold`, 4 s) and the old colours until the new
+  ones are ready. Do not clear the palette on a track change.
+
+## LOCK SCREEN PLAYER (2026-12-30)
+Off by default (Settings > Lock screen). Android only; plain Views, no Flutter engine of its own.
+- `android/.../lockscreen/`. `LockScreenController` (one per process) watches screen on/off while the player
+  service lives and opens `LockScreenActivity` over the keyguard; `LockScreenRules` and `LyricLines` are plain
+  Java with JVM tests. No wake lock, and it never turns the screen on.
+- Needs "Display over other apps" (Android lets nothing open from the background without it). The switch asks
+  for it, and goes on when the listener comes back having allowed it.
+- Everything shown comes from the media session (title, art, state, position extrapolated from its last
+  report); lyrics are pushed by Dart (`lib/services/lock_screen/`). An old report is not a late one: the session
+  only speaks when something changes.
+- Leaves on unlock, on swipe up (to the normal lock screen, still locked), on stop, and after 60 s paused unless
+  "Show while paused" is on.
+
+## SHELL FACTS THAT COST A BUG EACH (2026-12-28)
+
+- The framework offers a back swipe to every page that is top of ITS navigator. Ask
+  `ownsBackGesture` (`core/navigation/back_gesture.dart`), never `route.isCurrent`: else the
+  page under a root sheet or under the open player leaves with them.
+- The player's navigator stands beside the app's. Its `NavigationNotification`s are
+  swallowed in `GlobalMusicOverlay`, or system Back leaves the app.
+- Opening a search result unmounts `SearchScreen`. Its filter, scope and scroll live in
+  the shell's `_searchPlace` bucket, replaced when search closes.
+- `offline_music/` holds covers of downloaded songs only, and is swept at start-up. The
+  first analysis of a run clears old `automix_*` working files.
 
 ## HOME SHELVES: ONE SHELF PER JOB (ece046e, dd2001e)
 
@@ -833,7 +1098,6 @@ Rules learned the hard way:
   `isScrollingNotifier` (up to 4 levels) and lets go when the finger leaves the bounds + 24px.
 - Never wrap a package `GlassButton` / `LiquidGlassSegmented` / the Explore top pill: they already
   carry the package's own flex; a second effect compounds.
-- Do not touch `material_you_*` or `lib/theme/material_you_*`: they import none of the shared widgets.
 - A ticker's FIRST frame starts its clock: in a test do `pump()` then `pump(120ms)` or nothing moves.
 - `tester.binding.setSurfaceSize` does not apply here (800x600); use `tester.view.physicalSize` +
   `devicePixelRatio` and `addTearDown(tester.view.reset)`.
@@ -846,8 +1110,7 @@ Rules learned the hard way:
   `detail_glass_test` asserts the capsule slot `AnimatedScale` 1.18 (left as is).
 - Left alone on purpose: queue rows and the drag handle (Dismissible + ReorderableListView), the 38x5
   pull handles, `AccountButton`'s `lightImpact` (belongs to the channel-swipe), the Material dialogs in
-  `account_screen.dart`, and dead code never mounted (`CanvasVideoScreen`, `GlassPlaybackBar`,
-  `ExploreWheel`, `DiscoverScreen`, `LibraryActionCard`, `LibraryBrandPromoCard`, `_ExploreTabBar`).
+  `account_screen.dart`, and `_ExploreTabBar`.
 - Proven: the numbers, tap / hold / drag routing, reduce motion, haptic counts, no test regressions.
   NOT proven (no device here): how it feels on a phone, the look of the glow, growth clipped by
   horizontal rails.
@@ -934,7 +1197,7 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
   browseContinuationJson) REMOVED 2026-09-03 per user (dead tap: composer
   budget re-trimmed appended shelves). Re-add only with a plan.
 - Auth flips reset the InnerTube session (AuthSessionReset owned by
-  MusicProvider): visitorData=null + stream cache clear + feed refresh.
+  MusicProvider): visitorData and the playback id dropped + stream cache clear + feed refresh.
   Without this, /player got login cookies + stale anon visitorData and
   rejected playback while browse worked (2026-09-03 login playback fix).
 - Unbounded POSTs now timed: _ensureVisitorData 12s, playerJs 8s, /player
@@ -993,12 +1256,8 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
 | lib/services/explore/explore_controller.dart | ExploreController: autoplay-on-settle, generation races, refill, feedback |
 | lib/services/explore/explore_palette.dart | ExplorePaletteCache: 100px decode, cap 30, tone-mapped ambient colors |
 | lib/presentation/explore/explore_screen.dart | ExploreScreen: wheel snap/debounce/haptics, mesh, tab bar |
-| lib/presentation/explore/explore_tokens.dart | ExploreTokens: arc/pill/vinyl/tab constants |
-| lib/presentation/explore/explore_layout.dart | ExploreWheelMath: cosine arc (center-rightmost), anchor curves |
+| lib/presentation/explore/explore_tokens.dart | ExploreTokens: page, header and tab constants |
 | lib/presentation/explore/explore_wheel_physics.dart | SnapScrollPhysics: magnetic snap-to-row |
-| lib/presentation/explore/explore_wheel.dart | ExploreWheel + bare rows + LiquidGlassPill |
-| lib/presentation/explore/explore_vinyl.dart | VinylDisc (grooves, spindle, 6s spin) + MicroEqualizer |
-| lib/presentation/explore/explore_mesh.dart | Mesh: blurred vibrant glow + deep base + luminance scrim |
 
 ### Tests
 | File | Covers |
@@ -1037,7 +1296,6 @@ The playlist page (`PlaylistDetailScreen`) now has the album page's recipe: `Imm
 | test/explore_controller_test.dart | Autoplay settle, rapid-swipe race, refill, exhaust, restore, feedback |
 | test/explore_palette_test.dart | Cache, neutral fallback, no-decode paths |
 | test/explore_screen_widget_test.dart | Wheel states (rows/snap/eq/spin/expand), FakeExploreProvider |
-| test/explore_layout_test.dart | Wheel math (extent/arc/curves/tForIndex), reason gate |
 | test/explore_wheel_physics_test.dart | Snap target/index rounding |
 | lib/widgets/glass_options_sheet.dart | +onDislike row (Explore-only, null-hidden) |
 | lib/providers/music_provider.dart | +requestedTab plumbing (Explore tab bar → MainScreen) |
@@ -1320,3 +1578,28 @@ FAKE one - take turns with `tester.runAsync` and `pump` (see `letItRun` in `upda
 - "Truth > count" — 3 honest sections beats 8 fake ones
 - No new dependencies without measured necessity (darttubefix REJECTED:
   stream-extraction only, no Home parsing)
+
+## Stored data is never written over unread
+
+- Playlists, liked songs, history: `providers/stored_list.dart`. The listening log, recent searches
+  and the equalizer state follow its rule: what cannot be read is copied to `<key>_unreadable`
+  first. For these three there is ONE copy and a second failure does not replace it (the stored
+  value is then left in place and nothing is saved over it). The listening log takes its copy back
+  in as soon as it can be read. Clearing the history or the searches removes the copy too.
+
+## Downloads: the queue and a full phone
+
+- Every song asked for and not yet on the phone is in `downloadQueue` (prefs), in the order asked,
+  written once per burst of changes. Restored by `loadMetadata`; started by the connectivity kick.
+- Full phone (errno 28, or `freeBytes` against the URL's `clen`): the queue PAUSES, says
+  "Not enough space on this phone" once, keeps finished ranges. It goes on when a download is asked
+  for, or at a connectivity/lifecycle kick that finds room. No services, no WorkManager.
+
+## Artist photos from Apple's public pages
+
+- `lib/services/artist_art/`: search by name, the songs of everyone of that name, then the page of
+  the one who shares the most songs with ours. No shared song, no picture: a wrong face is worse
+  than none. Only the name is sent. Kept 14 days, "none" 2 days, a failed request not at all.
+- Asked for after the page is up, never in Offline or Low data mode or with the switch off
+  (Settings, Artwork & motion). YouTube's photo shows until Apple's is decoded and its colours read.
+- With "Dynamic colours" off no picture colours anything in Material You (`m3PictureColours`).

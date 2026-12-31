@@ -1,11 +1,11 @@
 // lib/services/lyrics/apple_lyrics_common.dart
 // Shared helpers for the Apple Music TTML mirrors.
 //
-// Three providers serve the same catalogue with the same syllable timings -
-// lrc.red, BiniLyrics and PaxSenix. They differ only in how the recording is
-// identified: by ISRC, by name-and-length, or by Apple catalog id. The timings
-// are identical once fetched, so the search and TTML parsing live here and each
-// provider contributes only its lookup.
+// Two providers serve the same catalogue with the same syllable timings -
+// lrc.red and BiniLyrics. They differ only in how the recording is identified:
+// by ISRC, or by name and length. The timings are identical once fetched, so the
+// search and TTML parsing live here and each provider contributes only its
+// lookup.
 
 import 'package:flutter/foundation.dart';
 
@@ -28,7 +28,6 @@ class AppleLyricsQuery {
     this.album,
     this.durationMs,
     this.isrc,
-    this.appleId,
   });
 
   final String title;
@@ -39,9 +38,6 @@ class AppleLyricsQuery {
   /// International Standard Recording Code. The most reliable key when present:
   /// it identifies the recording itself rather than a name spelling.
   final String? isrc;
-
-  /// Apple Music catalog id, when the caller already has one.
-  final String? appleId;
 
   /// Seconds, which is what these mirrors accept.
   int? get durationSeconds {

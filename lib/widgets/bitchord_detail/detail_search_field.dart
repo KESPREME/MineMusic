@@ -10,6 +10,9 @@ class DetailSearchField extends StatelessWidget {
   final String hintText;
   final Color accentColor;
 
+  /// The room to keep around the caret when the page scrolls to it.
+  final EdgeInsets scrollPadding;
+
   const DetailSearchField({
     super.key,
     required this.controller,
@@ -17,6 +20,7 @@ class DetailSearchField extends StatelessWidget {
     required this.onClose,
     this.hintText = 'Search this list',
     required this.accentColor,
+    this.scrollPadding = const EdgeInsets.all(20),
   });
 
   @override
@@ -24,8 +28,9 @@ class DetailSearchField extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
       child: Container(
-        height: 46,
-        padding: const EdgeInsets.symmetric(horizontal: 14.0),
+        // A minimum, so large text grows the pill instead of being cut.
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.only(left: 14.0),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(23),
           color: Colors.white.withValues(alpha: 0.12),
@@ -46,6 +51,7 @@ class DetailSearchField extends StatelessWidget {
               child: TextField(
                 controller: controller,
                 autofocus: true,
+                scrollPadding: scrollPadding,
                 onChanged: onChanged,
                 style: AppFont.style(
                   color: Colors.white,
@@ -65,28 +71,29 @@ class DetailSearchField extends StatelessWidget {
                 ),
               ),
             ),
-            JellyPress(
-              profile: JellyProfile.circle,
-              haptic: JellyHaptic.none,
-              onTap: () {
-                if (controller.text.isNotEmpty) {
-                  controller.clear();
-                  onChanged('');
-                } else {
-                  onClose();
-                }
-              },
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Icon(
-                    Icons.close_rounded,
-                    color: Colors.white.withValues(alpha: 0.6),
-                    size: 18,
+            Semantics(
+              button: true,
+              label: controller.text.isEmpty ? 'Hide search field' : 'Clear search text',
+              child: JellyPress(
+                profile: JellyProfile.circle,
+                haptic: JellyHaptic.none,
+                onTap: () {
+                  if (controller.text.isNotEmpty) {
+                    controller.clear();
+                    onChanged('');
+                  } else {
+                    onClose();
+                  }
+                },
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Center(
+                    child: Icon(
+                      Icons.close_rounded,
+                      color: Colors.white.withValues(alpha: 0.6),
+                      size: 18,
+                    ),
                   ),
                 ),
               ),

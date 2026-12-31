@@ -35,12 +35,14 @@ ProviderRaceSpec spec(
   Duration delay = Duration.zero,
   List<LyricsEntry>? Function()? build,
   bool lazy = false,
+  bool plainIsLastResort = false,
   void Function()? onAsked,
   bool throwInstead = false,
 }) {
   return ProviderRaceSpec(
     provider: provider,
     lazy: lazy,
+    plainIsLastResort: plainIsLastResort,
     fetch: () async {
       onAsked?.call();
       if (delay > Duration.zero) await Future<void>.delayed(delay);
@@ -221,6 +223,59 @@ void main() {
 
       expect(outcome.provider, LyricsProvider.youtubeMusic);
       expect(outcome.isFallback, isTrue);
+    });
+  });
+
+  group('a source whose plain answer is a last resort', () {
+    ProviderRaceSpec ytm(List<LyricsEntry> Function() build) => spec(
+          LyricsProvider.youtubeMusic,
+          plainIsLastResort: true,
+          build: build,
+        );
+
+    test('its plain text loses to a later plain answer', () async {
+      final outcome = await ProviderRace.run(
+        specs: [
+          ytm(() => plain('video')),
+          spec(LyricsProvider.lrclib, build: () => plain('catalogue')),
+        ],
+        judge: prioritizeOn,
+      );
+      expect(outcome.provider, LyricsProvider.lrclib);
+    });
+
+    test('its plain text is used when it is all there is', () async {
+      final outcome = await ProviderRace.run(
+        specs: [ytm(() => plain('video')), spec(LyricsProvider.lrclib)],
+        judge: prioritizeOn,
+      );
+      expect(outcome.provider, LyricsProvider.youtubeMusic);
+    });
+
+    test('its plain text does not start the grace period', () async {
+      final outcome = await ProviderRace.run(
+        specs: [
+          ytm(() => plain('video')),
+          spec(LyricsProvider.lrclib,
+              delay: _ms * 200, build: () => lineSynced('slow but timed')),
+        ],
+        judge: prioritizeOn,
+        grace: _ms * 20,
+        deadline: const Duration(seconds: 5),
+      );
+      expect(outcome.provider, LyricsProvider.lrclib);
+    });
+
+    test('its timed lines hold their place over a later line-synced answer',
+        () async {
+      final outcome = await ProviderRace.run(
+        specs: [
+          ytm(() => lineSynced('video')),
+          spec(LyricsProvider.kugou, build: () => lineSynced('catalogue')),
+        ],
+        judge: prioritizeOn,
+      );
+      expect(outcome.provider, LyricsProvider.youtubeMusic);
     });
   });
 

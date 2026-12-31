@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:palette_generator/palette_generator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../design/glass/chrome_glass.dart';
+import '../m3/theme/m3_theme.dart';
+import '../m3/tokens/m3_color.dart';
+import '../services/app_platform.dart';
 import '../theme/app_font.dart';
 
 /// Theme modes available in the app
@@ -9,6 +15,12 @@ enum AppThemeMode {
   glassmorphism,
   materialYou,
 }
+
+/// Light or dark in the Material You theme. `black` is dark on a black canvas.
+enum M3Appearance { system, light, dark, black }
+
+/// Where the Material You theme takes its colour.
+enum M3ColorSource { wallpaper, albumArt, accent }
 
 /// Provider for managing theme state and switching between themes
 class ThemeProvider extends ChangeNotifier {
@@ -18,12 +30,19 @@ class ThemeProvider extends ChangeNotifier {
   static const String _fontFamilyKey = 'font_family';
   static const String _fontWeightDeltaKey = 'font_weight_delta';
   static const String _glassRenderingKey = 'glass_rendering';
+  static const String _m3AppearanceKey = 'm3_appearance';
+  static const String _m3ColorSourceKey = 'm3_color_source';
 
   AppThemeMode _currentTheme = AppThemeMode.glassmorphism; // Default to glassmorphism
   bool _isDynamicColorEnabled = true;
   bool _isAmoled = false;
   bool _isInitialized = false;
   GlassRendering _glassRendering = GlassRendering.auto;
+  M3Appearance? _m3Appearance;
+  M3ColorSource _m3ColorSource = M3ColorSource.wallpaper;
+  M3SystemPalette? _systemPalette;
+  AppLifecycleListener? _lifecycle;
+  bool _disposed = false;
 
   AppThemeMode get currentTheme => _currentTheme;
   bool get isDynamicColorEnabled => _isDynamicColorEnabled;
@@ -36,6 +55,46 @@ class ThemeProvider extends ChangeNotifier {
   /// How the bottom chrome (tab bar, pills, mini player) is drawn. Auto picks
   /// frosted glass on pure black and refraction elsewhere; see [ChromeGlassSpec].
   GlassRendering get glassRendering => _glassRendering;
+
+  /// The chosen mode. Until one is chosen, Pure black carries over.
+  M3Appearance get m3Appearance =>
+      _m3Appearance ?? (_isAmoled ? M3Appearance.black : M3Appearance.system);
+  bool get m3Black => m3Appearance == M3Appearance.black;
+
+  /// The chosen colour source, and the one in force: with "Dynamic colours"
+  /// off it is the accent.
+  M3ColorSource get m3ColorSource => _m3ColorSource;
+  M3ColorSource get m3EffectiveSource =>
+      _isDynamicColorEnabled ? _m3ColorSource : M3ColorSource.accent;
+
+  /// The phone's wallpaper colours; null below Android 12 or not read yet.
+  M3SystemPalette? get systemPalette => _systemPalette;
+
+  Brightness m3Brightness(Brightness platform) => switch (m3Appearance) {
+        M3Appearance.light when kM3LightReady => Brightness.light,
+        M3Appearance.system when kM3LightReady => platform,
+        _ => Brightness.dark,
+      };
+
+  /// The Material You scheme. [palette] is the playing cover's, used when the
+  /// source is the album art; with no cover the wallpaper stands in.
+  ColorScheme m3Scheme({
+    required Brightness platform,
+    required Color accent,
+    PaletteGenerator? palette,
+  }) {
+    final brightness = m3Brightness(platform);
+    ColorScheme around(Color seed) => schemeFromSeed(seed, brightness,
+        variant: DynamicSchemeVariant.tonalSpot);
+    final source = m3EffectiveSource;
+    if (source == M3ColorSource.accent) return around(accent);
+    if (source == M3ColorSource.albumArt && palette != null) {
+      final cover = seedFromPalette(palette.paletteColors);
+      return schemeFromSeed(cover.seed, brightness,
+          monochrome: cover.monochrome);
+    }
+    return _systemPalette?.scheme(brightness) ?? around(M3Color.fallbackSeed);
+  }
 
   /// The app typeface and weight step (see [AppFont]).
   String get fontFamily => AppFont.family;
@@ -69,11 +128,24 @@ class ThemeProvider extends ChangeNotifier {
       _glassRendering =
           GlassRendering.parse(prefs.getString(_glassRenderingKey));
 
+      _m3Appearance =
+          M3Appearance.values.asNameMap()[prefs.getString(_m3AppearanceKey)];
+      _m3ColorSource = M3ColorSource.values
+              .asNameMap()[prefs.getString(_m3ColorSourceKey)] ??
+          M3ColorSource.wallpaper;
+
       // Font: a family that is no longer offered falls back to the default.
       AppFont.apply(
         family: prefs.getString(_fontFamilyKey) ?? AppFont.defaultFamily,
         weightDelta: prefs.getInt(_fontWeightDeltaKey) ?? 0,
       );
+
+      // Before the first frame, so Material You does not start in a stand-in
+      // colour. The wallpaper can change while the app is away.
+      if (isMaterialYou) await refreshSystemPalette();
+      _lifecycle ??= AppLifecycleListener(onResume: () {
+        if (isMaterialYou) unawaited(refreshSystemPalette());
+      });
 
       _isInitialized = true;
       notifyListeners();
@@ -97,6 +169,45 @@ class ThemeProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('Error saving theme preference: $e');
     }
+    if (theme == AppThemeMode.materialYou) await refreshSystemPalette();
+  }
+
+  /// Reads the wallpaper colours again; tells listeners only if they changed.
+  Future<void> refreshSystemPalette() async {
+    final next = M3SystemPalette.fromMap(await AppPlatform.systemPalette());
+    if (_disposed || next == _systemPalette) return;
+    _systemPalette = next;
+    notifyListeners();
+  }
+
+  Future<void> setM3Appearance(M3Appearance value) async {
+    if (_m3Appearance == value) return;
+    _m3Appearance = value;
+    notifyListeners();
+    await _saveName(_m3AppearanceKey, value.name);
+  }
+
+  Future<void> setM3ColorSource(M3ColorSource value) async {
+    if (_m3ColorSource == value) return;
+    _m3ColorSource = value;
+    notifyListeners();
+    await _saveName(_m3ColorSourceKey, value.name);
+  }
+
+  Future<void> _saveName(String key, String name) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, name);
+    } catch (e) {
+      debugPrint('Error saving $key: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _lifecycle?.dispose();
+    super.dispose();
   }
 
   /// Toggle between glassmorphism and Material You

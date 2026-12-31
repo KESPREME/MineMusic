@@ -1,6 +1,8 @@
 // Pins what `LyricLine` actually DRAWS - the clips it makes per row - on a line
 // that wraps, which is the case the old renderer got visibly wrong.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -394,5 +396,42 @@ void main() {
         expect(clip.right, lessThanOrEqualTo(10 * _em + 16));
       }
     });
+  });
+
+  testWidgets('a line read from the right is lit from the right',
+      (tester) async {
+    final clock = LyricClock();
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 10 * _em,
+          child: LyricLine(
+            entry: LyricsEntry(
+              timeMs: 0,
+              text: 'אאאא בבבב',
+              endMs: 1000,
+              lyricWords: wordsFromWordTimings([
+                (timeMs: 0, durationMs: 500, text: 'אאאא'),
+                (timeMs: 500, durationMs: 500, text: 'בבבב'),
+              ]),
+            ),
+            clock: clock,
+            style: _style,
+            glow: true,
+            textDirection: TextDirection.rtl,
+          ),
+        ),
+      ),
+    ));
+    final line = tester.renderObject<RenderLyricLine>(find.byType(LyricLine))
+      ..debugRecordClips = true;
+    await _at(tester, clock, 250);
+    // Half of the first word: two of its four letters, at the right edge.
+    final left = [for (final c in line.debugLitClips) c.left].reduce(math.min);
+    expect(left, closeTo(8 * _em, 2));
+    expect([for (final c in line.debugLitClips) c.right].reduce(math.max),
+        greaterThanOrEqualTo(10 * _em));
   });
 }

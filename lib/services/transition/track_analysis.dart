@@ -4,8 +4,10 @@
 // can be produced by any analyser (and by tests) and stored by the app.
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'loudness.dart';
+import 'musical_key.dart';
 
 class TrackAnalysis {
   const TrackAnalysis({
@@ -14,20 +16,53 @@ class TrackAnalysis {
     this.audibleStartMs = 0,
     this.outroStartMs = 0,
     this.contentEndMs = 0,
+    this.mixOutMs = 0,
+    this.mixInMs = 0,
     this.bpm = 0,
     this.beatConfidence = 0,
     this.beatsMs = const <int>[],
     this.downbeatsMs = const <int>[],
     this.integratedLufs = LoudnessProfile.silent,
     this.levelsLufs = const <double>[],
+    this.src = srcDsp,
+    this.key = '',
+    this.keyConf = 0,
+    this.regionFromMs = 0,
+    this.regionToMs = 0,
+    this.vocal = const <int>[],
+    this.vocalFromMs = 0,
+    this.hardEnd = false,
     this.version = currentVersion,
   });
+
+  /// [src]: the beat grid came from the neural tracker older versions downloaded. Nothing writes it
+  /// now; a row that has it is a full measurement and is used as it stands.
+  static const String srcBeatThis = 'bt';
+
+  /// [src]: the beat grid and the vocal curve came from TinyBeat (tiny_beat.dart).
+  static const String srcTinyBeat = 'tb';
+
+  /// [src]: the beat grid came from the spectral-flux tracker TinyBeat replaced (and a row written before
+  /// [src] existed, which could only have come from there).
+  static const String srcDsp = 'dsp';
+
+  /// [src]: a fast first pass over a PART of the song (its head fetched for a mix, or its last 75 s):
+  /// every time is on the song's own timeline, the fields the part cannot know are 0, and the loudness
+  /// is approximate ([lufsApprox]). A full analysis replaces it.
+  static const String srcRegion = 'region';
 
   /// Bump when the analyser changes in a way that makes old results wrong.
   ///
   /// 2: loudness (integrated and per second) was added; a version-1 result has
   /// no level to match, so it is measured again.
-  static const int currentVersion = 2;
+  ///
+  /// 3: the mix cues ([mixOutMs], [mixInMs]) were added. A version-2 row still
+  /// reads (the keys default to 0) but is not usable, so the song is measured
+  /// again, lazily, the next time AutoMix wants it.
+  ///
+  /// 4: beats, bar lines and the vocal curve come from TinyBeat. The tracker before it had the bar
+  /// lines right in one song in six, so every older row is measured again.
+  static const int currentVersion = 4;
 
   final String trackId;
 
@@ -44,6 +79,16 @@ class TrackAnalysis {
 
   /// The last audible moment, ms. 0 when unknown (callers use the duration).
   final int contentEndMs;
+
+  /// Where a DJ would start to leave this song, ms: the start of its outro or
+  /// final fade, on a phrase when the grid is trusted. 0 when the song has no
+  /// outro worth leaving early (it is mixed out at its end, as before).
+  final int mixOutMs;
+
+  /// Where this song is best entered, ms: its first bar line at or after the
+  /// first audible moment when the grid is trusted, else the first audible
+  /// moment. 0 when not measured.
+  final int mixInMs;
 
   /// Tempo, beats per minute. 0 when no reliable tempo was found.
   final double bpm;
@@ -63,7 +108,82 @@ class TrackAnalysis {
   /// Loudness of each consecutive second, LUFS.
   final List<double> levelsLufs;
 
+  /// Where the beat grid came from: [srcTinyBeat] or [srcRegion] (older rows: [srcDsp], [srcBeatThis]).
+  final String src;
+
+  /// The musical key as a Camelot code ("8A", "12B"), '' when not measured.
+  final String key;
+
+  /// 0..1: how far [key] can be trusted (its correlation with the key profile).
+  final double keyConf;
+
+  /// What a [srcRegion] row covers: the part of the song it was measured over, ms (0 and 0 for a
+  /// full row).
+  final int regionFromMs;
+  final int regionToMs;
+  /// How much each consecutive second, from [vocalFromMs], looks like a voice, 0..100
+  /// ([VocalPresence]: a heuristic that cannot tell a voice from another tonal mid-band
+  /// instrument; unmeasured on real music). Empty when not measured (a row from before it
+  /// existed): nothing then counts as vocal.
+  final List<int> vocal;
+
+  /// Where [vocal] starts in the song, ms (0 unless only a region of the song was analysed).
+  final int vocalFromMs;
+
+  /// The music stops dead at [contentEndMs]: it is loud right up to it, there is no fade, and it
+  /// falls more than 20 dB within 100 ms ([AudioAnalyzer.hardEnding]). False when not measured.
+  final bool hardEnd;
+
   final int version;
+
+  /// A second at or over this counts as vocal.
+  static const int vocalThreshold = 50;
+
+  /// Whether at least [fraction] of the seconds of [fromMs, toMs) that the curve covers are vocal.
+  bool vocalDense(int fromMs, int toMs, {double fraction = 0.5}) {
+    final r = _vocalSpan(fromMs, toMs);
+    if (r == null) return false;
+    var n = 0;
+    for (var s = r.$1; s < r.$2; s++) {
+      if (vocal[s] >= vocalThreshold) n++;
+    }
+    return n >= (r.$2 - r.$1) * fraction;
+  }
+
+  /// The end (ms in the song) of the last vocal second inside [fromMs, toMs), or null when none.
+  int? lastVocalMs(int fromMs, int toMs) {
+    final r = _vocalSpan(fromMs, toMs);
+    if (r == null) return null;
+    for (var s = r.$2 - 1; s >= r.$1; s--) {
+      if (vocal[s] >= vocalThreshold) return math.min(toMs, vocalFromMs + (s + 1) * 1000);
+    }
+    return null;
+  }
+
+  /// The curve's seconds [from, to) that overlap the window, or null when none do.
+  (int, int)? _vocalSpan(int fromMs, int toMs) {
+    if (vocal.isEmpty || toMs <= fromMs) return null;
+    final a = math.max(0, (fromMs - vocalFromMs) ~/ 1000);
+    final b = math.min(vocal.length, (toMs - vocalFromMs + 999) ~/ 1000);
+    return b > a ? (a, b) : null;
+  }
+
+  bool get isRegion => src == srcRegion;
+
+  /// The loudness comes from a part of the song: good enough to level a mix, not to be trusted as the
+  /// song's integrated level.
+  bool get lufsApprox => isRegion;
+
+  /// Whether this row can describe the song as the INCOMING one of a mix (a full row, or a region that
+  /// starts at the song's start) or as the OUTGOING one (a full row, or a region that reaches its end).
+  bool get coversHead => !isRegion || regionFromMs <= 0;
+  bool get coversTail => !isRegion || regionToMs >= durationMs - 1500;
+
+  /// The key, or null when it was not measured or is too weak to act on.
+  MusicalKey? get musicalKey {
+    if (key.isEmpty || keyConf < MusicalKey.minConfidence) return null;
+    return MusicalKey.fromCamelot(key, keyConf);
+  }
 
   bool get hasLoudness =>
       integratedLufs > LoudnessProfile.silent && levelsLufs.isNotEmpty;
@@ -92,6 +212,8 @@ class TrackAnalysis {
         'as': audibleStartMs,
         'os': outroStartMs,
         'ce': contentEndMs,
+        'mo': mixOutMs,
+        'mi': mixInMs,
         'bpm': bpm,
         'bc': beatConfidence,
         'b': beatsMs,
@@ -99,6 +221,15 @@ class TrackAnalysis {
         'lu': integratedLufs,
         // Tenths of a dB: a minute of music is 60 numbers, not 60 doubles.
         'lv': [for (final v in levelsLufs) (v * 10).round()],
+        'src': src,
+        if (isRegion) 'rf': regionFromMs,
+        if (isRegion) 'rt': regionToMs,
+        if (key.isNotEmpty) 'k': key,
+        if (key.isNotEmpty) 'kc': double.parse(keyConf.toStringAsFixed(3)),
+        // One base-36 digit per second (0..35 for 0..100): a minute is 60 characters.
+        if (vocal.isNotEmpty) 'vc': [for (final v in vocal) (v.clamp(0, 100) * 35 / 100).round().toRadixString(36)].join(),
+        if (vocal.isNotEmpty && vocalFromMs != 0) 'vf': vocalFromMs,
+        if (hardEnd) 'he': 1,
       };
 
   String encode() => jsonEncode(toJson());
@@ -113,6 +244,8 @@ class TrackAnalysis {
         audibleStartMs: (m['as'] as num?)?.toInt() ?? 0,
         outroStartMs: (m['os'] as num?)?.toInt() ?? 0,
         contentEndMs: (m['ce'] as num?)?.toInt() ?? 0,
+        mixOutMs: (m['mo'] as num?)?.toInt() ?? 0,
+        mixInMs: (m['mi'] as num?)?.toInt() ?? 0,
         bpm: (m['bpm'] as num?)?.toDouble() ?? 0,
         beatConfidence: (m['bc'] as num?)?.toDouble() ?? 0,
         beatsMs: ((m['b'] as List?) ?? const <Object>[])
@@ -126,9 +259,28 @@ class TrackAnalysis {
         levelsLufs: ((m['lv'] as List?) ?? const <Object>[])
             .map((e) => (e as num).toDouble() / 10)
             .toList(growable: false),
+        src: const [srcTinyBeat, srcRegion, srcBeatThis].contains(m['src']) ? m['src'] as String : srcDsp,
+        regionFromMs: (m['rf'] as num?)?.toInt() ?? 0,
+        regionToMs: (m['rt'] as num?)?.toInt() ?? 0,
+        key: (m['k'] as String?) ?? '',
+        keyConf: (m['kc'] as num?)?.toDouble() ?? 0,
+        vocal: _decodeVocal(m['vc']),
+        vocalFromMs: (m['vf'] as num?)?.toInt() ?? 0,
+        hardEnd: m['he'] == 1,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  static List<int> _decodeVocal(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const <int>[];
+    final out = <int>[];
+    for (final unit in raw.codeUnits) {
+      final q = int.tryParse(String.fromCharCode(unit), radix: 36);
+      if (q == null) return const <int>[];
+      out.add((q * 100 / 35).round());
+    }
+    return List<int>.unmodifiable(out);
   }
 }

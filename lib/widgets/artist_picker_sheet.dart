@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/navigation/sheet_stack.dart';
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
 import '../theme/glass_tokens.dart';
 import 'glass_surface.dart';
 import '../widgets/themed_artist_detail_screen.dart';
 import '../core/navigation/root_navigator.dart';
+import 'sheet_safe_area.dart';
 
 /// A glassmorphic bottom sheet that allows users to select from multiple artists
 class ArtistPickerSheet extends StatelessWidget {
@@ -65,6 +67,8 @@ class ArtistPickerSheet extends StatelessWidget {
     MusicProvider provider,
     String artistString, {
     String? fallbackImage,
+    // Runs before the page of a picked artist, to close what this was over.
+    VoidCallback? onLeaving,
   }) async {
     final artists = parseArtists(artistString);
 
@@ -81,10 +85,12 @@ class ArtistPickerSheet extends StatelessWidget {
       // Show sheet and wait for result
       String? selectedArtist;
       try {
-        selectedArtist = await showModalBottomSheet<String>(
+        selectedArtist = await showStackedSheet<String>(
           context: context,
+          radius: GlassTokens.radiusSheet,
           backgroundColor: Colors.transparent,
           isScrollControlled: true,
+          useSafeArea: true,
           builder: (_) => ArtistPickerSheet(
             artists: artists,
             parentContext: context,
@@ -98,6 +104,7 @@ class ArtistPickerSheet extends StatelessWidget {
 
       // Navigate using the PARENT context
       if (selectedArtist != null && context.mounted) {
+        onLeaving?.call();
         await _navigateToArtist(context, provider, selectedArtist,
             fallbackImage: fallbackImage);
       }
@@ -135,7 +142,7 @@ class ArtistPickerSheet extends StatelessWidget {
     return GlassSurface(
       tier: GlassTier.sheet,
       borderRadius: GlassTokens.radiusSheet,
-      child: SafeArea(
+      child: SheetSafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

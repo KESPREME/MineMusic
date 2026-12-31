@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 
+export 'glass_surface.dart' show GlassPlacement;
+
 /// Floating liquid-glass circle button - the shared chrome atom.
 ///
 /// Floating glass flexes under the finger like the bottom bar (`JellyPress`,
@@ -14,6 +16,10 @@ import 'jelly_press.dart';
 /// "white means on" language as the segmented-pill thumb. [haptic] lets
 /// callers whose `onTap` already plays its own haptic (e.g. tab navigation)
 /// opt out instead of double-buzzing.
+///
+/// [placement] is where the button sits. In a page's own content or header (the
+/// default) it is painted glass; over content that scrolls under it, pass
+/// [GlassPlacement.floating] for the live glass.
 class GlassCircleButton extends StatelessWidget {
   const GlassCircleButton({
     super.key,
@@ -26,6 +32,7 @@ class GlassCircleButton extends StatelessWidget {
     this.semanticLabel,
     this.isActive = false,
     this.haptic = true,
+    this.placement = GlassPlacement.content,
   }) : assert(icon != null || child != null, 'Either icon or child must be provided');
 
   final IconData? icon;
@@ -37,6 +44,7 @@ class GlassCircleButton extends StatelessWidget {
   final String? semanticLabel;
   final bool isActive;
   final bool haptic;
+  final GlassPlacement placement;
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +91,7 @@ class GlassCircleButton extends StatelessWidget {
               )
             : GlassSurface(
                 tier: GlassTier.chrome,
+                placement: placement,
                 borderRadius: size / 2,
                 child: content,
               ),

@@ -416,14 +416,3 @@ List<GrowingWord> growingWordsOf(List<LyricWord> words) {
   }
   return out;
 }
-
-/// Whether any held word on this line is mid-flight at [positionMs].
-///
-/// Answered without touching the per-letter peaks, so the lines that have no held
-/// word - which is most of them - settle it in a comparison.
-bool isGrowingAt(List<GrowingWord> growing, int positionMs) {
-  for (final word in growing) {
-    if (word.isAnimatingAt(positionMs)) return true;
-  }
-  return false;
-}

@@ -6,8 +6,6 @@ import 'package:music_streaming_app/providers/theme_provider.dart';
 import 'package:music_streaming_app/core/navigation/root_navigator.dart';
 import 'package:music_streaming_app/widgets/glass_options_sheet.dart';
 import 'package:music_streaming_app/widgets/artist_picker_sheet.dart';
-import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_sliver_app_bar.dart';
-import 'package:music_streaming_app/widgets/bitchord_detail/merge_band.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -88,53 +86,6 @@ void main() {
       expect(ArtistPickerSheet.getPrimaryArtist('AC/DC'), equals('AC/DC'));
       expect(ArtistPickerSheet.hasMultipleArtists('The Weeknd, Anitta'), isTrue);
       expect(ArtistPickerSheet.hasMultipleArtists('The Weeknd'), isFalse);
-    });
-  });
-
-  group('BitChord MergeBand & Transparent Top Bar Tests', () {
-    testWidgets('MergeBand renders without error and blends join with backdrop filter', (tester) async {
-      final controller = ScrollController();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: [
-                MergeBand(
-                  scrollController: controller,
-                  artHeight: 380,
-                  washColor: const Color(0xFF131018),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      expect(find.byType(MergeBand), findsOneWidget);
-      expect(find.byType(RepaintBoundary), findsWidgets);
-    });
-
-    testWidgets('BitchordSliverAppBar has forceMaterialTransparency and transparent background', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                BitchordSliverAppBar(
-                  title: 'Starboy',
-                  scrollOffset: 100.0,
-                  artHeight: 380,
-                  backgroundColor: const Color(0xFF131018),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      final sliverAppBar = tester.widget<SliverAppBar>(find.byType(SliverAppBar));
-      expect(sliverAppBar.forceMaterialTransparency, isTrue);
-      expect(sliverAppBar.backgroundColor, equals(Colors.transparent));
     });
   });
 

@@ -47,6 +47,7 @@ class _P extends MockMusicProvider {
     bool clearQueue = true,
     bool prefetchMetadata = true,
     bool recordHistory = true,
+  bool byListener = true,
   }) async {
     played.add((track.id, [for (final t in playlistTracks ?? const <Track>[]) t.id], playlistId));
   }

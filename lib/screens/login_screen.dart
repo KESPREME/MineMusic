@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:provider/provider.dart';
 
 import '../core/navigation/root_navigator.dart';
 import '../design/tokens/motion.dart';
 import '../design/tokens/space.dart';
+import '../providers/music_provider.dart';
 import '../services/account_identity_service.dart';
 import '../services/auth_models.dart';
 import '../services/auth_service.dart';
@@ -36,7 +38,11 @@ import '../widgets/glass_circle_button.dart';
 /// Google identity cookies (see [GoogleCookieCleaner]) so other saved accounts
 /// keep working.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.addAnotherAccount = false});
+  const LoginScreen({super.key, this.addAnotherAccount = false, this.frame});
+
+  /// Draws the page round the web view in another theme's look; null for the
+  /// one here. Only the look: the sign-in is this screen's for every theme.
+  final Widget Function(BuildContext context, LoginView view)? frame;
 
   /// Ask Google for the account chooser and clear the existing jar, so a
   /// second account can be added without touching the first.
@@ -59,6 +65,24 @@ class LoginScreen extends StatefulWidget {
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
+
+/// What a page round the sign-in has to show.
+typedef LoginView = ({
+  Widget webView,
+
+  /// The page has not painted: cover it.
+  bool loading,
+
+  /// Something has painted, so there is an action to offer.
+  bool pageReady,
+  bool checking,
+  bool failed,
+  String hint,
+  String actionLabel,
+
+  /// Null while there is nothing to confirm.
+  VoidCallback? onConfirm,
+});
 
 /// Where the capture currently stands. Drives every label on the screen, so the
 /// UI cannot claim more certainty than it has.
@@ -102,9 +126,23 @@ class _LoginScreenState extends State<LoginScreen> {
 
   InAppWebViewController? _controller;
 
+  /// The pill floats over every pushed page, and here it lay on the panel with
+  /// the one button this page is for.
+  MusicProvider? _player;
+  bool _pillWasHidden = false;
+
+  void _hidePill() {
+    if (!mounted) return;
+    final player = _player = context.read<MusicProvider?>();
+    if (player == null) return;
+    _pillWasHidden = player.hideMiniPlayer;
+    player.setHideMiniPlayer(true);
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _hidePill());
 
     if (widget.addAnotherAccount) {
       // Scoped to the Google identity cookies: enough for Google to offer the
@@ -120,6 +158,12 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    final player = _player;
+    if (player != null && !_pillWasHidden) {
+      // After the frame that removes this page: a provider may not notify in it.
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => player.setHideMiniPlayer(false));
+    }
     super.dispose();
   }
 
@@ -322,6 +366,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.frame case final frame?) {
+      final checking = _phase == _LoginPhase.checking;
+      return frame(context, (
+        webView: _webView(),
+        loading: _isLoading,
+        pageReady: _pageReady,
+        checking: checking,
+        failed: _phase == _LoginPhase.failed,
+        hint: _hint,
+        actionLabel: _actionLabel,
+        onConfirm: _actionEnabled && !checking ? _confirmProfile : null,
+      ));
+    }
     final theme = Theme.of(context);
     // Explicitly opaque, and independent of the theme. This screen is pushed
     // into the nested detail navigator when it is reached from the frozen
@@ -339,6 +396,11 @@ class _LoginScreenState extends State<LoginScreen> {
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
     final bottomInset = media.padding.bottom;
+    // A band of its own for the close button, from the first frame: over the
+    // page it sat on Google's logo.
+    final pageTop = topInset + 56;
+    // The panel rides up on the keyboard and covered the field being typed in.
+    final typing = media.viewInsets.bottom > 0;
 
     return Scaffold(
       backgroundColor: background,
@@ -350,7 +412,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Positioned.fill(child: ColoredBox(color: background)),
 
           Positioned(
-            top: topInset,
+            top: pageTop,
             left: 0,
             right: 0,
             bottom: 0,
@@ -361,7 +423,7 @@ class _LoginScreenState extends State<LoginScreen> {
           // the user is actually looking at rather than in the padded viewport.
           if (_isLoading)
             Positioned(
-              top: topInset,
+              top: pageTop,
               left: 0,
               right: 0,
               bottom: 0,
@@ -371,21 +433,21 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
 
-          // Chrome floats over the page rather than displacing it, so nothing
-          // reflows when the header appears or the phase changes.
-          if (_pageReady)
-            Positioned(
-              top: topInset + Spacing.xs,
-              left: Spacing.md,
-              child: _CloseButton(onTap: () => Navigator.of(context).maybePop()),
-            ),
+          Positioned(
+            top: topInset + Spacing.xs,
+            left: Spacing.md,
+            child: _CloseButton(onTap: () => Navigator.of(context).maybePop()),
+          ),
 
-          if (_pageReady)
+          // The panel floats over the page rather than displacing it, so nothing
+          // reflows when it appears or the phase changes.
+          if (_pageReady && !typing)
             Positioned(
               left: 0,
               right: 0,
-              bottom: bottomInset,
+              bottom: 0,
               child: _Header(
+                bottomInset: bottomInset,
                 hint: _hint,
                 actionLabel: _actionLabel,
                 enabled: _actionEnabled,
@@ -459,6 +521,8 @@ class _CloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassCircleButton(
+      // Over a web page (a platform view), which only a live surface can frost.
+      placement: GlassPlacement.floating,
       onTap: onTap,
       icon: Icons.close_rounded,
       semanticLabel: 'Close',
@@ -469,6 +533,7 @@ class _CloseButton extends StatelessWidget {
 /// Title, honest hint, and the one action that commits a session.
 class _Header extends StatelessWidget {
   const _Header({
+    required this.bottomInset,
     required this.hint,
     required this.actionLabel,
     required this.enabled,
@@ -477,6 +542,9 @@ class _Header extends StatelessWidget {
     required this.onConfirm,
   });
 
+  /// The system bar's height: the panel's ground reaches under it, its content
+  /// does not. (The page's footer showed in the gap.)
+  final double bottomInset;
   final String hint;
   final String actionLabel;
   final bool enabled;
@@ -493,11 +561,8 @@ class _Header extends StatelessWidget {
       // translucent panel over a scrolling page is unreadable exactly where the
       // hint text lands.
       color: theme.scaffoldBackgroundColor,
-      // No bottom inset here - the caller already positioned this panel above
-      // the system inset. Applying it in both places doubles the gap and pushes
-      // the button further from the gesture bar than any other screen.
-      padding: const EdgeInsets.fromLTRB(
-          Spacing.screenX, Spacing.lg, Spacing.screenX, Spacing.lg),
+      padding: EdgeInsets.fromLTRB(Spacing.screenX, Spacing.lg, Spacing.screenX,
+          Spacing.lg + bottomInset),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,

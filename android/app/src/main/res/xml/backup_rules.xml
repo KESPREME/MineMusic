@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Naming one file leaves everything else out: the
+     secure store, databases, files, WebView data and caches. -->
+<full-backup-content>
+    <!-- Playlists, liked songs, history and settings. -->
+    <include domain="sharedpref" path="FlutterSharedPreferences.xml" />
+</full-backup-content>

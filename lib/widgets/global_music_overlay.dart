@@ -1,23 +1,33 @@
-import 'dart:math' as math;
+import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:provider/provider.dart';
 
 import '../core/morph_freeze.dart';
+import '../core/navigation/back_gesture.dart';
 import '../core/navigation/root_navigator.dart';
 import '../core/perf_trace.dart';
+import '../design/tokens/motion.dart';
+import '../m3/components/m3_snack.dart';
+import '../m3/player/m3_album_scope.dart';
+import '../m3/player/m3_flight.dart';
+import '../m3/player/m3_mini_bar.dart';
+import '../m3/player/m3_mini_host.dart';
+import '../m3/player/m3_player_flight.dart';
+import '../m3/tokens/m3_motion.dart';
 import '../models/track.dart';
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/themed_now_playing_screen.dart';
 import '../theme/glass_tokens.dart';
 import '../utils/app_image_cache.dart';
-import '../utils/color_utils.dart';
 import '../utils/image_quality_utils.dart';
 import '../widgets/covered_gate.dart';
-import '../widgets/material_you_playback_bar.dart';
+import '../widgets/edge_scrim.dart';
+import '../widgets/fallback_network_image.dart';
+import '../widgets/glass_snackbar.dart';
 import '../widgets/mini_player.dart';
 import 'player_dock.dart';
 
@@ -48,6 +58,13 @@ import 'player_dock.dart';
 /// into `AnimatedBuilder.child`). The dock adds the player's alpha (one
 /// composite of its cached layer) and a small positioned image, laid out per
 /// frame. The page and the player are never rebuilt for a tick.
+///
+/// What the dock leaves out, because nothing of it can be seen: the player is drawn
+/// opaque for the last 2% of its fade (no full-screen opacity layer), the page is
+/// painted only above the player's top edge from there and not at all from the
+/// frame the player lands (CoveredGate.visibleTop), and the deck's glass capsule
+/// is drawn flat while the copy flies (LiquidGlassSegmented.flatWhileDocking).
+/// 	est/player_flight_cost_test.dart counts the offscreen passes a frame asks for.
 class GlobalMusicOverlay extends StatefulWidget {
   final Widget child;
 
@@ -66,19 +83,6 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     value: 0.0,
   );
 
-  /// Critically damped, stiffness 195: about 0.45 s of response, the pace of
-  /// Apple Music's player sheet (BitChord's `SLIDE_STIFFNESS`). It leaves
-  /// briskly and spends most of its time settling, which is when the eye is
-  /// following the artwork home.
-  ///
-  /// A spring rather than a tween because a tween has no velocity at its ends:
-  /// interrupting one mid-flight restarts from a standstill and reads as a
-  /// hitch. A spring carries velocity through a reversal, so an interrupted
-  /// gesture just continues. Critically damped (c = 2·sqrt(k·m)) so it never
-  /// wobbles from rest.
-  static final SpringDescription _kPanelSpring =
-      SpringDescription(mass: 1, stiffness: 195, damping: 2 * math.sqrt(195));
-
   /// A release this fast (dp/s) decides the direction by itself; slower, the
   /// finger's position decides (past halfway opens).
   static const double _kFlingVelocity = 400;
@@ -96,6 +100,15 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// under it is worth drawing. See [CoveredGate] and [PanelCover].
   late final PanelCover _cover;
 
+  /// Where the opaque player's top edge is while the page is not yet wholly under
+  /// it, for the page's paint gate (see [CoveredGate.visibleTop]); null while the
+  /// page may show in full.
+  final ValueNotifier<double?> _pageTop = ValueNotifier<double?>(null);
+
+  /// Rows kept below the player's top edge, so the page is still there under the
+  /// edge's own anti-aliased row.
+  static const double _kPageSeam = 2.0;
+
   /// Where the current flight is headed, or null when at rest.
   ///
   /// This is what makes a mid-flight reversal safe. The previous version tracked
@@ -108,17 +121,21 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// callback cannot clear [_desiredTarget] out from under its replacement.
   int _flight = 0;
 
-  /// Latches whether the provider has been told the panel is open, so the
-  /// controller's listener only crosses the threshold once per change.
+  /// Latches which half the panel is in, so the controller's listener only
+  /// crosses the threshold once per change.
   ///
   /// Instance state, deliberately: as a `static` this leaked across provider
   /// instances and could leave a freshly built provider permanently believing
   /// the panel was already open, never receiving the update at all.
-  bool _toldProviderExpanded = false;
+  bool _pastHalf = false;
 
   /// Captured in [initState] so [dispose] can detach the intent listener without
   /// reaching for an inherited widget during teardown.
   late final MusicProvider _provider;
+  late final StreamSubscription<String> _notices;
+
+  /// Shows the notices of the open Material You player on the player itself.
+  final GlobalKey _playerMessenger = GlobalKey();
 
   late final _PlayerNavigatorObserver _playerNavObserver =
       _PlayerNavigatorObserver(onRoutesChanged: _onRoutesChanged);
@@ -132,13 +149,30 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // either initState or dispose, so one captured reference covers both.
     final provider = Provider.of<MusicProvider>(context, listen: false);
     _provider = provider;
+    _notices = provider.notices.listen((message) {
+      if (!mounted) return;
+      if (context.read<ThemeProvider>().isMaterialYou) {
+        // On the open player, not under it.
+        final onPlayer = _playerMessenger.currentContext;
+        showM3Snack(
+            provider.isPlayerExpanded && onPlayer != null ? onPlayer : context,
+            message: message);
+        return;
+      }
+      showGlassSnackBar(context, message,
+          duration: const Duration(seconds: 3));
+    });
 
     _panelController.addListener(() {
-      final isExpanded = _panelController.value > 0.5;
-      if (_toldProviderExpanded == isExpanded) return;
-      _toldProviderExpanded = isExpanded;
-      provider.setPlayerExpanded(isExpanded);
-      if (isExpanded) return;
+      final pastHalf = _panelController.value > 0.5;
+      if (_pastHalf == pastHalf) return;
+      _pastHalf = pastHalf;
+      // Under a finger nothing is decided yet, and a flight has already told
+      // where it is going (see [_animatePanelTo]).
+      if (!_dragging && _desiredTarget == null) {
+        provider.setPlayerExpanded(pastHalf);
+      }
+      if (pastHalf) return;
       // Collapsing pops the player's own subroutes, so a queue or lyrics page
       // left open above the player is not still there when it comes back.
       final playerNav = provider.playerNavigatorKey.currentState;
@@ -207,12 +241,14 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // listener left attached would keep this State reachable and fire against a
     // disposed controller.
     _provider.removeListener(_onProviderIntentChanged);
+    unawaited(_notices.cancel());
     if (_dock.onPull == _onDockPull) {
       _dock.onPull = null;
       _dock.onPullEnd = null;
     }
     _dock.setDocking(false);
     _cover.dispose();
+    _pageTop.dispose();
     _panelController.dispose();
     super.dispose();
   }
@@ -249,17 +285,44 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     final playerNav = Provider.of<MusicProvider>(context, listen: false)
         .playerNavigatorKey
         .currentState;
+    // Material You's lyrics and queue are views of the one player page: they can
+    // be popped, but a pull still brings the player down.
+    if (_isMaterialYou) return _playerNavObserver.pages > 1;
     return playerNav != null && playerNav.canPop();
+  }
+
+  bool get _isMaterialYou => context.read<ThemeProvider>().isMaterialYou;
+
+  /// How far the finger goes to open the player: from the bottom of the page, or
+  /// from the strip that grows in Material You.
+  double _travel(double pageHeight) {
+    if (!_isMaterialYou || MediaQuery.disableAnimationsOf(context)) {
+      return pageHeight;
+    }
+    final strip = M3Flight.instance.rect(M3FlightEnd.mini, M3FlightPart.strip);
+    return strip == null || strip.top < pageHeight / 2 ? pageHeight : strip.top;
+  }
+
+  /// A finger takes hold of the panel, wherever it is on its way.
+  void _grab() {
+    if (_playerNavHasSubroute) return;
+    _dragging = true;
+    _desiredTarget = null;
+    _flight++;
+    _panelController.stop();
   }
 
   void _handleVerticalDragUpdate(DragUpdateDetails details, double pageHeight) {
     if (_playerNavHasSubroute) return;
-    _dragging = true;
+    if (!_dragging) _grab();
     // Clamped: an unclamped flick could drive the controller past either end,
     // putting the card at a position it has no frame for. Assigning `value`
     // stops any running simulation, so a drag always wins over a flight.
-    final delta = (details.primaryDelta ?? 0.0) / pageHeight;
-    _panelController.value = (_panelController.value - delta).clamp(0.0, 1.0);
+    final delta = (details.primaryDelta ?? 0.0) / _travel(pageHeight);
+    //
+    // Never quite closed under the finger: a closed player leaves the tree, and
+    // the detector that has the finger with it.
+    _panelController.value = (_panelController.value - delta).clamp(0.001, 1.0);
   }
 
   void _handleVerticalDragEnd(DragEndDetails details, double pageHeight) {
@@ -269,7 +332,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     // controller's units - upward finger, increasing value - and seeds the
     // spring, which continues the gesture instead of restarting it.
     final dpPerSecond = details.primaryVelocity ?? 0.0;
-    final velocity = -dpPerSecond / pageHeight;
+    final velocity = -dpPerSecond / _travel(pageHeight);
     final open = dpPerSecond.abs() >= _kFlingVelocity
         ? dpPerSecond < 0
         : _panelController.value > 0.5;
@@ -297,6 +360,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   void _animatePanelTo(double target, {double velocity = 0.0}) {
     if (MorphFreeze.enabled) return;
     if (!_panelController.isAnimating && _panelController.value == target) {
+      _desiredTarget = null;
+      _provider.setPlayerExpanded(target > 0.5);
       return;
     }
     final label = target > 0.5 ? 'pill-to-player' : 'player-to-pill';
@@ -304,15 +369,19 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
 
     final generation = ++_flight;
     _desiredTarget = target;
+    _provider.setPlayerExpanded(target > 0.5);
 
     _panelController
         .animateWith(
-          SpringSimulation(
-            _kPanelSpring,
-            _panelController.value,
-            target,
-            velocity,
-          ),
+          _isMaterialYou
+              ? _Landing(M3Motion.of(context).spatialSlow,
+                  _panelController.value, target, velocity)
+              : SpringSimulation(
+                  Motion.panelSpring,
+                  _panelController.value,
+                  target,
+                  velocity,
+                ),
         )
         .then((_) {
           // A superseded flight lands here too, so anything below belongs only
@@ -348,6 +417,12 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     final isGlassTheme = Provider.of<ThemeProvider>(context).isGlassmorphism;
 
     _precacheHeroArtwork(gate.track);
+    // No player to stand over the page: nothing of it is covered.
+    if (gate.track == null) {
+      _pageTop.value = null;
+      // Nor a finger on it: its detector has gone, and will not say so.
+      _dragging = false;
+    }
 
     // Page metrics resolved once per build, outside the animation, so a tick
     // costs a matrix and a multiply rather than a layout pass.
@@ -376,7 +451,11 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
               // replay per frame; skipping them is the only way they are free.
               CoveredGate(
                 covered: _cover,
-                child: RepaintBoundary(child: widget.child),
+                visibleTop: _pageTop,
+                child: BackGestureScope(
+                  covered: () => _provider.isPlayerExpanded,
+                  child: RepaintBoundary(child: widget.child),
+                ),
               ),
 
               // The mini pill. Deliberately *outside* the animated subtree and
@@ -406,15 +485,37 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // the pill's glass, plus a duplicate row.
                     if (t <= 0.0) {
                       _dock.setDocking(false);
+                      M3Flight.instance.flying = false;
                       _lastCardOffset = null;
+                      _pageTop.value = null;
                       return const SizedBox.shrink();
                     }
 
-                    final cardOffset = (1.0 - t) * pageHeight;
+                    if (!isGlassTheme &&
+                        !MediaQuery.disableAnimationsOf(context)) {
+                      _dock.setDocking(false);
+                      _pageTop.value = _pageTopFor(t, 0, null);
+                      return Stack(
+                        children: [
+                          _buildScrim(t),
+                          Positioned.fill(
+                            child: M3AlbumScope(
+                              child: M3PlayerFlight(t: t, page: playerChild!),
+                            ),
+                          ),
+                        ],
+                      );
+                    }
+
+                    // Material You with animations off: it fades in its place
+                    // instead of sliding over the whole screen.
+                    final cardOffset =
+                        isGlassTheme ? (1.0 - t) * pageHeight : 0.0;
                     final frame = t < 1.0 ? _dockFrameFor(t, pageHeight) : null;
                     // Both real artworks stand aside only while the copy flies.
                     _dock.setDocking(frame != null);
                     _lastCardOffset = cardOffset;
+                    _pageTop.value = _pageTopFor(t, cardOffset, frame);
                     final sleeve = _dock.sleeve;
 
                     return Stack(
@@ -432,10 +533,15 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                         // `RectangleShape` for exactly this surface.
                         Positioned.fill(
                           child: Opacity(
-                            opacity: frame?.playerAlpha ?? 1.0,
+                            opacity: frame?.playerAlpha ??
+                                (isGlassTheme ? 1.0 : t.clamp(0.0, 1.0)),
                             child: Transform.translate(
                               offset: Offset(0, cardOffset),
-                              child: RepaintBoundary(child: playerChild),
+                              child: RepaintBoundary(
+                                child: isGlassTheme
+                                    ? playerChild
+                                    : M3AlbumScope(child: playerChild!),
+                              ),
                             ),
                           ),
                         ),
@@ -453,6 +559,21 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         },
       ),
     );
+  }
+
+  /// Where the player's opaque top edge is at progress [t], or null when the page
+  /// can still show beneath the player.
+  ///
+  /// Below that edge the page is under an opaque card, from the frame the dock
+  /// draws the player opaque (see [kDockOpaqueAt]) and from the frame it lands. The
+  /// page is not painted there, which is the frames its glass would be redrawn for
+  /// nothing; [PanelCover] switches its tickers off later, once it has been still.
+  double? _pageTopFor(double t, double cardOffset, DockFrame? frame) {
+    // The harness parks a frame to compare it, page and all.
+    if (MorphFreeze.enabled) return null;
+    if (t >= 1.0) return 0.0;
+    if (frame != null && frame.playerAlpha >= 1.0) return cardOffset + _kPageSeam;
+    return null;
   }
 
   /// The dim over the page.
@@ -539,14 +660,14 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     if (!mounted || _playerNavHasSubroute) return;
     final h = screenHeight;
     if (_panelController.value <= 0 && dy >= 0) return; // only upward starts one
-    _dragging = true;
-    _panelController.value = (_panelController.value - dy / h).clamp(0.0, 1.0);
+    if (!_dragging) _grab();
+    _panelController.value =
+        (_panelController.value - dy / _travel(h)).clamp(0.0, 1.0);
     _cover.sync();
   }
 
   void _onDockPullEnd(double velocity) {
-    if (!mounted) return;
-    if (_panelController.value <= 0 && !_panelController.isAnimating) return;
+    if (!mounted || !_dragging) return;
     _dragging = false;
     // As generous as the old fling-to-open on the pill (200 dp/s up opens);
     // otherwise the same flick-or-halfway rule as the player.
@@ -555,7 +676,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
         : velocity >= _kFlingVelocity
             ? false
             : _panelController.value > 0.5;
-    _animatePanelTo(open ? 1.0 : 0.0, velocity: -velocity / screenHeight);
+    _animatePanelTo(open ? 1.0 : 0.0,
+        velocity: -velocity / _travel(screenHeight));
   }
 
   /// The player, built once per overlay build and hoisted into
@@ -571,10 +693,18 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     return GestureDetector(
       // Dragging anywhere on the open player brings it down; while a subroute
       // (queue, lyrics) is open the drag belongs to that subroute instead.
+      onVerticalDragStart: (_) => _grab(),
       onVerticalDragUpdate: (d) => _handleVerticalDragUpdate(d, screenHeight),
       onVerticalDragEnd: (d) => _handleVerticalDragEnd(d, screenHeight),
-      child: HeroControllerScope.none(
-        child: Navigator(
+      // The player's own pages are not the app's: this navigator stands beside the
+      // app's, and its "nothing to pop" (sent when it is built) reached Android as
+      // the last word. Back then left the app instead of closing the player, or
+      // going back a page. The shell takes every back (see main.dart).
+      child: NotificationListener<NavigationNotification>(
+        onNotification: (_) => true,
+        child: HeroControllerScope.none(
+        child: _ownNotices(
+          child: Navigator(
           key: musicProvider.playerNavigatorKey,
           observers: [_playerNavObserver],
           onGenerateRoute: (settings) => MaterialPageRoute(
@@ -589,8 +719,18 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
           ),
         ),
       ),
+      ),
+      ),
     );
   }
+
+  /// Notices of the Material You player stay on it; the glass player's go to the
+  /// app's messenger.
+  Widget _ownNotices({required Widget child}) =>
+      context.read<ThemeProvider>().isMaterialYou
+          ? ScaffoldMessenger(
+              child: KeyedSubtree(key: _playerMessenger, child: child))
+          : child;
 
   Widget _buildMiniPlayer(bool isGlassTheme) {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
@@ -603,20 +743,33 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       bottom: 0,
       child: CoveredGate(
         covered: _cover,
-        child: ValueListenableBuilder<bool>(
-        valueListenable: AppRouteObserver.instance.isAtRoot,
-        builder: (context, isAtRoot, _) {
+        visibleTop: _pageTop,
+        child: ListenableBuilder(
+        listenable: Listenable.merge([
+          AppRouteObserver.instance.isAtRoot,
+          MiniPlayerVisibility.instance,
+        ]),
+        builder: (context, _) {
+          final isAtRoot = AppRouteObserver.instance.isAtRoot.value;
           // On MainScreen the nav bar hosts the pill as its bottom accessory; a
           // second copy here would be a duplicate pill directly on top of it.
           // Everywhere else - pushed routes with no nav bar - this is the host.
-          if ((isGlassTheme && isAtRoot) || musicProvider.hideMiniPlayer) {
+          final bar = MiniPlayerVisibility.instance..follow(musicProvider);
+          final showPill = bar.shows(musicProvider);
+          // The Material You one comes and goes by itself.
+          if (isGlassTheme ? isAtRoot : !showPill) {
             return const SizedBox.shrink();
+          }
+          if (!isGlassTheme) {
+            return const StepAsideForModals(
+              child: SafeArea(
+                  top: false, child: M3MiniAtFoot(child: M3MiniBar())),
+            );
           }
 
           // Painted above the root navigator, so a sheet or dialog could never
           // cover it: it steps aside while one is open.
-          return StepAsideForModals(
-            child: Material(
+          final pill = Material(
             type: MaterialType.transparency,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -628,21 +781,32 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                       _handleVerticalDragUpdate(d, screenHeight),
                   onVerticalDragEnd: (d) =>
                       _handleVerticalDragEnd(d, screenHeight),
-                  child: isGlassTheme
-                      ? MiniPlayer(onExpand: () => _animatePanelTo(1.0))
-                      : MaterialYouPlaybackBar(
-                          track: track,
-                          provider: musicProvider,
-                          accentColor: ColorUtils.getVibrantAccent(
-                            musicProvider.paletteGenerator,
-                            const Color(0xFF00B4D8),
-                          ),
-                        ),
+                  // The margin the nav bar gives it on the main screen.
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: MiniPlayer(onExpand: () => _animatePanelTo(1.0)),
+                  ),
                 ),
                 // Keeps the pill floating above nav bars on routes that have one.
                 const SizedBox(height: GlassTokens.playerBottomInset),
               ],
             ),
+          );
+
+          // A pushed page has no shell fade of its own: its content melts into
+          // black under the pill and the system buttons here.
+          final inset = MediaQuery.paddingOf(context).bottom;
+          return StepAsideForModals(
+            child: Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                BottomEdgeScrim(
+                  lead: showPill
+                      ? GlassTokens.playerBottomInset + GlassTokens.playerPillHeight + 24 - inset
+                      : 16,
+                ),
+                if (showPill) pill,
+              ],
             ),
           );
         },
@@ -665,9 +829,10 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// one hitch that was guaranteed on every single open, and the reason the
   /// reveal could read as staged rather than instant.
   ///
-  /// The provider here is built with the same URL and the same dimensions the
-  /// player's `CachedNetworkImage` uses, so this populates the exact entry that
-  /// will be read rather than a near-miss that still has to decode.
+  /// The provider here comes from [FallbackNetworkImage.providerFor], the one
+  /// the player's artwork reads through at the same URL and width, so this
+  /// populates the exact [ImageCache] entry that will be read rather than a
+  /// near-miss that still has to decode (and, with `maxWidth`, resize on disk).
   ///
   /// Fire and forget, once per URL. Deliberately not evicting the previous
   /// warm on a track change: it shares the [ImageCache] with images that may be
@@ -682,10 +847,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     _precachedArtUrl = art;
 
     precacheImage(
-      CachedNetworkImageProvider(
+      FallbackNetworkImage.providerFor(
         art,
-        maxWidth: AppImageCache.heroMemCache,
-        maxHeight: AppImageCache.heroMemCache,
+        memCacheWidth: AppImageCache.heroMemCache,
       ),
       context,
       // A failure here is not interesting: the player renders its own
@@ -734,21 +898,28 @@ class _PlayerNavigatorObserver extends NavigatorObserver {
 
   _PlayerNavigatorObserver({required this.onRoutesChanged});
 
+  /// Routes in the player's navigator, its own page included.
+  int pages = 0;
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPush(route, previousRoute);
+    // The navigator is built anew each time the player opens.
+    pages = previousRoute == null ? 1 : pages + 1;
     onRoutesChanged();
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPop(route, previousRoute);
+    pages--;
     onRoutesChanged();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didRemove(route, previousRoute);
+    pages--;
     onRoutesChanged();
   }
 
@@ -757,4 +928,30 @@ class _PlayerNavigatorObserver extends NavigatorObserver {
     super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
     onRoutesChanged();
   }
+}
+
+/// A spring that is over when it first gets there. The panel cannot go past its
+/// ends, so what a lively spring does beyond them would only be seen as a second
+/// arrival, and at the closed end as the player coming back.
+class _Landing extends Simulation {
+  _Landing(SpringDescription spring, this._from, this._target, double velocity)
+      : _spring = SpringSimulation(spring, _from, _target, velocity);
+
+  final SpringSimulation _spring;
+  final double _from;
+  final double _target;
+
+  bool _there(double x) => (x - _target) * (_from - _target) <= 0;
+
+  @override
+  double x(double time) {
+    final x = _spring.x(time);
+    return _there(x) ? _target : x;
+  }
+
+  @override
+  double dx(double time) => _there(_spring.x(time)) ? 0 : _spring.dx(time);
+
+  @override
+  bool isDone(double time) => _there(_spring.x(time)) || _spring.isDone(time);
 }

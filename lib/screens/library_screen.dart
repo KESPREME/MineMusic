@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../providers/mini_player_visibility.dart';
 import '../providers/music_provider.dart';
 import '../services/innertube/library_playlists_parser.dart';
 import '../models/playlist.dart';
@@ -34,6 +35,7 @@ import 'replay_screen.dart';
 import '../widgets/library/library_shelves.dart';
 import '../widgets/collection_options_sheet.dart';
 import '../widgets/collection_play_disc.dart';
+import '../widgets/edge_scrim.dart';
 import '../widgets/playlist/playlist_options_sheet.dart';
 import '../presentation/home/home_collections.dart' show loadCollectionTracks;
 import '../widgets/home_sections.dart' show PressableScale;
@@ -43,6 +45,7 @@ import '../widgets/collection/collection_kit.dart' show CollectionStyle, showCol
 import '../widgets/playlist/open_playlist.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Mine Music — Library Screen.
 ///
@@ -107,11 +110,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Scaffold(
         extendBodyBehindAppBar: true,
         backgroundColor: Colors.transparent, // AMOLED ambient canvas shines through
-        body: SafeArea(
-          bottom: false,
+        // The list runs under the status bar and fades there as it scrolls.
+        body: ScrollEdgeFade(
           child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
+              SliverToBoxAdapter(
+                child: SizedBox(height: MediaQuery.viewPaddingOf(context).top),
+              ),
               // 1. Top App Bar: Understated 3D Brand Mark + Dual Glass Action Buttons
               SliverToBoxAdapter(
                 child: LibraryHeader(
@@ -165,12 +171,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: SizedBox(height: 8),
               ),
 
-              // 4. Tab Content (All / Playlists / Artists / Albums), faded in on
-              // every switch so the change reads as one surface settling, not
-              // a cut. Keyed by tab: a new key is a new fade.
-              LibraryTabFade(
+              // 4. Tab Content (All / Playlists / Artists / Albums). The cards
+              // stagger in once per tab (a new key is a new data set), and only
+              // the ones built in that first frame: a card a lazy grid builds
+              // later is simply there. No sliver-wide fade on top, which faded
+              // every card twice.
+              StaggerScope(
                 key: ValueKey(_selectedFilter),
-                sliver: switch (_selectedFilter) {
+                child: switch (_selectedFilter) {
                   'Playlists' => _buildPlaylistsContent(context),
                   'Artists' => _buildArtistsContent(context),
                   'Albums' => _buildAlbumsContent(context),
@@ -182,10 +190,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
               // 5. Dynamic Scroll Clearance for Docked Mini-Player & Bottom Navigation
               SliverToBoxAdapter(
-                child: Builder(
-                  builder: (context) {
+                child: ListenableBuilder(
+                  listenable: MiniPlayerVisibility.instance,
+                  builder: (context, _) {
                     final hasTrack = context.select<MusicProvider, bool>(
-                      (p) => p.currentTrack != null && !p.hideMiniPlayer,
+                      MiniPlayerVisibility.instance.shows,
                     );
                     final bottomInset = MediaQuery.of(context).padding.bottom;
                     // Clearance derived from actual player & nav tokens
@@ -344,7 +353,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ];
           return LibraryRail(
-            height: 124,
+            height: 124 + libraryTextGrowth(context, 38),
             gap: 12,
             horizontalPadding: gutter,
             itemCount: tiles.length,
@@ -369,7 +378,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onSeeAll: () => _openRecents(context),
               ),
               LibraryRail(
-                height: LibraryArtCard.heightFor(148),
+                height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                 horizontalPadding: gutter,
                 itemCount: shown.length,
                 itemBuilder: (context, i) {
@@ -411,7 +420,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onSeeAll: playlists.isEmpty ? null : () => _push(context, const ThemedUserPlaylistScreen()),
               ),
               LibraryRail(
-                height: LibraryArtCard.heightFor(148),
+                height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                 horizontalPadding: gutter,
                 itemCount: playlists.length + 1 + youtube.length,
                 itemBuilder: (context, i) {
@@ -497,7 +506,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSeeAll: () => _showTab('Albums'),
                 ),
                 LibraryRail(
-                  height: LibraryArtCard.heightFor(148),
+                  height: LibraryArtCard.heightFor(148) + libraryTextGrowth(context, 40),
                   horizontalPadding: gutter,
                   itemCount: shown.length,
                   itemBuilder: (context, i) {
@@ -534,7 +543,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSeeAll: () => _showTab('Artists'),
                 ),
                 LibraryRail(
-                  height: LibraryArtistCard.heightFor(112),
+                  height: LibraryArtistCard.heightFor(112) + libraryTextGrowth(context, 22),
                   horizontalPadding: gutter,
                   gap: 16,
                   itemCount: shown.length,
@@ -682,17 +691,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           width: double.infinity,
                           memCacheWidth: AppImageCache.cardMemCache,
                           memCacheHeight: AppImageCache.cardMemCache,
-                        errorWidget: (_, __, ___) => Container(
-                          color: Colors.white.withValues(alpha: 0.04),
-                          child: const Icon(Icons.music_note_rounded, color: Colors.white38),
-                        ),
+                        errorWidget: (_, __, ___) => const ArtPlaceholder(),
                       )
-                    : Container(
-                        color: Colors.white.withValues(alpha: 0.04),
-                        child: const Center(
-                          child: Icon(Icons.queue_music_rounded, color: Colors.white38, size: 36),
-                        ),
-                      ),
+                    : const ArtPlaceholder(icon: Icons.queue_music_rounded),
               ),
                   // Inside the card's own rounded corner, over the cover.
                   Positioned(right: 4, bottom: 4, child: _playlistDisc(context, playlist)),
@@ -1020,6 +1021,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// "New playlist": the same create sheet as everywhere else (name, description,
   /// cover), then a way to open what was made.
   Future<void> _showCreatePlaylistDialog(BuildContext context) async {
+    final navigator = Navigator.of(context);
     final made = await showPlaylistEditSheet(context);
     if (made == null || !context.mounted) return;
     showCollectionToast(
@@ -1029,52 +1031,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       action: SnackBarAction(
         label: 'Open',
         textColor: CollectionStyle.accent,
-        onPressed: () => openUserPlaylist(context, made),
+        onPressed: () => openUserPlaylist(navigator.context, made),
       ),
     );
   }
-}
-
-/// Fades a tab's content in when it arrives (the screen keys this by tab).
-/// Opacity only, on a sliver, so a long grid costs one layer, not a rebuild.
-class LibraryTabFade extends StatefulWidget {
-  const LibraryTabFade({super.key, required this.sliver});
-
-  final Widget sliver;
-
-  @override
-  State<LibraryTabFade> createState() => _LibraryTabFadeState();
-}
-
-class _LibraryTabFadeState extends State<LibraryTabFade>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 260),
-  );
-  late final Animation<double> _opacity =
-      CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_c.status == AnimationStatus.dismissed) {
-      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduce) {
-        _c.value = 1;
-      } else {
-        _c.forward();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      SliverFadeTransition(opacity: _opacity, sliver: widget.sliver);
 }

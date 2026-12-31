@@ -48,6 +48,22 @@ class DownloadHttpException implements Exception {
   String toString() => 'Download failed: HTTP $status';
 }
 
+/// The disk has no room. [needed] is what the download asked for, when known.
+class NoSpaceException implements Exception {
+  const NoSpaceException([this.needed]);
+  final int? needed;
+  @override
+  String toString() => 'Not enough space';
+}
+
+/// ENOSPC, or what Windows says for it.
+bool isOutOfSpace(Object e) {
+  if (e is NoSpaceException) return true;
+  if (e is! FileSystemException) return false;
+  final code = e.osError?.errorCode;
+  return code == 28 || (Platform.isWindows && code == 112);
+}
+
 class ChunkedDownloader {
   ChunkedDownloader({
     HttpClient Function()? clientFactory,
@@ -246,8 +262,9 @@ class ChunkedDownloader {
             rethrow;
           } on DownloadHttpException catch (e) {
             if (e.expired || attempt >= maxRetries) rethrow;
-          } catch (_) {
-            if (attempt >= maxRetries) rethrow;
+          } catch (e) {
+            // A full disk does not empty itself between attempts.
+            if (isOutOfSpace(e) || attempt >= maxRetries) rethrow;
           }
           if (isCancelled?.call() ?? false) throw const DownloadCancelled();
           await Future<void>.delayed(retryDelay * (1 << attempt));
@@ -266,7 +283,7 @@ class ChunkedDownloader {
 
     // Join, verify, swap in.
     final tmp = File('$path.tmp');
-    final sink = tmp.openWrite();
+    final sink = _writer(tmp);
     try {
       for (var i = 0; i < count; i++) {
         await sink.addStream(part(i).openRead());
@@ -309,7 +326,7 @@ class ChunkedDownloader {
       throw DownloadHttpException(res.statusCode);
     }
     final tmp = File('${out.path}.tmp');
-    final sink = tmp.openWrite();
+    final sink = _writer(tmp);
     int n;
     try {
       n = await _pipe(res, sink, limit: expected, onBytes: onBytes, isCancelled: isCancelled);
@@ -390,7 +407,7 @@ class ChunkedDownloader {
         final total = res.contentLength;
         final tmp = File('$path.tmp');
         tmp.parent.createSync(recursive: true);
-        final sink = tmp.openWrite();
+        final sink = _writer(tmp);
         int n;
         try {
           n = await _pipe(res, sink,
@@ -405,12 +422,20 @@ class ChunkedDownloader {
         rethrow;
       } on DownloadHttpException catch (e) {
         if (e.expired || attempt >= maxRetries) rethrow;
-      } catch (_) {
-        if (attempt >= maxRetries) rethrow;
+      } catch (e) {
+        if (isOutOfSpace(e) || attempt >= maxRetries) rethrow;
       }
       if (isCancelled?.call() ?? false) throw const DownloadCancelled();
       await Future<void>.delayed(retryDelay * (1 << attempt));
     }
+  }
+
+  /// A file to write to. A failed write is thrown by `close()`; listening to
+  /// `done` as well keeps it from also arriving as an unhandled error.
+  static IOSink _writer(File file) {
+    final sink = file.openWrite();
+    unawaited(sink.done.then((_) {}, onError: (Object _) {}));
+    return sink;
   }
 
   static Future<void> _swapIn(File tmp, String path) async {

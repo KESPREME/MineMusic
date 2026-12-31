@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../utils/app_image_cache.dart';
+import '../art_placeholder.dart';
 
 /// 2x2 Quadrant Collage Artwork widget matching BitChord playlist cover presentation (Screenshot 3).
 class CollageArtwork extends StatelessWidget {
@@ -23,6 +24,9 @@ class CollageArtwork extends StatelessWidget {
         children: [
           Expanded(
             child: Row(
+              // Each cover fills its quarter: a square one would otherwise keep
+              // its own height and leave a band of page colour around it.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
                   child: CachedNetworkImage(
@@ -47,6 +51,7 @@ class CollageArtwork extends StatelessWidget {
           ),
           Expanded(
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
                   child: CachedNetworkImage(
@@ -79,9 +84,7 @@ class CollageArtwork extends StatelessWidget {
       memCacheWidth: AppImageCache.cardMemCache,
       memCacheHeight: AppImageCache.cardMemCache,
       fit: fit,
-      errorWidget: (_, __, ___) => const Center(
-        child: Icon(Icons.music_note_rounded, color: Colors.white38, size: 64),
-      ),
+      errorWidget: (_, __, ___) => const ArtPlaceholder(),
     );
   }
 }

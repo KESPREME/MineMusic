@@ -43,7 +43,18 @@ final class AudioDecoder {
      */
     static byte[] decodeToPcm16(String path, int outRate, int maxSeconds, int outChannels)
             throws DecodeException {
+        return decodeToPcm16(path, outRate, maxSeconds, outChannels, 0);
+    }
+
+    /**
+     * @param startMs where in the song to start, ms: the decoder seeks to the sync sample before it and
+     *                drops what comes before it, so the first sample written is the one at {@code startMs}
+     *                (a tail of the song, for a first-pass analysis). 0 reads from the start.
+     */
+    static byte[] decodeToPcm16(String path, int outRate, int maxSeconds, int outChannels, long startMs)
+            throws DecodeException {
         final boolean stereo = outChannels >= 2;
+        final long startUs = Math.max(0L, startMs) * 1000L;
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec codec = null;
         try {
@@ -62,6 +73,7 @@ final class AudioDecoder {
             }
             if (track < 0 || format == null) throw new DecodeException("no audio track");
             extractor.selectTrack(track);
+            if (startUs > 0) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
 
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
             codec.configure(format, null, null, 0);
@@ -89,22 +101,23 @@ final class AudioDecoder {
             boolean inputDone = false;
             boolean outputDone = false;
             long idleSpins = 0;
+            short[] pcm = new short[0];
 
             while (!outputDone && produced < maxOut) {
-                if (!inputDone) {
-                    int inIndex = codec.dequeueInputBuffer(10_000);
-                    if (inIndex >= 0) {
-                        ByteBuffer in = codec.getInputBuffer(inIndex);
-                        int size = in == null ? -1 : extractor.readSampleData(in, 0);
-                        if (size < 0) {
-                            codec.queueInputBuffer(inIndex, 0, 0, 0,
-                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                            inputDone = true;
-                        } else {
-                            codec.queueInputBuffer(inIndex, 0, size,
-                                    extractor.getSampleTime(), 0);
-                            extractor.advance();
-                        }
+                // Every free input buffer is filled before an output is waited for.
+                while (!inputDone) {
+                    int inIndex = codec.dequeueInputBuffer(0);
+                    if (inIndex < 0) break;
+                    ByteBuffer in = codec.getInputBuffer(inIndex);
+                    int size = in == null ? -1 : extractor.readSampleData(in, 0);
+                    if (size < 0) {
+                        codec.queueInputBuffer(inIndex, 0, 0, 0,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        inputDone = true;
+                    } else {
+                        codec.queueInputBuffer(inIndex, 0, size,
+                                extractor.getSampleTime(), 0);
+                        extractor.advance();
                     }
                 }
 
@@ -125,14 +138,21 @@ final class AudioDecoder {
                         buf.position(info.offset);
                         buf.limit(info.offset + info.size);
                         ShortBuffer shorts = buf.order(ByteOrder.nativeOrder()).asShortBuffer();
-                        int frames = shorts.remaining() / Math.max(1, channels);
+                        // Copied out in one go: a buffer read sample by sample costs a call each, ten
+                        // million of them in a song.
+                        int samples = shorts.remaining();
+                        if (pcm.length < samples) pcm = new short[samples];
+                        shorts.get(pcm, 0, samples);
+                        int frames = samples / Math.max(1, channels);
+                        boolean beforeStart = startUs > 0 && info.presentationTimeUs < startUs;
                         for (int f = 0; f < frames; f++) {
                             // Channels 0 and 1 are left and right; anything past
                             // them (a surround file) is skipped, and a mono file
                             // feeds both sides.
-                            int l = shorts.get();
-                            int r = channels >= 2 ? shorts.get() : l;
-                            for (int c = 2; c < channels; c++) shorts.get();
+                            int l = pcm[f * channels];
+                            int r = channels >= 2 ? pcm[f * channels + 1] : l;
+                            // Before the start the caller asked for (the seek lands on the sync sample before it).
+                            if (beforeStart && info.presentationTimeUs + (long) (f * 1_000_000.0 / srcRate) < startUs) continue;
                             sumL += l;
                             sumR += r;
                             n++;

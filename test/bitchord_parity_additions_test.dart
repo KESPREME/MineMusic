@@ -6,7 +6,6 @@ import 'package:music_streaming_app/services/metadata/track_metadata_enricher.da
 import 'package:music_streaming_app/utils/artwork_palette_resolver.dart';
 import 'package:music_streaming_app/widgets/artist_picker_sheet.dart';
 import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_detail.dart';
-import 'package:music_streaming_app/widgets/bitchord_detail/bitchord_sliver_app_bar.dart';
 import 'package:music_streaming_app/widgets/themed_album_detail_screen.dart';
 
 void main() {
@@ -185,74 +184,5 @@ void main() {
     });
   });
 
-  group('BitchordSliverAppBar Transparency Tests', () {
-    testWidgets('Renders crystal-clear with 0 blur when scrollOffset is 0', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                BitchordSliverAppBar(
-                  title: 'Hurry Up Tomorrow',
-                  scrollOffset: 0.0,
-                  artHeight: 380,
-                  backgroundColor: const Color(0xFF0A080C),
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 1000)),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      // At rest (offset = 0), fadeProgress <= 0.001, so BackdropFilter is bypassed completely
-      expect(find.byType(BackdropFilter), findsNothing);
-      expect(find.text('Hurry Up Tomorrow'), findsOneWidget);
-
-      // Title opacity is 0.0 at rest
-      final opacityWidget = tester.widget<Opacity>(
-        find.ancestor(
-          of: find.text('Hurry Up Tomorrow'),
-          matching: find.byType(Opacity),
-        ).first,
-      );
-      expect(opacityWidget.opacity, equals(0.0));
-    });
-
-    testWidgets('Renders transparent frosted blur without solid colored background when scrolled', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                BitchordSliverAppBar(
-                  title: 'Hurry Up Tomorrow',
-                  scrollOffset: 500.0,
-                  artHeight: 380,
-                  backgroundColor: const Color(0xFF524335),
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 1000)),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      // SliverAppBar has forceMaterialTransparency = true
-      final sliverAppBar = tester.widget<SliverAppBar>(find.byType(SliverAppBar));
-      expect(sliverAppBar.forceMaterialTransparency, isTrue);
-      expect(sliverAppBar.backgroundColor, equals(Colors.transparent));
-
-      // Container has top gradient scrim, NOT solid backgroundColor
-      final containers = tester.widgetList<Container>(find.descendant(
-        of: find.byType(SliverAppBar),
-        matching: find.byType(Container),
-      ));
-      expect(containers.isNotEmpty, isTrue);
-      final boxDeco = containers.first.decoration as BoxDecoration?;
-      expect(boxDeco?.color, isNull); // No solid color!
-      expect(boxDeco?.border, isNull); // No divider border!
-    });
-  });
 }
 

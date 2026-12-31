@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../utils/app_image_cache.dart';
@@ -27,6 +28,8 @@ import '../../utils/image_quality_utils.dart';
 import '../collection/collection_kit.dart';
 import '../glass_surface.dart';
 import '../home_sections.dart' show PressableScale;
+import '../art_placeholder.dart';
+import '../sheet_safe_area.dart';
 
 /// What the Suggested tab offers: ranked sources merged, de-duplicated, first
 /// [limit]. Pure so it can be tested.
@@ -51,8 +54,9 @@ Future<void> showAddSongsSheet(
   String playlistId, {
   Future<List<Track>> Function(String query)? searchOverride,
 }) {
-  return showModalBottomSheet<void>(
+  return showStackedSheet<void>(
     context: context,
+    radius: 24,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
@@ -174,75 +178,77 @@ class _AddSongsBodyState extends State<_AddSongsBody> {
           type: MaterialType.transparency,
           child: SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.88,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 12),
-                const SheetHandle(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text('Add songs', style: CollectionStyle.title(20)),
+            child: SheetSafeArea(
+                child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 12),
+                  const SheetHandle(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text('Add songs', style: CollectionStyle.title(20)),
+                          ),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                        child: Text('Done', style: CollectionStyle.meta(size: 16, alpha: 1, w: FontWeight.w800)
-                            .copyWith(color: CollectionStyle.accent)),
-                      ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                          child: Text('Done', style: CollectionStyle.meta(size: 16, alpha: 1, w: FontWeight.w800)
+                              .copyWith(color: CollectionStyle.accent)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  CollectionChips(
+                    chips: const [
+                      CollectionChipData(id: 'suggested', label: 'Suggested'),
+                      CollectionChipData(id: 'liked', label: 'Liked'),
+                      CollectionChipData(id: 'search', label: 'Search'),
                     ],
+                    selectedId: _tab.name,
+                    onTap: (c) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _tab = _Tab.values.firstWhere((t) => t.name == c.id));
+                      if (_tab == _Tab.search) _focus.requestFocus();
+                    },
                   ),
-                ),
-                CollectionChips(
-                  chips: const [
-                    CollectionChipData(id: 'suggested', label: 'Suggested'),
-                    CollectionChipData(id: 'liked', label: 'Liked'),
-                    CollectionChipData(id: 'search', label: 'Search'),
-                  ],
-                  selectedId: _tab.name,
-                  onTap: (c) {
-                    HapticFeedback.selectionClick();
-                    setState(() => _tab = _Tab.values.firstWhere((t) => t.name == c.id));
-                    if (_tab == _Tab.search) _focus.requestFocus();
-                  },
-                ),
-                if (_tab == _Tab.search)
-                  CollectionSearchField(
-                    controller: _q,
-                    focus: _focus,
-                    hint: 'Songs, artists, albums',
-                    onChanged: _onQuery,
+                  if (_tab == _Tab.search)
+                    CollectionSearchField(
+                      controller: _q,
+                      focus: _focus,
+                      hint: 'Songs, artists, albums',
+                      onChanged: _onQuery,
+                    ),
+                  if (_searching && _tab == _Tab.search)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: LinearProgressIndicator(minHeight: 2, color: CollectionStyle.accent, backgroundColor: Colors.transparent),
+                    ),
+                  Expanded(
+                    child: shown.isEmpty
+                        ? (empty == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.fromLTRB(32, 40, 32, 0),
+                                child: Text(empty,
+                                    textAlign: TextAlign.center,
+                                    style: CollectionStyle.meta(size: 15, alpha: 0.6)),
+                              ))
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 12, 24),
+                            itemCount: shown.length,
+                            itemBuilder: (context, i) {
+                              final t = shown[i];
+                              return _SongAddRow(track: t, added: have.contains(t.id), onAdd: () => _add(t));
+                            },
+                          ),
                   ),
-                if (_searching && _tab == _Tab.search)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: LinearProgressIndicator(minHeight: 2, color: CollectionStyle.accent, backgroundColor: Colors.transparent),
-                  ),
-                Expanded(
-                  child: shown.isEmpty
-                      ? (empty == null
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              padding: const EdgeInsets.fromLTRB(32, 40, 32, 0),
-                              child: Text(empty,
-                                  textAlign: TextAlign.center,
-                                  style: CollectionStyle.meta(size: 15, alpha: 0.6)),
-                            ))
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(20, 4, 12, 24),
-                          itemCount: shown.length,
-                          itemBuilder: (context, i) {
-                            final t = shown[i];
-                            return _SongAddRow(track: t, added: have.contains(t.id), onAdd: () => _add(t));
-                          },
-                        ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -261,11 +267,12 @@ class _SongAddRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final art = track.albumArtUrl;
-    final placeholder = Container(color: Colors.white.withValues(alpha: 0.06), child: const Icon(Icons.music_note_rounded, color: Colors.white24));
+    const placeholder = ArtPlaceholder();
     return Semantics(
       button: !added,
       enabled: !added,
       label: '${added ? 'Added: ' : 'Add '}${track.trackName}, ${track.artistName}',
+      onTap: added ? null : onAdd,
       excludeSemantics: true,
       child: PressableScale(
         onTap: added ? null : onAdd,

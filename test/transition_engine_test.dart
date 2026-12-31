@@ -331,6 +331,41 @@ void main() {
     });
   });
 
+  group('the incoming song cannot be loaded', () {
+    test('while arming: no mix for this pair, the outgoing song plays on',
+        () async {
+      final r = await Rig.make();
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+
+      r.engine.incomingFailed();
+      await r.runUntil(() => r.decks.activePos >= 99000);
+
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.calls.where((c) => c.startsWith('prepare')), hasLength(1),
+          reason: 'not armed again');
+      expect(r.decks.swaps, 0);
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.activePlay, isTrue);
+    });
+
+    test('mid-fade: the outgoing song comes back to full and is not mixed again',
+        () async {
+      final r = await Rig.make();
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+      await r.step(1000);
+
+      r.engine.incomingFailed();
+      await r.runUntil(() => r.decks.activePos >= 99500);
+
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.swaps, 0);
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.calls.where((c) => c.startsWith('prepare')), hasLength(1));
+    });
+  });
+
   group('the listener acts', () {
     test('a skip during the mix ramps out, never hands over, and settles',
         () async {
@@ -366,6 +401,19 @@ void main() {
       await r.seekTo(50000);
       expect(r.engine.phase, TransitionPhase.idle);
       expect(r.decks.standbyPlay, isFalse);
+    });
+
+    test('publishes how long the overlap takes on the wall clock, for the pictures',
+        () async {
+      final r = await Rig.make(); // a 6 s fade at normal speed
+      expect(r.engine.ui.value.spanMs, 0, reason: 'nothing is mixing yet');
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+      expect(r.engine.ui.value.spanMs, 6000);
+      await r.step(2000);
+      expect(r.engine.ui.value.spanMs, 6000, reason: 'it is the whole overlap, not what is left');
+      await r.runUntil(() => r.engine.phase == TransitionPhase.idle);
+      expect(r.engine.ui.value.spanMs, 0);
     });
 
     test('a pause freezes the mix where it is', () async {
@@ -538,6 +586,48 @@ void main() {
       expect(r.engine.phase, TransitionPhase.idle);
     });
 
+    test('"stop after this song" mixes into nothing, with the fade off too',
+        () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      r.hooks.stopAfter = true;
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.calls, isEmpty, reason: 'no standby deck is loaded');
+      expect(r.engine.upcoming.value, isNull, reason: 'no mix is promised');
+    });
+
+    test('a crossfade already loading is given up, and comes back when undone',
+        () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      await r.seekTo(90000);
+      expect(r.engine.phase, TransitionPhase.arming);
+
+      r.hooks.stopAfter = true;
+      await r.step(30);
+      expect(r.engine.phase, TransitionPhase.idle);
+
+      r.hooks.stopAfter = false;
+      await r.step(30);
+      expect(r.engine.phase, TransitionPhase.arming, reason: 'the pair was not blocked');
+    });
+
+    test('a crossfade already sounding is taken back before the handoff', () async {
+      final r = await Rig.make();
+      await r.settings.setSleepFade(false);
+      await r.seekTo(90000);
+      await r.runUntil(() => r.engine.phase == TransitionPhase.fading);
+
+      r.hooks.stopAfter = true;
+      await r.runUntil(() => r.engine.phase == TransitionPhase.idle, maxSteps: 100);
+      expect(r.engine.phase, TransitionPhase.idle);
+      expect(r.decks.swaps, 0);
+      expect(r.hooks.handoffs, isEmpty, reason: 'the next song is never shown');
+      expect(r.decks.activeGain, 1.0);
+      expect(r.decks.standbyGain, 0.0);
+    });
+
     test('a timer that fires fades over eight seconds on the wall clock',
         () async {
       final r = await Rig.make(enabled: false);
@@ -684,7 +774,7 @@ void main() {
       r.decks.standbyStartLagMs = lag;
       r.hooks.analyses['a'] = grid('a', outBpm);
       r.hooks.analyses['b'] = grid('b', inBpm);
-      await r.seekTo(89000); // inside the arming lead of a bar-aligned start at 92 s
+      await r.seekTo(77000); // inside the arming lead of a bar-aligned start at 80 s (8 bars = 16 s: the Mix length; 90 s before AM5-B)
       return r;
     }
 

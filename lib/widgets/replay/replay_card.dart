@@ -13,6 +13,8 @@
 // (ListeningStats -> ReplaySummary). A face with nothing true to say is not
 // shown: a new listener sees the minutes card alone, with an honest empty state.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/app_font.dart';
@@ -20,6 +22,8 @@ import '../../theme/app_font.dart';
 import '../../services/auth_service.dart';
 import '../../services/replay/replay_summary.dart';
 import '../home_sections.dart' show PressableScale;
+import '../baked_shadow.dart';
+import '../receding_stack.dart';
 
 /// Design tokens shared by every Replay surface.
 abstract final class ReplayStyle {
@@ -243,7 +247,7 @@ class ReplayCard extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text('YOUR LISTENING EXPERIENCE',
+                        child: Text('YOUR LISTENING',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ReplayStyle.eyebrow()),
@@ -262,11 +266,11 @@ class ReplayCard extends StatelessWidget {
                   ),
                   const Spacer(),
                   if (empty) ...[
-                    Text('Your Replay starts here',
+                    BakedShadowText('Your Replay starts here',
                         maxLines: 2, style: ReplayStyle.display(headlineSize * 0.66)),
                     const SizedBox(height: 6),
                     Text('EVERY MINUTE YOU PLAY COUNTS',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: ReplayStyle.caps().copyWith(fontSize: 11.5)),
                   ] else ...[
@@ -280,7 +284,7 @@ class ReplayCard extends StatelessWidget {
                       // Long names step down a size before they wrap, and wrap
                       // before they are cut: "Stereo Hearts (feat. Adam Levine)"
                       // must still be readable.
-                      Text(face.headline,
+                      BakedShadowText(face.headline,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: ReplayStyle.display(headlineSize *
@@ -307,7 +311,7 @@ class ReplayCard extends StatelessWidget {
                                 style: ReplayStyle.title(16, weight: FontWeight.w600)
                                     .copyWith(letterSpacing: 1.4)),
                             const SizedBox(height: 2),
-                            Text(empty ? 'Built privately on this device' : face.meta,
+                            Text(empty ? 'Private to this phone' : face.meta,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: ReplayStyle.meta(size: 13, alpha: 0.62)),
@@ -357,7 +361,78 @@ class _CountUp extends StatelessWidget {
       tween: Tween(begin: 0, end: target.toDouble()),
       duration: animate ? const Duration(milliseconds: 1100) : Duration.zero,
       curve: Curves.easeOutExpo,
-      builder: (_, v, __) => Text(groupThousands(v.round()), maxLines: 1, style: style),
+      builder: (_, v, __) =>
+          BakedShadowText(groupThousands(v.round()), maxLines: 1, style: style),
+    );
+  }
+}
+
+/// What a screen reader is told of one card.
+String _spoken(ReplayFace face, bool empty) => empty
+    ? 'Replay. Nothing listened yet'
+    : 'Replay. ${face.label.toLowerCase()}: ${face.headline}. ${face.meta}';
+
+/// The faces one under the other in the page's own scroll. The card at the top
+/// holds at [inset] and goes back while the next comes over it.
+class ReplayCardStack extends StatelessWidget {
+  const ReplayCardStack({
+    super.key,
+    required this.summary,
+    required this.inset,
+    this.horizontalPadding = 22,
+  });
+
+  final ReplaySummary summary;
+
+  /// Below the top of the scroll view, clear of the bar over it.
+  final double inset;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final faces = ReplayFace.of(summary);
+    final empty = summary.isEmpty;
+    final holder = replayHolderName();
+    final since = memberSinceLabel(summary.memberSince);
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 0.8;
+    // Half the screen at most, or a wide one makes cards taller than itself.
+    final most = math.max(
+        200 * (1 + textGrowth), MediaQuery.sizeOf(context).height * .5);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          horizontalPadding, 4, horizontalPadding, 20),
+      child: RecedingStack(
+        gap: 14,
+        inset: inset,
+        children: [
+          for (var i = 0; i < faces.length; i++)
+            Recede(
+              child: LayoutBuilder(
+                builder: (context, box) => SizedBox(
+                  height: math.min(
+                      most,
+                      box.maxWidth *
+                          ReplayStyle.cardAspect *
+                          (1 + textGrowth)),
+                  child: Semantics(
+                    label: _spoken(faces[i], empty),
+                    excludeSemantics: true,
+                    child: PressableScale(
+                      child: ReplayCard(
+                        face: faces[i],
+                        holder: holder,
+                        memberSince: since,
+                        empty: empty && i == 0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -394,22 +469,20 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
     final empty = widget.summary.isEmpty;
     final holder = replayHolderName();
     final since = memberSinceLabel(widget.summary.memberSince);
-    final width = MediaQuery.sizeOf(context).width * 0.88;
-    final height = width * ReplayStyle.cardAspect;
+    final screen = MediaQuery.sizeOf(context).width;
+    // One card has nothing to page to: it fills the margins instead of leaving
+    // a dead strip for a neighbour that is not there.
+    final single = faces.length == 1;
+    final width = single ? screen - widget.horizontalPadding * 2 : screen * 0.88;
+    // Larger text needs a taller card.
+    final textGrowth =
+        (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 0.8;
+    final height = width * ReplayStyle.cardAspect * (1 + textGrowth);
 
-    return SizedBox(
-      height: height + 24,
-      child: PageView.builder(
-        controller: _controller,
-        padEnds: false,
-        itemCount: faces.length,
-        onPageChanged: (_) => HapticFeedback.selectionClick(),
-        itemBuilder: (context, i) {
-          final card = Semantics(
+    Widget buildCard(BuildContext context, int i) {
+          return Semantics(
             button: widget.onTap != null,
-            label: empty
-                ? 'Replay. Nothing listened yet'
-                : 'Replay. ${faces[i].label.toLowerCase()}: ${faces[i].headline}. ${faces[i].meta}',
+            label: _spoken(faces[i], empty),
             excludeSemantics: true,
             child: PressableScale(
               onTap: widget.onTap,
@@ -422,10 +495,17 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
                       : 0.0;
                   final delta = (i - page).clamp(-1.0, 1.0);
                   final t = delta.abs();
-                  return Opacity(
-                    opacity: 1 - t * 0.35,
-                    child: Transform.scale(
-                      scale: 1 - t * 0.06,
+                  // The neighbour is dimmed by a shade over it, not an Opacity
+                  // around it: that was an offscreen pass on every frame, for as
+                  // long as a second card peeked in from the edge.
+                  return Transform.scale(
+                    scale: 1 - t * 0.06,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: t * 0.35),
+                        borderRadius: BorderRadius.circular(ReplayStyle.cardRadius),
+                      ),
                       child: ReplayCard(
                         face: faces[i],
                         holder: holder,
@@ -439,16 +519,35 @@ class _ReplayCardCarouselState extends State<ReplayCardCarousel> {
               ),
             ),
           );
-          return Padding(
-            padding: EdgeInsets.only(
-              left: i == 0 ? widget.horizontalPadding : 6,
-              right: i == faces.length - 1 ? widget.horizontalPadding * 0.5 : 6,
-              top: 4,
-              bottom: 20,
-            ),
-            child: card,
-          );
-        },
+    }
+
+    if (single) {
+      return SizedBox(
+        height: height + 24,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+              widget.horizontalPadding, 4, widget.horizontalPadding, 20),
+          child: buildCard(context, 0),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: height + 24,
+      child: PageView.builder(
+        controller: _controller,
+        padEnds: false,
+        itemCount: faces.length,
+        onPageChanged: (_) => HapticFeedback.selectionClick(),
+        itemBuilder: (context, i) => Padding(
+          padding: EdgeInsets.only(
+            left: i == 0 ? widget.horizontalPadding : 6,
+            right: i == faces.length - 1 ? widget.horizontalPadding * 0.5 : 6,
+            top: 4,
+            bottom: 20,
+          ),
+          child: buildCard(context, i),
+        ),
       ),
     );
   }

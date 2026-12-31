@@ -504,4 +504,22 @@ void main() {
       expect(LyricClock.isAnimating(nowMs: 202, fromMs: 100, untilMs: 200), isFalse);
     });
   });
+
+  testWidgets('a listener that comes back reads where the song is now',
+      (tester) async {
+    var now = 0.0;
+    final clock = LyricClock(vsync: tester, now: () => now)
+      ..setPlaying(true)
+      ..report(10000);
+    addTearDown(clock.dispose);
+    void listener() {}
+    clock
+      ..addListener(listener)
+      ..removeListener(listener);
+    now = 40000;
+    clock.report(50000);
+    clock.addListener(listener);
+    expect(clock.positionMs, closeTo(50000, 100));
+    clock.removeListener(listener);
+  });
 }

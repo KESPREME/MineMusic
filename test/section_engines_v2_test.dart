@@ -6,7 +6,7 @@ import 'package:music_streaming_app/services/recommendation/candidate_metadata.d
 import 'package:music_streaming_app/services/recommendation/section_engines_v2.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
-Track _t(String id, String title, String artist, {int? year}) => Track(
+Track _t(String id, String title, String artist) => Track(
       id: id,
       trackName: title,
       artistName: artist,
@@ -40,6 +40,21 @@ void main() {
   final thisYear = now.year;
 
   group('NewReleasesEngineV2 — validation (#41)', () {
+    test('the shelf itself is trusted, so its albums are kept', () {
+      final picks = NewReleasesEngineV2().generate(
+        releases: [
+          RichCandidate.fromTrack(
+            trackId: 'MPREb_one',
+            title: 'New album',
+            artistName: 'A',
+            source: 'new_release',
+          ),
+        ],
+        profile: TasteProfile.empty(),
+      );
+      expect(picks.single.trackId, 'MPREb_one');
+    });
+
     test('stale releases excluded, missing year from trusted source kept', () {
       final engine = NewReleasesEngineV2();
       final picks = engine.generate(

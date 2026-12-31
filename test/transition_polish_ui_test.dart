@@ -7,6 +7,7 @@ import 'package:music_streaming_app/services/transition/level_plan.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
 import 'package:music_streaming_app/services/transition/transition_planner.dart';
 import 'package:music_streaming_app/services/transition/transition_settings.dart';
+import 'package:music_streaming_app/widgets/settings/glass_card.dart';
 import 'package:music_streaming_app/widgets/liquid_switch.dart';
 import 'package:music_streaming_app/widgets/queue_transition_connector.dart';
 import 'package:music_streaming_app/widgets/track_swap.dart';
@@ -98,7 +99,13 @@ void main() {
 
     test('an AutoMix mix says it is over the ending', () {
       final d = describeUpcoming(
-          _up(kind: PlanKind.smart, reason: 'smart', start: 92000, end: 99000), s)!;
+          _up(
+              kind: PlanKind.smart,
+              reason: 'smart',
+              start: 92000,
+              end: 99000,
+              analysed: true),
+          s)!;
       expect(d.label, 'AutoMix · 7 s');
       expect(d.detail, contains('ending'));
     });
@@ -118,10 +125,27 @@ void main() {
     });
 
     test('AutoMix that has not heard the songs yet says it is listening', () {
+      // Whatever the placeholder plan's length is, it is not the mix's: the
+      // pair decides that, so none is stated.
+      for (final plan in [
+        _up(reason: 'automix-fallback', analysed: false),
+        _up(kind: PlanKind.smart, reason: 'smart', analysed: false),
+      ]) {
+        final d = describeUpcoming(plan, s)!;
+        expect(d.label, 'AutoMix');
+        expect(d.detail, contains('Listening'));
+      }
+    });
+
+    test('once the pair is planned AutoMix states the real length', () {
       final d = describeUpcoming(
-          _up(reason: 'automix-fallback', analysed: false), s)!;
-      expect(d.label, 'AutoMix · 6 s');
-      expect(d.detail, contains('Listening'));
+          _up(
+              reason: 'automix-fallback',
+              start: 88000,
+              end: 99000,
+              analysed: true),
+          s)!;
+      expect(d.label, 'AutoMix · 11 s');
     });
 
     test('AutoMix that heard them and found nothing to go on says that', () {
@@ -256,14 +280,18 @@ void main() {
           child: TrackTextSwap(identity: id, child: Text('Title of $id')),
         ));
 
-    testWidgets('the old words leave and the new ones arrive', (tester) async {
+    testWidgets('the old words leave, then the new ones arrive', (tester) async {
       await tester.pumpWidget(swap('a'));
       expect(find.text('Title of a'), findsOneWidget);
 
       await tester.pumpWidget(swap('b'));
       await tester.pump(const Duration(milliseconds: 60));
       expect(find.text('Title of a'), findsOneWidget, reason: 'still leaving');
-      expect(find.text('Title of b'), findsOneWidget, reason: 'already arriving');
+      expect(find.text('Title of b'), findsNothing, reason: 'never two lines over each other');
+
+      await tester.pump(TrackTextSwap.leave);
+      expect(find.text('Title of a'), findsNothing);
+      expect(find.text('Title of b'), findsOneWidget, reason: 'arriving');
 
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Title of a'), findsNothing);
@@ -404,7 +432,7 @@ void main() {
       expect(find.text('Match tempo'), findsNothing, reason: 'that one is AutoMix-only');
 
       final row = find.ancestor(
-          of: find.text('Balance loudness'), matching: find.byType(InkWell));
+          of: find.text('Balance loudness'), matching: find.byType(PressHighlight));
       expect(row, findsWidgets);
       await tester.tap(find.byType(LiquidSwitch).at(1));
       await tester.pump(const Duration(milliseconds: 400));

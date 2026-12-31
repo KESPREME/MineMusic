@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
-import 'jelly_icon_button.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -11,8 +10,6 @@ import '../theme/app_font.dart';
 import '../providers/accent_controller.dart';
 import '../providers/music_provider.dart';
 import '../services/lyrics/lyrics_service.dart';
-import '../theme/material_you_tokens.dart';
-import '../theme/material_you_typography.dart';
 import 'liquid_switch.dart';
 
 /// Reports where a drag handle's finger is, without claiming the gesture.
@@ -59,12 +56,10 @@ enum LyricProvidersMode { settings, live }
 class LyricProvidersSheet extends StatelessWidget {
   const LyricProvidersSheet({
     super.key,
-    this.isMaterialYou = false,
     this.mode = LyricProvidersMode.settings,
     this.changed,
   });
 
-  final bool isMaterialYou;
   final LyricProvidersMode mode;
 
   /// Set to true by the settings sheet whenever the enabled set or the order
@@ -88,10 +83,7 @@ class LyricProvidersSheet extends StatelessWidget {
   /// and its last rows sat behind the bar where nothing could reach them. The
   /// mini player is drawn above the root navigator by the global overlay, so it
   /// is hidden for the duration (the same arrangement the options sheets use).
-  static Future<void> show(
-    BuildContext context, {
-    bool isMaterialYou = false,
-  }) async {
+  static Future<void> show(BuildContext context) async {
     HapticFeedback.lightImpact();
     final music = Provider.of<MusicProvider>(context, listen: false);
     final hidMini = !music.isPlayerExpanded && !music.hideMiniPlayer;
@@ -106,10 +98,7 @@ class LyricProvidersSheet extends StatelessWidget {
         backgroundColor: Colors.transparent,
         constraints: BoxConstraints(maxHeight: maxHeight),
         sheetAnimationStyle: _sheetAnimation,
-        builder: (_) => LyricProvidersSheet(
-          isMaterialYou: isMaterialYou,
-          changed: changed,
-        ),
+        builder: (_) => LyricProvidersSheet(changed: changed),
       );
     } finally {
       if (hidMini) music.setHideMiniPlayer(false);
@@ -129,10 +118,7 @@ class LyricProvidersSheet extends StatelessWidget {
   ///
   /// Rows that the automatic lookup already completed are entirely local: a hit
   /// applies immediately and a miss is not requestable twice.
-  static Future<void> showLive(
-    BuildContext context, {
-    bool isMaterialYou = false,
-  }) {
+  static Future<void> showLive(BuildContext context) {
     HapticFeedback.lightImpact();
     return showModalBottomSheet<void>(
       context: context,
@@ -143,20 +129,15 @@ class LyricProvidersSheet extends StatelessWidget {
       enableDrag: false,
       backgroundColor: Colors.transparent,
       sheetAnimationStyle: _sheetAnimation,
-      builder: (_) => LyricProvidersSheet(
-        isMaterialYou: isMaterialYou,
-        mode: LyricProvidersMode.live,
-      ),
+      builder: (_) =>
+          const LyricProvidersSheet(mode: LyricProvidersMode.live),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     if (mode == LyricProvidersMode.live) return const _LiveProvidersSheet();
-    return _SettingsProvidersSheet(
-      isMaterialYou: isMaterialYou,
-      changed: changed,
-    );
+    return _SettingsProvidersSheet(changed: changed);
   }
 }
 
@@ -275,33 +256,39 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
                 width: 0.8,
               ),
             ),
-            child: Selector<MusicProvider, _LiveData>(
-              selector: (_, p) => _LiveData(
-                current: p.lyricsSourceProvider,
-                states: Map.of(p.lyricsProviderStates),
-                loading: p.isLoadingLyrics,
+            // A provider starting or being given up on does not notify the
+            // provider (see MusicProvider.lyricsProgress); it ticks this instead.
+            // Building the Selector anew each tick makes it read the states again.
+            child: ListenableBuilder(
+              listenable: context.read<MusicProvider>().lyricsProgress,
+              builder: (context, _) => Selector<MusicProvider, _LiveData>(
+                selector: (_, p) => _LiveData(
+                  current: p.lyricsSourceProvider,
+                  states: Map.of(p.lyricsProviderStates),
+                  loading: p.isLoadingLyrics,
+                ),
+                builder: (context, data, _) {
+                  _maybeDismissOnLand(data.current);
+                  return CustomScrollView(
+                    controller: scrollController,
+                    // Clamping: this is a translucent lens, and a stretch
+                    // overscroll under one renders black at both edges on Android.
+                    physics: const ClampingScrollPhysics(),
+                    slivers: [
+                      SliverToBoxAdapter(child: _header(accent, data)),
+                      if (providers.isEmpty)
+                        SliverToBoxAdapter(child: _empty())
+                      else
+                        SliverList.builder(
+                          itemCount: providers.length,
+                          itemBuilder: (context, index) =>
+                              _row(context, providers[index], data),
+                        ),
+                      SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
+                    ],
+                  );
+                },
               ),
-              builder: (context, data, _) {
-                _maybeDismissOnLand(data.current);
-                return CustomScrollView(
-                  controller: scrollController,
-                  // Clamping: this is a translucent lens, and a stretch
-                  // overscroll under one renders black at both edges on Android.
-                  physics: const ClampingScrollPhysics(),
-                  slivers: [
-                    SliverToBoxAdapter(child: _header(accent, data)),
-                    if (providers.isEmpty)
-                      SliverToBoxAdapter(child: _empty())
-                    else
-                      SliverList.builder(
-                        itemCount: providers.length,
-                        itemBuilder: (context, index) =>
-                            _row(context, providers[index], data),
-                      ),
-                    SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
-                  ],
-                );
-              },
             ),
           );
         },
@@ -429,21 +416,17 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
   Widget _row(BuildContext context, LyricsProvider provider, _LiveData data) {
     final isCurrent = data.current == provider;
     final state = data.states[provider] ?? ProviderState.notFetched;
-    final needsKey = provider.requiresApiKey && !_lyricsService.hasPaxSenixKey;
 
-    final status = needsKey
-        ? 'API key required'
-        : switch (state) {
-            ProviderState.fetching => 'Fetching\u2026',
-            ProviderState.found => 'Found',
-            ProviderState.notFound => 'Not found',
-            ProviderState.notFetched => 'Tap to search',
-          };
+    final status = switch (state) {
+      ProviderState.fetching => 'Fetching\u2026',
+      ProviderState.found => 'Found',
+      ProviderState.notFound => 'Not found',
+      ProviderState.notFetched => 'Tap to search',
+    };
 
     // A source with nothing is not selectable - tapping it would spend a request
-    // to arrive at the answer already on screen - and neither is one that
-    // cannot be asked.
-    final enabled = !needsKey && !isCurrent && state != ProviderState.notFound;
+    // to arrive at the answer already on screen.
+    final enabled = !isCurrent && state != ProviderState.notFound;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
@@ -526,11 +509,9 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
 
 class _SettingsProvidersSheet extends StatefulWidget {
   const _SettingsProvidersSheet({
-    required this.isMaterialYou,
     required this.changed,
   });
 
-  final bool isMaterialYou;
   final ValueNotifier<bool>? changed;
 
   @override
@@ -696,9 +677,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
         Provider.of<AccentController>(context, listen: false);
     final accentColor = accentController.accent;
 
-    if (widget.isMaterialYou) {
-      return _buildMaterialYouLayout(context, accentColor);
-    }
     return _buildLiquidGlassLayout(context, accentColor);
   }
 
@@ -809,7 +787,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
             // spend more network time per track to get better timings, and the
             // Settings copy cannot see the list it is talking about.
             _buildPrioritizeRow(context, accentColor),
-            _buildApiKeyRow(context, accentColor),
             const SizedBox(height: 12),
 
             // Reorderable list
@@ -855,7 +832,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
   Widget _glassRow(BuildContext context, int index, Color accentColor) {
     final provider = _providers[index];
     final isEnabled = _enabled.contains(provider);
-    final needsKey = provider.requiresApiKey && !_lyricsService.hasPaxSenixKey;
 
     return GestureDetector(
       key: ValueKey(provider),
@@ -942,9 +918,7 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    needsKey
-                        ? '${provider.description} \u00b7 API key required'
-                        : provider.description,
+                    provider.description,
                     style: AppFont.style(
                       color: isEnabled
                           ? Colors.white.withValues(alpha: 0.5)
@@ -972,17 +946,12 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
     );
   }
 
-  /// "Prioritize syllable lyrics", shared by both sheet layouts.
-  ///
-  /// One builder for both, because a control that exists in one theme and not the
-  /// other is a control that is missing for whoever uses that theme.
+  /// "Prioritize syllable lyrics".
   Widget _buildPrioritizeRow(
     BuildContext context,
-    Color accentColor, {
-    bool materialYou = false,
-  }) {
+    Color accentColor,
+  ) {
     final provider = Provider.of<MusicProvider>(context, listen: false);
-    final colorScheme = Theme.of(context).colorScheme;
 
     return InkWell(
       onTap: () {
@@ -1000,28 +969,20 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                 children: [
                   Text(
                     'Prioritize syllable lyrics',
-                    style: materialYou
-                        ? MaterialYouTypography.titleMedium(
-                            colorScheme.onSurface,
-                          )
-                        : AppFont.style(
-                            color: Colors.white,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                          ),
+                    style: AppFont.style(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     'Keep searching past a line-synced match for '
                     'word-by-word lyrics',
-                    style: materialYou
-                        ? MaterialYouTypography.bodySmall(
-                            colorScheme.onSurfaceVariant,
-                          )
-                        : AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.5),
-                            fontSize: 12,
-                          ),
+                    style: AppFont.style(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 12,
+                    ),
                   ),
                 ],
               ),
@@ -1042,329 +1003,5 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
         ),
       ),
     );
-  }
-
-  /// "PaxSenix API key - optional", shared by both layouts.
-  ///
-  /// The keyed Spotify and Musixmatch sources need the listener's own key; with
-  /// none they are listed, disabled and never asked. The key lives in the
-  /// platform keystore and is never shown back: the dialog opens empty.
-  Widget _buildApiKeyRow(
-    BuildContext context,
-    Color accentColor, {
-    bool materialYou = false,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return ValueListenableBuilder<bool>(
-      valueListenable: _lyricsService.paxSenixKeyConfigured,
-      builder: (context, configured, _) {
-        return InkWell(
-          onTap: () => _editApiKey(context, configured),
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'PaxSenix API key',
-                        style: materialYou
-                            ? MaterialYouTypography.titleMedium(
-                                colorScheme.onSurface,
-                              )
-                            : AppFont.style(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Optional \u00b7 ${configured ? 'configured' : 'not configured'}',
-                        style: materialYou
-                            ? MaterialYouTypography.bodySmall(
-                                colorScheme.onSurfaceVariant,
-                              )
-                            : AppFont.style(
-                                color: Colors.white.withValues(alpha: 0.5),
-                                fontSize: 12,
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(
-                  configured ? Icons.key_rounded : Icons.key_off_rounded,
-                  size: 20,
-                  color: materialYou
-                      ? colorScheme.onSurfaceVariant
-                      : Colors.white.withValues(alpha: configured ? 0.8 : 0.4),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _editApiKey(BuildContext context, bool configured) async {
-    HapticFeedback.selectionClick();
-    final result = await showDialog<_ApiKeyAction>(
-      context: context,
-      builder: (_) => _ApiKeyDialog(configured: configured),
-    );
-    if (result == null) return;
-    switch (result) {
-      case _SaveKey(:final key):
-        await _lyricsService.setPaxSenixKey(key);
-        // Saving a key switches the two keyed sources on.
-        if (mounted) setState(_loadProviders);
-      case _ClearKey():
-        await _lyricsService.setPaxSenixKey('');
-    }
-    _markChanged();
-  }
-
-  Widget _buildMaterialYouLayout(BuildContext context, Color accentColor) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      decoration: const BoxDecoration(
-        color: MaterialYouTokens.surfaceContainerDark,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(24, 12, 24, _footPadding(context)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Lyric Providers',
-                        style: MaterialYouTypography.headlineMedium(
-                            colorScheme.onSurface),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Sources are tried in this order. Drag to reorder them. '
-                        'The first source with lyrics wins unless syllable '
-                        'lyrics are prioritized.',
-                        style: MaterialYouTypography.bodySmall(
-                            colorScheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: _onReset,
-                  child: Text('Reset',
-                      style: TextStyle(color: colorScheme.primary)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildPrioritizeRow(
-              context,
-              colorScheme.primary,
-              materialYou: true,
-            ),
-            _buildApiKeyRow(
-              context,
-              colorScheme.primary,
-              materialYou: true,
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ReorderableListView.builder(
-                  key: _reorderListKey,
-                  shrinkWrap: true,
-                  physics: const ClampingScrollPhysics(),
-                  itemCount: _providers.length,
-                  onReorderItem: _onReorder,
-                  itemBuilder: (context, index) {
-                    _reorderPosition ??= Scrollable.maybeOf(context)?.position;
-                    final provider = _providers[index];
-                    final isEnabled = _enabled.contains(provider);
-                    final needsKey = provider.requiresApiKey &&
-                        !_lyricsService.hasPaxSenixKey;
-
-                    return ListTile(
-                      key: ValueKey(provider),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 2),
-                      onTap: () => _onToggle(provider, !isEnabled),
-                      leading: ReorderableDragStartListener(
-                        index: index,
-                        child: _DragPositionReporter(
-                          onMove: _updateEdgeScroll,
-                          onEnd: _stopEdgeScroll,
-                          child: Icon(Icons.drag_indicator_rounded,
-                              color: colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                      title: Text(
-                        provider.displayName,
-                        style: TextStyle(
-                          color: isEnabled
-                              ? colorScheme.onSurface
-                              : colorScheme.onSurface.withValues(alpha: 0.38),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        needsKey
-                            ? '${provider.description} \u00b7 API key required'
-                            : provider.description,
-                        style: TextStyle(
-                          color: isEnabled
-                              ? colorScheme.onSurfaceVariant
-                              : colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.38),
-                          fontSize: 12,
-                        ),
-                      ),
-                      trailing: Switch(
-                        value: isEnabled,
-                        activeThumbColor: MaterialYouTokens.primaryVibrant,
-                        onChanged: (val) => _onToggle(provider, val),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// =============================================================================
-// API key dialog
-// =============================================================================
-
-sealed class _ApiKeyAction {
-  const _ApiKeyAction();
-}
-
-class _SaveKey extends _ApiKeyAction {
-  const _SaveKey(this.key);
-  final String key;
-}
-
-class _ClearKey extends _ApiKeyAction {
-  const _ClearKey();
-}
-
-/// A password-style field for the PaxSenix key: Save / Cancel / Clear.
-///
-/// Opens EMPTY even when a key is stored. A secret that can be read back out of
-/// a settings screen is a secret over a shoulder; to replace it, type the new
-/// one, and to remove it, Clear.
-class _ApiKeyDialog extends StatefulWidget {
-  const _ApiKeyDialog({required this.configured});
-
-  final bool configured;
-
-  @override
-  State<_ApiKeyDialog> createState() => _ApiKeyDialogState();
-}
-
-class _ApiKeyDialogState extends State<_ApiKeyDialog> {
-  final TextEditingController _controller = TextEditingController();
-  bool _obscure = true;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('PaxSenix API key'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Optional. Unlocks the PaxSenix Spotify and Musixmatch sources. '
-            'It is kept in the device keystore and never shown again.',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _controller,
-            obscureText: _obscure,
-            autocorrect: false,
-            enableSuggestions: false,
-            autofocus: true,
-            decoration: InputDecoration(
-              labelText: widget.configured ? 'Replace the saved key' : 'API key',
-              suffixIcon: JellyIconButton(
-                tooltip: _obscure ? 'Show key' : 'Hide key',
-                icon: Icon(_obscure
-                    ? Icons.visibility_rounded
-                    : Icons.visibility_off_rounded),
-                onPressed: () => setState(() => _obscure = !_obscure),
-              ),
-            ),
-            onSubmitted: (_) => _save(),
-          ),
-        ],
-      ),
-      actions: [
-        if (widget.configured)
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(const _ClearKey()),
-            child: const Text('Clear'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _save,
-          child: const Text('Save'),
-        ),
-      ],
-    );
-  }
-
-  void _save() {
-    final key = _controller.text.trim();
-    if (key.isEmpty) {
-      Navigator.of(context).pop();
-      return;
-    }
-    Navigator.of(context).pop(_SaveKey(key));
   }
 }

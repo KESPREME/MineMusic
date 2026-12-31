@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../models/track.dart';
 import '../presentation/history/history_groups.dart';
 import '../presentation/liked/liked_songs_query.dart' show normalizeForSearch;
@@ -82,7 +83,8 @@ class _RecentlyPlayedScreenState extends State<RecentlyPlayedScreen> {
   }
 
   void _remove(Iterable<String> ids, {bool clearing = false}) {
-    final removed = context.read<MusicProvider>().removeRecentlyPlayed(ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.removeRecentlyPlayed(ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -96,20 +98,19 @@ class _RecentlyPlayedScreenState extends State<RecentlyPlayedScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restoreRecentlyPlayed(removed);
-        },
+        onPressed: () => provider.restoreRecentlyPlayed(removed),
       ),
     );
   }
 
-  Future<void> _saveAsPlaylist(List<Track> tracks) async {
-    if (tracks.isEmpty) return;
+  Future<bool> _saveAsPlaylist(List<Track> tracks) async {
+    if (tracks.isEmpty) return false;
     final made = await showPlaylistEditSheet(context, initialTracks: tracks);
     if (made != null && mounted) {
       showCollectionToast(context, 'Saved "${made.name}" with ${tracks.length} songs',
           icon: Icons.playlist_add_check_rounded);
     }
+    return made != null;
   }
 
   void _openMore(List<Track> all, List<Track> visible) {
@@ -120,7 +121,11 @@ class _RecentlyPlayedScreenState extends State<RecentlyPlayedScreen> {
         Text('History', style: CollectionStyle.title(18)),
         const SizedBox(height: 6),
         SheetRow(icon: Icons.queue_music_rounded, label: 'Add shown songs to queue', onTap: () => _queue(visible)),
-        SheetRow(icon: Icons.playlist_add_rounded, label: 'Save as playlist', onTap: () => _saveAsPlaylist(visible)),
+        SheetRow.over(
+          icon: Icons.playlist_add_rounded,
+          label: 'Save as playlist',
+          over: () async => await _saveAsPlaylist(visible) ? sheetDone : null,
+        ),
         SheetRow(
           icon: Icons.checklist_rounded,
           label: 'Select songs',

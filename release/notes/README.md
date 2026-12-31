@@ -20,4 +20,7 @@ A calmer bottom bar, a real equalizer, and an app that remembers where you were.
 ```
 
 `# Title` and the first free paragraph become the headline and summary; each `##` heading becomes a
-section card in the app (the words *new*, *improved*, *fix*, *performance*, *design* pick its icon).
+section card in the app (the words `new`, `improved`, `fix`, `performance`, `design` pick its icon).
+
+No asterisks: use hyphens for bullets and no bold. Keep the summary on one line of up to 160
+characters. A test and the release job check this.

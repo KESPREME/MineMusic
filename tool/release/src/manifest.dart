@@ -85,10 +85,16 @@ String assetUrl(String repo, String tag, String file) =>
 String releasePageUrl(String repo, String tag) =>
     'https://github.com/$repo/releases/tag/${Uri.encodeComponent(tag)}';
 
-/// Up to three short lines for the compact update card.
-List<String> highlightsOf(List<NoteSection> sections) => [
-      for (final s in sections) ...s.items,
-    ].take(3).toList();
+/// Up to three short lines for the compact update card: the first of each of
+/// the first three sections, then whatever comes next.
+List<String> highlightsOf(List<NoteSection> sections) {
+  final lead = [
+    for (final s in sections)
+      if (s.items.isNotEmpty) s.items.first,
+  ];
+  final rest = [for (final s in sections) ...s.items.skip(1)];
+  return [...lead, ...rest].take(3).toList();
+}
 
 Map<String, Object?> buildManifest(ManifestInput i) {
   for (final sha in [i.apkSha256, for (final a in i.extraApks) a.sha256]) {

@@ -28,6 +28,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/lyrics_entry.dart';
 import '../../utils/lyrics_utils.dart';
+import 'apple_lyrics_common.dart';
 import 'lyrics_http.dart';
 
 class KuGouProvider {
@@ -54,7 +55,7 @@ class KuGouProvider {
       final seconds =
           durationMs != null && durationMs > 0 ? durationMs ~/ 1000 : 0;
 
-      final candidate = await _findCandidate(query, seconds);
+      final candidate = await _findCandidate(query, seconds, title, artist);
       if (candidate == null) return null;
 
       final lrc = await _download(candidate);
@@ -69,18 +70,20 @@ class KuGouProvider {
   }
 
   /// The first lyric candidate: by hash, nearest cut first, else by keyword.
-  Future<KuGouCandidate?> _findCandidate(String keyword, int seconds) async {
-    final hashes = await _searchSongs(keyword, seconds);
+  Future<KuGouCandidate?> _findCandidate(
+      String keyword, int seconds, String title, String artist) async {
+    final hashes = await _searchSongs(keyword, seconds, title, artist);
     if (hashes.isNotEmpty) {
       // Asked together rather than one after another: a lyric lookup that
       // arrives late is of no use, and the answers are read in closeness order
       // regardless of which came back first.
-      final results = await Future.wait(hashes.map(_candidateForHash));
+      final results = await Future.wait(
+          hashes.map((hash) => _candidateForHash(hash, title, artist)));
       for (final candidate in results) {
         if (candidate != null) return candidate;
       }
     }
-    return _candidateForKeyword(keyword, seconds);
+    return _candidateForKeyword(keyword, seconds, title, artist);
   }
 
   // ---------------------------------------------------------------------------
@@ -92,7 +95,8 @@ class KuGouProvider {
   /// be a cover or a remix as the right recording - closest match first.
   ///
   /// Empty, never "whatever came first", when nothing is close enough.
-  Future<List<String>> _searchSongs(String keyword, int seconds) async {
+  Future<List<String>> _searchSongs(
+      String keyword, int seconds, String title, String artist) async {
     final body = await _http.getText(_url(_songSearch, {
       'version': '9108',
       'plat': '0',
@@ -100,14 +104,16 @@ class KuGouProvider {
       'showtype': '0',
       'keyword': keyword,
     }));
-    return body == null ? const <String>[] : hashesWithin(body, seconds);
+    return body == null ? const <String>[] : hashesWithin(body, seconds, title, artist);
   }
 
   /// The hashes in a song-search response that are within tolerance of
-  /// [seconds], nearest first. When [seconds] is unknown (<= 0) nothing can be
-  /// ruled out and the response order is kept.
+  /// [seconds] and not of another song than [title] by [artist], nearest first.
+  /// When [seconds] is unknown (<= 0) no length can be ruled out and the
+  /// response order is kept.
   @visibleForTesting
-  static List<String> hashesWithin(String searchBody, int seconds) {
+  static List<String> hashesWithin(String searchBody, int seconds,
+      [String? title, String? artist]) {
     final Object? root;
     try {
       root = jsonDecode(searchBody);
@@ -124,6 +130,10 @@ class KuGouProvider {
       if (item is! Map) continue;
       final hash = item['hash'];
       if (hash is! String || hash.isEmpty) continue;
+      if (_isOtherSong(item['songname'], title) ||
+          _isOtherArtist(item['singername'], artist)) {
+        continue;
+      }
       final rawDuration = item['duration'];
       final duration = rawDuration is num
           ? rawDuration.toInt()
@@ -139,22 +149,58 @@ class KuGouProvider {
     return [for (final r in rows) r.hash];
   }
 
+  /// Whether [found] is plainly not [title]. A search for one song of an artist
+  /// also brings their others, and one of those can be the closest in length:
+  /// "Dark Horse" got the words of "Roar". Names that cannot be compared, such
+  /// as in another script, do not rule anything out.
+  static bool _isOtherSong(Object? found, String? title) {
+    if (found is! String || title == null) return false;
+    if (AppleLyricsSource.normaliseTitle(found).isEmpty ||
+        AppleLyricsSource.normaliseTitle(title).isEmpty) {
+      return false;
+    }
+    return !AppleLyricsSource.titlesMatch(found, title);
+  }
+
+  /// Whether none of the names in [found] is among those in [artist]. One in
+  /// common is enough, as credits differ in who they list; a name in another
+  /// script cannot be compared and rules nothing out.
+  static bool _isOtherArtist(Object? found, String? artist) {
+    if (found is! String || artist == null) return false;
+    final theirs = _names(found), ours = _names(artist);
+    if (theirs.contains('') || ours.contains('')) return false;
+    bool same(String a, String b) =>
+        a == b ||
+        (a.length > 2 && b.length > 2 && (a.contains(b) || b.contains(a)));
+    return !theirs.any((a) => ours.any((b) => same(a, b)));
+  }
+
+  static final RegExp _between =
+      RegExp(r'[\u3001,&/;+]|\s(?:feat|ft|featuring|and|with|x)\b\.?',
+          caseSensitive: false);
+
+  static List<String> _names(String credit) => [
+        for (final name in credit.split(_between))
+          if (name.trim().isNotEmpty)
+            AppleLyricsSource.normaliseArtist(name).replaceAll(' ', ''),
+      ];
+
   // ---------------------------------------------------------------------------
   // Step 2: the lyric candidate
   // ---------------------------------------------------------------------------
 
-  Future<KuGouCandidate?> _candidateForHash(String hash) async {
+  Future<KuGouCandidate?> _candidateForHash(String hash, String title, String artist) async {
     final body = await _http.getText(_url(_lyricsSearch, {
       'ver': '1',
       'man': 'yes',
       'client': 'pc',
       'hash': hash,
     }));
-    return body == null ? null : firstCandidate(body);
+    return body == null ? null : firstCandidate(body, title, artist);
   }
 
   Future<KuGouCandidate?> _candidateForKeyword(
-      String keyword, int seconds) async {
+      String keyword, int seconds, String title, String artist) async {
     final body = await _http.getText(_url(_lyricsSearch, {
       'ver': '1',
       'man': 'yes',
@@ -162,17 +208,23 @@ class KuGouProvider {
       'keyword': keyword,
       if (seconds > 0) 'duration': (seconds * 1000).toString(),
     }));
-    return body == null ? null : firstCandidate(body);
+    return body == null ? null : firstCandidate(body, title, artist);
   }
 
-  /// The first `{id, accesskey}` in a lyric-search response.
+  /// The first `{id, accesskey}` in a lyric-search response that is not for
+  /// another song than [title] by [artist].
   @visibleForTesting
-  static KuGouCandidate? firstCandidate(String body) {
+  static KuGouCandidate? firstCandidate(String body, [String? title, String? artist]) {
     try {
       final root = jsonDecode(body);
       final candidates = root is Map ? root['candidates'] : null;
       if (candidates is! List || candidates.isEmpty) return null;
-      final first = candidates.first;
+      final first = candidates.firstWhere(
+          (c) =>
+              c is Map &&
+              !_isOtherSong(c['song'], title) &&
+              !_isOtherArtist(c['singer'], artist),
+          orElse: () => null);
       if (first is! Map) return null;
       final id = first['id'];
       final accessKey = first['accesskey'];

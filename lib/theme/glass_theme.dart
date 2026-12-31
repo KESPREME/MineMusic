@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../core/navigation/glass_page_transition.dart';
 import '../design/glass/chrome_glass.dart';
+import '../design/tokens/system_ui.dart';
+import '../widgets/ambient_backdrop.dart';
 import 'amoled_theme.dart';
 
 /// Shared preset colors (re-exported for theme consumers).
@@ -15,6 +17,19 @@ export 'package:music_streaming_app/providers/accent_controller.dart'
 /// Pure function — no state, fully testable.
 class GlassTheme {
   GlassTheme._();
+
+  /// The framework's per-platform transitions with Android's replaced by the
+  /// glass slide. Every other platform keeps exactly what it had.
+  static final PageTransitionsTheme _glassPageTransitions = PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      ...const PageTransitionsTheme().builders,
+      TargetPlatform.android: const GlassPageTransitionsBuilder(
+        backdropBuilder: _ambientBackdrop,
+      ),
+    },
+  );
+
+  static Widget _ambientBackdrop(BuildContext context) => const AmbientBackdrop();
 
   /// Contrast-aware foreground for a given accent: black on light accents
   /// (peach/amber/ice/mint), white on dark ones.
@@ -30,6 +45,10 @@ class GlassTheme {
   static Color accentBorder(Color accent) =>
       accent.withValues(alpha: 0.35);
 
+  /// [glassPageTransitions] is false for the Material You variant, which keeps
+  /// the framework's own page transition (its files are frozen): both variants
+  /// share this ThemeData, so the caller says which one is active.
+  ///
   /// [amoled] turns on pure-black mode (see [AmoledTheme]): raised surfaces step
   /// to `#0A0A0A` with a hairline instead of the greys below, and the flag rides
   /// in the theme so widgets can read it without a provider.
@@ -38,6 +57,7 @@ class GlassTheme {
     TextTheme? textTheme,
     bool amoled = false,
     GlassRendering glassRendering = GlassRendering.auto,
+    bool glassPageTransitions = true,
   }) {
     final onAccentColor = onAccent(accent);
     // The surfaces a theme names itself. In pure-black mode they are one step
@@ -72,12 +92,14 @@ class GlassTheme {
       AmoledTheme(enabled: amoled),
       ChromeGlassTheme(rendering: glassRendering),
     ],
+      pageTransitionsTheme:
+          glassPageTransitions ? _glassPageTransitions : const PageTransitionsTheme(),
       splashFactory: InkSparkle.splashFactory,
       textTheme: textTheme,
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
+        systemOverlayStyle: kSystemUiStyle,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
@@ -107,6 +129,8 @@ class GlassTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: amoled ? AmoledTheme.surface : const Color(0xFF1C1C1E),
         contentTextStyle: const TextStyle(color: Colors.white),
+        // Without one it falls back to a colour for a light snack bar: black.
+        actionTextColor: accent,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),

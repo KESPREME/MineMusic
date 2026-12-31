@@ -11,7 +11,7 @@ import 'package:provider/provider.dart';
 
 import '../models/track.dart';
 import '../providers/music_provider.dart';
-import 'playlist/playlist_cover.dart' show playlistHue;
+import 'art_placeholder.dart';
 
 class LocalArtwork extends StatefulWidget {
   const LocalArtwork({super.key, required this.track, required this.size});
@@ -46,21 +46,8 @@ class _LocalArtworkState extends State<LocalArtwork> {
     }
   }
 
-  Widget _fallback() {
-    final hue = playlistHue(widget.track.albumName.isEmpty ? widget.track.trackName : widget.track.albumName);
-    return Container(
-      width: widget.size,
-      height: widget.size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color.lerp(hue, Colors.white, 0.1)!, Color.lerp(hue, Colors.black, 0.55)!],
-        ),
-      ),
-      child: Icon(Icons.music_note_rounded, color: Colors.white.withValues(alpha: 0.55), size: widget.size * 0.42),
-    );
-  }
+  Widget _fallback() =>
+      SizedBox.square(dimension: widget.size, child: const ArtPlaceholder());
 
   @override
   Widget build(BuildContext context) {

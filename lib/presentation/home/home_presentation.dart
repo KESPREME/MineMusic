@@ -1,6 +1,5 @@
 import '../../models/track.dart';
 import '../../services/home/home_models.dart';
-import '../../services/recommendation/candidate.dart';
 import '../../services/metadata/track_metadata_enricher.dart';
 
 /// Presentation layer for the composed HomeFeed (spec #3/#4): content
@@ -69,36 +68,6 @@ class HomePresentationModel {
   bool get adaptsToItemCount =>
       layoutKind == HomeLayoutKind.squareGrid ||
       layoutKind == HomeLayoutKind.compactList;
-}
-
-/// Human-readable explanation for a Quick Picks candidate reason
-/// (spec: explainable recommendations). Exhaustive — compile error when a
-/// new CandidateReason lacks a label.
-String quickPickReasonLabel(CandidateReason reason) {
-  switch (reason) {
-    case CandidateReason.favoriteArtist:
-      return 'From your favorites';
-    case CandidateReason.recentlyPlayed:
-      return 'Recently played';
-    case CandidateReason.frequentArtist:
-      return 'Artist you play often';
-    case CandidateReason.searchFollowup:
-      return 'From your searches';
-    case CandidateReason.relatedToListening:
-      return 'Related to your listening';
-    case CandidateReason.regionalTrending:
-      return 'Trending in your region';
-    case CandidateReason.globalTrending:
-      return 'Trending worldwide';
-    case CandidateReason.newReleaseArtist:
-      return 'New from artists you follow';
-    case CandidateReason.nativeRecommendation:
-      return 'From your Home feed';
-    case CandidateReason.genreAffinity:
-      return 'Matches your taste';
-    case CandidateReason.exploration:
-      return 'For you to explore';
-  }
 }
 
 /// Deterministic classifier (spec #5): native title → semantic type.
@@ -274,10 +243,21 @@ HomePresentationModel planPresentation(HomeSection section) {
   }
 }
 
+/// The Track made from each feed item, remembered by the item's identity.
+///
+/// Making one runs the metadata enricher (a dozen regular expressions), and Home
+/// asks for every item of every shelf several times per build. A [HomeItem] is
+/// immutable and the feed hands out the same instances until it is replaced, so
+/// one answer per instance is the answer every time. An [Expando] holds it weakly:
+/// a feed that is replaced takes its entries with it, and no list needs bounding.
+final Expando<Track> _trackOfItem = Expando<Track>('homeItemToTrack');
+
 /// Converts a HomeItem to a display Track when it has playback identity.
 Track? homeItemToTrack(HomeItem item) {
   final videoId = item.videoId;
   if (videoId == null) return null;
+  final known = _trackOfItem[item];
+  if (known != null) return known;
   final rawArtist =
       item.artists.isNotEmpty ? item.artists.join(', ') : item.subtitle;
   final sanitized = TrackMetadataEnricher.sanitize(
@@ -285,7 +265,7 @@ Track? homeItemToTrack(HomeItem item) {
     artist: rawArtist,
     album: '',
   );
-  return Track(
+  return _trackOfItem[item] = Track(
     id: videoId,
     trackName: sanitized.title,
     artistName: sanitized.artist,

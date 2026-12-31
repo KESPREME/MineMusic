@@ -25,8 +25,6 @@ class EqPresetDef {
       resampleTenBand(tenBand, centersHz);
 }
 
-const String kFlatPreset = 'flat';
-
 const List<EqPresetDef> kEqPresets = [
   EqPresetDef('flat', 'Flat', 'No change. The recording as it was mastered',
       [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),

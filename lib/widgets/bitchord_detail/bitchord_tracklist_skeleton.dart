@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 class BitchordTracklistSkeleton extends StatefulWidget {
   final int itemCount;
   final bool hasLeadingThumb;
+  /// Null for a quiet white, which claims no colour before there is one.
   final Color? baseColor;
 
   const BitchordTracklistSkeleton({
@@ -42,12 +43,12 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.baseColor ?? Colors.white;
-
-    return AnimatedBuilder(
+    final shimmer = AnimatedBuilder(
       animation: _opacityAnim,
       builder: (context, _) {
-        final shimmerColor = color.withValues(alpha: _opacityAnim.value);
+        final base = widget.baseColor;
+        final strength = base == null ? _opacityAnim.value * 0.45 : _opacityAnim.value;
+        final shimmerColor = (base ?? Colors.white).withValues(alpha: strength);
         return Column(
           children: List.generate(widget.itemCount, (index) {
             return Padding(
@@ -91,7 +92,7 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
                           height: 12,
                           decoration: BoxDecoration(
                             color: shimmerColor.withValues(
-                              alpha: (_opacityAnim.value * 0.75).clamp(0.0, 1.0),
+                              alpha: (strength * 0.75).clamp(0.0, 1.0),
                             ),
                             borderRadius: BorderRadius.circular(4),
                           ),
@@ -114,5 +115,7 @@ class _BitchordTracklistSkeletonState extends State<BitchordTracklistSkeleton>
         );
       },
     );
+    // The boxes say nothing to a screen reader; this does.
+    return Semantics(label: 'Loading songs', child: shimmer);
   }
 }

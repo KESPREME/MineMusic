@@ -141,6 +141,24 @@ void main() {
       }
     });
 
+    test('the lyrics hiding rows are found by name and by "lyrics"', () {
+      for (final (query, id) in [
+        ('lyrics', 'lyrics.hideOnScroll'),
+        ('lyrics', 'lyrics.hideAfter'),
+        ('hide controls', 'lyrics.hideOnScroll'),
+        ('hide controls after', 'lyrics.hideAfter'),
+      ]) {
+        expect(search(query).matches(id), isTrue, reason: '"$query" -> $id');
+      }
+    });
+
+    test('the Mini player row is found by what one would type', () {
+      for (final query in ['mini player', 'now playing', 'only while']) {
+        expect(search(query).matches('prefs.miniPlayer'), isTrue,
+            reason: query);
+      }
+    });
+
     test('the artwork rows still reach their own card', () {
       final i = search('canvas video');
       expect(i.matches('playback.canvas'), isTrue);
@@ -151,71 +169,6 @@ void main() {
     test('an unregistered id still fails open', () {
       // The fail-open rule is unchanged and must keep holding.
       expect(search('anything').matches('never.registered'), isTrue);
-    });
-  });
-
-  group('SettingsSearchScope', () {
-    testWidgets('exposes the index to descendants', (tester) async {
-      final index = SettingsSearchIndex('quality');
-      index.registerAll([quality]);
-
-      late SettingsSearchIndex? seen;
-      await tester.pumpWidget(
-        SettingsSearchScope(
-          index: index,
-          child: Builder(
-            builder: (context) {
-              seen = SettingsSearchScope.of(context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      expect(seen, same(index));
-    });
-
-    testWidgets('returns null above the scope', (tester) async {
-      SettingsSearchIndex? seen = SettingsSearchIndex('x');
-      await tester.pumpWidget(
-        Builder(
-          builder: (context) {
-            seen = SettingsSearchScope.of(context);
-            return const SizedBox.shrink();
-          },
-        ),
-      );
-      expect(seen, isNull);
-    });
-  });
-
-  group('SettingsSearchGate', () {
-    testWidgets('shows the group when something inside it matches',
-        (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SettingsSearchGate(
-            index: SettingsSearchIndex('quality')
-              ..registerAll([quality, cellular]),
-            entries: const [quality, cellular],
-            child: const Text('group body'),
-          ),
-        ),
-      );
-      expect(find.text('group body'), findsOneWidget);
-    });
-
-    testWidgets('hides the whole group when nothing inside matches',
-        (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SettingsSearchGate(
-            index: SettingsSearchIndex('zzzz')..registerAll([quality]),
-            entries: const [quality],
-            child: const Text('group body'),
-          ),
-        ),
-      );
-      expect(find.text('group body'), findsNothing);
     });
   });
 

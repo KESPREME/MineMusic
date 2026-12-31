@@ -156,6 +156,32 @@ void main() {
       expect(find.text('Add to a playlist...'), findsOneWidget);
     });
 
+    testWidgets('Sleep Timer ticks the choice in force', (tester) async {
+      Finder ticked() => find.descendant(
+          of: find.byType(ListTile), matching: find.byIcon(Icons.check_rounded));
+      Future<void> openPicker() async {
+        await open(tester, origin: SongSheetOrigin.nowPlaying);
+        await tester.tap(find.text('Sleep Timer'));
+        await tester.pumpAndSettle();
+      }
+
+      await openPicker();
+      expect(ticked(), findsNothing);
+      await tester.tap(find.text('30 Minutes'));
+      await tester.pumpAndSettle();
+
+      await openPicker();
+      expect(ticked(), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.widgetWithText(ListTile, '30 Minutes'),
+              matching: find.byIcon(Icons.check_rounded)),
+          findsOneWidget);
+      await tester.tap(find.text('Turn Off'));
+      await tester.pumpAndSettle();
+      expect(p.sleepTimerChoice, isNull);
+    });
+
     testWidgets('Go to album names the album', (tester) async {
       await open(tester, origin: SongSheetOrigin.home);
       expect(find.text('Troubadour'), findsOneWidget);

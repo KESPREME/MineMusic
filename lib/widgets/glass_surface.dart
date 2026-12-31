@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../design/glass/glass_surface.dart' as design;
 
-export '../design/glass/glass_surface.dart' show GlassTier;
+export '../design/glass/glass_surface.dart' show GlassTier, GlassPlacement;
 
 /// Legacy facade kept so existing import paths keep compiling while the
 /// screens migrate to `design/glass` directly. New code must import from
@@ -15,6 +15,8 @@ class GlassSurface extends StatelessWidget {
     this.borderRadius = 20,
     this.padding,
     this.accent,
+    this.placement,
+    this.overArtwork = false,
   });
 
   final Widget child;
@@ -22,6 +24,8 @@ class GlassSurface extends StatelessWidget {
   final double borderRadius;
   final EdgeInsetsGeometry? padding;
   final Color? accent;
+  final design.GlassPlacement? placement;
+  final bool overArtwork;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +34,8 @@ class GlassSurface extends StatelessWidget {
       borderRadius: borderRadius,
       padding: padding,
       accent: accent,
+      placement: placement,
+      overArtwork: overArtwork,
       child: child,
     );
   }

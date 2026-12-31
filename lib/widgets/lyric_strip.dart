@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../design/tokens/motion.dart';
 import '../models/lyrics_entry.dart';
 import '../services/lyrics/lyric_clock.dart';
 import '../services/lyrics/lyric_sweep.dart';
@@ -23,6 +24,9 @@ import 'lyric_line/lyric_typography.dart';
 enum LyricStripState {
   /// A lookup is in flight. Static and dim.
   loading,
+
+  /// Nobody has looked yet: the row is empty.
+  unasked,
 
   /// The song is playing but nothing has been sung yet.
   intro,
@@ -66,6 +70,7 @@ class LyricStrip extends StatefulWidget {
     required this.onTap,
     this.isLoading = false,
     this.hasLyrics = false,
+    this.asked = true,
     this.positionOverrideMs,
     this.displayLines,
   });
@@ -96,6 +101,9 @@ class LyricStrip extends StatefulWidget {
 
   /// Whether the lookup produced anything at all.
   final bool hasLyrics;
+
+  /// Whether a lookup has come back at all.
+  final bool asked;
 
   /// Set while the reader is dragging the scrubber, so the strip shows the line
   /// they are scrubbing TO rather than the one playing.
@@ -213,7 +221,7 @@ class _LyricStripState extends State<LyricStrip> {
   /// miss (`PlayerLyrics.kt:2641-2668`). The fade is an implicit animation: one
   /// timer for the hold, none for the fade.
   void _reconcileAvailability({bool notify = true}) {
-    final unavailable = !widget.isLoading && !widget.hasLyrics;
+    final unavailable = widget.asked && !widget.isLoading && !widget.hasLyrics;
     if (unavailable == _showUnavailable) return;
 
     _unavailableTimer?.cancel();
@@ -247,7 +255,12 @@ class _LyricStripState extends State<LyricStrip> {
 
     final lyrics = widget.lyrics;
     if (lyrics == null || lyrics.isEmpty) {
-      return (state: LyricStripState.loading, entry: null, text: '', timing: null);
+      return (
+        state: widget.asked ? LyricStripState.loading : LyricStripState.unasked,
+        entry: null,
+        text: '',
+        timing: null,
+      );
     }
     // Timed means a line has a stamp OR words with their own. (A lyric whose first
     // line sits at 0ms is still timed if anything after it is.)
@@ -323,6 +336,7 @@ class _LyricStripState extends State<LyricStrip> {
             'Tap to open full lyrics.',
         LyricStripState.unavailable => 'No lyrics found for this song.',
         LyricStripState.loading => 'Looking for lyrics.',
+        LyricStripState.unasked => 'Tap to open full lyrics.',
         LyricStripState.intro => 'No words yet. Tap to open full lyrics.',
       },
       button: true,
@@ -332,7 +346,27 @@ class _LyricStripState extends State<LyricStrip> {
         onTap: widget.onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0),
-          child: _body(resolved),
+          // Every change of what the strip says goes through the same
+          // handover, so nothing pops in (an intro phrase giving way to the
+          // first line, say).
+          child: _handover(
+            context,
+            key: ValueKey<String>(switch (resolved.state) {
+              // The same words, dim: no handover between the two.
+              LyricStripState.loading => 'status:${widget.introPhrase}',
+              LyricStripState.intro => 'status:${resolved.text}',
+              LyricStripState.unavailable => 'unavailable',
+              LyricStripState.unasked => 'unasked',
+              LyricStripState.unsynced => 'unsynced',
+              // Keyed on WHAT the line is, not when it starts: a provider
+              // switch that hands over the same words at a slightly different
+              // stamp must not slide the line out and the same line back in.
+              LyricStripState.plain ||
+              LyricStripState.swept =>
+                'line:$_index|${resolved.entry!.text}',
+            }),
+            child: _body(resolved),
+          ),
         ),
       ),
     );
@@ -355,13 +389,26 @@ class _LyricStripState extends State<LyricStrip> {
           glyph: Icons.music_note_rounded,
         );
 
+      case LyricStripState.unasked:
+        return _status(
+          key: const ValueKey('lyric-strip-unasked'),
+          text: '',
+          alpha: 0,
+        );
+
       case LyricStripState.unavailable:
-        return AnimatedOpacity(
+        // The fade is in the text's colour, not an opacity layer: the line is
+        // held at part strength for seconds, and a layer would be an offscreen
+        // pass on every frame the player draws.
+        return TweenAnimationBuilder<double>(
           key: const ValueKey('lyric-strip-unavailable'),
-          opacity: _unavailableOpacity,
+          tween: Tween<double>(end: _unavailableOpacity),
           duration: _unavailableFade,
           curve: Curves.easeOut,
-          child: _status(text: 'No lyrics found', alpha: 1.0),
+          builder: (context, alpha, _) => ExcludeSemantics(
+            excluding: alpha == 0,
+            child: _status(text: 'No lyrics found', alpha: alpha),
+          ),
         );
 
       case LyricStripState.unsynced:
@@ -386,41 +433,41 @@ class _LyricStripState extends State<LyricStrip> {
       case LyricStripState.plain:
       case LyricStripState.swept:
         final entry = resolved.entry!;
-        return _animatedLine(
-          // Keyed on WHAT the line is, not when it starts: a provider switch that
-          // hands over the same words at a slightly different stamp must not
-          // slide the line out and the same line back in.
-          key: ValueKey<String>('lyric-strip:$_index|${entry.text}'),
-          child: LyricLine(
-            entry: entry,
-            timingSource: resolved.timing,
-            clock: widget.clock,
-            style: LyricTypography.strip(),
-            // A single pinned line has nothing behind it for the eye to compare
-            // against, so its unsung part keeps more of its own colour.
-            tailAlpha: stripUnsungAlpha,
-            // Off on purpose; see the class doc.
-            rise: false,
-            glow: false,
-            feather: false,
-            // Clamped: a wrapped lyric line here would grow the deck.
-            maxLines: 1,
-            ellipsis: true,
-          ),
+        return LyricLine(
+          entry: entry,
+          timingSource: resolved.timing,
+          clock: widget.clock,
+          style: LyricTypography.strip(),
+          // A single pinned line has nothing behind it for the eye to compare
+          // against, so its unsung part keeps more of its own colour.
+          tailAlpha: stripUnsungAlpha,
+          // Off on purpose; see the class doc.
+          rise: false,
+          glow: false,
+          feather: false,
+          // Clamped: a wrapped lyric line here would grow the deck.
+          maxLines: 1,
+          ellipsis: true,
         );
     }
   }
 
   /// The line-to-line handover.
   ///
-  /// 340ms both ways, sliding 35% of the strip's own height in AND out, with the
-  /// outgoing line travelling the other way (`PlayerLyrics.kt:2584-2627`). The
-  /// clip is what keeps a travelling line from painting outside its row.
-  Widget _animatedLine({required Key key, required Widget child}) => ClipRect(
+  /// The outgoing line leaves upward and is gone before the incoming one rises
+  /// in from below: the reference crosses them in the same place
+  /// (`PlayerLyrics.kt:2584-2627`), and on one line that is two sentences
+  /// printed over each other. The clip keeps a travelling line inside its row.
+  Widget _handover(BuildContext context,
+          {required Key key, required Widget child}) =>
+      ClipRect(
         child: AnimatedSwitcher(
-          duration: stripHandoverDuration,
-          switchInCurve: Curves.fastOutSlowIn,
-          switchOutCurve: Curves.fastOutSlowIn,
+          duration: Motion.resolve(context, stripHandoverDuration),
+          // Both read on the switcher's own value, which runs 0 -> 1 coming in
+          // and 1 -> 0 going out: the old line has left by 40% of the way, the
+          // new one starts at 45%.
+          switchInCurve: const Interval(0.45, 1.0, curve: Motion.enter),
+          switchOutCurve: const Interval(0.6, 1.0, curve: Motion.enter),
           transitionBuilder: (child, animation) {
             // One builder serves both roles, and an AnimatedSwitcher reports the
             // same animation status for both, so the role cannot be read from the
@@ -494,7 +541,7 @@ class _LyricStripState extends State<LyricStrip> {
 const double stripUnsungAlpha = 0.55;
 
 /// How long one line takes to hand over to the next.
-const Duration stripHandoverDuration = Duration(milliseconds: 340);
+const Duration stripHandoverDuration = Motion.entrance;
 
 /// How far of the strip's own height the handover slides.
 ///

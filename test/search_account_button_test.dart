@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'muzo_enhancements_test.dart' show MockMusicProvider;
+import 'support/fake_playback.dart' show pumpUntil;
 
 /// Search's scope row ends in the account avatar - the same button as Home's - not an
 /// equalizer that only reopened the player. And touch-and-hold on an ALBUM or PLAYLIST
@@ -92,15 +93,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
+  /// The provider starts for real while [pumpUntil] waits, so it is stopped.
+  Future<void> close(WidgetTester tester, MusicProvider music) async {
+    await tester.pumpWidget(const SizedBox());
+    music.dispose();
+  }
+
   testWidgets('holding an album result opens the collection sheet, not the song sheet', (tester) async {
-    await pumpSearch(tester, _Albums());
+    final music = _Albums();
+    await pumpSearch(tester, music);
+    await pumpUntil(tester, find.text('Albums'));
     await tester.tap(find.text('Albums'));
-    await tester.pump(const Duration(milliseconds: 500));
+    await pumpUntil(tester, find.text('Troubadour'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Troubadour'), findsWidgets);
 
     await tester.longPress(find.text('Troubadour').first);
-    await tester.pump();
+    await pumpUntil(tester, find.text('Add to a playlist...'));
     await tester.pump(const Duration(milliseconds: 700));
 
     for (final label in ['Play', 'Shuffle', 'Play next', 'Add to queue', 'Add to a playlist...', 'Share', 'Go to artist']) {
@@ -109,23 +118,32 @@ void main() {
     expect(find.text("Album \u00b7 K'naan"), findsOneWidget);
     expect(find.text('Song Info'), findsNothing, reason: 'an album has no song info');
     expect(find.text('Sleep Timer'), findsNothing);
+    await close(tester, music);
   });
 
   testWidgets('holding a playlist result opens the collection sheet', (tester) async {
-    await pumpSearch(tester, _Albums());
-    await tester.ensureVisible(find.text('Playlists'));
+    final music = _Albums();
+    await pumpSearch(tester, music);
+    // The last chip is only built once the row is near it, which depends on
+    // how wide the font in use makes the others.
+    await pumpUntil(tester, find.byType(SearchFilterChips));
+    await tester.scrollUntilVisible(find.text('Playlists'), 60,
+        scrollable: find.descendant(
+            of: find.byType(SearchFilterChips),
+            matching: find.byType(Scrollable)));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Playlists'));
-    await tester.pump(const Duration(milliseconds: 500));
+    await pumpUntil(tester, find.text('Road trip mix'));
     await tester.pump(const Duration(milliseconds: 500));
 
     await tester.longPress(find.text('Road trip mix').first);
-    await tester.pump();
+    await pumpUntil(tester, find.text('Add to a playlist...'));
     await tester.pump(const Duration(milliseconds: 700));
 
     expect(find.text('Shuffle'), findsWidgets);
     expect(find.text('Add to a playlist...'), findsWidgets);
     expect(find.text('Go to artist'), findsNothing, reason: 'a playlist result names no artist');
     expect(find.text('Song Info'), findsNothing);
+    await close(tester, music);
   });
 }

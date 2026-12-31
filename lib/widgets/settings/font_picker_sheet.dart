@@ -7,6 +7,7 @@ import '../../core/test_environment.dart';
 import '../../providers/theme_provider.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
+import '../sheet_safe_area.dart';
 
 /// Settings > Appearance > Font: the typeface, and the weight of all text.
 ///
@@ -87,8 +88,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
           color: Color(0xFF1E1E1E),
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -119,12 +119,11 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
                 child: Text(
-                  'TEXT WEIGHT',
+                  'Text weight',
                   style: AppFont.style(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -142,12 +141,11 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
                 child: Text(
-                  'TYPEFACE',
+                  'Typeface',
                   style: AppFont.style(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),

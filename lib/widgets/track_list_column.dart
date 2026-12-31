@@ -6,6 +6,7 @@ import 'jelly_icon_button.dart';
 import '../models/track.dart';
 import '../presentation/home/home_tokens.dart' as t;
 import 'home_sections.dart' show PressableScale;
+import 'art_placeholder.dart';
 
 /// One compact row: artwork, title, artist, overflow.
 ///
@@ -51,9 +52,9 @@ class TrackListRow extends StatelessWidget {
                 // The artwork is an identifier here. If it fails, a blank
                 // tile still reads as a row; a broken-image glyph reads
                 // as an error the user has to dismiss mentally.
-                errorBuilder: (_, __, ___) => _artPlaceholder(theme),
+                errorBuilder: (_, __, ___) => const ArtPlaceholder(),
               )
-            : _artPlaceholder(theme),
+            : const ArtPlaceholder(),
       ),
     );
 
@@ -133,11 +134,6 @@ class TrackListRow extends StatelessWidget {
       ],
     );
   }
-  Widget _artPlaceholder(ThemeData theme) => ColoredBox(
-        color: theme.colorScheme.surfaceContainerHighest,
-        child: Icon(Icons.music_note_rounded,
-            size: 18, color: theme.colorScheme.onSurfaceVariant),
-      );
 }
 /// A horizontal rail of fixed-height columns of [TrackListRow].
 ///

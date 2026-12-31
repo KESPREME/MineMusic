@@ -25,7 +25,11 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../utils/artwork_palette_resolver.dart';
+import '../picture_flight.dart';
 
 /// Smootherstep: zero slope at both ends, so the photo leaves the screen without
 /// a visible start and the fade lands on the wash without a kink.
@@ -87,6 +91,13 @@ LinearGradient immersiveScrimGradient(double strength) {
   );
 }
 
+/// Behind a name on a cover, which may have lettering of its own: a close edge
+/// round the letters, and a wide shade under them.
+const List<Shadow> kOnCoverShadows = [
+  Shadow(color: Color(0x73000000), blurRadius: 4),
+  Shadow(color: Color(0x99000000), blurRadius: 18),
+];
+
 /// How far the fade layer reaches past the photo's last row, in logical px.
 ///
 /// THE HAIRLINE: at a fractional scroll offset (the join at row 322.63) the
@@ -110,8 +121,13 @@ class ImmersiveHeader extends StatelessWidget {
     this.fadeFraction = 0.55,
     this.parallax = 0.3,
     this.topShade = 0.5,
-    this.titleScrim = 0.2,
+    this.titleScrim = 0.32,
+    this.palette,
   });
+
+  /// When set, the fade takes its colour from here instead of [washColor] and
+  /// repaints as it moves, without the header being rebuilt.
+  final ValueListenable<ArtworkPalette>? palette;
 
   /// Header height in logical px (snapped to the pixel grid when laid out).
   final double height;
@@ -203,7 +219,9 @@ class ImmersiveHeader extends StatelessWidget {
             right: 0,
             bottom: 0,
             height: fadeH + kImmersiveFootBleed,
-            child: DecoratedBox(decoration: BoxDecoration(gradient: immersiveFadeGradient(washColor))),
+            child: palette == null
+                ? DecoratedBox(decoration: BoxDecoration(gradient: immersiveFadeGradient(washColor)))
+                : CustomPaint(painter: _FadePainter(palette!)),
           ),
         ],
       ),
@@ -236,7 +254,12 @@ class ImmersiveHeader extends StatelessWidget {
             left: 0,
             right: 0,
             bottom: -kImmersiveFootBleed,
-            child: Transform.scale(scale: stretch, alignment: Alignment.bottomCenter, child: fadeStack),
+            child: Transform.scale(
+              scale: stretch,
+              alignment: Alignment.bottomCenter,
+              // Comes once a picture flying in has landed.
+              child: PictureStage(index: kStageOverPicture, child: fadeStack),
+            ),
           ),
         ],
       );
@@ -244,9 +267,12 @@ class ImmersiveHeader extends StatelessWidget {
 
     final body = controller == null
         ? layers(0)
-        : AnimatedBuilder(
-            animation: controller,
-            builder: (context, _) => layers(controller.hasClients && controller.position.hasPixels ? controller.offset : 0.0),
+        : _HeaderScroll(
+            controller: controller,
+            // Past the header's own height nothing in it changes any more; with
+            // reduced motion there is no parallax, so nothing past 0.
+            limit: still ? 0 : h,
+            builder: layers,
           );
 
     return SizedBox(
@@ -255,12 +281,83 @@ class ImmersiveHeader extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned.fill(child: body),
+          // Its own layer: moving the photo does not repaint the title block.
+          Positioned.fill(child: RepaintBoundary(child: body)),
           if (child != null) Align(alignment: Alignment.bottomCenter, child: child),
         ],
       ),
     );
   }
+}
+
+/// Rebuilds [builder] when the part of the scroll offset the header shows
+/// changes: nothing once it is scrolled off.
+class _HeaderScroll extends StatefulWidget {
+  const _HeaderScroll({required this.controller, required this.limit, required this.builder});
+
+  final ScrollController controller;
+  final double limit;
+  final Widget Function(double offset) builder;
+
+  @override
+  State<_HeaderScroll> createState() => _HeaderScrollState();
+}
+
+class _HeaderScrollState extends State<_HeaderScroll> {
+  double _offset = 0;
+
+  double _read() {
+    final c = widget.controller;
+    if (!c.hasClients || !c.position.hasPixels) return 0;
+    return math.min(c.offset, widget.limit);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _offset = _read();
+    widget.controller.addListener(_onScroll);
+  }
+
+  @override
+  void didUpdateWidget(_HeaderScroll old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onScroll);
+      widget.controller.addListener(_onScroll);
+    }
+    _offset = _read();
+  }
+
+  void _onScroll() {
+    final next = _read();
+    if (next != _offset) setState(() => _offset = next);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_offset);
+}
+
+/// The fade, in the wash of the moment.
+class _FadePainter extends CustomPainter {
+  _FadePainter(this.palette) : super(repaint: palette);
+
+  final ValueListenable<ArtworkPalette> palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..shader = immersiveFadeGradient(palette.value.wash).createShader(rect));
+  }
+
+  @override
+  bool shouldRepaint(_FadePainter oldDelegate) => oldDelegate.palette != palette;
 }
 
 class _OpenTopClipper extends CustomClipper<Rect> {

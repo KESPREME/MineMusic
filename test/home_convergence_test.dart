@@ -2,8 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/presentation/home/home_playback.dart';
 import 'package:music_streaming_app/services/home/home_convergence.dart';
 import 'package:music_streaming_app/services/home/home_models.dart';
-import 'package:music_streaming_app/services/home/ytm_home_source.dart'
-    show HomeLoadTrace;
 
 HomeItem _song(String id, String title, String artist) => HomeItem(
       id: id,
@@ -176,7 +174,7 @@ void main() {
         memory: memory,
       );
 
-      expect(converged!.sections.length, 1);
+      expect(converged.sections.length, 1);
       expect(
           converged.sections.first.items.map((i) => i.title), ['D', 'E', 'F']);
     });
@@ -206,7 +204,7 @@ void main() {
         fresh: fresh,
         memory: memory,
       );
-      expect(converged!.sections.map((s) => s.title), ['Other']);
+      expect(converged.sections.map((s) => s.title), ['Other']);
     });
 
     test('malformed remembered section is REMOVED', () {
@@ -230,7 +228,7 @@ void main() {
         fresh: fresh,
         memory: memory,
       );
-      expect(converged!.sections.map((s) => s.title), ['Good']);
+      expect(converged.sections.map((s) => s.title), ['Good']);
     });
 
     test('ratchet sequence 8→6→3→2 never collapses below memory', () {
@@ -252,7 +250,7 @@ void main() {
             List.generate(6, (i) => _song('s$s-$i', 'T$s-$i', 'A$i')),
           ),
       ]);
-      feed = convergence.converge(fresh: fresh, memory: memory)!;
+      feed = convergence.converge(fresh: fresh, memory: memory);
       expect(feed.sections.length, 8);
       memory = _memoryFrom(feed);
 
@@ -264,7 +262,7 @@ void main() {
             List.generate(6, (i) => _song('s$s-$i', 'T$s-$i', 'A$i')),
           ),
       ]);
-      feed = convergence.converge(fresh: fresh, memory: memory)!;
+      feed = convergence.converge(fresh: fresh, memory: memory);
       expect(feed.sections.length, 8);
 
       // Refresh 3: 2 sections (6 omitted)
@@ -278,7 +276,7 @@ void main() {
           List.generate(6, (i) => _song('s1-$i', 'T1-$i', 'A1')),
         ),
       ]);
-      feed = convergence.converge(fresh: fresh, memory: memory)!;
+      feed = convergence.converge(fresh: fresh, memory: memory);
       // All 8 categories survive the upstream thinning.
       expect(feed.sections.length, 8);
     });

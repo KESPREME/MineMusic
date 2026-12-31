@@ -1,6 +1,4 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
-import '../widgets/jelly_icon_button.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_font.dart';
@@ -10,41 +8,7 @@ import '../models/track.dart';
 import '../widgets/themed_artist_detail_screen.dart';
 import '../widgets/skeleton.dart';
 import '../theme/amoled_theme.dart';
-
-// A simple tile for displaying an artist
-class ArtistListTile extends StatelessWidget {
-  final String name;
-  final String imageUrl;
-  final VoidCallback onTap;
-
-  const ArtistListTile({
-    super.key,
-    required this.name,
-    required this.imageUrl,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      elevation: 2,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: ListTile(
-        leading: CircleAvatar(
-          radius: 25,
-          backgroundColor: theme.colorScheme.surfaceContainerHighest,
-          backgroundImage: imageUrl.isNotEmpty ? NetworkImage(imageUrl) : null,
-          child: imageUrl.isEmpty ? Icon(Icons.person, color: theme.colorScheme.onSurfaceVariant) : null,
-        ),
-        title: Text(name, style: theme.textTheme.titleMedium),
-        trailing: Icon(Icons.arrow_forward_ios, size: 16, color: theme.iconTheme.color?.withValues(alpha: 0.6)),
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
+import '../widgets/large_title_app_bar.dart';
 
 class AllArtistsScreen extends StatefulWidget {
   const AllArtistsScreen({super.key});
@@ -95,7 +59,7 @@ class _AllArtistsScreenState extends State<AllArtistsScreen> {
           child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
-              _buildLiquidAppBar(context, isDark),
+              const LargeTitleAppBar(title: 'Top Artists'),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
                 sliver: FutureBuilder<List<Track>>(
@@ -108,10 +72,23 @@ class _AllArtistsScreenState extends State<AllArtistsScreen> {
                     }
                     if (snapshot.hasError) {
                       return SliverFillRemaining(
+                        hasScrollBody: false,
                         child: Center(
-                          child: Text(
-                            'Could not load artists',
-                            style: AppFont.style(color: Colors.white54),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Could not load artists',
+                                style: AppFont.style(color: Colors.white54),
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: _refreshArtists,
+                                style: TextButton.styleFrom(
+                                    minimumSize: const Size(96, 48)),
+                                child: const Text('Try again'),
+                              ),
+                            ],
                           ),
                         ),
                       );
@@ -149,63 +126,6 @@ class _AllArtistsScreenState extends State<AllArtistsScreen> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildLiquidAppBar(BuildContext context, bool isDark) {
-    return SliverAppBar(
-      surfaceTintColor: Colors.transparent,
-      backgroundColor: Colors.transparent,
-      pinned: true,
-      expandedHeight: 120,
-      leading: Container(
-        margin: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.3),
-          shape: BoxShape.circle,
-        ),
-        child: JellyIconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      flexibleSpace: LayoutBuilder(
-        builder: (context, constraints) {
-          final double percentage = ((constraints.maxHeight - kToolbarHeight) / (120 - kToolbarHeight)).clamp(0.0, 1.0);
-          final double blur = (1 - percentage) * 15;
-          final double overlayOpacity = (1 - percentage) * 0.5;
-
-          return ClipRRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: FlexibleSpaceBar(
-                titlePadding: const EdgeInsets.only(left: 56, bottom: 16, right: 16),
-                title: Text(
-                  'Top Artists',
-                  style: AppFont.style(
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    fontSize: 20 + (8 * percentage),
-                  ),
-                ),
-                background: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(color: Colors.transparent),
-                    Container(color: Colors.black.withValues(alpha: overlayOpacity)),
-                    if (percentage < 0.05)
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.1)),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
       ),
     );
   }

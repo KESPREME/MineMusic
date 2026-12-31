@@ -1,5 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+
+import '../../design/tokens/motion.dart';
 
 /// Root navigator key — lets player-originated actions (options sheet,
 /// equalizer, detail screens) push above the global overlay stack.
@@ -173,6 +178,9 @@ class ShellPageTracker extends NavigatorObserver {
 
 /// Slides [child] down and out of the way while a sheet or dialog is open, and
 /// back when it closes. Untappable while hidden. Instant under reduce motion.
+///
+/// Slide only, never a fade: the nav bar and the pill are glass lenses, and a
+/// translucent layer above a lens flattens it (CONTEXT invariant 17).
 class StepAsideForModals extends StatelessWidget {
   const StepAsideForModals({super.key, required this.child});
 
@@ -180,29 +188,135 @@ class StepAsideForModals extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final duration = Motion.resolve(context, Motion.normal);
     return ValueListenableBuilder<bool>(
       valueListenable: ModalRouteTracker.anyModalOpen,
       child: child,
       builder: (context, open, child) => IgnorePointer(
         ignoring: open,
-        child: AnimatedSlide(
-          offset: open ? const Offset(0, 1.4) : Offset.zero,
-          duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
-          curve: open ? Curves.easeInCubic : Curves.easeOutCubic,
-          child: AnimatedOpacity(
-            opacity: open ? 0 : 1,
-            duration: reduce ? Duration.zero : const Duration(milliseconds: 160),
-            child: child,
-          ),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: open ? 1.0 : 0.0),
+          duration: duration,
+          curve: open ? Motion.exit : Motion.enter,
+          builder: (context, progress, child) =>
+              SlideOffBottom(progress: progress, child: child!),
+          child: child,
         ),
       ),
     );
   }
 }
 
-/// The root navigator's state, if the app has one up yet.
-NavigatorState? get rootNavigatorState => rootNavigatorKey.currentState;
+/// Paints [child] shifted down by [progress] of the distance that carries it off
+/// the bottom edge of the screen: 0 leaves it in place, 1 puts it entirely below
+/// the screen, where it is no longer painted or hit.
+///
+/// The distance is measured, from the child's top edge to the bottom of the
+/// screen, plus [bleed] for what the child paints outside its own box (a
+/// shadow, a glow). A multiple of the child's own height only clears the edge
+/// for a child that sits on it, and the mini pill floats above the nav bar.
+///
+/// Translation only: nothing is laid out again and nothing is faded, so a glass
+/// lens inside keeps sampling what is behind it all the way down.
+class SlideOffBottom extends StatelessWidget {
+  const SlideOffBottom({super.key, required this.progress, required this.child});
+
+  /// Logical pixels beyond the screen edge at progress 1.
+  static const double bleed = 32;
+
+  final double progress;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _SlideOffBottom(
+        progress: progress,
+        screenHeight: MediaQuery.sizeOf(context).height,
+        child: child,
+      );
+}
+
+class _SlideOffBottom extends SingleChildRenderObjectWidget {
+  const _SlideOffBottom({
+    required this.progress,
+    required this.screenHeight,
+    required super.child,
+  });
+
+  final double progress;
+  final double screenHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSlideOffBottom(progress: progress, screenHeight: screenHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSlideOffBottom renderObject) {
+    renderObject
+      ..progress = progress
+      ..screenHeight = screenHeight;
+  }
+}
+
+class _RenderSlideOffBottom extends RenderProxyBox {
+  _RenderSlideOffBottom({required double progress, required double screenHeight})
+      : _progress = progress,
+        _screenHeight = screenHeight;
+
+  double _progress;
+  set progress(double value) {
+    if (value == _progress) return;
+    _progress = value;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  double _screenHeight;
+  set screenHeight(double value) {
+    if (value == _screenHeight) return;
+    _screenHeight = value;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  bool get _hidden => _progress >= 1.0;
+
+  /// Where the child sits now. Measured on each use, so it follows the layout
+  /// (a keyboard, a rotation) without this object having to relayout.
+  Offset get _shift {
+    if (_progress <= 0) return Offset.zero;
+    final top = localToGlobal(Offset.zero).dy;
+    final distance = math.max(0.0, _screenHeight - top) + SlideOffBottom.bleed;
+    return Offset(0, _progress * distance);
+  }
+
+  // Like RenderFractionalTranslation: the child has left this box, so the box
+  // itself is not tested, only the child where it is drawn.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      hitTestChildren(result, position: position);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    if (_hidden) return false;
+    return result.addWithPaintOffset(
+      offset: _shift,
+      position: position,
+      hitTest: (result, position) => super.hitTestChildren(result, position: position),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_hidden) return;
+    super.paint(context, offset + _shift);
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final shift = _shift;
+    transform.translateByDouble(shift.dx, shift.dy, 0, 1);
+  }
+}
 
 /// Push [page] ABOVE the whole shell - nav bar and mini-player included.
 ///

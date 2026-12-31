@@ -25,7 +25,7 @@ import 'update_models.dart';
 import 'version_compare.dart';
 
 /// Where releases live unless a test says otherwise.
-const String kDefaultUpdateRepo = 'KESPREME/music_streaming_app';
+const String kDefaultUpdateRepo = 'KESPREME/MineMusic';
 
 const String _apiHost = 'api.github.com';
 
@@ -44,8 +44,12 @@ sealed class FetchResult {
 /// A fresh answer. [release] is null when there is nothing installable to
 /// offer (no releases yet, or the newest one has no APK for this device).
 final class Fetched extends FetchResult {
-  const Fetched(this.release, this.etag);
+  const Fetched(this.release, this.etag, {this.incomplete = false});
   final ReleaseInfo? release;
+
+  /// A release exists but has no APK for this phone yet, most likely because
+  /// its files are still being uploaded. Worth another look soon.
+  final bool incomplete;
 
   /// Send back as `If-None-Match` next time.
   final String? etag;
@@ -420,7 +424,10 @@ class UpdateRepository {
       final info = await _build(json, abis);
       // A release without an APK for this phone (or one still uploading)
       // cannot be installed, so there is nothing to offer yet.
-      if (info == null || info.asset == null) return Fetched(null, responseEtag);
+      // The ETag is left out: files are added without the tag always changing,
+      // and a 304 must never freeze this half-finished answer.
+      if (info == null) return Fetched(null, responseEtag);
+      if (info.asset == null) return const Fetched(null, null, incomplete: true);
       return Fetched(info, responseEtag);
     } catch (e) {
       logUpdate('fetchLatest failed: $e');

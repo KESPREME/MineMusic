@@ -5,6 +5,7 @@ import '../../theme/app_font.dart';
 import '../glass_circle_button.dart';
 import '../glass_surface.dart';
 import '../jelly_press.dart';
+import '../sheet_safe_area.dart';
 
 enum LibrarySortOption {
   recentlyAdded('Recently Added', Icons.access_time_rounded),
@@ -47,14 +48,15 @@ class LibraryFilterBar extends StatelessWidget {
   ];
 
   void _showSortSheet(BuildContext context) {
-    HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => GlassSurface(
         tier: GlassTier.chrome,
         borderRadius: 24,
-        child: SafeArea(
+        child: SheetSafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
             child: Column(
@@ -81,41 +83,50 @@ class LibraryFilterBar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                for (final option in LibrarySortOption.values)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      option.icon,
-                      color: currentSort == option
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.55),
-                      size: 22,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                      for (final option in LibrarySortOption.values)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            option.icon,
+                            color: currentSort == option
+                                ? Colors.white
+                                : Colors.white.withValues(alpha: 0.55),
+                            size: 22,
+                          ),
+                          title: Text(
+                            option.label,
+                            style: AppFont.style(
+                              color: currentSort == option
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.75),
+                              fontWeight: currentSort == option
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          trailing: currentSort == option
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                )
+                              : null,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            Navigator.pop(sheetContext);
+                            onSortChanged(option);
+                          },
+                        ),
+                      ],
                     ),
-                    title: Text(
-                      option.label,
-                      style: AppFont.style(
-                        color: currentSort == option
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.75),
-                        fontWeight: currentSort == option
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        fontSize: 14.5,
-                      ),
-                    ),
-                    trailing: currentSort == option
-                        ? const Icon(
-                            Icons.check_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          )
-                        : null,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      Navigator.pop(sheetContext);
-                      onSortChanged(option);
-                    },
                   ),
+                ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -128,14 +139,15 @@ class LibraryFilterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(horizontalPadding, 5, horizontalPadding, 5),
+      padding: EdgeInsets.fromLTRB(horizontalPadding, 3, horizontalPadding, 3),
       child: Row(
         children: [
           // Segmented Liquid Glass Capsule
           Expanded(
             child: Container(
-              height: 44,
-              padding: const EdgeInsets.all(3.0),
+              // 48dp: the cells are the touch targets and fill it; only the
+              // sliding pill is inset.
+              height: 48,
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.04), // Darker, translucent
                 borderRadius: BorderRadius.circular(999),
@@ -156,10 +168,10 @@ class LibraryFilterBar extends StatelessWidget {
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
-                        left: segmentWidth * selectedIndex,
-                        top: 0,
-                        width: segmentWidth,
-                        height: constraints.maxHeight,
+                        left: segmentWidth * selectedIndex + 3,
+                        top: 3,
+                        width: segmentWidth - 6,
+                        height: constraints.maxHeight - 6,
                         child: Container(
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(999),
@@ -187,6 +199,7 @@ class LibraryFilterBar extends StatelessWidget {
                       ),
                       // Text Segments Row
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (int i = 0; i < categories.length; i++)
                             Expanded(
@@ -208,10 +221,15 @@ class LibraryFilterBar extends StatelessWidget {
                                           ? Colors.white
                                           : const Color(0xFF7E8492),
                                     ),
-                                    child: Text(
-                                      categories[i],
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    // Larger text shrinks to its cell
+                                    // rather than being cut to "Playli…".
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 2),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(categories[i], maxLines: 1),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -229,7 +247,7 @@ class LibraryFilterBar extends StatelessWidget {
           // Companion Sort Button (Integrated material)
           GlassCircleButton(
             icon: Icons.swap_vert_rounded,
-            size: 44,
+            size: 48,
             iconSize: 20,
             onTap: () => _showSortSheet(context),
             semanticLabel: 'Sort library items',

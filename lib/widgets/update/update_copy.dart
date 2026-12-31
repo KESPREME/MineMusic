@@ -8,6 +8,7 @@
 // sentence is covered by a table test instead of being found on a phone.
 
 import '../../services/app_platform.dart';
+import '../../services/update/release_notes.dart' show plainFromMarkdown;
 import '../../services/update/update_models.dart';
 import '../../utils/update_format.dart';
 
@@ -30,6 +31,9 @@ enum UpdateAction {
 
   /// Retry the step that failed.
   retry,
+
+  /// Open the release's page in the browser.
+  openPage,
 
   /// Nothing to press right now (busy).
   none,
@@ -76,7 +80,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         return UpdateCopy(
           title: 'A newer version is out',
           subtitle: 'It ${s.error!.replaceFirst('Needs', 'needs')} or later.',
-          detail: 'Mine Music will keep working as it is. $installedLabel',
+          detail: 'Mine Music will keep working as it is.',
           action: UpdateAction.check,
           actionLabel: 'Check again',
           tone: UpdateTone.attention,
@@ -84,12 +88,13 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       }
       return UpdateCopy(
         title: s.status == UpdateStatus.idle && s.checkedAt == null
-            ? 'Software Update'
+            ? 'Mine Music'
             : 'Mine Music is up to date',
         subtitle: installedLabel,
         detail: s.checkedAt == null
             ? 'Not checked yet'
-            : 'Last checked ${formatAgo(s.checkedAt, now)}',
+            // A look that could not be finished says why (GitHub is busy).
+            : s.error ?? 'Last checked ${formatAgo(s.checkedAt, now)}',
         action: UpdateAction.check,
         actionLabel: 'Check for updates',
         tone: s.status == UpdateStatus.upToDate ? UpdateTone.good : UpdateTone.neutral,
@@ -108,7 +113,10 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       return UpdateCopy(
         title: r == null ? 'Update available' : 'Mine Music ${r.version}',
         subtitle: _releaseLine(r),
-        detail: s.error ?? r?.notes.summary,
+        detail: s.error ??
+            (r?.notes.summary == null
+                ? null
+                : plainFromMarkdown(r!.notes.summary!)),
         action: UpdateAction.download,
         actionLabel: size.isEmpty ? 'Download' : 'Download \u00b7 $size',
         tone: UpdateTone.attention,
@@ -121,11 +129,15 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       final speed = formatSpeed(s.bytesPerSecond);
       final eta = formatEta(s.etaSeconds);
       return UpdateCopy(
-        title: r == null ? 'Downloading\u2026' : 'Downloading ${r.version}',
+        title: s.reconnecting
+            ? 'Waiting for connection'
+            : (r == null ? 'Downloading\u2026' : 'Downloading ${r.version}'),
         subtitle: total.isEmpty
             ? (got.isEmpty ? 'Starting\u2026' : got)
             : '$pct% \u00b7 ${got.isEmpty ? '0 B' : got} of $total',
-        detail: [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
+        detail: s.reconnecting
+            ? 'The download continues by itself'
+            : [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
         action: UpdateAction.cancel,
         actionLabel: 'Cancel',
         tone: UpdateTone.attention,
@@ -166,7 +178,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
     case UpdateStatus.needsPermission:
       return const UpdateCopy(
         title: 'One more step',
-        subtitle: 'Allow Mine Music to install updates, then come back and tap Install',
+        subtitle: 'Allow Mine Music to install updates, then come back. The update continues by itself',
         action: UpdateAction.allow,
         actionLabel: 'Open settings',
         tone: UpdateTone.attention,
@@ -174,6 +186,35 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
 
     case UpdateStatus.failed:
       final during = s.failedDuring;
+      if (s.problem == UpdateProblem.offline && during == UpdateStatus.checking) {
+        return UpdateCopy(
+          title: 'You\u2019re offline',
+          subtitle: 'Connect to the internet to look for updates.',
+          detail: installedLabel,
+          action: UpdateAction.check,
+          actionLabel: 'Try again',
+          tone: UpdateTone.attention,
+        );
+      }
+      if (s.problem == UpdateProblem.incompatible) {
+        return UpdateCopy(
+          title: 'This update can\u2019t be installed here',
+          subtitle: s.error ?? 'Android would refuse it over this copy of the app.',
+          action: UpdateAction.openPage,
+          actionLabel: 'Open the release page',
+          tone: UpdateTone.bad,
+        );
+      }
+      if (s.problem == UpdateProblem.noSpace) {
+        return UpdateCopy(
+          title: 'Not enough storage',
+          subtitle: s.error ?? 'Free some space, then try again.',
+          action: UpdateAction.retry,
+          actionLabel: 'Try again',
+          tone: UpdateTone.bad,
+        );
+      }
+      // Beside a release the version line already says what is installed.
       final (title, label) = switch (during) {
         UpdateStatus.checking => ('Couldn\u2019t check for updates', 'Try again'),
         UpdateStatus.downloading => ('The download stopped', 'Resume download'),
@@ -184,7 +225,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       return UpdateCopy(
         title: title,
         subtitle: s.error ?? 'Please try again in a moment.',
-        detail: installedLabel,
+        detail: r == null ? installedLabel : null,
         action: during == UpdateStatus.checking ? UpdateAction.check : UpdateAction.retry,
         actionLabel: label,
         tone: UpdateTone.bad,

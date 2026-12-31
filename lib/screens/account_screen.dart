@@ -10,6 +10,7 @@ import '../design/tokens/space.dart';
 import '../design/tokens/type.dart' as type;
 import '../services/auth_models.dart';
 import '../services/auth_service.dart';
+import '../widgets/settings/settings_scaffold.dart';
 import 'login_screen.dart';
 
 /// Account and channel management.
@@ -21,7 +22,7 @@ import 'login_screen.dart';
 ///  * Selection is expressed with an animated check + a subtle scale on the
 ///    active row rather than a colour swap, so it survives the user's colour
 ///    scheme and reads at a glance.
-///  * Rows animate in with a staggered slide-fade on [Motion.settle], and the
+///  * Rows animate in with a staggered slide on [Motion.enter], and the
 ///    whole list cross-fades on identity change. The stagger is capped: an
 ///    account list is short, and an uncapped stagger reads as lag.
 ///  * Removal is destructive, so it confirms and explains what it costs -
@@ -31,7 +32,13 @@ class AccountScreen extends StatelessWidget {
 
   /// Pushed above the shell so the tab bar and mini-player do not float over the
   /// account list.
+  ///
+  /// Signed out there is nothing to manage: it goes to the sign-in page itself
+  /// rather than to a page whose only button does.
   static Future<void> open(BuildContext context) {
+    if (context.read<AuthService>().accounts.isEmpty) {
+      return LoginScreen.open(context);
+    }
     return pushAboveShell<void>(context, const AccountScreen());
   }
 
@@ -40,12 +47,16 @@ class AccountScreen extends StatelessWidget {
     final auth = context.watch<AuthService>();
     final accounts = auth.accounts;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Account')),
-      body: AnimatedSwitcher(
+    return SettingsPageScaffold(
+      title: 'Account',
+      children: [AnimatedSwitcher(
         duration: Motion.normal,
         switchInCurve: Motion.enter,
         switchOutCurve: Motion.exit,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [...previous, if (current != null) current],
+        ),
         // Keyed on identity so the list cross-fades when the signed-in account
         // changes, instead of rows silently re-labelling under the user.
         child: accounts.isEmpty
@@ -56,7 +67,7 @@ class AccountScreen extends StatelessWidget {
                 accounts: accounts,
                 onSignIn: () => _signIn(context, addAnother: true),
               ),
-      ),
+      )],
     );
   }
 
@@ -77,7 +88,8 @@ class _SignedOut extends StatelessWidget {
     final theme = Theme.of(context);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(Spacing.xl),
+        padding: const EdgeInsets.fromLTRB(
+            Spacing.xl, 96, Spacing.xl, Spacing.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -126,9 +138,10 @@ class _SignedIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-          Spacing.screenX, Spacing.lg, Spacing.screenX, Spacing.huge),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, Spacing.sm, 20, 0),
+      child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < accounts.length; i++)
           _stagger(
@@ -143,6 +156,7 @@ class _SignedIn extends StatelessWidget {
         const SizedBox(height: Spacing.xxl),
         _SignOutButton(auth: auth),
       ],
+      ),
     );
   }
 }
@@ -162,7 +176,7 @@ Widget _stagger(int index, {required Widget child}) {
   return TweenAnimationBuilder<double>(
     tween: Tween(begin: 0, end: 1),
     duration: Motion.normal + Duration(milliseconds: 40 * clamped),
-    curve: Motion.settle,
+    curve: Motion.enter,
     builder: (context, t, child) => Transform.translate(
       offset: Offset(0, 14 * (1 - t)),
       child: Transform.scale(
@@ -353,7 +367,7 @@ class _ChannelRow extends StatelessWidget {
             AnimatedScale(
               scale: selected ? 1 : 0,
               duration: Motion.fast,
-              curve: Motion.springCurve,
+              curve: Motion.standard,
               child: Icon(Icons.check_circle_rounded,
                   size: 18, color: theme.colorScheme.primary),
             ),
@@ -377,7 +391,7 @@ class _ActiveCheck extends StatelessWidget {
     return AnimatedScale(
       scale: active ? 1 : 0,
       duration: Motion.normal,
-      curve: Motion.springCurve,
+      curve: Motion.standard,
       child: Icon(Icons.check_circle_rounded,
           color: theme.colorScheme.primary, size: 22),
     );
@@ -396,7 +410,7 @@ class _Avatar extends StatelessWidget {
     final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
     return AnimatedContainer(
       duration: Motion.normal,
-      curve: Motion.settle,
+      curve: Motion.standard,
       width: 40,
       height: 40,
       decoration: BoxDecoration(

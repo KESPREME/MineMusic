@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
@@ -142,7 +143,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
   }
 
   void _removeSongs(Playlist p, Iterable<String> ids) {
-    final removed = context.read<MusicProvider>().removeTracksFromPlaylist(p.id, ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.removeTracksFromPlaylist(p.id, ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -154,9 +156,7 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restorePlaylistTracks(p.id, removed);
-        },
+        onPressed: () => provider.restorePlaylistTracks(p.id, removed),
       ),
     );
   }
@@ -168,31 +168,53 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     final removed = provider.deletePlaylistWithUndo(p.id);
     if (removed == null) return;
     HapticFeedback.mediumImpact();
-    // The undo lives on the screen we return to.
-    final messenger = ScaffoldMessenger.of(context);
-    final inset = collectionBottomClearance(context);
-    Navigator.of(context).maybePop();
-    messenger.clearSnackBars();
-    messenger.showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(16, 0, 16, inset - 8),
-      duration: const Duration(seconds: 5),
-      content: Text('Deleted "${p.name}"', maxLines: 1, overflow: TextOverflow.ellipsis),
+    // Shown before leaving; it stays up over the page this returns to.
+    showCollectionToast(
+      context,
+      'Deleted "${p.name}"',
+      icon: Icons.delete_outline_rounded,
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
         onPressed: () => provider.restorePlaylist(removed),
       ),
-    ));
+    );
+    Navigator.of(context).maybePop();
   }
-
-  void _edit(Playlist p) => showPlaylistEditSheet(context, existing: p);
 
   void _endSelection() => setState(_selected.clear);
 
   void _toggleSelected(String id) {
     HapticFeedback.selectionClick();
     setState(() => _selected.contains(id) ? _selected.remove(id) : _selected.add(id));
+  }
+
+  /// The menu was drawn from the playlist as it was when it opened: a row acts
+  /// on the playlist as it is when tapped.
+  void _onLive(void Function(Playlist live) act) {
+    final live = context.read<MusicProvider>().playlistById(widget.playlistId);
+    if (live == null) {
+      showCollectionToast(context, 'That playlist was deleted', icon: Icons.delete_outline_rounded);
+    } else {
+      act(live);
+    }
+  }
+
+  // Over the menu: saved or added, both go; left alone, the menu is back.
+  Future<VoidCallback?> _editOver() async {
+    final live = context.read<MusicProvider>().playlistById(widget.playlistId);
+    if (live == null) return () => _onLive((_) {});
+    final saved = await showPlaylistEditSheet(context, existing: live);
+    return saved == null ? null : sheetDone;
+  }
+
+  Future<VoidCallback?> _addSongsOver() async {
+    final music = context.read<MusicProvider>();
+    int? count() => music.playlistById(widget.playlistId)?.tracks.length;
+    final before = count();
+    if (before == null) return () => _onLive((_) {});
+    await showAddSongsSheet(context, widget.playlistId);
+    return (count() ?? 0) > before ? sheetDone : null;
   }
 
   void _openMenu(Playlist p) {
@@ -202,8 +224,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
       (sheet) => [
         Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
         const SizedBox(height: 6),
-        SheetRow(icon: Icons.edit_rounded, label: 'Edit details', onTap: () => _edit(p)),
-        SheetRow(icon: Icons.playlist_add_rounded, label: 'Add songs', onTap: () => showAddSongsSheet(context, p.id)),
+        SheetRow.over(icon: Icons.edit_rounded, label: 'Edit details', over: _editOver),
+        SheetRow.over(icon: Icons.playlist_add_rounded, label: 'Add songs', over: _addSongsOver),
         if (p.tracks.length > 1)
           SheetRow(
             icon: Icons.drag_indicator_rounded,
@@ -218,17 +240,21 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
           SheetRow(
             icon: Icons.checklist_rounded,
             label: 'Select songs',
-            onTap: () => setState(() => _selected.add(p.tracks.first.id)),
+            onTap: () => _onLive((l) => setState(() => _selected.addAll(l.tracks.take(1).map((t) => t.id)))),
           ),
-          SheetRow(icon: Icons.queue_music_rounded, label: 'Add all to queue', onTap: () => _queue(p.tracks)),
-          SheetRow(icon: Icons.download_rounded, label: 'Download all', onTap: () => _download(p.tracks)),
+          SheetRow(icon: Icons.queue_music_rounded, label: 'Add all to queue', onTap: () => _onLive((l) => _queue(l.tracks))),
+          SheetRow(icon: Icons.download_rounded, label: 'Download all', onTap: () => _onLive((l) => _download(l.tracks))),
         ],
         SheetRow(
           icon: p.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
           label: p.pinned ? 'Unpin' : 'Pin to top',
-          onTap: () => context.read<MusicProvider>().setPlaylistPinned(p.id, !p.pinned),
+          onTap: () => _onLive((l) => context.read<MusicProvider>().setPlaylistPinned(l.id, !p.pinned)),
         ),
-        SheetRow(icon: Icons.delete_outline_rounded, label: 'Delete playlist', destructive: true, onTap: () => _deletePlaylist(p)),
+        SheetRow(
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete playlist',
+            destructive: true,
+            onTap: () => _onLive(_deletePlaylist)),
       ],
     );
   }
@@ -246,13 +272,12 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     if (p == null) {
       // Deleted elsewhere while open. Only close THIS page, and only while it is
       // on top: when it was deleted from its own menu it is already leaving, and
-      // a second pop would close the screen under it.
-      if (!_popping) {
+      // a second pop would close the screen under it. Under a sheet it is not on
+      // top yet; it is built again when the sheet closes, and leaves then.
+      if (!_popping && (ModalRoute.of(context)?.isCurrent ?? false)) {
         _popping = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          final route = ModalRoute.of(context);
-          if (route != null && route.isCurrent) Navigator.of(context).maybePop();
+          if (mounted) Navigator.of(context).maybePop();
         });
       }
       return const Scaffold(backgroundColor: Colors.black);
@@ -676,8 +701,15 @@ class _AddSongsCard extends StatelessWidget {
             children: [
               const Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 24),
               const SizedBox(width: 12),
-              Expanded(child: Text('Add songs', style: CollectionStyle.title(16, w: FontWeight.w700))),
-              Text('Search · Liked · Suggested', style: CollectionStyle.meta(size: 12.5, alpha: 0.7)),
+              Text('Add songs', style: CollectionStyle.title(16, w: FontWeight.w700)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text('Search · Liked · Suggested',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: CollectionStyle.meta(size: 12.5, alpha: 0.7)),
+              ),
             ],
           ),
         ),

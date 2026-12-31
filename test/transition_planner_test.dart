@@ -17,6 +17,7 @@ PlanRequest _req({
   bool crossfadeAlbums = false,
   bool matchTempo = false,
   bool albumSequential = false,
+  MixLength mixLength = MixLength.balanced,
   TrackAnalysis? outgoing,
   TrackAnalysis? incoming,
 }) =>
@@ -28,6 +29,7 @@ PlanRequest _req({
       crossfadeAlbums: crossfadeAlbums,
       matchTempo: matchTempo,
       albumSequential: albumSequential,
+      mixLength: mixLength,
       outgoing: outgoing,
       incoming: incoming,
     );
@@ -126,7 +128,10 @@ void main() {
   });
 
   group('smart (AutoMix with analysis)', () {
-    test('the fade sits over the song\'s own outro', () {
+    // AM4-B: the length of an AutoMix fade is the Mix length, never the song's own outro and never
+    // the crossfade-seconds slider. AM5-B: Balanced is 18 s without a trusted grid (the middle of
+    // 12-24 s; an unanalysed pair keeps the short 10 s).
+    test('the fade is the Mix length, ending where the music does', () {
       final p = TransitionPlanner.plan(_req(
         style: TransitionStyle.automix,
         outgoing: _analysis('a', outroStartMs: 190000, contentEndMs: 197000),
@@ -134,29 +139,55 @@ void main() {
       ));
       expect(p.kind, PlanKind.smart);
       expect(p.endAtMs, 197000, reason: 'dead air after the music is skipped');
-      expect(p.startAtMs, 190000);
+      expect(p.startAtMs, 179000, reason: 'it was 190000 (the 7 s outro) before AM4-B, 187000 (10 s) before AM5-B');
       expect(p.cueMs, 1200, reason: 'the incoming song starts at its first sound');
     });
 
-    test('a song that just stops uses the listener\'s length', () {
-      final p = TransitionPlanner.plan(_req(
-        style: TransitionStyle.automix,
-        crossfadeMs: 5000,
-        outgoing: _analysis('a'),
-        incoming: _analysis('b'),
-      ));
-      expect(p.kind, PlanKind.smart);
-      expect(p.fadeMs, 5000);
-      expect(p.endAtMs, 199750);
+    test('a song that just stops: the Mix length, not the crossfade slider', () {
+      for (final slider in <int>[1000, 5000, 12000]) {
+        final p = TransitionPlanner.plan(_req(
+          style: TransitionStyle.automix,
+          crossfadeMs: slider,
+          outgoing: _analysis('a'),
+          incoming: _analysis('b'),
+        ));
+        expect(p.kind, PlanKind.smart);
+        expect(p.fadeMs, 18000, reason: 'slider $slider ms');
+        expect(p.endAtMs, 199750);
+      }
     });
 
-    test('a very long outro is capped at ten seconds', () {
+    test('a very long outro does not stretch the fade', () {
       final p = TransitionPlanner.plan(_req(
         style: TransitionStyle.automix,
         outgoing: _analysis('a', outroStartMs: 170000, contentEndMs: 199000),
         incoming: _analysis('b'),
       ));
-      expect(p.fadeMs, 10000);
+      expect(p.fadeMs, 18000);
+    });
+
+    test('Quick is 8 s analysed (5 s with no analysis), whatever the slider says', () {
+      for (final slider in <int>[2000, 12000]) {
+        final analysed = TransitionPlanner.plan(_req(
+          style: TransitionStyle.automix,
+          crossfadeMs: slider,
+          mixLength: MixLength.quick,
+          outgoing: _analysis('a'),
+          incoming: _analysis('b'),
+        ));
+        expect(analysed.fadeMs, 8000);
+        final blind = TransitionPlanner.plan(
+            _req(style: TransitionStyle.automix, crossfadeMs: slider, mixLength: MixLength.quick));
+        expect(blind.kind, PlanKind.crossfade);
+        expect(blind.fadeMs, 5000);
+      }
+    });
+
+    test('the Crossfade style still reads the slider', () {
+      final p = TransitionPlanner.plan(_req(crossfadeMs: 4000));
+      expect(p.fadeMs, 4000);
+      final q = TransitionPlanner.plan(_req(crossfadeMs: 4000, mixLength: MixLength.long));
+      expect(q.fadeMs, 4000);
     });
 
     test('silence at the head of the incoming song is skipped, within reason',

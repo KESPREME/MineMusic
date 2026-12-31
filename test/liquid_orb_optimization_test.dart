@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music_streaming_app/screens/library_screen.dart';
-import 'package:music_streaming_app/widgets/library/library_brand_promo_card.dart';
 import 'package:music_streaming_app/widgets/library/library_hero_artwork.dart';
 import 'package:music_streaming_app/widgets/themed_library_screen.dart';
+
+import 'support/frame_budget.dart';
 
 /// Regression guards for the Phase 2 "zero visual change" performance work.
 ///
@@ -15,8 +16,10 @@ import 'package:music_streaming_app/widgets/themed_library_screen.dart';
 /// burns GPU on a tab nobody can see. `FadeIndexedStack` keeps every tab alive
 /// and does not emit TickerMode, so the gating has to be explicit.
 ///
-/// Note: these assert on *frame scheduling*, not pixels — `hasScheduledFrame`
-/// going false is the observable proof that the ticker stopped.
+/// Note: these assert on *frame scheduling*, not pixels. The idle drift is on
+/// the ~40 Hz ambient clock (a Timer), so an active orb asks for a frame every
+/// 25 ms rather than after every frame; `framesRequestedOver` counts the frames
+/// a vsync-driven engine would produce, and none means the drift has stopped.
 void main() {
   group('LiquidOrb visibility gating', () {
     testWidgets('active orb keeps scheduling frames (animation runs)',
@@ -26,7 +29,9 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(tester.binding.hasScheduledFrame, isTrue,
+      expect(
+          await framesRequestedOver(tester, const Duration(milliseconds: 200)),
+          greaterThan(0),
           reason: 'an active orb must keep animating');
     });
 
@@ -54,7 +59,9 @@ void main() {
         home: Center(child: LiquidOrb(size: Size(80, 80), isActive: true)),
       ));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.hasScheduledFrame, isTrue);
+      expect(
+          await framesRequestedOver(tester, const Duration(milliseconds: 200)),
+          greaterThan(0));
 
       await tester.pumpWidget(const MaterialApp(
         home: Center(child: LiquidOrb(size: Size(80, 80), isActive: false)),
@@ -86,7 +93,6 @@ void main() {
     test('every layer defaults to active (no behaviour regression)', () {
       expect(const LiquidOrb(size: Size(1, 1)).isActive, isTrue);
       expect(const LibraryHeroArtwork().isActive, isTrue);
-      expect(const LibraryBrandPromoCard().isActive, isTrue);
       expect(const LibraryScreen().isActive, isTrue);
       expect(const ThemedLibraryScreen().isActive, isTrue);
     });
@@ -94,7 +100,6 @@ void main() {
     test('every layer accepts an explicit inactive flag', () {
       expect(const LiquidOrb(size: Size(1, 1), isActive: false).isActive, isFalse);
       expect(const LibraryHeroArtwork(isActive: false).isActive, isFalse);
-      expect(const LibraryBrandPromoCard(isActive: false).isActive, isFalse);
       expect(const LibraryScreen(isActive: false).isActive, isFalse);
       expect(const ThemedLibraryScreen(isActive: false).isActive, isFalse);
     });

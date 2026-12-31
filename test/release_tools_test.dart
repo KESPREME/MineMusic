@@ -196,6 +196,13 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(r.sections.first.items, ['Equalizer with presets', 'Software update screen']);
     });
 
+    test('the summary is the whole first paragraph, not its first line', () {
+      final r = sectionsFromMarkdown(
+          '# T\n\nLyrics that move with the voice, a\nwhole library you can edit.\n\nMore.\n\n## New\n- x');
+      expect(r.summary,
+          'Lyrics that move with the voice, a whole library you can edit.');
+    });
+
     test('empty and odd input does not throw', () {
       expect(sectionsFromMarkdown('').sections, isEmpty);
       expect(sectionsFromMarkdown('\r\n\r\n- bullet with no heading').sections, isEmpty);
@@ -266,7 +273,7 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(m['tag'], 'v1.1.0+142');
       expect(m['channel'], 'stable');
       expect(m['publishedAt'], '2026-10-20T12:00:00.000Z');
-      expect(m['highlights'], ['One', 'Two', 'Three']);
+      expect(m['highlights'], ['One', 'Three', 'Two']);
       expect((m['sections'] as List).length, 2);
 
       final asset = (m['assets'] as List).single as Map<String, dynamic>;
@@ -281,6 +288,30 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(((images['gallery'] as List).single as Map)['caption'], 'Eq');
       expect(m['releaseUrl'],
           'https://github.com/KESPREME/music_streaming_app/releases/tag/v1.1.0%2B142');
+    });
+
+    test('notes carry no asterisk, and a wrapped bullet stays one bullet', () {
+      final n = sectionsFromMarkdown('# A *title*\n\nOne line.\n\n## Material You\n'
+          '- **Bold** start - then\n  the rest of it\n* Starred\n');
+      expect(n.title, 'A title');
+      expect(n.sections.single.icon, 'design');
+      expect(n.sections.single.items, ['Bold start - then the rest of it', 'Starred']);
+      expect(sectionsFromCommits(['fix: glob **/*.dart *works*']).single.items.single,
+          isNot(contains('*')));
+    });
+
+    test('every hand-written notes file from 1.2.0 on is plain hyphen text', () {
+      for (final f in Directory('release/notes').listSync().whereType<File>()) {
+        final name = f.uri.pathSegments.last;
+        if (!RegExp(r'^\d').hasMatch(name) || name == '1.1.0.md') continue;
+        final text = f.readAsStringSync();
+        expect(text, isNot(contains('*')), reason: name);
+        final n = sectionsFromMarkdown(text);
+        expect(n.title, isNotEmpty, reason: name);
+        expect(n.summary, isNotNull, reason: name);
+        expect(n.summary, isNot(endsWith('\u2026')), reason: '$name: the summary is cut');
+        expect(n.sections, isNotEmpty, reason: name);
+      }
     });
 
     test('refuses a checksum that is not 64 lowercase hex', () {

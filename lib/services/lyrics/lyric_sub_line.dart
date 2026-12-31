@@ -152,10 +152,15 @@ class _Job {
 /// by both.
 class SubLineController extends ChangeNotifier implements SubLineReveal {
   /// [transformer] and [haptics] are seams for tests; production reads the
-  /// shared service and the platform's feedback motors.
-  SubLineController({LyricsTransformer? transformer, SubLineHaptics? haptics})
-      : _transformer = transformer ?? _serviceTransformer,
-        _haptics = haptics ?? _platformHaptics;
+  /// shared service and the platform's feedback motors. [elapsedMicros] is the
+  /// third: the clock the open and close folds read, a stopwatch by default.
+  SubLineController({
+    LyricsTransformer? transformer,
+    SubLineHaptics? haptics,
+    int Function()? elapsedMicros,
+  })  : _transformer = transformer ?? _serviceTransformer,
+        _haptics = haptics ?? _platformHaptics,
+        _elapsedMicros = elapsedMicros;
 
   // Resolved at CALL time, not captured: a test that swaps the shared service
   // after this controller exists still reaches its recorded answer.
@@ -188,6 +193,10 @@ class SubLineController extends ChangeNotifier implements SubLineReveal {
 
   final LyricsTransformer _transformer;
   final SubLineHaptics _haptics;
+  final int Function()? _elapsedMicros;
+  final Stopwatch _stopwatch = Stopwatch()..start();
+
+  int _nowMicros() => _elapsedMicros?.call() ?? _stopwatch.elapsedMicroseconds;
 
   SubLineMode _mode = SubLineMode.original;
   SubLineMode _shown = SubLineMode.original;
@@ -575,10 +584,14 @@ class SubLineController extends ChangeNotifier implements SubLineReveal {
     // same gap for a few frames, and the reader sees two scripts where there
     // should be one.
     if (_shown != SubLineMode.original && _shown != next && _progress > 0) {
+      // Progress comes from elapsed time, not a fixed step per fire: a late
+      // timer must not stretch the fold.
+      final from = _progress;
+      final startedAt = _nowMicros();
       _close = Timer.periodic(
         const Duration(milliseconds: 16),
         (timer) {
-          _progress -= 16 / subLineCloseMs;
+          _progress = from - (_nowMicros() - startedAt) / 1000 / subLineCloseMs;
           if (_progress <= 0) {
             _progress = 0;
             timer.cancel();
@@ -618,9 +631,10 @@ class SubLineController extends ChangeNotifier implements SubLineReveal {
   void _grow({bool resume = false}) {
     _shown = _mode;
     if (!resume) _progress = 0;
-    var elapsed = (_progress * subLineOpenMs).round();
+    final base = (_progress * subLineOpenMs).round();
+    final startedAt = _nowMicros();
     _open = Timer.periodic(const Duration(milliseconds: 16), (timer) {
-      elapsed += 16;
+      final elapsed = base + (_nowMicros() - startedAt) / 1000;
       _progress = (elapsed / subLineOpenMs).clamp(0.0, 1.0);
       if (_progress >= 1) {
         timer.cancel();

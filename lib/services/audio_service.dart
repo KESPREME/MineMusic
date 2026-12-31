@@ -6,15 +6,26 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'equalizer_service.dart';
 import 'playback/decks.dart';
 import 'playback/mine_audio_handler.dart';
+import 'playback/playback_recovery.dart';
+import 'transition/native_mix_port.dart' show kAutomixNative, kAutomixDump;
+import 'transition/native_mixer.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
 import '../services/network_service.dart';
-import '../utils/network_config.dart';
 import '../core/constants/user_agents.dart';
+import 'audio_proxy/audio_proxy_server.dart' show PrefetchOutcome, HeadFetch, HeadOutcome;
+import 'audio_proxy/isolate_audio_proxy.dart';
 import 'innertube/innertube_service.dart';
-import 'dart:math';
 
+
+/// The link a song was loaded with failed its check: nothing was played.
+class LinkRefused implements Exception {
+  const LinkRefused();
+
+  @override
+  String toString() => 'LinkRefused';
+}
 
 class AudioService {
   /// The pair of decks. [_audioPlayer] is whichever one is the session deck
@@ -22,18 +33,23 @@ class AudioService {
   late final DeckPair _decks;
   AudioPlayer get _audioPlayer => _decks.active;
   late final bool _enableEqualizer;
+
+  /// AutoMix v2's native mixer is on (--dart-define=AUTOMIX_NATIVE=true). Everything this guards
+  /// is inert when it is off: the player, its streams and its transports are then exactly what
+  /// they were before the native mixer existed.
+  late final bool _nativeMix;
+  bool get nativeMix => _nativeMix;
+
+  /// Streamed audio bytes come through this isolate, not through just_audio's
+  /// Dart proxy on the UI isolate. Null when [kIsolateAudioProxy] is off.
+  late final IsolateAudioProxy? _proxy;
   
   final NetworkService _networkService = NetworkService();
   bool _isInitialized = false;
 
   /// The in-flight session configuration, shared so it only ever runs once.
   Future<void>? _sessionInitFuture;
-  String? _currentUrl;
-  String? _currentFilePath;
-  bool _isLocalFile = false;
-  bool _hasPrevious = false; // State to persist window
-  bool _hasNext = false;     // State to persist window
-  
+
   // The equalizer is not part of this player: it is a native effect attached to
   // each deck's audio session (see EqualizerService / EqualizerChannel.java), so
   // a device that cannot create it can never affect play() or pause().
@@ -73,6 +89,16 @@ class AudioService {
     return null;
   }
 
+  /// Removes [id]'s cache file: one the player cannot open would be picked up
+  /// for ever. Only the cache, never a download or the listener's own file.
+  Future<void> dropCachedAudio(String id) async {
+    final path = await cachedAudioFile(id);
+    if (path == null) return;
+    try {
+      await File(path).delete();
+    } catch (_) {}
+  }
+
   /// Where [id]'s finished cache file belongs (it may not exist yet).
   Future<String?> audioCachePathFor(String id) async {
     try {
@@ -83,6 +109,118 @@ class AudioService {
       return null;
     }
   }
+
+  /// Downloads [id]'s song into the cache file now, through the byte proxy, instead of
+  /// when the player first asks for it (ExoPlayer prepares the next queue item late). The
+  /// song must be one the player's window already holds. Returns the finished file, or
+  /// null when the song is not registered, the proxy is off, or it did not finish within
+  /// [timeout]. A download that outlives the timeout still completes: it is the same one
+  /// the player's request would have started.
+  Future<String?> prefetchAudio(String id,
+          {Duration timeout = const Duration(seconds: 40)}) async =>
+      (await prefetchAudioDetailed(id, timeout: timeout)).file;
+
+  /// [prefetchAudio], saying how it ended ([AudioPrefetch.why]: `cached`, `done`, `unregistered`,
+  /// `failed`, `timeout`, `no_proxy`). A song the proxy has no registration for (the window has not
+  /// built it, or the registration was pruned) is registered from [resolveUpstream] (the url and
+  /// headers the window would have resolved) and fetched anyway, when that is given.
+  Future<AudioPrefetch> prefetchAudioDetailed(
+    String id, {
+    Duration timeout = const Duration(seconds: 40),
+    Future<({String url, Map<String, String>? headers})?> Function()? resolveUpstream,
+  }) async {
+    final done = await cachedAudioFile(id);
+    if (done != null) return AudioPrefetch(done, 'cached');
+    final proxy = _proxy;
+    final path = await audioCachePathFor(id);
+    if (proxy == null || path == null) return const AudioPrefetch(null, 'no_proxy');
+    final clock = Stopwatch()..start();
+
+    // null: the time ran out (the download goes on, and the player's request would share it).
+    Future<PrefetchOutcome?> once() => proxy
+        .prefetchOutcome(path)
+        .then<PrefetchOutcome?>((o) => o)
+        .timeout(
+          timeout > clock.elapsed ? timeout - clock.elapsed : Duration.zero,
+          onTimeout: () => null,
+        );
+
+    var outcome = await once();
+    if (outcome == PrefetchOutcome.unregistered && resolveUpstream != null) {
+      final upstream = await resolveUpstream();
+      if (upstream == null || upstream.url.isEmpty) return const AudioPrefetch(null, 'unregistered');
+      final registered = await proxy.register(
+        url: upstream.url,
+        headers: _upstreamHeaders(upstream.url, upstream.headers),
+        cachePath: path,
+      );
+      if (registered == null) return const AudioPrefetch(null, 'no_proxy');
+      outcome = await once();
+    }
+    return switch (outcome) {
+      PrefetchOutcome.done => AudioPrefetch(await cachedAudioFile(id), 'done'),
+      PrefetchOutcome.unregistered => const AudioPrefetch(null, 'unregistered'),
+      PrefetchOutcome.unavailable => const AudioPrefetch(null, 'no_proxy'),
+      PrefetchOutcome.failed => const AudioPrefetch(null, 'failed'),
+      null => const AudioPrefetch(null, 'timeout'),
+    };
+  }
+
+  /// The first [wantMs] of [id]'s song as a file of its own (`<cache>.head`, see
+  /// [IsolateAudioProxy.fetchHead]), fetched now with Range requests instead of the whole song: what a
+  /// native mix needs from the incoming song, long before the player would have it. A song whose complete
+  /// cache file exists answers with that file. [AudioHeadPrefetch.why]: `done`, `whole`, `no_range` (the host
+  /// ignores Range: the caller fetches the whole file), `unregistered`, `failed`, `timeout`, `no_proxy`.
+  /// Registers the song from [resolveUpstream] when the proxy does not know it, as [prefetchAudioDetailed] does.
+  Future<AudioHeadPrefetch> prefetchHeadDetailed(
+    String id, {
+    required int wantMs,
+    required int durationMs,
+    Duration timeout = const Duration(seconds: 40),
+    Future<({String url, Map<String, String>? headers})?> Function()? resolveUpstream,
+  }) async {
+    final whole = await cachedAudioFile(id);
+    if (whole != null) {
+      return AudioHeadPrefetch(whole, 'whole', const HeadFetch(HeadOutcome.whole, ranged: true));
+    }
+    final proxy = _proxy;
+    final path = await audioCachePathFor(id);
+    if (proxy == null || path == null) return const AudioHeadPrefetch(null, 'no_proxy', null);
+    final clock = Stopwatch()..start();
+
+    Future<HeadFetch?> once() => proxy
+        .fetchHead(path, wantMs: wantMs, durationMs: durationMs)
+        .then<HeadFetch?>((r) => r)
+        .timeout(
+          timeout > clock.elapsed ? timeout - clock.elapsed : Duration.zero,
+          onTimeout: () => null,
+        );
+
+    var got = await once();
+    if (got != null && got.outcome == HeadOutcome.unregistered && resolveUpstream != null) {
+      final upstream = await resolveUpstream();
+      if (upstream == null || upstream.url.isEmpty) return const AudioHeadPrefetch(null, 'unregistered', null);
+      final registered = await proxy.register(
+        url: upstream.url,
+        headers: _upstreamHeaders(upstream.url, upstream.headers),
+        cachePath: path,
+      );
+      if (registered == null) return const AudioHeadPrefetch(null, 'no_proxy', null);
+      got = await once();
+    }
+    if (got == null) return const AudioHeadPrefetch(null, 'timeout', null);
+    return switch (got.outcome) {
+      HeadOutcome.done => AudioHeadPrefetch('$path.head', 'done', got),
+      HeadOutcome.whole => AudioHeadPrefetch(await cachedAudioFile(id), 'whole', got),
+      HeadOutcome.noRange => AudioHeadPrefetch(null, 'no_range', got),
+      HeadOutcome.unregistered => AudioHeadPrefetch(null, 'unregistered', got),
+      HeadOutcome.unavailable => AudioHeadPrefetch(null, 'no_proxy', got),
+      HeadOutcome.failed => AudioHeadPrefetch(null, 'failed', got),
+    };
+  }
+
+  @visibleForTesting
+  int audioCacheBudgetBytes = 350 * 1024 * 1024;
 
   DateTime? _lastAudioPrune;
   Future<void> _pruneAudioCacheIfNeeded() async {
@@ -106,13 +244,20 @@ class AudioService {
           fileStats[f] = stat.modified;
         } catch (_) {}
       }
-      // 350 MB budget for cached audio streams
-      const maxBudget = 350 * 1024 * 1024;
-      if (totalBytes > maxBudget) {
+      // The budget for cached audio streams (350 MB); trimmed to 5/7 of it.
+      if (totalBytes > audioCacheBudgetBytes) {
+        // A song loaded or queued in a player reads its file when it gets there.
+        final held = [
+          for (final player in [_audioPlayer, _decks.standbyIfAny].nonNulls)
+            for (final source in player.sequence)
+              if (source.tag case final MediaItem item)
+                'audio_${item.id.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_')}.'
+        ];
         files.sort((a, b) =>
             (fileStats[a] ?? DateTime(2000)).compareTo(fileStats[b] ?? DateTime(2000)));
         for (final f in files) {
-          if (totalBytes <= 250 * 1024 * 1024) break;
+          if (totalBytes <= audioCacheBudgetBytes * 5 ~/ 7) break;
+          if (held.any(f.uri.pathSegments.last.startsWith)) continue;
           try {
             final len = await f.length();
             await f.delete();
@@ -147,8 +292,15 @@ class AudioService {
 
   /// Points every relay at [p]. Called once at start and again at each handoff.
   void _attachFeeds(AudioPlayer p) {
-    _positionRelay.follow(p.positionStream);
-    _durationRelay.follow(p.durationStream);
+    if (_nativeMix) {
+      // The item that follows a native mix is clipped to start where the mix left the song, so
+      // its own clock starts at 0 there: the listener's clock is the song's.
+      _positionRelay.follow(p.positionStream.map((d) => d + _clipOffsetOf(p)));
+      _durationRelay.follow(p.durationStream.map((d) => d == null ? null : d + _clipOffsetOf(p)));
+    } else {
+      _positionRelay.follow(p.positionStream);
+      _durationRelay.follow(p.durationStream);
+    }
     _playingRelay.follow(p.playingStream);
     _stateRelay.follow(p.playerStateStream);
     _processingRelay.follow(p.processingStateStream);
@@ -157,9 +309,12 @@ class AudioService {
     _eventRelay.follow(p.playbackEventStream);
   }
 
-  Stream<Duration> get onPositionChanged => _positionRelay.stream;
-  late final Stream<Duration> onDurationChanged =
-      _durationRelay.stream.map((duration) => duration ?? Duration.zero);
+  // While a failed song is held, the player's clock is not the song's.
+  late final Stream<Duration> onPositionChanged =
+      _positionRelay.stream.where((_) => !_recovery.holding);
+  late final Stream<Duration> onDurationChanged = _durationRelay.stream
+      .where((_) => !_recovery.holding)
+      .map((duration) => duration ?? Duration.zero);
   late final Stream<bool> onPlaybackStateChanged = _playingRelay.stream;
   late final Stream<PlayerState> playerStateStream = _stateRelay.stream;
   late final Stream<bool> onPlaybackComplete = _processingRelay.stream
@@ -187,7 +342,9 @@ class AudioService {
   int? get lastStartLatencyMs => _startLatencyMs;
 
   /// Buffer health of the current track, for the same reason.
-  Duration get bufferedPosition => _audioPlayer.bufferedPosition;
+  Duration get bufferedPosition => _nativeMix
+      ? _audioPlayer.bufferedPosition + _clipOffsetOf(_audioPlayer)
+      : _audioPlayer.bufferedPosition;
 
   /// Identifiers of the tracks in the player window, index-aligned.
   ///
@@ -196,30 +353,12 @@ class AudioService {
   /// against so it never has to guess what is loaded.
   List<String?> _windowTracks = [];
 
-  /// Head metadata of the current window, kept so a retry can rebuild a tagged
-  /// source for the same track.
-  String? _lastTitle;
-  String? _lastArtist;
-  String? _lastArtUri;
-  String? _lastId;
-
   /// True when a source is loaded in the player (not idle). Used by the
   /// provider to distinguish paused-with-source from stopped.
-  bool get hasLoadedSource => _audioPlayer.processingState != ProcessingState.idle;
-
-  /// True when parked on a silent padding item (prev/next dummy) rather than
-  /// real content. With the always-windowed playlist, ProcessingState.
-  /// completed fires only when a dummy finishes — i.e. it is always a
-  /// trailing echo of the real track's end, never a fresh completion.
-  bool get isOnPaddingItem {
-    final index = _audioPlayer.currentIndex;
-    if (index == null) return false;
-    final sequence = _audioPlayer.sequence;
-    if (sequence == null || index < 0 || index >= sequence.length) return false;
-    final tag = sequence[index].tag;
-    return tag is MediaItem &&
-        (tag.id == 'prev_dummy' || tag.id == 'next_dummy');
-  }
+  /// A song that failed and is being brought back still counts as loaded.
+  bool get hasLoadedSource =>
+      _recovery.holding ||
+      _audioPlayer.processingState != ProcessingState.idle;
 
   // Navigation Streams
   final _onSkipToNextController = StreamController<void>.broadcast();
@@ -228,9 +367,112 @@ class AudioService {
   final _onSkipToPreviousController = StreamController<void>.broadcast();
   Stream<void> get onSkipToPrevious => _onSkipToPreviousController.stream;
 
-  // Error Stream
-  final _onPlaybackErrorController = StreamController<String>.broadcast();
-  Stream<String> get onPlaybackError => _onPlaybackErrorController.stream;
+  // ── Playback errors: see playback/playback_recovery.dart ──────────────────
+
+  /// Builds a fresh source for the song whose current one failed, or null when
+  /// there is none. [fileFailed]: what failed was a file on this device.
+  Future<IndexedAudioSource?> Function(String songId,
+      {required bool fileFailed})? freshSource;
+
+  /// Recovery gave a song up (and, unless it is only unplayable, paused).
+  void Function(String songId, RecoveryStop why)? onRecoveryStopped;
+
+  /// The deck or window item being made ready for a mix failed.
+  VoidCallback? onIncomingDeckError;
+
+  /// The listener has asked for another song: leave the failed one alone.
+  void abandonRecovery() => _recovery.cancel(forget: false);
+
+  late final PlaybackRecovery _recovery =
+      PlaybackRecovery(_RecoveryAdapter(this));
+  late final Future<int> Function(Uri url, Map<String, String> headers) _probeUrl;
+  late final bool Function() _isConnected;
+  late final Stream<bool> _connectivity;
+
+  // ── A song on its way ─────────────────────────────────────────────────────
+  //
+  // Between the tap and the first sample the player holds nothing of the new
+  // song, so what the listener wants of it (to hear it, or not) is kept here,
+  // where the buttons, the headset and audio focus all arrive. The media
+  // session shows that song meanwhile.
+
+  MediaItem? _coming;
+  bool _comingWanted = false;
+
+  /// [_coming] could not be loaded: it is shown, paused, and nothing loads.
+  bool _comingFailed = false;
+
+  bool get isLoading => _coming != null && !_comingFailed;
+
+  /// Whether the loading song starts when it arrives.
+  bool get loadWanted => _comingWanted;
+
+  /// The system (audio focus, headphones) changed [loadWanted].
+  VoidCallback? onLoadWishChanged;
+
+  /// A song has been asked for. It starts when it arrives unless it is paused
+  /// meanwhile. Asked again for the song already coming, the pause stays.
+  void beginLoad({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+    Duration? duration,
+  }) {
+    if (isLoading && _coming!.id == id) return;
+    _coming = MediaItem(
+        id: id,
+        title: title,
+        artist: artist,
+        artUri: _artUri(artUri),
+        duration: duration);
+    _comingWanted = true;
+    _comingFailed = false;
+    _publishSession();
+  }
+
+  /// The player has the song, or nothing is to be loaded after all.
+  void endLoad() {
+    if (_coming == null) return;
+    _coming = null;
+    _comingFailed = false;
+    _publishMedia();
+    _publishSession();
+  }
+
+  /// The song could not be loaded: the session stays on it, paused, so that its
+  /// Play button tries again.
+  void holdSong({
+    required String id,
+    required String title,
+    required String artist,
+    String? artUri,
+  }) {
+    _coming = MediaItem(
+        id: id, title: title, artist: artist, artUri: _artUri(artUri));
+    _comingWanted = false;
+    _comingFailed = true;
+    _publishSession();
+  }
+
+  void _setLoadWish(bool wanted) {
+    if (!isLoading || _comingWanted == wanted) return;
+    _comingWanted = wanted;
+    _publishSession();
+  }
+
+  /// [_sourceEpoch] of the window that loaded. Errors before that belong to
+  /// whoever is loading it: [playSources] throws them.
+  int _loadedEpoch = -1;
+
+  /// Play was pressed on a held song; the player is not playing yet.
+  bool _resumeWanted = false;
+
+  /// The standby deck carries the incoming song of a mix.
+  bool _incomingOnStandby = false;
+
+  /// The song and position last heard, for when the player forgets.
+  (String, Duration)? _heard;
 
   /// Builds the audio effects pipeline for a device.
 ///
@@ -266,28 +508,41 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   return effects;
 }
 
-  AudioService({bool enableEqualizer = false}) {
+  AudioService({
+    bool enableEqualizer = false,
+    @visibleForTesting IsolateAudioProxy? audioProxy,
+    @visibleForTesting bool nativeMix = kAutomixNative,
+    @visibleForTesting
+    Future<int> Function(Uri url, Map<String, String> headers)? probeUrl,
+    @visibleForTesting bool Function()? isConnected,
+    @visibleForTesting Stream<bool>? connectivity,
+  }) {
+    _nativeMix = nativeMix;
+    _probeUrl = probeUrl ?? _probeStatus;
+    _isConnected = isConnected ?? () => _networkService.isConnected;
+    _connectivity = connectivity ?? _networkService.onConnectivityChanged;
     _enableEqualizer = enableEqualizer;
+    _proxy = kIsolateAudioProxy ? (audioProxy ?? IsolateAudioProxy()) : null;
     _decks = DeckPair(_newPlayer);
     _attachFeeds(_decks.active);
 
     _initAudioSession();
-    _monitorIndexChanges();
     _measureStartLatency();
     _emitWindowIndex();
     _bindSession();
+    _watchPlayback();
   }
 
   /// One deck, configured the way the single player always was.
-  AudioPlayer _newPlayer() => _withSessionReport(AudioPlayer(
+  AudioPlayer _newPlayer() => _watchErrors(_withSessionReport(AudioPlayer(
         audioPipeline: AudioPipeline(
           androidAudioEffects:
               _buildAndroidAudioEffects(enableEqualizer: _enableEqualizer),
         ),
-        // Hand sequencing to the player: it skips forward past a windowed track
-        // that fails to load instead of wedging playback. Two attempts is enough
-        // to ride out one flaky URL without silently skipping a whole queue.
-        maxSkipsOnError: 2,
+        // Errors are [PlaybackRecovery]'s to answer. The player's own answer
+        // is to skip to the next song, which threw a song away for an expired
+        // link or a lost network.
+        maxSkipsOnError: 0,
         // Offload decode to the low-power audio DSP. This is the single largest
         // battery win available on Android, and the guards keep it from fighting
         // the rest of the pipeline: gapless must still be possible (a device
@@ -303,7 +558,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         useLazyPreparation: true,
         audioLoadConfiguration: const AudioLoadConfiguration(
           androidLoadControl: AndroidLoadControl(
-            minBufferDuration: Duration(milliseconds: 1000),
+            // Once loading has stopped (a seek inside a song that is all here), it does
+            // not start again until less than this is left. At 1 s the NEXT song was not
+            // even opened until the last second of this one: after a mix, whose song
+            // the player still has to cross, that was heard as seconds of silence. Longer
+            // than the longest mix and what may be left of the song behind it.
+            minBufferDuration: Duration(seconds: 60),
             // Far beyond any single track. Latency comes from bytes being on
             // disk before the track is reached, not from a smaller threshold,
             // so the thresholds below stay aggressive. Duration is set past any
@@ -322,7 +582,13 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
             automaticallyWaitsToMinimizeStalling: false,
           ),
         ),
-      ));
+      )));
+
+  AudioPlayer _watchErrors(AudioPlayer player) {
+    _subscriptions
+        .add(player.errorStream.listen((e) => _onDeckError(player, e)));
+    return player;
+  }
 
   /// Tells the equalizer which Android audio session each deck plays in, so its
   /// effects follow the audio - both decks of a crossfade, and any deck created
@@ -341,6 +607,151 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     report(player.androidAudioSessionId);
     _subscriptions.add(player.androidAudioSessionIdStream.listen(report));
     return player;
+  }
+
+  /// Errors from a deck that is neither the session deck nor being readied for
+  /// a mix (the tail of a crossfade) change nothing.
+  void _onDeckError(AudioPlayer deck, PlayerException error) {
+    if (identical(deck, _decks.active)) {
+      if (_loadedEpoch != _sourceEpoch) return;
+      if (kDebugMode) debugPrint('AudioService: player error $error');
+      // An armed native mix has the incoming song in this window, and the
+      // error does not say which item it was: give the mix up.
+      final clip = _nativeClip;
+      if (clip != null && !identical(_currentItem, clip.clipped)) {
+        onIncomingDeckError?.call();
+      }
+      beforeTransport?.call();
+      _recovery.onError(code: error.code, message: error.message);
+    } else if (identical(deck, _decks.standbyIfAny) && _incomingOnStandby) {
+      _incomingOnStandby = false;
+      if (kDebugMode) debugPrint('AudioService: incoming deck error $error');
+      onIncomingDeckError?.call();
+    }
+  }
+
+  IndexedAudioSource? get _currentItem {
+    final i = _audioPlayer.currentIndex;
+    final seq = _audioPlayer.sequence;
+    return i == null || i < 0 || i >= seq.length ? null : seq[i];
+  }
+
+  static Uri? _uriOf(AudioSource? source) {
+    if (source is ClippingAudioSource) return source.child.uri;
+    if (source is UriAudioSource) return source.uri;
+    // ignore: experimental_member_use
+    if (source is LockCachingAudioSource) return source.uri;
+    return null;
+  }
+
+  /// The song's own URL behind [source]: the byte proxy serves a localhost one.
+  String? _upstreamOf(AudioSource? source) {
+    final uri = _uriOf(source);
+    if (uri == null) return null;
+    return _proxy?.upstreamOf(uri) ?? uri.toString();
+  }
+
+  @visibleForTesting
+  String? debugUpstreamOf(AudioSource source) => _upstreamOf(source);
+
+  Future<SourceProbe> _probeCurrent() async {
+    final source = _currentItem;
+    if (_uriOf(source)?.scheme == 'file') return (isFile: true, status: null);
+    final url = _upstreamOf(source);
+    if (url == null) return (isFile: false, status: null);
+    final status = await _probeUrl(Uri.parse(url), <String, String>{
+      'User-Agent':
+          InnerTubeService.userAgentForStreamUrl(url) ?? kWebRemixUserAgent,
+    });
+    return (isFile: false, status: status);
+  }
+
+  static Future<int> _probeStatus(Uri url, Map<String, String> headers) async {
+    const limit = Duration(seconds: 5);
+    final client = HttpClient()..connectionTimeout = limit;
+    try {
+      final request = await client.getUrl(url).timeout(limit);
+      headers.forEach(request.headers.set);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+      return (await request.close().timeout(limit)).statusCode;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Replaces the failed item with a freshly built one and loads the window
+  /// again at [at]; the rest of the window stays as it is.
+  Future<bool> _reloadCurrent(
+    String songId, {
+    required Duration Function() at,
+    required bool dropCache,
+    required bool Function() stillWanted,
+  }) async {
+    final fileFailed = _uriOf(_currentItem)?.scheme == 'file';
+    if (dropCache) {
+      // A finished cache file that cannot be played would be served for ever.
+      // Only the cache: a download or the listener's own file is never removed.
+      final cached = await cachedAudioFile(songId);
+      if (cached != null && stillWanted()) {
+        try {
+          await File(cached).delete();
+        } catch (_) {}
+      }
+    }
+    final source = await freshSource?.call(songId, fileFailed: fileFailed);
+    if (!stillWanted()) return false;
+    if (source == null) throw StateError('no source for $songId');
+
+    beforeTransport?.call();
+    final clip = _nativeClip;
+    _nativeClip = null; // the original goes back in with the rest
+    final index = _audioPlayer.currentIndex ?? -1;
+    final sources = <AudioSource>[
+      for (final s in _audioPlayer.sequence)
+        clip != null && identical(s, clip.clipped) ? clip.original : s,
+    ];
+    if (index < 0 || index >= sources.length) return false;
+    sources[index] = source;
+    if (!_playWanted) await _audioPlayer.pause();
+    if (!stillWanted()) return false;
+
+    final position = at();
+    await _audioPlayer.setAudioSources(sources,
+        initialIndex: index, initialPosition: position);
+    _heard = (songId, position);
+    _pruneProxy();
+    _publishQueue();
+    if (stillWanted() && _playWanted) {
+      unawaited(_requestPlay());
+      _resumeWanted = false;
+    }
+    return true;
+  }
+
+  bool get _playWanted => _audioPlayer.playing || _resumeWanted;
+
+  void _watchPlayback() {
+    void ignore(Object _) {}
+    _subscriptions.add(_positionRelay.stream.listen((_) {
+      final state = _audioPlayer.processingState;
+      if (state != ProcessingState.ready &&
+          state != ProcessingState.buffering) {
+        return;
+      }
+      final id = currentWindowId;
+      if (id == null) return;
+      final at = activePosition;
+      _heard = (id, at);
+      if (_audioPlayer.playing) _recovery.onProgress(id, at);
+    }, onError: ignore));
+    // just_audio pauses and resumes itself on audio focus changes.
+    _subscriptions.add(_playingRelay.stream.listen((playing) {
+      if (playing) {
+        _recovery.onResume();
+      } else {
+        _recovery.onPaused();
+      }
+    }, onError: ignore));
   }
 
   /// The MediaItem id of whichever window entry the player is on, or null.
@@ -382,11 +793,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }));
   }
 
-  // Monitor index changes to trigger external navigation
-  void _monitorIndexChanges() {
-    _startNavigationMonitor();
-  }
-
   Future<void> _initAudioSession() {
     if (_isInitialized) return Future<void>.value();
     // Single-flight, not just a flag.
@@ -406,6 +812,11 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   Future<void> _configureAudioSession() async {
     try {
+      // AutoMix mode must be on before the first stream configuration (it is what holds offload
+      // off, so ExoPlayer decodes to PCM the sink can see). Playback waits for this method.
+      if (_nativeMix || kAutomixDump) {
+        await applyAutomixDefines(NativeMixer.shared, nativeMix: _nativeMix, dump: kAutomixDump);
+      }
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playback,
@@ -421,52 +832,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       ));
 
       // BATTERY FIX: Handle audio interruptions (calls, other apps, etc.)
-      bool _wasPlayingBeforeInterruption = false;
-      _subscriptions.add(
-        session.interruptionEventStream.listen((event) {
-          if (event.begin) {
-            // Interruption started
-            switch (event.type) {
-              case AudioInterruptionType.duck:
-                // Lower volume temporarily (handled by system)
-                break;
-              case AudioInterruptionType.pause:
-              case AudioInterruptionType.unknown:
-                // Pause playback; remember whether WE were playing so we only
-                // resume what was actually playing before the interruption.
-                _wasPlayingBeforeInterruption = _audioPlayer.playing;
-                _pauseAllDecks();
-                break;
-            }
-          } else {
-            // Interruption ended - resume ONLY if it was playing before
-            if (_wasPlayingBeforeInterruption &&
-                _audioPlayer.processingState != ProcessingState.idle) {
-              _audioPlayer.play();
-            }
-            _wasPlayingBeforeInterruption = false;
-          }
-        }),
-      );
+      _subscriptions
+          .add(session.interruptionEventStream.listen(onInterruption));
 
       // BATTERY FIX: Handle becoming noisy (headphones unplugged)
-      _subscriptions.add(
-        session.becomingNoisyEventStream.listen((_) {
-          // Pause when headphones unplugged (standard behavior)
-          _pauseAllDecks();
-        }),
-      );
-
-      // Set up error handling
-      _subscriptions.add(
-        _eventRelay.stream.listen(
-          (event) {},
-          onError: (Object e, StackTrace st) {
-            debugPrint('Audio player error: $e');
-            _handlePlaybackError(e);
-          },
-        ),
-      );
+      _subscriptions.add(session.becomingNoisyEventStream
+          .listen((_) => onBecomingNoisy()));
 
       _isInitialized = true;
     } catch (e) {
@@ -476,6 +847,47 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       _isInitialized = false;
     }
   }
+
+  bool _wasPlayingBeforeInterruption = false;
+
+  /// Audio focus taken and given back. A song still loading counts as playing
+  /// when it was going to.
+  @visibleForTesting
+  void onInterruption(AudioInterruptionEvent event) {
+    if (event.begin) {
+      // Interruption started
+      switch (event.type) {
+        case AudioInterruptionType.duck:
+          // Lower volume temporarily (handled by system)
+          break;
+        case AudioInterruptionType.pause:
+        case AudioInterruptionType.unknown:
+          // Pause playback; remember whether WE were playing so we only
+          // resume what was actually playing before the interruption.
+          _wasPlayingBeforeInterruption =
+              isLoading ? _comingWanted : _audioPlayer.playing;
+          _pauseAllDecks();
+          break;
+      }
+      return;
+    }
+    // Interruption ended - resume ONLY if it was playing before
+    if (_wasPlayingBeforeInterruption) {
+      if (isLoading) {
+        _setLoadWish(true);
+        onLoadWishChanged?.call();
+      } else if (_recovery.holding) {
+        unawaited(resume());
+      } else if (_audioPlayer.processingState != ProcessingState.idle) {
+        _audioPlayer.play();
+      }
+    }
+    _wasPlayingBeforeInterruption = false;
+  }
+
+  /// Headphones unplugged (standard behavior: pause).
+  @visibleForTesting
+  void onBecomingNoisy() => _pauseAllDecks();
 
   Future<void> play(String? url, {
     bool isLocal = false,
@@ -495,13 +907,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
       await _initAudioSession();
 
-      _sourceEpoch++;
-      cancelPendingRetry();
-      _currentUrl = url;
-      _isLocalFile = isLocal;
-      _hasPrevious = hasPrevious;
-      _hasNext = hasNext;
-
       final source = customSource ??
           await buildSource(
             url: url,
@@ -518,15 +923,33 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
       await playSources([source], title: title, artist: artist, artUri: artUri, id: id);
     } on PlayerException catch (e) {
-      // Rethrow as-is. Wrapping it in a bare Exception erased the type, so
-      // [_looksLikeNetworkError] and any caller inspecting `code` (ExoPlayer
-      // 2001/2002 = recoverable IO) could no longer classify the failure.
+      // Rethrow as-is. Wrapping it in a bare Exception erased the type, so a
+      // caller inspecting `code` could no longer classify the failure.
       if (kDebugMode) debugPrint('AudioService: PlayerException: ${e.message}');
       rethrow;
     } catch (e) {
       if (kDebugMode) debugPrint('AudioService: Error playing: $e');
       throw Exception('Failed to play audio: $e');
     }
+  }
+
+  /// The request headers for [url]: [headers] first, else the user agent of the client that signed
+  /// it (googlevideo rejects a stream whose UA does not match).
+  static Map<String, String> _upstreamHeaders(String url, Map<String, String>? headers) {
+    final resolved = <String, String>{
+      'Accept-Encoding': 'gzip',
+      if (headers != null) ...headers,
+    };
+    if (!resolved.containsKey('User-Agent')) {
+      if (url.contains('c=ANDROID')) {
+        resolved['User-Agent'] =
+            'com.google.android.youtube/17.31.35 (Linux; U; Android 11) gzip';
+      } else if (url.contains('c=IOS')) {
+        resolved['User-Agent'] =
+            'com.google.ios.youtube/19.29.1 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X)';
+      }
+    }
+    return resolved;
   }
 
   /// Builds a tagged, cache-backed [AudioSource] for one resolved track.
@@ -568,19 +991,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     // derives) take precedence; otherwise sniff legacy client params from the
     // URL. googlevideo rejects playback when the UA does not match the client
     // that signed the URL.
-    final resolvedHeaders = <String, String>{
-      'Accept-Encoding': 'gzip',
-      if (headers != null) ...headers,
-    };
-    if (!resolvedHeaders.containsKey('User-Agent')) {
-      if (url.contains('c=ANDROID')) {
-        resolvedHeaders['User-Agent'] =
-            'com.google.android.youtube/17.31.35 (Linux; U; Android 11) gzip';
-      } else if (url.contains('c=IOS')) {
-        resolvedHeaders['User-Agent'] =
-            'com.google.ios.youtube/19.29.1 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X)';
-      }
-    }
+    final resolvedHeaders = _upstreamHeaders(url, headers);
 
     // Never null: the cast above is unchecked, so a missing title would
     // produce a null tag and break the media session.
@@ -607,13 +1018,17 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         // the song is not fully cached: a second LockCachingAudioSource on the
         // same cache file, in a second player, would have two writers.
         if (!cacheWrites) {
-          return AudioSource.uri(
-            uri,
-            headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
-            tag: tag,
-          );
+          return await _proxied(uri, resolvedHeaders, tag) ??
+              AudioSource.uri(
+                uri,
+                headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
+                tag: tag,
+              );
         }
         unawaited(_pruneAudioCacheIfNeeded());
+        final proxied =
+            await _proxied(uri, resolvedHeaders, tag, cachePath: cacheFile.path);
+        if (proxied != null) return proxied;
         return LockCachingAudioSource(
           uri,
           cacheFile: cacheFile,
@@ -625,11 +1040,30 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       }
     }
 
-    return AudioSource.uri(
-      uri,
-      headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
-      tag: tag,
+    return await _proxied(uri, resolvedHeaders, tag) ??
+        AudioSource.uri(
+          uri,
+          headers: resolvedHeaders.isNotEmpty ? resolvedHeaders : null,
+          tag: tag,
+        );
+  }
+
+  /// [uri] served by the byte proxy isolate: a plain localhost URL, with no
+  /// headers, so just_audio has nothing to proxy itself and ExoPlayer reads from
+  /// the isolate. Null when the proxy is off or could not start; the caller then
+  /// builds the source just_audio's own way.
+  Future<IndexedAudioSource?> _proxied(
+    Uri uri,
+    Map<String, String> headers,
+    MediaItem tag, {
+    String? cachePath,
+  }) async {
+    final local = await _proxy?.register(
+      url: uri.toString(),
+      headers: headers,
+      cachePath: cachePath,
     );
+    return local == null ? null : AudioSource.uri(local, tag: tag);
   }
 
   /// Rebuilds [source] carrying [tag], so a preloaded source (created before
@@ -682,29 +1116,30 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     String? artist,
     String? artUri,
     String? id,
+    Future<bool>? confirm,
   }) async {
     if (sources.isEmpty) {
       throw Exception('playSources: empty window');
     }
     await _initAudioSession();
 
+    final epoch = ++_sourceEpoch;
+    _recovery.cancel();
+    _resumeWanted = false;
+    _incomingOnStandby = false;
+
     // A new window ends any transition in flight: both decks, gains restored.
     beforeTransport?.call();
+    _nativeClip = null; // whatever a native mix had put in the old window goes with it
+    // Paused, not stopped: the player is kept for the new window. (Left playing,
+    // it would start the new source before it may be heard.)
     if (_audioPlayer.playing) {
-      await _audioPlayer.stop();
+      await _audioPlayer.pause();
     }
     await _decks.standbyIfAny?.stop();
     _activeGain = 1.0;
     _standbyGain = 0.0;
     await _audioPlayer.setVolume(_userVolume);
-
-    // Remembered so a network-failure retry can rebuild a correctly tagged
-    // source: the media session casts every sequence tag to MediaItem without
-    // a check, so a retry that came back untagged would take it down.
-    _lastTitle = title;
-    _lastArtist = artist;
-    _lastArtUri = artUri;
-    _lastId = id;
 
     _windowTracks = List<String?>.filled(sources.length, null, growable: true);
     _markPlayRequested();
@@ -720,11 +1155,31 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       initialPosition: initialPosition,
     );
     if (kDebugMode) debugPrint('AudioService: setAudioSources done');
+    if (epoch == _sourceEpoch) {
+      _loadedEpoch = epoch;
+      final head = currentWindowId;
+      if (head != null) _heard = (head, initialPosition);
+    }
+    // The previous window is gone: the proxy can stop serving it.
+    _pruneProxy();
     // Speed/pitch survive a source swap only if reapplied; ExoPlayer resets
     // them on setAudioSources.
     if (_speed != 1.0) await _audioPlayer.setSpeed(_speed);
     if (_pitch != 1.0) await setPitch(_pitch);
     _publishQueue();
+    // A link checked beside the load: nothing is heard from one that fails. The
+    // load nearly always takes longer than the check; a check that is slower
+    // than this does not hold the song back (the recovery answers a link that
+    // turns out bad).
+    if (confirm != null) {
+      final passed = await confirm.timeout(_confirmPatience, onTimeout: () => true);
+      if (epoch != _sourceEpoch) return;
+      if (!passed) throw const LinkRefused();
+    }
+    // Stopped or replaced while it loaded: it must not start now.
+    if (epoch != _sourceEpoch) return;
+    // Paused while it loaded: it is here, at its start, and stays quiet.
+    if (isLoading && !_comingWanted) return;
     // `play()` must not be awaited bare. Its future resolves when the player
     // reports playing, and that report can already have happened - or arrive
     // via a path the request is not listening on - while audio is genuinely
@@ -738,6 +1193,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       if (kDebugMode) debugPrint('AudioService: play() returned');
     }));
   }
+
+  static const Duration _confirmPatience = Duration(milliseconds: 1500);
 
   /// Extends the live window without interrupting playback.
   Future<void> appendWindow(List<AudioSource> sources) async {
@@ -795,14 +1252,27 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   Future<void> seekToNextInWindow() {
     beforeTransport?.call();
+    _recovery.cancel();
+    // A native mix has put a clipped copy of the next song in the window: it must not be what a
+    // skip lands on (it would start mid-song).
+    final restore = _clipInWindow ? restoreNextAfterNativeMix() : null;
+    if (restore != null) return restore.then((_) => _audioPlayer.seekToNext());
     return _audioPlayer.seekToNext();
   }
-
   Future<void> seekToPreviousInWindow() {
     beforeTransport?.call();
+    _recovery.cancel();
+    final restore = _clipInWindow ? restoreNextAfterNativeMix() : null;
+    if (restore != null) return restore.then((_) => _audioPlayer.seekToPrevious());
+    // "Previous" restarts the song when it is past the first few seconds; a song that a native
+    // mix resumed restarts from its real start, not from where the clip begins.
+    if (_nativeMix &&
+        _clipOffsetOf(_audioPlayer) > Duration.zero &&
+        activePosition > const Duration(seconds: 3)) {
+      return seekTo(Duration.zero);
+    }
     return _audioPlayer.seekToPrevious();
   }
-
   /// Applies the app's repeat mode to the player.
   ///
   /// Repeat-one is delegated so it becomes a gapless native loop rather than
@@ -814,18 +1284,23 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     await _audioPlayer.setLoopMode(repeatOne ? LoopMode.one : LoopMode.off);
   }
 
-  Future<void> setShuffleOn(bool enabled) async {
-    if (enabled) {
-      if (!_audioPlayer.shuffleModeEnabled) await _audioPlayer.setShuffleModeEnabled(true);
-    } else if (_audioPlayer.shuffleModeEnabled) {
-      await _audioPlayer.setShuffleModeEnabled(false);
-    }
-  }
-
   @override
   Future<void> seekTo(Duration position) async {
     beforeTransport?.call();
+    if (_recovery.onSeek(position)) return; // it resumes there
     try {
+      if (_nativeMix) {
+        if (_clipInWindow) await restoreNextAfterNativeMix();
+        // A song resumed by a native mix is a clip: its clock starts where the clip does.
+        final offset = _clipOffsetOf(_audioPlayer);
+        if (offset > Duration.zero) {
+          if (position < offset) {
+            await _unclipCurrentAndSeek(position);
+            return;
+          }
+          position -= offset;
+        }
+      }
       await _audioPlayer.seek(position);
     } catch (e) {
       debugPrint('Error seeking audio: $e');
@@ -844,6 +1319,28 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     await play(filePath, isLocal: true, title: title, artist: artist, artUri: artUri, id: id, hasPrevious: hasPrevious, hasNext: hasNext);
   }
 
+  /// Silences what is sounding, at once, and keeps the player for the song that
+  /// comes next. [stop] gives the player up, and the next song then waits for a
+  /// new one to be built.
+  Future<void> silence() async {
+    _playRequestSeq++;
+    try {
+      _sourceEpoch++;
+      _resumeWanted = false;
+      _incomingOnStandby = false;
+      _recovery.cancel();
+      beforeTransport?.call();
+      await _audioPlayer.pause();
+      await _decks.standbyIfAny?.pause();
+      if (_clipInWindow) await restoreNextAfterNativeMix();
+      _activeGain = 1.0;
+      _standbyGain = 0.0;
+    } catch (e) {
+      debugPrint('Error silencing audio: $e');
+      throw Exception('Failed to silence audio: $e');
+    }
+  }
+
   Future<void> pause() async {
     // Retires any in-flight [_requestPlay] retry loop before pausing.
     //
@@ -855,6 +1352,9 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     // the loop exhausts its attempts sticks - which is why it took two or three
     // taps to pause.
     _playRequestSeq++;
+    _resumeWanted = false;
+    _setLoadWish(false);
+    _recovery.onPaused();
     try {
       await _audioPlayer.pause();
       final standby = _decks.standbyIfAny;
@@ -919,12 +1419,27 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// Moving the cursor is the only unambiguous way to mean "carry on".
   Future<bool> advanceIntoWindow() async {
     if (!_audioPlayer.hasNext) return false;
+    _recovery.cancel();
+    if (_clipInWindow) await restoreNextAfterNativeMix();
     await _audioPlayer.seekToNext();
     await _requestPlay();
     return true;
   }
 
   Future<void> resume() async {
+    // A song on its way starts when it arrives.
+    if (isLoading) {
+      _setLoadWish(true);
+      return;
+    }
+    // A held song is loaded again before it is played.
+    _resumeWanted = true;
+    _recovery.onResume();
+    if (_recovery.holding) {
+      _publishSession();
+      return;
+    }
+    _resumeWanted = false;
     // If the player has completed, the stream was likely closed. There is
     // nothing to resume *into* unless the window still holds a successor.
     if (_audioPlayer.processingState == ProcessingState.completed) {
@@ -942,15 +1457,15 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     _playRequestSeq++;
     try {
       _sourceEpoch++;
-      cancelPendingRetry();
+      _resumeWanted = false;
+      _incomingOnStandby = false;
+      _recovery.cancel();
       beforeTransport?.call();
+      if (_clipInWindow) await restoreNextAfterNativeMix();
       await _audioPlayer.stop();
       await _decks.standbyIfAny?.stop();
       _activeGain = 1.0;
       _standbyGain = 0.0;
-      _currentUrl = null;
-      _currentFilePath = null;
-      _isLocalFile = false;
       _preloadedUrl = null;
       _preloadedSource = null;
     } catch (e) {
@@ -1018,6 +1533,12 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   }
 
   void _pauseAllDecks() {
+    _resumeWanted = false;
+    if (isLoading && _comingWanted) {
+      _setLoadWish(false);
+      onLoadWishChanged?.call();
+    }
+    _recovery.onPaused();
     _audioPlayer.pause();
     _decks.standbyIfAny?.pause();
   }
@@ -1042,132 +1563,6 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   double _pitch = 1.0;
   double get pitch => _pitch;
-
-  // Handle playback errors
-  void _handlePlaybackError(dynamic error) {
-    if (_retryInFlight) return;
-    if (!_isLocalFile && _currentUrl != null && _looksLikeNetworkError(error)) {
-      _retryPlayback();
-      return;
-    }
-    // Not a network error, so retrying the same URL cannot heal it (bad codec,
-    // deleted file, unplayable stream). If the player holds something after the
-    // current item, step past the dead one instead of stalling on it. The
-    // provider's index listener applies the state change like any other
-    // advance, so cover, lyrics and queue all follow.
-    if (_audioPlayer.hasNext) {
-      if (kDebugMode) {
-        debugPrint('AudioService: current item unplayable ($error) '
-            '- skipping past it');
-      }
-      unawaited(_audioPlayer.seekToNext());
-    }
-  }
-
-  bool _looksLikeNetworkError(dynamic error) {
-    if (error is PlayerException) {
-      // ExoPlayer codes: 2001/2002 = source IO/network errors. Codec/format
-      // errors will not heal by waiting, so don't retry them.
-      return const <int>{2001, 2002}.contains(error.code);
-    }
-    final msg = error.toString().toLowerCase();
-    return msg.contains('network') ||
-        msg.contains('connection') ||
-        msg.contains('socket') ||
-        msg.contains('timeout');
-  }
-
-  // Retry playback with exponential backoff
-  //
-  // Cancelled by [cancelPendingRetry] whenever a new track is installed, and
-  // abandoned early if [_sourceEpoch] moves on (a fresh play() or another
-  // retry). Without this, a skip during the backoff window let the loop wake
-  // up and call setAudioSource on whatever track was playing NOW, clobbering it.
-  Future<void> _retryPlayback() async {
-    if (_currentUrl == null || _isLocalFile) return;
-
-    final epoch = _sourceEpoch;
-    final targetUrl = _currentUrl;
-    _retryInFlight = true;
-
-    try {
-      for (int attempt = 0; attempt < NetworkConfig.maxRetries; attempt++) {
-      try {
-        final backoffSeconds = pow(2, attempt) + (Random().nextInt(1000) / 1000.0);
-        await Future.delayed(Duration(milliseconds: (backoffSeconds * 1000).round()));
-
-        // Bail out if the user moved on, or another retry superseded us.
-        if (_sourceEpoch != epoch) {
-          if (kDebugMode) debugPrint('AudioService: retry abandoned (source changed)');
-          return;
-        }
-        if (_currentUrl != targetUrl) return;
-
-        if (!_networkService.isConnected) continue;
-
-        final position = _audioPlayer.position;
-
-        // CRITICAL: UA must match the client that signed the URL or
-        // googlevideo returns 403. Re-derive from the URL itself, falling
-        // back to the WEB_REMIX UA — never a plain Chrome UA (which is what
-        // caused 403s here before).
-        final headers = <String, String>{
-          'User-Agent': InnerTubeService.userAgentForStreamUrl(targetUrl!) ?? kWebRemixUserAgent,
-          'Accept': '*/*',
-          'Accept-Language': 'en-US,en;q=0.9',
-          'Accept-Encoding': 'gzip',
-          'Connection': 'keep-alive',
-        };
-
-        if (targetUrl.contains('googlevideo.com') || targetUrl.contains('youtube.com')) {
-          headers['Referer'] = 'https://www.youtube.com/';
-          headers['Origin'] = 'https://www.youtube.com';
-        }
-
-        // Re-check after the awaits above: they touch the disk and the network.
-        if (_sourceEpoch != epoch) {
-          if (kDebugMode) debugPrint('AudioService: retry abandoned before install');
-          return;
-        }
-
-        // A retry replaces the window with the single track it is recovering.
-        // The provider rebuilds the window on its next decision, and until then
-        // a one-entry window is the honest state: the rest of the queue is not
-        // known-good enough to promise to the player.
-        final source = await buildSource(
-          url: targetUrl,
-          headers: headers,
-          title: _lastTitle,
-          artist: _lastArtist,
-          artUri: _lastArtUri,
-          id: _lastId,
-        );
-        if (source == null) continue;
-
-        if (_sourceEpoch != epoch) return;
-
-        _markPlayRequested();
-        await _audioPlayer.setAudioSources([source]);
-        if (position > Duration.zero) {
-          await _audioPlayer.seek(position);
-        }
-        if (_speed != 1.0) {
-          await _audioPlayer.setSpeed(_speed);
-        }
-        await _audioPlayer.play();
-        return;
-      } catch (e) {
-        debugPrint('Retry attempt $attempt failed: $e');
-      }
-      }
-    } finally {
-      _retryInFlight = false;
-    }
-
-    debugPrint('All retry attempts failed');
-  }
-
-  bool get _isPlaying => _audioPlayer.playing;
 
   // --- Preloading ---
   LockCachingAudioSource? _preloadedSource;
@@ -1227,45 +1622,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   ///
   /// Long-running async work captures it and compares on resume; if it moved,
   /// the work belonged to a track the user has since left and must not touch
-  /// player state. See [_retryPlayback].
+  /// player state. See [PlaybackRecovery].
   int _sourceEpoch = 0;
-
-  /// Guards against a second retry loop stacking on top of the first when
-  /// several network errors land close together.
-  bool _retryInFlight = false;
-
-  /// Abandons any in-progress retry backoff. Called when a new track starts.
-  void cancelPendingRetry() {
-    if (_retryInFlight) {
-      if (kDebugMode) debugPrint('AudioService: cancelling pending retry');
-    }
-    _retryInFlight = false;
-  }
-
-  void _startNavigationMonitor() {
-      // The index watcher that used to live here is gone: it existed only to
-      // spot the silent dummy items and translate them into skip events. The
-      // player now holds real tracks and advances on its own, so its index
-      // changes are ordinary playback, not navigation intents.
-
-      // --- Error Handling Monitor ---
-      _subscriptions.add(_stateRelay.stream.listen((state) {
-        if (state.processingState == ProcessingState.idle) {
-          // Idle usually happens after stop or reset, but check for error
-        }
-      }));
-    
-    // Listen for Player Exceptions explicitly
-    _subscriptions.add(_eventRelay.stream.listen((event) {}, 
-        onError: (Object e, StackTrace stackTrace) {
-            debugPrint('AudioService: Playback Event Exception: $e');
-            // Check for specific error substrings if possible
-            if (e.toString().contains("Source error") || e.toString().contains("UnrecognizedInputFormatException")) {
-                 debugPrint("AudioService: CRITICAL - Corrupt Source Detected.");
-                 _onPlaybackErrorController.add("Source error");
-            }
-    }));
-  }
 
   // ── Session: what the lock screen, notification and headset see ───────────
   //
@@ -1294,19 +1652,38 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final handler = MineAudioHandler.shared;
     if (handler == null) return;
     final p = _audioPlayer;
+    final coming = _coming;
+    if (coming != null) {
+      handler.publishMedia(coming);
+      handler.publish(
+        playing: _comingWanted,
+        processing:
+            _comingFailed ? ProcessingState.ready : ProcessingState.loading,
+        position: Duration.zero,
+        buffered: Duration.zero,
+        speed: _speed,
+        queueIndex: null,
+      );
+      return;
+    }
+    // A held song is buffering, not idle: idle ends the foreground service,
+    // and with it the wait for the network.
+    final held = _recovery.heldPosition;
+    final playing = p.playing || (held != null && _resumeWanted);
     handler.publish(
-      playing: p.playing,
-      processing: p.processingState,
-      position: p.position,
-      buffered: p.bufferedPosition,
-      speed: p.speed,
+      playing: playing,
+      processing: held == null
+          ? p.processingState
+          : (playing ? ProcessingState.buffering : ProcessingState.ready),
+      position: held ?? (_nativeMix ? p.position + _clipOffsetOf(p) : p.position),
+      buffered: _nativeMix ? p.bufferedPosition + _clipOffsetOf(p) : p.bufferedPosition,      speed: p.speed,
       queueIndex: p.currentIndex,
     );
   }
 
   void _publishMedia() {
     final handler = MineAudioHandler.shared;
-    if (handler == null) return;
+    if (handler == null || _coming != null) return;
     final p = _audioPlayer;
     final i = p.currentIndex;
     final seq = p.sequence;
@@ -1315,7 +1692,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       return;
     }
     final tag = seq[i].tag;
-    handler.publishMedia(tag is MediaItem ? tag.copyWith(duration: p.duration) : null);
+    final duration = _nativeMix && p.duration != null ? p.duration! + _clipOffsetOf(p) : p.duration;
+    handler.publishMedia(tag is MediaItem ? tag.copyWith(duration: duration) : null);
   }
 
   void _publishQueue() {
@@ -1341,8 +1719,18 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// window. The engine sleeps between songs and wakes on this.
   VoidCallback? engineEvent;
 
-  Duration? get activeDuration => _audioPlayer.duration;
-  Duration get activePosition => _audioPlayer.position;
+  Duration? get activeDuration {
+    final d = _audioPlayer.duration;
+    return !_nativeMix || d == null ? d : d + _clipOffsetOf(_audioPlayer);
+  }
+
+  Duration get activePosition => _nativeMix
+      ? _audioPlayer.position + _clipOffsetOf(_audioPlayer)
+      : _audioPlayer.position;
+
+  /// The playing deck's Android audio session id (the native mixer's sink registers under it).
+  int? get audioSessionId => _audioPlayer.androidAudioSessionId;
+
   bool get activePlaying => _audioPlayer.playing;
 
   /// The tag id of the session deck's current item, or null.
@@ -1376,6 +1764,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     } catch (_) {}
     _standbyGain = 0.0;
     await deck.setVolume(0.0);
+    _incomingOnStandby = true;
     await deck.setAudioSources([source], initialIndex: 0, initialPosition: cue);
     final speed = _speed * rate;
     if ((deck.speed - speed).abs() > 1e-4) await deck.setSpeed(speed);
@@ -1431,20 +1820,19 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   Future<void> swapDecks() async {
     final incoming = _decks.standbyIfAny;
     if (incoming == null) return;
-    final head = incoming.sequence.isEmpty ? null : incoming.sequence.first;
 
-    // The old head's retry loop must not wake up and reload the track that just
-    // ended.
+    // A recovery of the song that just ended must not touch the new deck.
     _sourceEpoch++;
-    cancelPendingRetry();
+    _recovery.cancel();
+    _incomingOnStandby = false;
 
     _decks.swap();
+    _loadedEpoch = _sourceEpoch;
     final g = _activeGain;
     _activeGain = _standbyGain;
     _standbyGain = g;
 
     _windowTracks = <String?>[null];
-    _adoptHead(head);
     // Sequencing modes follow the listener, not the deck.
     final old = _decks.standbyIfAny;
     if (old != null && _audioPlayer.shuffleModeEnabled != old.shuffleModeEnabled) {
@@ -1454,26 +1842,19 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     _publishMedia();
     _publishQueue();
     _publishSession();
+    _pruneProxy();
   }
 
-  /// Bookkeeping that tracks "the head": what a network retry would reload.
-  void _adoptHead(IndexedAudioSource? head) {
-    final tag = head?.tag;
-    Uri? uri;
-    if (head is UriAudioSource) {
-      uri = head.uri;
-    // ignore: experimental_member_use
-    } else if (head is LockCachingAudioSource) {
-      uri = head.uri;
-    }
-    _currentUrl = uri == null ? null : (uri.scheme == 'file' ? uri.toFilePath() : uri.toString());
-    _isLocalFile = uri != null && uri.scheme == 'file';
-    if (tag is MediaItem) {
-      _lastTitle = tag.title;
-      _lastArtist = tag.artist;
-      _lastArtUri = tag.artUri?.toString();
-      _lastId = tag.id;
-    }
+  /// Tells the byte proxy which of its streams a deck still holds, so it can
+  /// drop the rest. The newest few are kept regardless: a source is registered
+  /// a moment before a deck holds it.
+  void _pruneProxy() {
+    _proxy?.prune(inUse: [
+      for (final deck in <AudioPlayer?>[_decks.active, _decks.standbyIfAny])
+        if (deck != null)
+          for (final source in deck.sequence)
+            if (source is UriAudioSource) source.uri,
+    ]);
   }
 
   /// Ends the standby deck's part: silence it, release its decoder, and give
@@ -1481,6 +1862,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   Future<void> retireStandby() async {
     final deck = _decks.standbyIfAny;
     if (deck == null) return;
+    _incomingOnStandby = false;
     _standbyGain = 0.0;
     try {
       await deck.setVolume(0.0);
@@ -1517,13 +1899,210 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
   }
 
+  // -- Native mix (AutoMix v2, AUTOMIX_NATIVE) ------------------------------------------------------
+  //
+  // One player. For a mix the native renderer takes over inside the sink while the outgoing song
+  // plays, and the song that follows in the window continues exactly where the renderer left it:
+  // that item is a ClippingAudioSource(B, start: resumeMs). Everything here is inert unless the
+  // flag is on.
+
+  /// The window's next item as the app built it, and the clipped copy standing in for it.
+  _NativeClip? _nativeClip;
+
+  /// Clipping and restoring the next item take two edits of the window each. They run one after
+  /// the other: a mix armed again while its predecessor was still being taken back found the window
+  /// half edited and was refused.
+  Future<void> _clipEdits = Future<void>.value();
+  int _clipEditsOpen = 0;
+
+  Future<T> _editClip<T>(Future<T> Function() edit) {
+    _clipEditsOpen++;
+    final run = _clipEdits.then((_) => edit()).whenComplete(() => _clipEditsOpen--);
+    _clipEdits = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// A clipped next item is in the window, or on its way in or out of it. A skip or a seek takes
+  /// it back FIRST (and so waits for the edits under way): one that ran in between landed on the
+  /// copy, the copy was then removed, and the player fell through to the song after it.
+  bool get _clipInWindow => _nativeClip != null || _clipEditsOpen > 0;
+
+  /// Puts [by] where [old] stands in the window. IN FIRST, OUT SECOND: the other way round the
+  /// window has no next item (or the one after it) for an instant, and the transition engine, which
+  /// looks at the window on every change, takes that for a queue edit and abandons the mix it has
+  /// just armed. Both items carry the same tag, so to everyone else nothing changes.
+  Future<void> _swapInWindow(
+    AudioPlayer p,
+    IndexedAudioSource old,
+    IndexedAudioSource by, {
+    void Function()? onInserted,
+  }) async {
+    final at = p.sequence.indexWhere((s) => identical(s, old));
+    if (at < 0) return;
+    await p.insertAudioSource(at, by);
+    onInserted?.call();
+    // Looked up again: the window may have been edited meanwhile.
+    final gone = p.sequence.indexWhere((s) => identical(s, old));
+    if (gone >= 0 && gone != p.currentIndex) await p.removeAudioSourceAt(gone);
+  }
+
+  /// How far into its song the player's current item starts. Only an item a native mix clipped
+  /// has an offset (nothing else in the app is a ClippingAudioSource), so the listener's clock
+  /// (position, duration, seeks) is the song's, not the clip's.
+  /// The current item's length as the player has it now, null while unknown.
+  Duration? get currentDuration {
+    final d = _audioPlayer.duration;
+    return d == null ? null : d + _clipOffsetOf(_audioPlayer);
+  }
+
+  Duration _clipOffsetOf(AudioPlayer p) =>
+      _nativeMix ? clipOffsetOfSequence(p.sequence, p.currentIndex) : Duration.zero;
+
+  /// Replaces the item after the current one (which must be [nextId]) with [file] clipped to
+  /// start at [start]. [useLazyPreparation] keeps the new item unprepared until it is needed.
+  /// False when the window is not as expected; nothing is changed then.
+  Future<bool> clipNextForNativeMix({
+    required String nextId,
+    required String file,
+    required Duration start,
+    bool streamed = false,
+  }) =>
+      _editClip(() => _clipNext(nextId: nextId, file: file, start: start, streamed: streamed));
+
+  Future<bool> _clipNext({
+    required String nextId,
+    required String file,
+    required Duration start,
+    required bool streamed,
+  }) async {
+    if (!_nativeMix) return false;
+    if (_nativeClip != null) await _restoreNext();
+    final p = _audioPlayer;
+    final i = p.currentIndex;
+    final seq = p.sequence;
+    if (i == null || i < 0 || i + 1 >= seq.length) return false;
+    final original = seq[i + 1];
+    final tag = original.tag;
+    if (tag is! MediaItem || tag.id != nextId) return false;
+    // A mix rendered from a HEAD file (the first bytes of the song, not the song) continues from the
+    // item's own stream: the proxy serves what is not downloaded yet with a range request of its own.
+    // The clip's child is then the original's own URI, never the head file (it would end mid-song).
+    final Uri? streamUri = streamed && original is UriAudioSource ? original.uri : null;
+    if (streamed && streamUri == null) return false;
+    final clipped = ClippingAudioSource(
+      child: streamUri != null ? AudioSource.uri(streamUri) : AudioSource.file(file),
+      start: start,
+      tag: tag,
+    );
+    // Recorded before the awaits: a skip during them must find it and put the original back.
+    final record = _NativeClip(original, clipped);
+    _nativeClip = record;
+    try {
+      await _swapInWindow(p, original, clipped, onInserted: () => record.inserted = true);
+      return record.inserted;
+    } catch (e) {
+      if (kDebugMode) debugPrint('AudioService: clipNext failed: $e');
+      await _restoreNext();
+      return false;
+    }
+  }
+
+  /// Puts the original next item back in place of the clipped copy. A no-op when nothing was
+  /// clipped, or when the clipped item is the one playing (then it is the song, and stays).
+  Future<void> restoreNextAfterNativeMix() => _editClip(_restoreNext);
+
+  /// Takes everything after the song [id] (after the current item when it is not
+  /// there) out of the window, so the player ends there by itself. In line with
+  /// the clip edits: a native mix's copy of the next song goes with the rest.
+  Future<void> dropWindowAfter(String id) => _editClip(() async {
+        final p = _audioPlayer;
+        final current = p.currentIndex;
+        if (current == null) return;
+        // Not before [current]: a mix may have moved the screen on while the
+        // player is still on the song before.
+        var keep = p.sequence.indexWhere(
+            (s) => s.tag is MediaItem && (s.tag! as MediaItem).id == id, current);
+        if (keep < 0) keep = current;
+        final end = p.sequence.length;
+        if (keep + 1 >= end) return;
+        final clipped = _nativeClip?.clipped;
+        if (clipped != null &&
+            p.sequence.skip(keep + 1).any((s) => identical(s, clipped))) {
+          _nativeClip = null;
+        }
+        await p.removeAudioSourceRange(keep + 1, end);
+        if (_windowTracks.length > keep + 1) {
+          _windowTracks.removeRange(keep + 1, _windowTracks.length);
+        }
+        _publishQueue();
+        engineEvent?.call();
+      });
+
+  Future<void> _restoreNext() async {
+    final clip = _nativeClip;
+    _nativeClip = null;
+    if (clip == null) return;
+    final p = _audioPlayer;
+    final seq = p.sequence;
+    final cur = p.currentIndex;
+    final at = seq.indexWhere((s) => identical(s, clip.clipped));
+    if (at < 0) {
+      // Someone else changed the window (a queue edit): leave it as they made it. Unless the
+      // clip never got in: clipNextForNativeMix failed between the removal and the insertion, and
+      // the next item is missing.
+      if (clip.inserted || cur == null || cur + 1 > seq.length) return;
+      final next = cur + 1 < seq.length ? seq[cur + 1].tag : null;
+      final originalTag = clip.original.tag;
+      final present = next is MediaItem && originalTag is MediaItem && next.id == originalTag.id;
+      if (present) return;
+      try {
+        await p.insertAudioSource(cur + 1, clip.original);
+      } catch (_) {}
+      return;
+    }
+    if (cur == null || at != cur + 1) return;
+    try {
+      if (seq.any((s) => identical(s, clip.original))) {
+        // The original never left (the swap failed halfway): only the copy goes.
+        await p.removeAudioSourceAt(at);
+      } else {
+        await _swapInWindow(p, clip.clipped, clip.original);
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('AudioService: restoreNext failed: $e');
+    }
+  }
+
+  /// A seek to before the point where the current (clipped) item starts: the song's real start
+  /// is in the file the clip was cut from, so play that from [position] instead.
+  Future<void> _unclipCurrentAndSeek(Duration position) async {
+    final p = _audioPlayer;
+    final i = p.currentIndex;
+    final seq = p.sequence;
+    if (i == null || i < 0 || i >= seq.length || seq[i] is! ClippingAudioSource) {
+      await p.seek(position);
+      return;
+    }
+    final clip = seq[i] as ClippingAudioSource;
+    final full = AudioSource.uri(clip.child.uri, tag: clip.tag);
+    _windowTracks.insert(i.clamp(0, _windowTracks.length), null);
+    await p.insertAudioSource(i, full);
+    await p.seek(position, index: i);
+    final stale = (i + 1).clamp(0, _windowTracks.length - 1);
+    if (stale < _windowTracks.length) _windowTracks.removeAt(stale);
+    await p.removeAudioSourceAt(i + 1);
+  }
   void dispose() {
+    _recovery.cancel();
     // FIX: Cancel all subscriptions before disposing
     for (final sub in _subscriptions) {
       sub.cancel();
     }
     _subscriptions.clear();
     
+    unawaited(_proxy?.dispose().catchError((Object e) {
+      if (kDebugMode) debugPrint('AudioService: proxy dispose failed: $e');
+    }));
     _decks.dispose();
     for (final relay in <DeckRelay<dynamic>>[
       _positionRelay,
@@ -1539,8 +2118,102 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
     _onSkipToNextController.close();
     _onSkipToPreviousController.close();
-    _onPlaybackErrorController.close();
   }
 }
 
+/// [PlaybackRecovery]'s view of the decks.
+class _RecoveryAdapter implements RecoveryHost {
+  _RecoveryAdapter(this._audio);
 
+  final AudioService _audio;
+
+  @override
+  int get epoch => _audio._sourceEpoch;
+  @override
+  String? get songId => _audio.currentWindowId;
+  @override
+  Duration get position {
+    final heard = _audio._heard;
+    return heard != null && heard.$1 == songId
+        ? heard.$2
+        : _audio.activePosition;
+  }
+
+  @override
+  bool get playWanted => _audio._playWanted;
+  @override
+  bool get connected => _audio._isConnected();
+  @override
+  Stream<bool> get connectivity => _audio._connectivity;
+  @override
+  Future<SourceProbe> probe() => _audio._probeCurrent();
+
+  @override
+  Future<bool> reload(String songId,
+          {required Duration Function() at,
+          required bool dropCache,
+          required bool Function() stillWanted}) =>
+      _audio._reloadCurrent(songId,
+          at: at, dropCache: dropCache, stillWanted: stillWanted);
+
+  @override
+  Future<void> seek(Duration to) => _audio.seekTo(to);
+
+  @override
+  void pause() {
+    _audio._resumeWanted = false;
+    unawaited(_audio._audioPlayer.pause().catchError((Object _) {}));
+  }
+
+  @override
+  void stateChanged() => _audio._publishSession();
+
+  @override
+  void stopped(String songId, RecoveryStop why) =>
+      _audio.onRecoveryStopped?.call(songId, why);
+}
+
+/// How a prefetch of a window song's cache file ended: the file (null unless it is whole) and why.
+@immutable
+class AudioPrefetch {
+  const AudioPrefetch(this.file, this.why);
+
+  final String? file;
+
+  /// `cached` (it was already whole), `done` (downloaded now), or why not: `unregistered` (the
+  /// proxy has nothing under that cache path), `failed` (the download did not finish),
+  /// `timeout` (it was still arriving when the time given ran out), `no_proxy`.
+  final String why;
+}
+
+/// How [AudioService.prefetchHeadDetailed] ended: the file with the song's first bytes (or the whole
+/// song's cache file), why, and what the fetch did (null when nothing was fetched).
+@immutable
+class AudioHeadPrefetch {
+  const AudioHeadPrefetch(this.file, this.why, this.fetch);
+
+  final String? file;
+  final String why;
+  final HeadFetch? fetch;
+}
+
+/// What a native mix swapped in the player's window: the item as the app built it, and the clipped
+/// copy that stands in for it until the mix has played.
+class _NativeClip {
+  _NativeClip(this.original, this.clipped);
+
+  final IndexedAudioSource original;
+  final ClippingAudioSource clipped;
+
+  /// The clipped copy is in the window (false while it is being swapped in).
+  bool inserted = false;
+}
+
+/// Where the item at [index] of [sequence] starts in its song: the clip start of a
+/// ClippingAudioSource (only a native mix makes one), else zero.
+@visibleForTesting
+Duration clipOffsetOfSequence(List<IndexedAudioSource> sequence, int? index) {
+  if (index == null || index < 0 || index >= sequence.length) return Duration.zero;
+  final s = sequence[index];
+  return s is ClippingAudioSource ? (s.start ?? Duration.zero) : Duration.zero;
+}

@@ -41,13 +41,20 @@ import '../widgets/home_skeleton.dart';
 import '../widgets/track_list_column.dart';
 import '../widgets/themed_all_genres_screen.dart';
 import '../widgets/themed_artist_detail_screen.dart';
+import '../services/recommendation/candidate.dart';
+import '../widgets/edge_scrim.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/themed_playlist_detail_screen.dart';
 import '../widgets/themed_settings_screen.dart';
 import '../widgets/themed_trending_now_screen.dart';
 import '../core/navigation/root_navigator.dart';
+import '../core/navigation/glass_picture_flight.dart';
+import '../widgets/picture_flight.dart';
 import '../theme/amoled_theme.dart';
+import '../utils/artwork_palette_resolver.dart';
+import '../utils/read_signature.dart';
+import '../widgets/art_placeholder.dart';
 
 /// Home: a curated listening environment.
 ///
@@ -69,12 +76,8 @@ class _HomeScreenState extends State<HomeScreen>
     duration: const Duration(milliseconds: 560),
     value: 0,
   );
-  late final PageController _topPicksController = PageController(
-    viewportFraction: 0.88,
-  );
-  late final PageController _whatsHotController = PageController(
-    viewportFraction: 0.78,
-  );
+  /// Sized to the screen ([t.HomeTokens.heroViewportFraction]).
+  PageController? _topPicksController;
 
   @override
   void initState() {
@@ -85,27 +88,38 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final fraction =
+        t.HomeTokens.heroViewportFraction(MediaQuery.sizeOf(context).width);
+    final old = _topPicksController;
+    if (old != null && old.viewportFraction == fraction) return;
+    _topPicksController = PageController(
+        viewportFraction: fraction, initialPage: old?.initialPage ?? 0);
+    // Still attached until the carousel rebuilds with the new one.
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  @override
   void dispose() {
     _entry.dispose();
-    _topPicksController.dispose();
-    _whatsHotController.dispose();
+    _topPicksController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Bottom inset derived from the actual persistent surfaces: mini-player
-    // inset token + navigation bar + breathing gap + system gesture area.
-    final bottomInset = GlassTokens.playerBottomInset +
-        88 +
-        MediaQuery.paddingOf(context).bottom;
-
     return Scaffold(
       extendBody: true,
       backgroundColor: Colors.transparent, // Ambient canvas behind
-      body: SafeArea(
-        bottom: false,
+      // The list runs under the status bar and fades there once it has moved.
+      body: ScrollEdgeFade(
         child: RefreshIndicator(
+          // viewPadding, not padding: the shell changes padding.bottom as its
+          // bar minimises, and Home must not rebuild for that.
+          edgeOffset: MediaQuery.viewPaddingOf(context).top,
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: AmoledTheme.surfaceOf(context, const Color(0xFF141414)),
           onRefresh: () async {
@@ -125,6 +139,8 @@ class _HomeScreenState extends State<HomeScreen>
             child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
+              SliverToBoxAdapter(
+                  child: SizedBox(height: MediaQuery.viewPaddingOf(context).top)),
               SliverToBoxAdapter(child: _buildHeader(context)),
               // First thing under the title, above the feed: the request is
               // about what the feed IS, so it belongs before the feed rather
@@ -133,7 +149,8 @@ class _HomeScreenState extends State<HomeScreen>
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(
-                        t.HomeTokens.contentPadding, Spacing.md, 16, 0),
+                        t.HomeTokens.contentPadding, Spacing.md,
+                        t.HomeTokens.contentPadding, 0),
                     child: SignInPrompt(
                       // aboveShell: sign-in is full-bleed. Pushed into the
                       // nested navigator it renders under the tab bar, which
@@ -153,7 +170,6 @@ class _HomeScreenState extends State<HomeScreen>
               // so the swap does not shift the header or the scroll extent.
               SliverToBoxAdapter(
                 child: _HomeBody(
-                  bottomInset: bottomInset,
                   entryController: _entry,
                   heroBuilder: _buildTopPicks,
                 ),
@@ -193,8 +209,8 @@ class _HomeScreenState extends State<HomeScreen>
   Widget _buildHeader(BuildContext context) {
     final auth = context.watch<AuthService>();
     return Padding(
-      padding:
-          const EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 12,
+          t.HomeTokens.contentPadding, 0),
       child: Row(
         children: [
           Expanded(child: Text('Home', style: t.HomeTokens.homeTitle(context))),
@@ -293,7 +309,9 @@ static bool _hasHero(MusicProvider provider) =>
       _topPicksList(provider).isNotEmpty || _heroCandidate(provider) != null;
 
   Widget _buildTopPicks(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
+    // Read, not watched: the one caller, [_RealHomeBody], is rebuilt when exactly
+    // these inputs change (see [_heroRead]).
+    final provider = context.read<MusicProvider>();
 
     // 1. Personalized recommendations from engine / radio / Jump Back In take priority
     final personalizedPicks = _topPicksList(provider);
@@ -324,11 +342,8 @@ static bool _hasHero(MusicProvider provider) =>
   Widget _buildHeroCarousel(
       BuildContext context, List<Track> picks, String title, String sectionId) {
     // Hero height derives from card width × 4:5 aspect ratio (spec #9),
-    // not from viewport height — the card must be ~88% content width.
-    final contentW =
-        t.HomeTokens.contentWidth(MediaQuery.sizeOf(context).width);
-    final heroH = (contentW * t.HomeTokens.heroCardFraction * (5 / 4))
-        .clamp(280.0, 380.0);
+    // not from viewport height.
+    final heroH = t.HomeTokens.heroHeight(MediaQuery.sizeOf(context).width);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -346,16 +361,17 @@ static bool _hasHero(MusicProvider provider) =>
           height: heroH,
           child: ParallaxMediaCarousel(
             key: ValueKey('hero_$sectionId'),
-            controller: _topPicksController,
+            leading: t.HomeTokens.contentPadding,
+            controller: _topPicksController!,
             count: picks.length,
             itemBuilder: (context, index, pageOffset) {
               final track = picks[index];
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.only(right: t.HomeTokens.heroGap),
                 child: _TopPickCard(
                   track: track,
                   pageOffset: pageOffset,
-                  sectionTitle: title,
+                  eyebrow: _reasonFor(context.read<MusicProvider>(), track),
                   parallaxFactor: 0.16,
                   onPlay: () => _play(context, track, picks),
                   onOverflow: () =>
@@ -369,13 +385,61 @@ static bool _hasHero(MusicProvider provider) =>
     );
   }
 
+  /// Why the recommendation engine picked [track], when it did. The heading
+  /// above the carousel already names the section; a card only adds what is
+  /// its own.
+  static String? _reasonFor(MusicProvider provider, Track track) {
+    for (final c in provider.quickPickCandidates) {
+      if (c.trackId != track.id) continue;
+      return switch (c.reason) {
+        CandidateReason.favoriteArtist => 'A favourite artist',
+        CandidateReason.recentlyPlayed => 'Played recently',
+        CandidateReason.frequentArtist => 'You play this artist often',
+        CandidateReason.searchFollowup => 'From your searches',
+        CandidateReason.relatedToListening => 'Like what you play',
+        CandidateReason.regionalTrending => 'Trending near you',
+        CandidateReason.globalTrending => 'Trending now',
+        CandidateReason.newReleaseArtist => 'New release',
+        CandidateReason.nativeRecommendation => 'Picked for you',
+        CandidateReason.genreAffinity => 'Your kind of music',
+        CandidateReason.exploration => 'Something new',
+      };
+    }
+    return null;
+  }
+
   void _play(BuildContext context, Track track, List<Track> contextList) {
     HapticFeedback.lightImpact();
     context.read<MusicProvider>().playTrack(track, playlistTracks: contextList);
   }
 }
 
-void _openArtist(BuildContext context, Track artistTrack) {
+/// A card whose picture opens its album's or artist's page by flying there.
+/// Mark the picture inside with [PictureTile].
+Widget _pictureSource(
+  String url,
+  Widget Function(PictureSourceState source) builder, {
+  int? width,
+}) =>
+    PictureSource(
+      // The card's own cache entry: nothing is fetched to fly.
+      picture: url.isEmpty
+          ? null
+          : (_) => CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                memCacheWidth: width,
+                fadeInDuration: Duration.zero,
+              ),
+      // The page's colours are read as the finger comes down.
+      onTouch: url.isEmpty
+          ? null
+          : () => ArtworkPaletteResolver.resolve(url).ignore(),
+      builder: (context, source) => builder(source),
+    );
+
+void _openArtist(BuildContext context, Track artistTrack,
+    {PictureSourceState? source}) {
   HapticFeedback.selectionClick();
   final provider = context.read<MusicProvider>();
   provider.navigateToArtistObject(artistTrack);
@@ -386,6 +450,7 @@ void _openArtist(BuildContext context, Track artistTrack) {
       artistName: artistTrack.artistName,
       artistImage: artistTrack.albumArtUrl,
     ),
+    source: source,
   );
 }
 
@@ -410,6 +475,7 @@ void _pushGuarded(
   BuildContext context,
   Widget Function(BuildContext) builder, {
   bool aboveShell = false,
+  PictureSourceState? source,
 }) {
   final now = DateTime.now();
   final sinceLast = now.difference(_lastHomePushAt);
@@ -427,7 +493,16 @@ void _pushGuarded(
       return;
     }
     final navigator = mainNavigatorKey.currentState ?? Navigator.of(context);
-    final pushed = navigator.push(MaterialPageRoute(builder: builder));
+    // With its tile's picture the page opens by it, once.
+    if (source?.flight != null) return;
+    final pushed = navigator.push(source?.picture == null
+        ? MaterialPageRoute(builder: builder)
+        : GlassPictureRoute(
+            builder: builder,
+            source: source!,
+            themes: InheritedTheme.capture(
+                from: source.context, to: navigator.context),
+          ));
     if (kDebugMode) {
       debugPrint('HOME_NAV pushed route');
       pushed.whenComplete(() {
@@ -473,6 +548,7 @@ void _activateHomeItem(
   HomeItem item, {
   required String sectionTitle,
   List<Track>? contextPlaylist,
+  PictureSourceState? source,
 }) {
   final action = HomePlaybackController.activate(
     context,
@@ -486,7 +562,12 @@ void _activateHomeItem(
       return;
     case HomePlayAction.navigateCollection:
       HapticFeedback.selectionClick();
-      _pushGuarded(context, (_) => _homeCollectionPage(item));
+      // An album's page has the card's picture at its head; a playlist's page
+      // opens as it did.
+      _pushGuarded(context, (_) => _homeCollectionPage(item),
+          source: homeCollectionIdIsAlbum(homeCollectionId(item))
+              ? source
+              : null);
     case HomePlayAction.navigateArtist:
       HapticFeedback.selectionClick();
       final browse = item.browseId;
@@ -498,6 +579,7 @@ void _activateHomeItem(
           artistImage: item.artworkUrl,
           searchByName: browse == null || !browse.startsWith('UC'),
         ),
+        source: source,
       );
     case HomePlayAction.none:
       showGlassSnackBar(context, "Can't open \"${item.title}\" from here");
@@ -663,11 +745,12 @@ class _SquareRailSection extends StatelessWidget {
               return Padding(
                 key: ValueKey('rail_${item.id}'),
                 padding: const EdgeInsets.only(right: 14),
-                child: PressableScale(
+                child: _pictureSource(item.artworkUrl, width: 240, (source) => PressableScale(
                   onTap: () => _activateHomeItem(
                     context,
                     item,
                     sectionTitle: section.title,
+                    source: source,
                     contextPlaylist: section.items
                         .map(homeItemToTrack)
                         .whereType<Track>()
@@ -682,7 +765,7 @@ class _SquareRailSection extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _ArtWithDisc(item: item, child: ClipRRect(
+                        PictureTile(corner: t.HomeTokens.cardRadius, child: _ArtWithDisc(item: item, child: ClipRRect(
                           borderRadius:
                               BorderRadius.circular(t.HomeTokens.cardRadius),
                           child: AspectRatio(
@@ -694,19 +777,13 @@ class _SquareRailSection extends StatelessWidget {
                                     memCacheWidth: 240,
                                     fadeInDuration:
                                         const Duration(milliseconds: 200),
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.06)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(),
                                   )
                                 // PARTIAL support (spec #8): placeholder,
                                 // item retained — never a dead card.
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.06),
-                                    child: const Icon(Icons.music_note_rounded,
-                                        color: Colors.white24),
-                                  ),
+                                : const ArtPlaceholder(),
                           ),
-                        )),
+                        ))),
                         const SizedBox(height: 8),
                         Text(
                           item.title,
@@ -724,7 +801,7 @@ class _SquareRailSection extends StatelessWidget {
                       ],
                     ),
                   ),
-                ),
+                )),
               );
             },
           ),
@@ -793,24 +870,28 @@ class _ArtistShelf extends StatelessWidget {
               return Padding(
                 key: ValueKey('rail_${item.id}'),
                 padding: const EdgeInsets.only(right: 28),
-                child: ArtistPortrait(
-                  name: item.title,
-                  imageUrl: item.artworkUrl,
-                  onTap: () {
-                    final browseId = item.browseId;
-                    if (browseId == null || !browseId.startsWith('UC')) {
-                      return;
-                    }
-                    HapticFeedback.selectionClick();
-                    _pushGuarded(
-                      context,
-                      (_) => ThemedArtistDetailScreen(
-                        artistId: browseId,
-                        artistName: item.title,
-                        artistImage: item.artworkUrl,
-                      ),
-                    );
-                  },
+                child: _pictureSource(
+                  item.artworkUrl,
+                  (source) => ArtistPortrait(
+                    name: item.title,
+                    imageUrl: item.artworkUrl,
+                    onTap: () {
+                      final browseId = item.browseId;
+                      if (browseId == null || !browseId.startsWith('UC')) {
+                        return;
+                      }
+                      HapticFeedback.selectionClick();
+                      _pushGuarded(
+                        context,
+                        (_) => ThemedArtistDetailScreen(
+                          artistId: browseId,
+                          artistName: item.title,
+                          artistImage: item.artworkUrl,
+                        ),
+                        source: source,
+                      );
+                    },
+                  ),
                 ),
               );
             },
@@ -996,6 +1077,45 @@ class _VideoShelf extends StatelessWidget {
   }
 }
 
+/// Bottom inset derived from the actual persistent surfaces: mini-player inset
+/// token + navigation bar + breathing gap + system gesture area.
+///
+/// Read by the few widgets that lay out against it (the skeleton, the retry and
+/// the space under the last shelf), each in its own build, never by the screen
+/// or the body. Under the shell's `Scaffold(extendBody: true)` the padding this
+/// reads is the nav bar's height, which moves on every frame the bar minimizes
+/// or expands. Read by the screen, that rebuilt the whole feed for each of those
+/// frames, including while a page pushed over Home was the one being scrolled.
+double _homeBottomInset(BuildContext context) =>
+    GlassTokens.playerBottomInset + 88 + MediaQuery.paddingOf(context).bottom;
+
+/// What the hero carousel is made of: [_HomeScreenState._topPicksList] and
+/// [_HomeScreenState._heroCandidate] read nothing else.
+ReadSignature _heroRead(MusicProvider p) => ReadSignature([
+      List.of(p.recommendedTracks),
+      List.of(p.quickPicks),
+      List.of(p.trendingTracks),
+      p.homeFeed,
+      p.quickPicksGeneration,
+    ]);
+
+/// Everything [_LowerSections] reads, each as a copy so a list or set changed in
+/// place is still seen to have changed. Whether it is playing matters only to the
+/// fallback shelf that shows when there is no feed.
+ReadSignature _lowerRead(MusicProvider p) => ReadSignature([
+      p.homeFeed,
+      List.of(p.recentlyPlayed),
+      List.of(p.quickPicks),
+      List.of(p.recommendedTracks),
+      List.of(p.trendingTracks),
+      List.of(p.newReleases),
+      List.of(p.userPlaylists),
+      Set.of(p.homePagedSectionIds),
+      p.isLoadingMoreHome,
+      p.currentTrack?.id,
+      p.homeFeed == null && p.isPlaying,
+    ]);
+
 /// Data-driven lower-Home renderer. Observes only [homeContentVersion], so
 /// playback ticks and palette updates never rebuild these sections. Order
 /// adapts to available data; empty sections collapse entirely (spacing
@@ -1018,12 +1138,9 @@ class _VideoShelf extends StatelessWidget {
 /// also gives up on its own after [_kSkeletonGiveUpAfter].
 class _HomeBody extends StatefulWidget {
   const _HomeBody({
-    required this.bottomInset,
     required this.entryController,
     required this.heroBuilder,
   });
-
-  final double bottomInset;
 
   /// Owned by the screen: the entry choreography controller must outlive any
   /// swap between placeholder and content, so the skeleton cannot own it.
@@ -1093,23 +1210,37 @@ class _HomeBodyState extends State<_HomeBody> {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
-    _syncGiveUpTimer(provider.isHomeLoading);
+    // Selected, not watched: the body changes with the load state, not with
+    // every announcement the provider makes.
+    final (loading, exhausted, hasHero) =
+        context.select<MusicProvider, (bool, bool, bool)>((p) {
+      final isLoading = p.isHomeLoading;
+      // Only the skeleton asks whether a hero is coming.
+      return (
+        isLoading,
+        p.isHomeLoadExhausted,
+        isLoading && _HomeScreenState._hasHero(p),
+      );
+    });
+    _syncGiveUpTimer(loading);
 
-    final showSkeleton = provider.isHomeLoading && !_gaveUp;
+    final showSkeleton = loading && !_gaveUp;
     if (showSkeleton) {
-      return HomeSkeleton(
-        bottomInset: widget.bottomInset,
-        withHero: _HomeScreenState._hasHero(provider),
+      // A Builder, so the skeleton alone follows the bottom inset (see
+      // [_homeBottomInset]).
+      return Builder(
+        builder: (context) => HomeSkeleton(
+          bottomInset: _homeBottomInset(context),
+          withHero: hasHero,
+        ),
       );
     }
 
     // Only when nothing at all can be rendered. A null feed still leaves the
     // local-signal sections on screen, and covering those with an error takes
     // away content the listener could actually use.
-    if (provider.isHomeLoadExhausted || _gaveUp) {
+    if (exhausted || _gaveUp) {
       return _HomeRetry(
-        bottomInset: widget.bottomInset,
         onRetry: () {
           setState(() => _gaveUp = false);
           _armGiveUpTimer();
@@ -1119,7 +1250,6 @@ class _HomeBodyState extends State<_HomeBody> {
     }
 
     return _RealHomeBody(
-      bottomInset: widget.bottomInset,
       entryController: widget.entryController,
       heroBuilder: widget.heroBuilder,
     );
@@ -1129,12 +1259,10 @@ class _HomeBodyState extends State<_HomeBody> {
 /// The screen's real content: hero plus lower sections.
 class _RealHomeBody extends StatelessWidget {
   const _RealHomeBody({
-    required this.bottomInset,
     required this.entryController,
     required this.heroBuilder,
   });
 
-  final double bottomInset;
   final AnimationController entryController;
   final WidgetBuilder heroBuilder;
 
@@ -1146,7 +1274,12 @@ class _RealHomeBody extends StatelessWidget {
     // an unrelated rebuild. Reading them here - from a provider this widget
     // already watches - means the carousel appears the moment there is something
     // to put in it, which is at start-up rather than after listening.
-    final provider = context.watch<MusicProvider>();
+    //
+    // Watched through a selection of what the hero is made of ([_heroRead]), not
+    // the whole provider: that rebuilt the hero and, through it, every shelf on
+    // each announcement (about six per track start), whatever had changed.
+    context.select<MusicProvider, ReadSignature>(_heroRead);
+    final provider = context.read<MusicProvider>();
     final hasHero = _HomeScreenState._hasHero(provider);
 
     // What the hero is showing, so nothing below it repeats it: a feed shelf
@@ -1176,7 +1309,6 @@ class _RealHomeBody extends StatelessWidget {
         Selector<MusicProvider, int>(
           selector: (_, p) => p.homeContentVersion,
           child: _LowerSections(
-            bottomInset: bottomInset,
             // The hero is its own block here, so the section gap has to be
             // applied across that boundary explicitly.
             topGap: hasHero ? t.HomeTokens.sectionGap : 0.0,
@@ -1192,13 +1324,13 @@ class _RealHomeBody extends StatelessWidget {
 
 /// The load settled with nothing to show, and a retry is the honest response.
 class _HomeRetry extends StatelessWidget {
-  const _HomeRetry({required this.bottomInset, required this.onRetry});
+  const _HomeRetry({required this.onRetry});
 
-  final double bottomInset;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = _homeBottomInset(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(t.HomeTokens.contentPadding, 48,
           t.HomeTokens.contentPadding, 100 + bottomInset),
@@ -1248,13 +1380,10 @@ class _HomeRetry extends StatelessWidget {
 
 class _LowerSections extends StatelessWidget {
 const _LowerSections({
-      required this.bottomInset,
       required this.topGap,
       this.heroSection,
       this.heroTrackIds = const {},
     });
-
-    final double bottomInset;
 
     /// Space between a rendered hero carousel and the first section below it.
     /// The hero is a separate sliver, so the inter-section gap does not reach
@@ -1269,7 +1398,10 @@ const _LowerSections({
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<MusicProvider>();
+    // Selected, not watched: rebuilt when something it reads changes
+    // ([_lowerRead]), not on every announcement the provider makes.
+    context.select<MusicProvider, ReadSignature>(_lowerRead);
+    final provider = context.read<MusicProvider>();
     // Watched so a mode change repaints the section that owns the toggle, and
     // no other. Without the watch the button would flip its icon and nothing
     // else would move.
@@ -1424,7 +1556,8 @@ const _LowerSections({
       if (artists.isNotEmpty) {
         sections.add(_ArtistsSection(
           artists: artists,
-          onTap: (artist) => _openArtist(context, artist),
+          onTap: (artist, source) =>
+              _openArtist(context, artist, source: source),
         ));
       }
     }
@@ -1477,7 +1610,12 @@ const _LowerSections({
           if (i > 0) const SizedBox(height: t.HomeTokens.sectionGap),
           sections[i],
         ],
-        SizedBox(height: bottomInset - 88 + 28),
+        // A Builder, so the space under the last shelf alone follows the bottom
+        // inset (see [_homeBottomInset]).
+        Builder(
+          builder: (context) =>
+              SizedBox(height: _homeBottomInset(context) - 88 + 28),
+        ),
       ],
     );
   }
@@ -1791,12 +1929,13 @@ class _WhatsHotSectionState extends State<_WhatsHotSection> {
         SizedBox(
           height: 130 + homeRailTextBlockHeight(context) + 16,
           child: ParallaxMediaCarousel(
+            leading: t.HomeTokens.contentPadding,
             controller: _controller,
             count: widget.tracks.length,
             itemBuilder: (context, index, pageOffset) {
               final track = widget.tracks[index];
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.only(right: t.HomeTokens.cardGap),
                 child: PressableScale(
                   onTap: () => widget.onPlay(track),
                   onLongPress: () => widget.onOptions(track),
@@ -1885,17 +2024,18 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
             for (final item in section.items)
               SizedBox(
                 width: tileW,
-                child: PressableScale(
+                child: _pictureSource(item.artworkUrl, width: 340, (source) => PressableScale(
                   onTap: () => _activateHomeItem(
                     context,
                     item,
                     sectionTitle: section.title,
+                    source: source,
                   ),
                   onLongPress: () => _holdHomeItem(context, item),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _ArtWithDisc(item: item, child: ClipRRect(
+                      PictureTile(corner: 16, child: _ArtWithDisc(item: item, child: ClipRRect(
                         borderRadius: BorderRadius.circular(16),
                         child: AspectRatio(
                           aspectRatio: 1,
@@ -1916,7 +2056,7 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
                                   child: const Icon(Icons.album_rounded,
                                       color: Colors.white24)),
                         ),
-                      )),
+                      ))),
                       const SizedBox(height: 9),
                       Text(
                         item.title,
@@ -1933,7 +2073,7 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
                       ),
                     ],
                   ),
-                ),
+                )),
               ),
           ],
         );
@@ -2045,14 +2185,10 @@ class _PlaylistsSection extends StatelessWidget {
                                     imageUrl: playlist.imageUrl,
                                     fit: BoxFit.cover,
                                     memCacheWidth: 280,
-                                    errorWidget: (_, __, ___) => Container(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.05)),
+                                    errorWidget: (_, __, ___) => const ArtPlaceholder(
+                                        icon: Icons.queue_music_rounded),
                                   )
-                                : Container(
-                                    color: Colors.white.withValues(alpha: 0.05),
-                                    child: const Icon(Icons.queue_music_rounded,
-                                        color: Colors.white24)),
+                                : const ArtPlaceholder(icon: Icons.queue_music_rounded),
                           ),
                         ),
                             Positioned(
@@ -2095,7 +2231,7 @@ class _ArtistsSection extends StatelessWidget {
   const _ArtistsSection({required this.artists, required this.onTap});
 
   final List<Track> artists;
-  final void Function(Track) onTap;
+  final void Function(Track, PictureSourceState) onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2115,10 +2251,13 @@ class _ArtistsSection extends StatelessWidget {
               final artist = artists[index];
               return Padding(
                 padding: const EdgeInsets.only(right: 28),
-                child: ArtistPortrait(
-                  name: artist.artistName,
-                  imageUrl: artist.albumArtUrl,
-                  onTap: () => onTap(artist),
+                child: _pictureSource(
+                  artist.albumArtUrl,
+                  (source) => ArtistPortrait(
+                    name: artist.artistName,
+                    imageUrl: artist.albumArtUrl,
+                    onTap: () => onTap(artist, source),
+                  ),
                 ),
               );
             },
@@ -2267,11 +2406,23 @@ class _MoodTracksScreen extends StatelessWidget {
             isPlaying: false,
             onTap: () {
               HapticFeedback.lightImpact();
-              context
-                  .read<MusicProvider>()
-                  .playTrack(track, playlistTracks: tracks);
+              if (track.id.length != 11) {
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => ThemedPlaylistDetailScreen(
+                    playlistId: track.id,
+                    playlistName: track.trackName,
+                    playlistImage: track.albumArtUrl,
+                  ),
+                ));
+                return;
+              }
+              context.read<MusicProvider>().playTrack(track,
+                  playlistTracks:
+                      tracks.where((t) => t.id.length == 11).toList());
             },
-            onLongPress: () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
+            onLongPress: track.id.length != 11
+                ? null
+                : () => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
           );
         },
       ),
@@ -2287,7 +2438,7 @@ class _TopPickCard extends StatefulWidget {
     required this.pageOffset,
     required this.onPlay,
     required this.onOverflow,
-    required this.sectionTitle,
+    this.eyebrow,
     this.parallaxFactor = 0.16,
   });
 
@@ -2296,8 +2447,9 @@ class _TopPickCard extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onOverflow;
 
-  /// The source shelf's real title — never a fabricated label (spec #5).
-  final String sectionTitle;
+  /// Why this card is here, when the engine says — never a fabricated label
+  /// (spec #5), and never the section heading again.
+  final String? eyebrow;
   final double parallaxFactor;
 
   @override
@@ -2361,13 +2513,15 @@ class _TopPickCardState extends State<_TopPickCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            widget.sectionTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.HomeTokens.heroLabel(context),
-                          ),
-                          const SizedBox(height: 5),
+                          if (widget.eyebrow != null) ...[
+                            Text(
+                              widget.eyebrow!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.HomeTokens.heroLabel(context),
+                            ),
+                            const SizedBox(height: 5),
+                          ],
                           Text(
                             widget.track.trackName,
                             maxLines: 2,
@@ -2387,6 +2541,10 @@ class _TopPickCardState extends State<_TopPickCard> {
                     const SizedBox(width: 10),
                     GlassSurface(
                       tier: GlassTier.floating,
+                      // Part of the hero card: it moves with the picture, so
+                      // there is nothing under it to read.
+                      placement: GlassPlacement.content,
+                      overArtwork: true,
                       borderRadius: 30,
                       padding: EdgeInsets.zero,
                       child: SizedBox(

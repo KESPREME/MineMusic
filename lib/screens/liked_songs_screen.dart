@@ -22,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../models/track.dart';
 import '../presentation/liked/liked_songs_query.dart';
 import '../providers/music_provider.dart';
@@ -33,6 +34,7 @@ import '../widgets/playlist/add_to_playlist_sheet.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
+import '../widgets/baked_shadow.dart';
 
 const String kLikedContextId = 'liked_songs';
 const String kLikedSortPref = 'liked_sort_v1';
@@ -124,7 +126,8 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
   // ── Actions ──────────────────────────────────────────────────────────────
 
   void _remove(Iterable<String> ids) {
-    final removed = context.read<MusicProvider>().unlikeSongs(ids);
+    final provider = context.read<MusicProvider>();
+    final removed = provider.unlikeSongs(ids);
     if (removed.isEmpty) return;
     HapticFeedback.mediumImpact();
     showCollectionToast(
@@ -136,9 +139,7 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
       action: SnackBarAction(
         label: 'Undo',
         textColor: CollectionStyle.accent,
-        onPressed: () {
-          if (mounted) context.read<MusicProvider>().restoreLikedSongs(removed);
-        },
+        onPressed: () => provider.restoreLikedSongs(removed),
       ),
     );
   }
@@ -172,13 +173,14 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
     );
   }
 
-  Future<void> _saveAsPlaylist(List<Track> tracks) async {
-    if (tracks.isEmpty) return;
+  Future<bool> _saveAsPlaylist(List<Track> tracks) async {
+    if (tracks.isEmpty) return false;
     final made = await showPlaylistEditSheet(context, initialTracks: tracks);
     if (made != null && mounted) {
       showCollectionToast(context, 'Saved "${made.name}" with ${tracks.length} songs',
           icon: Icons.playlist_add_check_rounded);
     }
+    return made != null;
   }
 
   // ── Selection ────────────────────────────────────────────────────────────
@@ -192,9 +194,9 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
 
   // ── Sheets ───────────────────────────────────────────────────────────────
 
-  void _openSort() {
+  Future<void> _openSort() {
     HapticFeedback.lightImpact();
-    showCollectionSheet<void>(
+    return showCollectionSheet<void>(
       context,
       (sheet) => [
         Text('Sort by', style: CollectionStyle.title(18)),
@@ -229,10 +231,10 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
           label: _query.isNarrowed ? 'Add shown songs to queue' : 'Add all to queue',
           onTap: () => _queue(visible),
         ),
-        SheetRow(
+        SheetRow.over(
           icon: Icons.playlist_add_rounded,
           label: _query.isNarrowed ? 'Save shown songs as playlist' : 'Save as playlist',
-          onTap: () => _saveAsPlaylist(visible),
+          over: () async => await _saveAsPlaylist(visible) ? sheetDone : null,
         ),
         SheetRow(
           icon: Icons.checklist_rounded,
@@ -241,7 +243,15 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
             if (visible.isNotEmpty) setState(() => _selected.add(visible.first.id));
           },
         ),
-        SheetRow(icon: Icons.swap_vert_rounded, label: 'Sort by…', onTap: _openSort),
+        SheetRow.over(
+          icon: Icons.swap_vert_rounded,
+          label: 'Sort by…',
+          over: () async {
+            await _openSort();
+            return null;
+          },
+          value: () => _query.sort.label,
+        ),
       ],
     );
   }
@@ -367,7 +377,6 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
                                     ? 'Clear filter'
                                     : (filtersShown ? 'Hide filters' : 'Show filters'),
                                 onTap: () {
-                                  HapticFeedback.selectionClick();
                                   setState(() {
                                     if (_query.filter != null) {
                                       _query = _query.copyWith(clearFilter: true);
@@ -556,24 +565,66 @@ class _HeartArt extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: ShaderMask(
-          shaderCallback: (r) => const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
-          ).createShader(r),
-          child: Icon(
-            Icons.favorite_rounded,
-            size: size * 0.46,
-            color: Colors.white,
-            shadows: [
-              Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
-            ],
-          ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // The heart's shadow, under the heart.
+            BakedShadowIcon(
+              Icons.favorite_rounded,
+              size: size * 0.46,
+              color: Colors.transparent,
+              shadows: [
+                Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 6)),
+              ],
+            ),
+            CustomPaint(
+              size: Size.square(size * 0.46),
+              painter: const _GradientGlyph(
+                Icons.favorite_rounded,
+                LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFFF8FA6), Color(0xFFFF3B5C), Color(0xFFC81E45)],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+/// An icon filled with a gradient, painted with the gradient as the glyph's own
+/// paint. A ShaderMask did the same with an offscreen layer on every frame the
+/// page drew, the push that brings the page in included.
+class _GradientGlyph extends CustomPainter {
+  const _GradientGlyph(this.icon, this.gradient);
+
+  final IconData icon;
+  final Gradient gradient;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glyph = TextPainter(
+      textDirection: TextDirection.ltr,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          fontSize: size.height,
+          height: 1,
+          foreground: Paint()..shader = gradient.createShader(Offset.zero & size),
+        ),
+      ),
+    )..layout();
+    glyph.paint(canvas, Offset((size.width - glyph.width) / 2, (size.height - glyph.height) / 2));
+    glyph.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_GradientGlyph old) => old.icon != icon || old.gradient != gradient;
 }
 
 class _Hero extends StatelessWidget {

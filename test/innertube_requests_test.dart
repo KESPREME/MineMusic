@@ -1,0 +1,185 @@
+// InnerTube requests against a server that misbehaves: it takes the call and
+// says nothing, fails, or answers with nothing in it.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:music_streaming_app/services/innertube/innertube_service.dart';
+
+InnerTubeService _silent() => InnerTubeService.withClient(
+      MockClient.streaming((request, body) => Completer<http.StreamedResponse>().future),
+      timeout: const Duration(milliseconds: 100),
+    );
+
+/// Headers, then a body that stops half way.
+InnerTubeService _stalls() => InnerTubeService.withClient(
+      MockClient.streaming((request, body) async {
+        final half = StreamController<List<int>>()..add('{"a":'.codeUnits);
+        return http.StreamedResponse(half.stream, 200);
+      }),
+      timeout: const Duration(milliseconds: 100),
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Matcher timesOut = throwsA(isA<TimeoutException>());
+
+  test('a search nobody answers gives up', () async {
+    await expectLater(_silent().searchSongs('x'), timesOut);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('a search whose answer stops half way gives up', () async {
+    await expectLater(_stalls().searchSongs('x'), timesOut);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('radio gives up and reports nothing to play', () async {
+    expect(await _silent().getRadioTracks('abcdefghijk'), isEmpty);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('charts nobody answers are a failure, not an empty chart', () async {
+    await expectLater(_silent().getTrendingTracks(), timesOut);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('charts that fail are a failure, not an empty chart', () async {
+    final tube = InnerTubeService.withClient(
+        MockClient((_) async => http.Response('nope', 500)));
+    await expectLater(tube.getTrendingTracks(), throwsException);
+  });
+
+  test('an empty new-releases answer is asked again next time', () async {
+    var calls = 0;
+    final tube = InnerTubeService.withClient(MockClient((_) async {
+      calls++;
+      return http.Response('{}', 200);
+    }));
+
+    expect(await tube.getNewReleases(), isEmpty);
+    expect(await tube.getNewReleases(), isEmpty);
+
+    expect(calls, 2);
+  });
+
+  Map<String, dynamic> page(List<Object> shelves) => {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {'contents': shelves}
+                  }
+                }
+              }
+            ]
+          }
+        }
+      };
+  Map<String, dynamic> card(String id, String title) => {
+        'musicTwoRowItemRenderer': {
+          'title': {
+            'runs': [
+              {'text': title}
+            ]
+          },
+          'subtitle': {
+            'runs': [
+              {'text': 'Playlist'},
+              {'text': ' • '},
+              {'text': 'YouTube Music'}
+            ]
+          },
+          'navigationEndpoint': {
+            'browseEndpoint': {'browseId': id}
+          },
+        }
+      };
+
+  test('charts that list only playlists open the first one', () async {
+    final asked = <String>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final id = (jsonDecode(request.body) as Map)['browseId'] as String;
+      asked.add(id);
+      return http.Response(
+          jsonEncode(id == 'FEmusic_charts'
+              ? page([
+                  {
+                    'musicCarouselShelfRenderer': {
+                      'contents': [card('VLone', 'Trending 20'), card('VLtwo', 'Top')]
+                    }
+                  }
+                ])
+              : {}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    await tube.getTrendingTracks();
+
+    expect(asked, ['FEmusic_charts', 'VLone']);
+  });
+
+  test('moods are read, and one is asked for by its own page', () async {
+    final asked = <Map<String, dynamic>>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      asked.add(body);
+      return http.Response(
+          jsonEncode(body['params'] == null
+              ? page([
+                  {
+                    'gridRenderer': {
+                      'items': [
+                        {
+                          'musicNavigationButtonRenderer': {
+                            'buttonText': {
+                              'runs': [
+                                {'text': 'Chill'}
+                              ]
+                            },
+                            'clickCommand': {
+                              'browseEndpoint': {
+                                'browseId': 'FEmusic_moods_and_genres_category',
+                                'params': 'abc'
+                              }
+                            },
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ])
+              : page([
+                  {
+                    'musicCarouselShelfRenderer': {
+                      'contents': [card('VLcalm', 'Calm')]
+                    }
+                  }
+                ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    final mood = (await tube.getMoodsAndGenres()).single;
+    expect((mood.title, mood.params), ('Chill', 'abc'));
+
+    final held = await tube.getMoodTracks(mood.params);
+    expect(asked.last['browseId'], 'FEmusic_moods_and_genres_category');
+    expect(held.single.id, 'VLcalm');
+  });
+
+  // The lyric race asks for a transcript in widget tests, on their fake clock.
+  testWidgets('a request finishes under a widget test\'s clock', (tester) async {
+    var done = false;
+    unawaited(InnerTubeService.instance
+        .getTranscript('abcdefghijk')
+        .whenComplete(() => done = true));
+    for (var i = 0; i < 10 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(done, isTrue);
+  });
+}

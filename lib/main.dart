@@ -8,17 +8,33 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'design/glass/chrome_glass.dart';
+import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
+import 'services/lock_screen/lock_screen_service.dart';
+import 'services/network_service.dart';
 import 'services/update/update_service.dart';
 import 'widgets/update/update_coordinator.dart';
 import 'services/session/session_store.dart';
 import 'package:video_player_win/video_player_win.dart';
 
 import 'core/navigation/root_navigator.dart';
+import 'core/navigation/search_stage.dart';
 import 'core/navigation/shell_back.dart';
+import 'core/navigation/tab_scroll.dart';
 import 'core/perf_trace.dart';
+import 'providers/lyrics_hiding.dart';
+import 'providers/mini_player_visibility.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
+import 'm3/components/m3_nav_bar.dart';
+import 'm3/pages/home/m3_discover_page.dart';
+import 'm3/pages/home/m3_explore_page.dart';
+import 'm3/player/m3_mini_bar.dart';
+import 'm3/player/m3_mini_host.dart';
+import 'm3/components/m3_tab_stack.dart';
+import 'm3/theme/m3_theme.dart';
+import 'package:palette_generator/palette_generator.dart';
+import 'theme/amoled_theme.dart';
 import 'presentation/home/home_view_mode.dart';
 import 'services/audio_output_service.dart';
 import 'providers/accent_controller.dart';
@@ -30,22 +46,44 @@ import 'theme/app_font.dart';
 import 'theme/glass_theme.dart';
 import 'services/auth_service.dart';
 import 'services/equalizer_service.dart'; // Equalizer
+import 'services/image_cache_repair.dart';
 import 'presentation/explore/explore_screen.dart';
 import 'services/explore/explore_controller.dart';
 import 'widgets/themed_nav_bar.dart';
 import 'widgets/themed_home_screen.dart';
 import 'widgets/themed_search_screen.dart';
-import 'widgets/glass_circle_button.dart';
 import 'widgets/fade_indexed_stack.dart';
 import 'widgets/themed_library_screen.dart';
 import 'widgets/global_music_overlay.dart'; // Import Global Overlay
 import 'widgets/ambient_backdrop.dart';
+import 'widgets/edge_scrim.dart';
+import 'widgets/covered_gate.dart';
+import 'widgets/search_reveal_probe.dart';
 
 class AppColors {
   static const Color background = Colors.black; // Pure black AMOLED canvas
   static const Color onBackground = Colors.white;
 
   static const Color spotifyGreen = Color(0xFF1DB954);
+}
+
+/// One thing the first frame needs. It never throws: a step that fails is
+/// reported, and the app starts without it.
+Future<void> _startupStep(
+  String library,
+  String context,
+  Future<void> Function() body,
+) async {
+  try {
+    await body();
+  } catch (e, s) {
+    FlutterError.reportError(FlutterErrorDetails(
+      exception: e,
+      stack: s,
+      library: library,
+      context: ErrorDescription(context),
+    ));
+  }
 }
 
 void main() async {
@@ -57,24 +95,20 @@ void main() async {
   //
   // This was never called, so the nav bar and mini player compiled their
   // shaders lazily on first paint - the first glass surface in the app was the
-  // one that stuttered. Placed early on purpose: it is documented as pure
-  // disk-to-RAM I/O with no GPU work, so the audio and equalizer awaits below
-  // overlap with it instead of waiting on it.
+  // one that stuttered. It is documented as pure disk-to-RAM I/O with no GPU
+  // work, so it overlaps with the media session and the saved sign-in below:
+  // none of the three needs another, and runApp waits for the slowest instead
+  // of for their sum.
   //
   // initialize() is also what installs the package's accessibility bridge
   // (Reduce Motion / High Contrast). Without it, glass animates even when the
   // user has asked the OS for less motion.
-  try {
-    await lgw.LiquidGlassWidgets.initialize();
-  } catch (e, s) {
+  final shaders = _startupStep(
+    'mine_music/glass',
     // Non-fatal. Worst case the first glass surface compiles on first paint.
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/glass',
-      context: ErrorDescription('while pre-warming glass shaders'),
-    ));
-  }
+    'while pre-warming glass shaders',
+    () => lgw.LiquidGlassWidgets.initialize(),
+  );
 
   // Framework errors reach logcat through this hook. Without it a widget
   // assertion only ever appears in the on-screen banner, with no stack, which
@@ -90,7 +124,7 @@ void main() async {
   }
   
   // 120 Hz: requested natively in MainActivity.requestHighRefreshRate().
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]));
   
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,
@@ -98,40 +132,35 @@ void main() async {
   // cannot start - was only ever debugPrint'd, which release builds strip.
   // The result was a cold start with a silently broken session and nothing on
   // screen to explain why nothing played.
-  try {
-    // The media session. One handler over however many decks the engine runs
-    // (a crossfade needs two; just_audio_background supports one).
-    MineAudioHandler.shared = await svc.AudioService.init(
-      builder: () => MineAudioHandler(),
-      config: const svc.AudioServiceConfig(
-        androidNotificationChannelId:
-            'com.example.music_streaming_app.channel.audio',
-        androidNotificationChannelName: 'Music Playback',
-        androidNotificationOngoing: true,
-      ),
-    );
-  } catch (e, s) {
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/audio',
-      context: ErrorDescription('while setting up the media session'),
-    ));
-  }
+  final mediaSession = _startupStep(
+    'mine_music/audio',
+    'while setting up the media session',
+    () async {
+      // The media session. One handler over however many decks the engine runs
+      // (a crossfade needs two; just_audio_background supports one).
+      MineAudioHandler.shared = await svc.AudioService.init(
+        builder: () => MineAudioHandler(),
+        config: const svc.AudioServiceConfig(
+          androidNotificationChannelId:
+              'com.example.music_streaming_app.channel.audio',
+          androidNotificationChannelName: 'Music Playback',
+          androidNotificationOngoing: true,
+        ),
+      );
+    },
+  );
 
-  try {
-    // Initialize Equalizer Service
-    await EqualizerService().initialize();
-  } catch (e, s) {
+  // Not waited for: the first frame does not show the equalizer, and it applies
+  // itself to whatever is playing when its probe of the phone's effects is back.
+  unawaited(EqualizerService().initialize().catchError((Object e) {
     debugPrint('EqualizerService init failed (non-fatal): $e');
-  }
+  }));
 
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: AppColors.background,
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  // Before the pictures of the first screen are asked for, if it can.
+  unawaited(repairImageCache());
+
+  // Edge to edge, both system bars see-through (design/tokens/system_ui.dart).
+  setUpSystemBars();
   
   // Restore the saved session BEFORE the first MusicProvider is constructed.
   //
@@ -144,32 +173,33 @@ void main() async {
   //
   // This is why the session appeared to be forgotten after a restart - `init()`
   // existed but had no call site anywhere in the app.
-  try {
-    await AuthService().init();
-  } catch (e, s) {
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: e,
-      stack: s,
-      library: 'mine_music/auth',
-      context: ErrorDescription('while restoring the saved session'),
-    ));
-  }
+  final signIn = _startupStep(
+    'mine_music/auth',
+    'while restoring the saved session',
+    () => AuthService().init(),
+  );
 
   // Load the theme BEFORE the first frame. It used to load in a post-frame
   // callback, so a listener who had chosen pure black saw one frame (and, with
   // the fade, a short animation) of the album-art backdrop on every cold start
-  // before it went black. The preferences are already warm from the session
-  // restore above, so this costs a few milliseconds, not a splash screen. It
-  // swallows its own errors and falls back to the defaults.
+  // before it went black. It swallows its own errors and falls back to the
+  // defaults.
   final themeProvider = ThemeProvider();
-  await themeProvider.initialize();
 
   // Persist and restore the session (what was playing, which tab). Switched on
   // here and nowhere else, so tests and previews never write preferences.
   // preload is a couple of small reads; the heavy part (the queue) is read
   // later, by the provider, off the critical path.
   SessionStore.instance.enable();
-  await SessionStore.instance.preload();
+  await Future.wait<void>([
+    shaders,
+    mediaSession,
+    signIn,
+    themeProvider.initialize(),
+    SessionStore.instance.preload(),
+    LyricsHiding.instance.load(),
+    MiniPlayerVisibility.instance.load(),
+  ]);
 
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context
@@ -186,6 +216,14 @@ void main() async {
               accentController: context.read<AccentController>(),
             ),
           ),
+          // The player over the lock screen (off by default): tells the native
+          // side its settings and the current lyrics.
+          Provider<LockScreenService>(
+            lazy: false,
+            create: (context) =>
+                LockScreenService(music: context.read<MusicProvider>())..start(),
+            dispose: (_, service) => service.dispose(),
+          ),
           ChangeNotifierProvider(create: (context) => AuthService()),
           ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
           ChangeNotifierProvider(
@@ -200,12 +238,37 @@ void main() async {
           // Software updates (GitHub releases): the state machine behind
           // Settings > Software update and the update sheets. Loads lazily; the
           // UpdateCoordinator starts it after the first frame.
-          ChangeNotifierProvider(create: (context) => UpdateService()),
+          ChangeNotifierProvider(
+            create: (context) => UpdateService(
+              onlineChanges: () => NetworkService().onConnectivityChanged,
+            ),
+          ),
         ],
         child: const MyApp(),
       ),
     ),
   );
+}
+
+/// The app theme while Material You is on. Shared widgets (sheets, the bottom
+/// buttons, the backdrop) still read the two glass-era extensions.
+ThemeData materialYouTheme(
+  ThemeProvider themes, {
+  required Brightness platform,
+  required Color accent,
+  required GlassRendering glassRendering,
+  PaletteGenerator? palette,
+}) {
+  final theme = M3Theme.build(
+    scheme: themes.m3Scheme(
+        platform: platform, accent: accent, palette: palette),
+    black: themes.m3Black,
+  );
+  return theme.copyWith(extensions: [
+    ...theme.extensions.values,
+    AmoledTheme(enabled: themes.m3Black),
+    ChromeGlassTheme(rendering: glassRendering),
+  ]);
 }
 
 class MyApp extends StatefulWidget {
@@ -291,7 +354,7 @@ class _MyAppState extends State<MyApp> {
         Navigator.push(
           navContext,
           MaterialPageRoute(
-            builder: (_) => SearchScreen(initialQuery: link.query),
+            builder: (_) => ThemedSearchScreen(initialQuery: link.query),
           ),
         );
         break;
@@ -316,6 +379,9 @@ class _MyAppState extends State<MyApp> {
     // Selected, not watched: only this one flag rebuilds the app's theme, not
     // every unrelated ThemeProvider change.
     final amoled = context.select<ThemeProvider, bool>((t) => t.isAmoled);
+    // Material You builds its own ThemeData below.
+    final materialYou =
+        context.select<ThemeProvider, bool>((t) => t.isMaterialYou);
     final glassRendering =
         context.select<ThemeProvider, GlassRendering>((t) => t.glassRendering);
     // The font setting (Settings > Appearance): watched so a change rebuilds
@@ -335,14 +401,34 @@ class _MyAppState extends State<MyApp> {
       labelLarge: baseTextTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
     ));
 
+    final ThemeData theme;
+    if (!materialYou) {
+      theme = GlassTheme.build(accent,
+          textTheme: textTheme,
+          amoled: amoled,
+          glassRendering: glassRendering);
+    } else {
+      // Rebuild when what the Material You colours come from changes.
+      final source = context.select<ThemeProvider,
+          (M3ColorSource, M3Appearance, Object?)>((t) =>
+          (t.m3EffectiveSource, t.m3Appearance, t.systemPalette));
+      theme = materialYouTheme(
+        context.read<ThemeProvider>(),
+        platform: MediaQuery.platformBrightnessOf(context),
+        accent: accent,
+        glassRendering: glassRendering,
+        palette: source.$1 == M3ColorSource.albumArt
+            ? context.select<MusicProvider, PaletteGenerator?>(
+                (p) => p.paletteGenerator)
+            : null,
+      );
+    }
+
     return MaterialApp(
       navigatorKey: rootNavigatorKey, // Assigned Key
       navigatorObservers: [AppRouteObserver.instance],
       debugShowCheckedModeBanner: false,
-      theme: GlassTheme.build(accent,
-          textTheme: textTheme,
-          amoled: amoled,
-          glassRendering: glassRendering),
+      theme: theme,
       // Integrate Global Music Overlay here.
       //
       // The transparency Material is required, not cosmetic: liquid_glass_widgets
@@ -350,11 +436,14 @@ class _MyAppState extends State<MyApp> {
       // with no Material above it renders with debug yellow underlines. It paints
       // nothing, so the ambient canvas behind every screen still shows through.
       builder: (context, child) {
-        return Material(
-          type: MaterialType.transparency,
-          // Checks for an update after the first frame and, politely, tells
-          // you about it once (see UpdateCoordinator).
-          child: UpdateCoordinator(child: GlobalMusicOverlay(child: child!)),
+        return SystemBarsStyle(
+          light: theme.brightness == Brightness.light,
+          child: Material(
+            type: MaterialType.transparency,
+            // Checks for an update after the first frame and, politely, tells
+            // you about it once (see UpdateCoordinator).
+            child: UpdateCoordinator(child: GlobalMusicOverlay(child: child!)),
+          ),
         );
       },
       home: const MainScreen(),
@@ -386,6 +475,19 @@ class _ThemedExploreScreenState extends State<ThemedExploreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (context.select<ThemeProvider, bool>((t) => t.isMaterialYou)) {
+      if (_controller != null) {
+        // Glass was here, whose feed hides the player.
+        _controller = null;
+        final music = context.read<MusicProvider>();
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => music.setHideMiniPlayer(false));
+      }
+      return M3ExplorePage(
+        isActive: widget.isActive,
+        discover: (_) => const M3DiscoverPage(),
+      );
+    }
     return ChangeNotifierProvider<ExploreController>(
       create: (ctx) {
         final c = bootstrapExploreController(ctx, autoStart: false);
@@ -415,9 +517,39 @@ class _MainScreenState extends State<MainScreen> {
   bool _searchMode = false;
   bool _searchSuspended = false;
   final TextEditingController _searchController = TextEditingController();
+
+  /// Where the open search is (filter, scope, scroll), for the way back from a
+  /// result. One per search: closing it starts the next one fresh.
+  PageStorageBucket _searchPlace = PageStorageBucket();
   final FocusNode _searchFocus = FocusNode();
   late final lgw.GlassTabBarMinimizeController _minimizeController;
   late final ValueNotifier<({int index, bool searchMode})> _tabState;
+
+  /// True while the opaque search overlay has fully landed over the tab pages,
+  /// so they are neither painted nor ticked. Switched on when the overlay's
+  /// entry finishes (see [SearchRevealProbe]) and off by [_exitSearch], in the
+  /// same frame the overlay starts to leave.
+  final ValueNotifier<bool> _searchCovered = ValueNotifier(false);
+
+  /// Search as a page of the shell's navigator, once its overlay has landed.
+  final SearchStage _searchStage = SearchStage();
+
+  /// Carries the search screen between the overlay and its page.
+  final GlobalKey _searchScreenKey = GlobalKey(debugLabel: 'search');
+
+  /// Which opening of the overlay may draw the screen; one that is fading out
+  /// may outlive the next.
+  final ValueNotifier<int> _searchEntry = ValueNotifier(0);
+
+  /// What each tab scrolls, in the tabs' order.
+  final List<TabScroll> _scrolls = List.generate(3, (_) => TabScroll());
+  final BarTap _barTap = BarTap();
+
+  /// Counts the taps on the tab already shown: the bar unfolds on each.
+  int _retaps = 0;
+
+  /// Search is open, but behind a page.
+  bool get _searchAway => _searchSuspended || _searchStage.covered.value;
 
   @override
   void initState() {
@@ -430,6 +562,13 @@ class _MainScreenState extends State<MainScreen> {
     // page is open on the nested navigator. This screen does not rebuild when
     // one is pushed, so it listens.
     ShellPageTracker.canPop.addListener(_onShellPagesChanged);
+    _searchStage.covered.addListener(_onShellPagesChanged);
+    MiniPlayerVisibility.instance.addListener(_onMiniPlayer);
+  }
+
+  /// The mini player was put away, brought back or chosen differently.
+  void _onMiniPlayer() {
+    if (mounted) setState(() {});
   }
 
   bool _shellSyncScheduled = false;
@@ -448,31 +587,59 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     ShellPageTracker.canPop.removeListener(_onShellPagesChanged);
+    MiniPlayerVisibility.instance.removeListener(_onMiniPlayer);
+    _searchStage.dispose();
+    _searchEntry.dispose();
     _tabState.dispose();
+    _searchCovered.dispose();
     _minimizeController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
 
+  /// A tap on the bar. On the tab already shown, with nothing open over it,
+  /// the page goes back to its top.
+  void _onTabTapped(int index) {
+    final again = index == _currentIndex && _nothingOverTab;
+    _onItemTapped(index);
+    if (again) _barTap.run(_backToTop);
+  }
+
+  bool get _nothingOverTab =>
+      !_searchMode && !(mainNavigatorKey.currentState?.canPop() ?? false);
+
+  void _backToTop() {
+    if (!mounted) return;
+    setState(() => _retaps++);
+    _minimizeController.expand();
+    // Glass's Explore is a feed that plays the card it rests on: taking it to
+    // the first one would start a song.
+    if (_currentIndex == 1 && !context.read<ThemeProvider>().isMaterialYou) {
+      return;
+    }
+    _scrolls[_currentIndex].toTop(context);
+  }
+
+  /// Shows [index] over whatever is open: for back, and for pages that send
+  /// the listener to a tab.
   void _onItemTapped(int index) {
+    // Before the pages go: search must not come back as they leave.
+    if (_searchMode) _exitSearch();
     final mainNav = mainNavigatorKey.currentState;
     if (mainNav != null && mainNav.canPop()) {
       mainNav.popUntil((route) => route.isFirst);
     }
-    if (_currentIndex == index && !_searchMode && !_searchSuspended) return;
+    if (_currentIndex == index) return;
     _minimizeController.expand();
-    if (_searchMode || _searchSuspended) {
-      _searchSuspended = false;
-      _exitSearch();
-    }
     final wasExplore = _currentIndex == 1;
     final isExplore = index == 1;
     setState(() => _currentIndex = index);
     _tabState.value = (index: index, searchMode: false);
     final session = SessionStore.instance;
     unawaited(session.saveUi(session.ui.copyWith(tab: index == 1 ? 0 : index)));
-    if (isExplore) {
+    // Glass explores by playing, a page for each song. Material You lists.
+    if (isExplore && !context.read<ThemeProvider>().isMaterialYou) {
       context.read<MusicProvider>().setHideMiniPlayer(true);
     } else if (wasExplore) {
       context.read<MusicProvider>().setHideMiniPlayer(false);
@@ -482,6 +649,9 @@ class _MainScreenState extends State<MainScreen> {
   void _enterSearch() {
     HapticFeedback.lightImpact();
     _minimizeController.expand();
+    // Again from a page above search: it comes in over that page.
+    _searchStage.lift();
+    _searchEntry.value++;
     setState(() {
       _searchMode = true;
       _searchSuspended = false;
@@ -495,9 +665,15 @@ class _MainScreenState extends State<MainScreen> {
   void _exitSearch() {
     HapticFeedback.lightImpact();
     _searchFocus.unfocus();
+    // Behind a page there is nothing to fade out, and the page must not be
+    // faded over.
+    if (_searchAway) _searchEntry.value++;
+    _searchStage.lift();
     _searchController.clear();
+    _searchPlace = PageStorageBucket();
     Provider.of<MusicProvider>(context, listen: false).clearSearchResults();
     _minimizeController.expand();
+    _searchCovered.value = false;
     setState(() {
       _searchMode = false;
       _searchSuspended = false;
@@ -505,8 +681,73 @@ class _MainScreenState extends State<MainScreen> {
     _tabState.value = (index: _currentIndex, searchMode: false);
   }
 
+  /// The overlay's entry finished. Checked against the live state, not the
+  /// build that made the callback: a tap that closes search lands before the
+  /// frame in which the last tick completes the entry, and must win.
+  void _onSearchRevealed() {
+    if (!_searchMode || _searchSuspended) return;
+    // Material You's overlay is not known to be opaque (see
+    // [dropSearchCoverForMaterialYou]); settling hides the tabs anyway.
+    if (!context.read<ThemeProvider>().isMaterialYou) {
+      _searchCovered.value = true;
+    }
+    _settleSearch();
+  }
+
+  void _settleSearch() {
+    final nav = mainNavigatorKey.currentState;
+    if (nav == null) return;
+    _searchStage.settle(
+      nav,
+      (_) => ValueListenableBuilder<bool>(
+        valueListenable: _searchStage.settled,
+        builder: (context, here, _) => here
+            ? context.watch<ThemeProvider>().isMaterialYou
+                // The field's own back button leaves search as back does, and
+                // search fades instead of vanishing with its page.
+                ? PopScope(
+                    canPop: false,
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (!didPop) _exitSearch();
+                    },
+                    child: _m3Search(),
+                  )
+                : _glassSearch()
+            : const SizedBox.shrink(),
+      ),
+      onRemoved: () {
+        if (mounted && _searchMode) _exitSearch();
+      },
+    );
+  }
+
+  Widget _m3Search() => PageStorage(
+        key: _searchScreenKey,
+        bucket: _searchPlace,
+        child: ThemedSearchScreen(onPushDetail: _pushDetailFromSearch),
+      );
+
+  Widget _glassSearch() => PageStorage(
+        key: _searchScreenKey,
+        bucket: _searchPlace,
+        child: SearchScreen(
+          key: const ValueKey('embedded_search'),
+          embedded: true,
+          externalController: _searchController,
+          externalFocusNode: _searchFocus,
+          onPushDetail: _pushDetailFromSearch,
+        ),
+      );
+
   void _pushDetailFromSearch(Widget screen) {
     _searchFocus.unfocus();
+    // A result tapped before the overlay had landed.
+    _settleSearch();
+    if (_searchStage.settled.value) {
+      mainNavigatorKey.currentState!.push(MaterialPageRoute(builder: (_) => screen));
+      return;
+    }
+    _searchCovered.value = false;
     setState(() {
       _searchSuspended = true;
     });
@@ -520,6 +761,17 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
+  Widget _searchOverlay(int entry, bool materialYou) => ListenableBuilder(
+        key: ValueKey(('search_overlay', entry)),
+        listenable: Listenable.merge([_searchStage.settled, _searchEntry]),
+        builder: (context, _) {
+          if (_searchStage.settled.value || _searchEntry.value != entry) {
+            return const SizedBox.shrink();
+          }
+          return materialYou ? _m3Search() : _glassSearch();
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     // Rebuild ONLY when expansion state flips, not on every playback tick
@@ -527,9 +779,11 @@ class _MainScreenState extends State<MainScreen> {
     final isPanelOpen = context.select<MusicProvider, bool>(
       (p) => p.isPlayerExpanded,
     );
-    final hasMiniPlayer = context.select<MusicProvider, bool>(
-      (p) => p.currentTrack != null && !p.hideMiniPlayer,
-    );
+    final mini = MiniPlayerVisibility.instance
+      ..follow(context.read<MusicProvider>());
+    final hasMiniPlayer = context.select<MusicProvider, bool>(mini.shows);
+    final offersNowPlaying =
+        context.select<MusicProvider, bool>(mini.offersNowPlaying);
 
     // If mini player disappeared (queue cleared, track ended, or hidden),
     // ensure the bar expands back if it was minimized.
@@ -544,6 +798,12 @@ class _MainScreenState extends State<MainScreen> {
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
     final themeProvider = Provider.of<ThemeProvider>(context);
 
+    // The search cover belongs to the glass overlay; Material You's is not known
+    // to be opaque, so a cover left over from the glass one must go.
+    if (themeProvider.isMaterialYou) {
+      dropSearchCoverForMaterialYou(context, _searchCovered);
+    }
+
     // Tab switch requested from a pushed route (Explore tab bar).
     // Consumed post-frame so setState never runs during build.
     final requestedTab =
@@ -557,8 +817,9 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
 
-    final mainNav = mainNavigatorKey.currentState;
-    final canPopInner = ShellPageTracker.canPop.value || (mainNav != null && mainNav.canPop());
+    // The bar is search's while search is what one sees; the overlay stays,
+    // empty, while search is a page of the navigator.
+    final searchShown = _searchMode && !_searchAway;
     final showSearchOverlay = _searchMode && !_searchSuspended;
 
     return PopScope(
@@ -581,6 +842,11 @@ class _MainScreenState extends State<MainScreen> {
           isPanelOpen: isPanelOpen,
           playerCanPop: playerNav != null && playerNav.canPop(),
           detailCanPop: shellNav != null && shellNav.canPop(),
+          // Material You's search, still coming in, is over every page.
+          searchOnTop:
+              themeProvider.isMaterialYou && !_searchStage.settled.value
+                  ? !_searchSuspended
+                  : _searchStage.isOnTop,
           searchMode: _searchMode,
           tabIndex: _currentIndex,
         )) {
@@ -600,148 +866,39 @@ class _MainScreenState extends State<MainScreen> {
             unawaited(AppPlatform.leaveApp());
         }
       },
-      child: Scaffold(
+      child: themeProvider.isMaterialYou
+          ? _m3Shell(hasMiniPlayer, offersNowPlaying,
+              _pages(true, showSearchOverlay))
+          : Scaffold(
         extendBody: true,
         backgroundColor: Colors.transparent, // Ambient canvas shines through
         body: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             final music = context.read<MusicProvider>();
-            final hasMini = music.currentTrack != null && !music.hideMiniPlayer;
-            if (hasMini) {
+            if (mini.shows(music)) {
               _minimizeController.handleNotification(notification);
             }
             return false;
           },
-          child: Stack(
-            children: [
-              // z-0: ambient album-art canvas (visible where screens are
-              // transparent; opaque screens are migrated in P5).
-              const AmbientBackdrop(),
-              Navigator(
-                key: mainNavigatorKey,
-                // Sheets and dialogs shown from inside the shell open here,
-                // UNDER the nav bar and pill; this lets them step aside.
-                observers: [ModalRouteTracker.shell, ShellPageTracker.instance],
-                onGenerateRoute: (settings) {
-                  return MaterialPageRoute(
-                    settings: settings,
-                    builder: (_) => ValueListenableBuilder<({int index, bool searchMode})>(
-                      valueListenable: _tabState,
-                      builder: (context, state, _) {
-                        return FadeIndexedStack(
-                          index: state.index,
-                          children: [
-                            TickerMode(
-                              enabled: state.index == 0,
-                              child: const ThemedHomeScreen(),
-                            ),
-                            TickerMode(
-                              enabled: state.index == 1 && !state.searchMode,
-                              child: ThemedExploreScreen(
-                                isActive: state.index == 1 && !state.searchMode,
-                              ),
-                            ),
-                            TickerMode(
-                              enabled: state.index == 2,
-                              child: ThemedLibraryScreen(
-                                isActive: state.index == 2,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-              // Search overlay (in-place transition). The nav bar's search
-              // pill morphs into the input; the overlay shows only tabs +
-              // results.
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 260),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, 0.03),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                ),
-                child: showSearchOverlay
-                    ? Builder(
-                        key: const ValueKey('search_overlay'),
-                        builder: (_) => themeProvider.isMaterialYou
-                            ? ThemedSearchScreen(onPushDetail: _pushDetailFromSearch)
-                            : SearchScreen(
-                                key: const ValueKey('embedded_search'),
-                                embedded: true,
-                                externalController: _searchController,
-                                externalFocusNode: _searchFocus,
-                                onPushDetail: _pushDetailFromSearch,
-                              ),
-                      )
-                    : const SizedBox.shrink(key: ValueKey('search_gone')),
-              ),
-            ],
-          ),
+          child: _pages(false, showSearchOverlay),
         ),
         bottomNavigationBar: SafeArea(
           top: false,
           // The nav bar (and the pill it hosts) is painted over the shell's
           // navigator, so a sheet opened from a tab could never cover it.
           child: StepAsideForModals(
-          child: themeProvider.isMaterialYou
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: ThemedNavBar(
-                        currentIndex: _currentIndex,
-                        onTap: _onItemTapped,
-                        items: const [
-                          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), activeIcon: Icon(Icons.home_filled), label: 'Home'),
-                          BottomNavigationBarItem(icon: Icon(Icons.explore_outlined), activeIcon: Icon(Icons.explore_rounded), label: 'Explore'),
-                          BottomNavigationBarItem(icon: Icon(Icons.library_music_outlined), activeIcon: Icon(Icons.library_music_rounded), label: 'Library'),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    // Companion circle: search <-> home (Muzo morph).
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 260),
-                      switchInCurve: Curves.easeOutBack,
-                      transitionBuilder: (child, animation) => ScaleTransition(
-                        scale: animation,
-                        child: FadeTransition(opacity: animation, child: child),
-                      ),
-                      child: showSearchOverlay
-                          ? GlassCircleButton(
-                              key: const ValueKey('home_circle'),
-                              icon: Icons.home_outlined,
-                              onTap: () {
-                                _exitSearch();
-                                _onItemTapped(0);
-                              },
-                              semanticLabel: 'Close search',
-                            )
-                          : GlassCircleButton(
-                              key: const ValueKey('search_circle'),
-                              icon: Icons.search_rounded,
-                              onTap: _enterSearch,
-                              semanticLabel: 'Search',
-                            ),
-                    ),
-                  ],
-                )
-              : ThemedNavBar(
+          child: _barTap.watch(ThemedNavBar(
                   currentIndex: _currentIndex,
-                  onTap: _onItemTapped,
-                  searchMode: showSearchOverlay,
+                  onTap: _onTabTapped,
+                  searchMode: searchShown,
+                  searchLit: _searchMode && _searchAway,
                   minimizeController: hasMiniPlayer ? _minimizeController : null,
-                  onMinimizedTabTap: _minimizeController.expand,
+                  // Unfolds, and as a tap on the tab: with a page open
+                  // over it, only unfolds.
+                  onMinimizedTabTap: () {
+                    _minimizeController.expand();
+                    if (_nothingOverTab) _barTap.run(_backToTop);
+                  },
                   onExpandPlayer: () =>
                       Provider.of<MusicProvider>(context, listen: false)
                           .setPlayerExpanded(true),
@@ -770,10 +927,158 @@ class _MainScreenState extends State<MainScreen> {
                     BottomNavigationBarItem(icon: Icon(Icons.explore_outlined), activeIcon: Icon(Icons.explore_rounded), label: 'Explore'),
                     BottomNavigationBarItem(icon: Icon(Icons.library_music_outlined), activeIcon: Icon(Icons.library_music_rounded), label: 'Library'),
                   ],
-                ),
+                )),
           ),
         ),
       ),
     );
   }
+
+  /// The tabs and what opens over them. In Material You the shell below paints
+  /// the ground.
+  Widget _pages(bool materialYou, bool showSearchOverlay) => Stack(
+        children: [
+          // z-0: ambient album-art canvas (visible where screens are
+          // transparent; opaque screens are migrated in P5).
+          if (!materialYou) const AmbientBackdrop(),
+          Navigator(
+            key: mainNavigatorKey,
+            // Sheets and dialogs shown from inside the shell open here,
+            // UNDER the nav bar and pill; this lets them step aside.
+            observers: [ModalRouteTracker.shell, ShellPageTracker.instance, _searchStage],
+            onGenerateRoute: (settings) {
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => ValueListenableBuilder<({int index, bool searchMode})>(
+                  valueListenable: _tabState,
+                  builder: (context, state, _) {
+                    // Under the opaque search overlay once it has landed:
+                    // tickers muted, nothing painted, layout untouched.
+                    return CoveredGate(
+                      covered: _searchCovered,
+                      child: (materialYou
+                          ? ({required index, required children}) => M3TabStack(
+                              index: index,
+                              covered: state.searchMode,
+                              children: children)
+                          : FadeIndexedStack.new)(
+                        index: state.index,
+                        children: [
+                          TickerMode(
+                            enabled: state.index == 0,
+                            child:
+                                _scrolls[0].watch(const ThemedHomeScreen()),
+                          ),
+                          TickerMode(
+                            enabled: state.index == 1 && !state.searchMode,
+                            child: _scrolls[1].watch(ThemedExploreScreen(
+                              isActive: state.index == 1 && !state.searchMode,
+                            )),
+                          ),
+                          TickerMode(
+                            enabled: state.index == 2,
+                            child: _scrolls[2].watch(ThemedLibraryScreen(
+                              isActive: state.index == 2,
+                            )),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+          // Search overlay (in-place transition). The nav bar's search
+          // pill morphs into the input; the overlay shows only tabs +
+          // results.
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              if (materialYou && child.key != const ValueKey('search_gone')) {
+                return SearchRevealProbe(
+                  animation: animation,
+                  onRevealed: _onSearchRevealed,
+                  child: M3OverTabs(
+                    animation: animation,
+                    leavesForTabs: () => !_searchMode,
+                    child: child,
+                  ),
+                );
+              }
+              final transition = FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, 0.03),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+              );
+              if (child.key == const ValueKey('search_gone')) {
+                return transition;
+              }
+              return SearchRevealProbe(
+                animation: animation,
+                onRevealed: _onSearchRevealed,
+                child: transition,
+              );
+            },
+            child: showSearchOverlay
+                ? _searchOverlay(_searchEntry.value, materialYou)
+                : const SizedBox.shrink(key: ValueKey('search_gone')),
+          ),
+          // Content fades into black under the nav bar and pill, which are
+          // drawn over it (and refract what is left). Below a sheet, it
+          // steps aside with them.
+          if (!materialYou)
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: StepAsideForModals(child: BottomEdgeScrim()),
+            ),
+        ],
+      );
+
+  Widget _m3Shell(bool hasMiniPlayer, bool offersNowPlaying, Widget pages) =>
+      M3BottomStack(
+        resetOn: (_currentIndex, _searchMode, _retaps),
+        mini: hasMiniPlayer
+            ? const StepAsideForModals(
+                child: M3MiniOverBar(child: M3MiniBar()))
+            : null,
+        nav: M3ClearForDiscover(
+          child: StepAsideForModals(
+            child: M3NavBar(
+              selectedIndex: _currentIndex,
+              onSelected: _onTabTapped,
+              onSearch: _enterSearch,
+              searching: _searchMode,
+              nowPlaying: offersNowPlaying ? const M3NowPlayingButton() : null,
+              destinations: const [
+                M3NavDestination(
+                  icon: Icons.home_outlined,
+                  selectedIcon: Icons.home_rounded,
+                  label: 'Home',
+                ),
+                M3NavDestination(
+                  icon: Icons.explore_outlined,
+                  selectedIcon: Icons.explore_rounded,
+                  label: 'Explore',
+                ),
+                M3NavDestination(
+                  icon: Icons.library_music_outlined,
+                  selectedIcon: Icons.library_music_rounded,
+                  label: 'Library',
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: pages,
+      );
 }

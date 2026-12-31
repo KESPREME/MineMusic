@@ -12,6 +12,7 @@ import 'package:music_streaming_app/services/update/update_repository.dart';
 import 'package:music_streaming_app/services/update/update_service.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/utils/update_format.dart';
+import 'package:music_streaming_app/widgets/update/update_actions.dart';
 import 'package:music_streaming_app/widgets/update/update_coordinator.dart';
 import 'package:music_streaming_app/widgets/update/update_copy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -189,6 +190,11 @@ void main() {
     });
   });
 
+  test('a release with the installed name is told apart by its build', () {
+    expect(releaseLabel('1.1.0', 104, installed: '1.1.0'), '1.1.0 (104)');
+    expect(releaseLabel('1.2.0', 110, installed: '1.1.0'), '1.2.0');
+  });
+
   group('describeUpdate', () {
     const installed = AppInfo(versionName: '1.0.4', versionCode: 100);
     final now = DateTime.utc(2026, 10, 20, 12);
@@ -208,7 +214,7 @@ void main() {
 
     test('before any check it does not claim to be up to date', () {
       final c = d(const UpdateState());
-      expect(c.title, 'Software Update');
+      expect(c.title, 'Mine Music');
       expect(c.detail, 'Not checked yet');
     });
 
@@ -257,6 +263,33 @@ void main() {
       final p = d(UpdateState(status: UpdateStatus.needsPermission, release: release()));
       expect(p.action, UpdateAction.allow);
       expect(p.actionLabel, 'Open settings');
+    });
+
+    test('offline, no room and a refused file each get their own words', () {
+      UpdateCopy f(UpdateProblem p, UpdateStatus during) => d(UpdateState(
+          status: UpdateStatus.failed, failedDuring: during, problem: p, release: release(), error: 'Why.'));
+      final off = f(UpdateProblem.offline, UpdateStatus.checking);
+      expect(off.title, 'You\u2019re offline');
+      expect(off.action, UpdateAction.check);
+      expect(f(UpdateProblem.offline, UpdateStatus.downloading).actionLabel, 'Resume download');
+      expect(f(UpdateProblem.noSpace, UpdateStatus.downloading).title, 'Not enough storage');
+      final no = f(UpdateProblem.incompatible, UpdateStatus.installing);
+      expect(no.action, UpdateAction.openPage);
+      expect(no.subtitle, 'Why.');
+    });
+
+    test('a download waiting for the network says it continues by itself', () {
+      final c = d(UpdateState(
+          status: UpdateStatus.downloading, release: release(), reconnecting: true, progress: .4));
+      expect(c.title, 'Waiting for connection');
+      expect(c.detail, contains('continues by itself'));
+      expect(c.action, UpdateAction.cancel);
+    });
+
+    test('an up to date phone that could not look says why', () {
+      final c = d(UpdateState(status: UpdateStatus.upToDate, checkedAt: now, error: 'GitHub is busy.'));
+      expect(c.title, 'Mine Music is up to date');
+      expect(c.detail, 'GitHub is busy.');
     });
 
     test('each failure names the step that broke and the way to retry it', () {
@@ -346,7 +379,7 @@ void main() {
       expect(find.text('Ready to install'), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.text('Install'));
+        await tester.tap(find.widgetWithText(UpdateActionButton, 'Install'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump(const Duration(milliseconds: 300));
@@ -430,7 +463,7 @@ void main() {
   });
 
   group('UpdateCoordinator', () {
-    Future<void> pumpApp(WidgetTester tester, UpdateService svc) async {
+    Future<void> pumpApp(WidgetTester tester, UpdateService svc, {Widget? home}) async {
       await tester.pumpWidget(MaterialApp(
         navigatorKey: rootNavigatorKey,
         theme: GlassTheme.build(AccentColors.peach),
@@ -440,7 +473,7 @@ void main() {
           retryDelay: const Duration(milliseconds: 50),
           child: child!,
         ),
-        home: const Scaffold(body: Center(child: Text('home'))),
+        home: home ?? const Scaffold(body: Center(child: Text('home'))),
       ));
     }
 
@@ -499,6 +532,24 @@ void main() {
           builder: (_) => const Scaffold(body: Text('another screen'))));
       await letItRun(tester);
       expect(find.text('Update available'), findsNothing);
+    });
+
+    testWidgets('leaves a sheet on the shell navigator alone', (tester) async {
+      final (svc, _, _, _) = await boot(tester, offered: release());
+      await tester.runAsync(svc.check);
+      await pumpApp(tester, svc, home: Navigator(
+        key: mainNavigatorKey,
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('shell'))),
+      ));
+      unawaited(showModalBottomSheet<void>(
+        context: tester.element(find.text('shell')),
+        builder: (_) => const Text('song options'),
+      ));
+      await letItRun(tester);
+      expect(rootNavigatorKey.currentState!.canPop(), isFalse);
+      expect(find.text('song options'), findsOneWidget);
+      expect(svc.shouldPrompt, isTrue);
     });
 
     testWidgets('without an updater in the tree it is invisible', (tester) async {

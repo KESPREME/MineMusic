@@ -129,27 +129,33 @@ jobs:
       - name: Build the APKs
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
+        # No --no-pub here: resolving again is what writes the plugin list for a release.
+        # The one left by "flutter pub get" names test-only plugins, and does not compile.
         run: |
-          flutter build apk --release --no-pub --target-platform android-arm64 \
+          flutter build apk --release --target-platform android-arm64 \
             --build-name "${{ steps.plan.outputs.name }}" \
             --build-number "${{ steps.plan.outputs.build }}"
           cp build/app/outputs/flutter-apk/app-release.apk build/app-arm64.apk
-          flutter build apk --release --no-pub \
+          flutter build apk --release \
             --build-name "${{ steps.plan.outputs.name }}" \
             --build-number "${{ steps.plan.outputs.build }}"
 
       - name: Check the signature
         shell: bash
-        continue-on-error: true
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          "$tools/apksigner" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk \
-            | tee signature.txt
+          want=$(tr -d '[:space:]' < release/signing-certificate.sha256)
+          for apk in build/app-arm64.apk build/app/outputs/flutter-apk/app-release.apk; do
+            "$tools/apksigner" verify --print-certs "$apk" | tee signature.txt
+            got=$(grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]{64}' signature.txt | awk '{print $NF}')
+            if [ "$got" != "$want" ]; then
+              echo "::error title=Wrong signing key::$apk is signed with ${got:-nothing}, but installed copies only accept $want"
+              exit 1
+            fi
+          done
           {
             echo "### Signing certificate"
-            echo '```'
-            grep -E 'certificate SHA-256 digest' signature.txt | head -1
-            echo '```'
+            echo "SHA-256 \`$want\`"
             echo "Installed copies only accept updates signed with this same certificate."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -178,18 +184,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.plan.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Mine Music ${{ steps.plan.outputs.name }}
-          body_path: build/release/notes.md
-          prerelease: ${{ steps.plan.outputs.prerelease == 'true' }}
-          make_latest: ${{ steps.plan.outputs.prerelease == 'true' && 'false' || 'true' }}
-          fail_on_unmatched_files: true
-          files: |
-            build/release/MineMusic-*
-            build/release/update.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          NAME: ${{ steps.plan.outputs.name }}
+          BUILD: ${{ steps.plan.outputs.build }}
+          PRERELEASE: ${{ steps.plan.outputs.prerelease }}
+          SHA: ${{ github.sha }}
+        run: bash tool/release/publish.sh build/release
 
       - name: Keep the APK as a workflow artifact too
         uses: actions/upload-artifact@v4

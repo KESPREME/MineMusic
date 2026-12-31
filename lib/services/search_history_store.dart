@@ -19,10 +19,17 @@ import '../models/search_history_entry.dart';
 class SearchHistoryStore {
   static const String _key = 'recent_search_entries';
   static const String legacyKey = 'recent_searches';
+
+  /// Stored text that could not be read whole, kept before it is written over.
+  static const String copyKey = '${_key}_unreadable';
   static const int maxEntries = 10;
 
   final List<SearchHistoryEntry> _entries = [];
   List<SearchHistoryEntry> get entries => List.unmodifiable(_entries);
+
+  /// The stored list could not be read and there is nowhere to copy it: it is
+  /// left as it is, and what happens now is kept in memory only.
+  bool _keepStored = false;
 
   Future<void> load() async {
     try {
@@ -30,6 +37,12 @@ class SearchHistoryStore {
 
       final raw = prefs.getString(_key);
       if (raw != null && raw.isNotEmpty) {
+        if (!SearchHistoryEntry.readsWhole(raw)) {
+          // One copy: a second failure does not replace the first.
+          final copy = prefs.getString(copyKey);
+          _keepStored = copy != raw &&
+              (copy != null || !await prefs.setString(copyKey, raw));
+        }
         _entries
           ..clear()
           ..addAll(SearchHistoryEntry.decodeList(raw).take(maxEntries));
@@ -45,6 +58,7 @@ class SearchHistoryStore {
       if (migrated.isNotEmpty) await _persist();
     } catch (_) {
       // Corrupt storage -> start clean rather than crash the search tab.
+      _keepStored = true;
     }
   }
 
@@ -114,10 +128,17 @@ class SearchHistoryStore {
 
   Future<void> clear() async {
     _entries.clear();
+    // Asked to forget: that includes any copy.
+    _keepStored = false;
     await _persist();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(copyKey);
+    } catch (_) {}
   }
 
   Future<void> _persist() async {
+    if (_keepStored) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_key, SearchHistoryEntry.encodeList(_entries));

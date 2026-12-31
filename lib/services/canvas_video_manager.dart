@@ -56,8 +56,15 @@ class CanvasVideoManager with WidgetsBindingObserver {
 
   VideoPlayerController? _controller;
   String? _currentTrackId;
-  String? _resolvedUrl;
   bool _isInitializing = false;
+
+  /// Bumped by every new attach and every detach: an attach that resumes with
+  /// an older number has been replaced and must leave nothing behind.
+  int _generation = 0;
+
+  /// The last play state asked for. A clip still loading starts by this, not
+  /// by what was true when its load began.
+  bool _wantsPlaying = false;
 
   final ValueNotifier<VideoPlayerController?> controllerNotifier =
       ValueNotifier<VideoPlayerController?>(null);
@@ -82,7 +89,11 @@ class CanvasVideoManager with WidgetsBindingObserver {
     );
   }
 
+  @visibleForTesting
+  bool debugAllowInTests = false;
+
   bool get _isTesting =>
+      !debugAllowInTests &&
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
   /// Attaches a track to the canvas video pipeline.
@@ -92,6 +103,7 @@ class CanvasVideoManager with WidgetsBindingObserver {
       await detach();
       return;
     }
+    _wantsPlaying = isPlaying;
 
     if (_currentTrackId == track.id && _controller != null) {
       if (_controller!.value.isInitialized) {
@@ -108,8 +120,8 @@ class CanvasVideoManager with WidgetsBindingObserver {
     }
 
     _isInitializing = true;
+    final generation = ++_generation;
     _currentTrackId = track.id;
-    _resolvedUrl = null;
     isRenderedNotifier.value = false;
 
     // Detach previous controller safely
@@ -129,20 +141,16 @@ class CanvasVideoManager with WidgetsBindingObserver {
       return;
     }
 
+    VideoPlayerController? created;
     try {
       final resolved =
           await CanvasResolutionService.instance.resolveCanvas(track);
-      if (_currentTrackId != track.id) {
-        _isInitializing = false;
-        return;
-      }
+      if (generation != _generation) return;
 
       if (resolved == null || resolved.isEmpty) {
         isRenderedNotifier.value = false;
-        _isInitializing = false;
         return;
       }
-      _resolvedUrl = resolved;
 
       final isLocal = resolved.startsWith('/') ||
           resolved.startsWith('file://') ||
@@ -157,10 +165,7 @@ class CanvasVideoManager with WidgetsBindingObserver {
         );
       } else {
         final uri = Uri.tryParse(resolved);
-        if (uri == null) {
-          _isInitializing = false;
-          return;
-        }
+        if (uri == null) return;
         final ua = InnerTubeService.userAgentForStreamUrl(resolved);
         c = VideoPlayerController.networkUrl(
           uri,
@@ -169,36 +174,42 @@ class CanvasVideoManager with WidgetsBindingObserver {
         );
       }
 
+      created = c;
       await c.initialize();
-      if (_currentTrackId != track.id) {
-        try {
-          await c.dispose();
-        } catch (_) {}
-        _isInitializing = false;
-        return;
-      }
+      if (generation != _generation) return;
 
       await c.setVolume(0.0);
       await c.setLooping(true);
 
-      if (isPlaying) {
+      // Off screen (the resume on return starts it) or paused meanwhile.
+      if (_wantsPlaying && !_backgrounded) {
         await c.play();
       }
+      if (generation != _generation) return;
 
+      created = null;
       _controller = c;
       controllerNotifier.value = c;
       isRenderedNotifier.value = true;
     } catch (e) {
       debugPrint('CanvasVideoManager: video initialization failed: $e');
+      if (generation != _generation) return;
       isRenderedNotifier.value = false;
       controllerNotifier.value = null;
     } finally {
-      _isInitializing = false;
+      if (generation == _generation) _isInitializing = false;
+      // Never handed over: it failed, or another song took its place.
+      try {
+        await created?.dispose();
+      } catch (e) {
+        debugPrint('CanvasVideoManager: stale controller disposal error: $e');
+      }
     }
   }
 
   /// Synchronizes playback state (play/pause) without re-initializing.
   void setPlaying(bool isPlaying) {
+    _wantsPlaying = isPlaying;
     _syncPlayback(isPlaying);
   }
 
@@ -253,9 +264,9 @@ class CanvasVideoManager with WidgetsBindingObserver {
 
   /// Detaches and disposes the current controller.
   Future<void> detach() async {
+    _generation++;
     _isInitializing = false;
     _currentTrackId = null;
-    _resolvedUrl = null;
     isRenderedNotifier.value = false;
     final c = _controller;
     _controller = null;

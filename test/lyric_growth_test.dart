@@ -336,15 +336,8 @@ void main() {
     test('a line with none costs nothing', () {
       final words = [word('a', 0, 100), word('b', 200, 400)];
       expect(growingWordsOf(words), isEmpty);
-      expect(isGrowingAt(growingWordsOf(words), 300), isFalse);
     });
 
-    test('reports whether anything on the line is mid-flight', () {
-      final words = [word('golden', 0, 3000)];
-      final growing = growingWordsOf(words);
-      expect(isGrowingAt(growing, 1500), isTrue);
-      expect(isGrowingAt(growing, 10000), isFalse);
-    });
   });
 
   group('defensive', () {

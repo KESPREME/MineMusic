@@ -2,12 +2,14 @@
 //
 // Finds out what AutoMix needs to know about a song, once, and remembers it.
 //
-//   request(id) -> [already known?] -> [saved?] -> get the audio -> decode ->
-//   analyse (isolate) -> save -> tell the engine
+//   request(id) -> [already known?] -> [saved?] -> get the audio -> decode to a
+//   PCM file -> analyse it (isolate) -> save -> tell the engine
 //
 // ONE AT A TIME, at the pace of a background job: a decode is a few hundred ms
 // of CPU and an analysis another 200 ms, and nothing here is worth a dropped
-// frame in the animation the listener is looking at.
+// frame in the animation the listener is looking at. The decoded song is ~10 MB
+// of samples, and none of it passes through the UI isolate: the decoder writes
+// it to a file, and one background isolate reads, splits and measures it.
 //
 // WHAT IT WILL NOT DO, by default
 //   * spend mobile data - a song is a few MB, so over cellular it waits for the
@@ -22,6 +24,8 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -32,6 +36,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../thermal_service.dart';
 import 'audio_analyzer.dart';
 import 'track_analysis.dart';
 
@@ -63,6 +68,22 @@ typedef AnalysisLocator = Future<AnalysisSource?> Function(String trackId);
 /// levels are read from, and the side ((L-R)/2) the loudness meter needs.
 class DecodedAudio {
   const DecodedAudio(this.mid, [this.side]);
+
+  /// Splits interleaved left/right samples into mid and side. A trailing half
+  /// frame is dropped.
+  factory DecodedAudio.fromInterleavedStereo(Int16List st) {
+    final frames = st.length ~/ 2;
+    final mid = Int16List(frames);
+    final side = Int16List(frames);
+    for (var i = 0; i < frames; i++) {
+      final l = st[2 * i];
+      final r = st[2 * i + 1];
+      mid[i] = (l + r) >> 1;
+      side[i] = (l - r) >> 1;
+    }
+    return DecodedAudio(mid, side);
+  }
+
   final Int16List mid;
   final Int16List? side;
 }
@@ -74,6 +95,79 @@ typedef AnalysisDecoder = Future<DecodedAudio?> Function(String path, int rate);
 typedef AnalysisFetcher = Future<String?> Function(AnalysisSource source);
 
 typedef AnalysisRunner = Future<TrackAnalysis> Function(AnalysisInput input);
+
+/// Decodes [maxSeconds] of the file at [path] from [startMs] and measures that part, off the UI isolate;
+/// every time in the result is on the SONG's timeline (see [AnalysisInput.regionStartMs]). Null if the
+/// file cannot be decoded.
+typedef AnalysisRegionRunner = Future<TrackAnalysis?> Function(
+    String path, int rate, String trackId, int durationMs,
+    {required int startMs, required int maxSeconds});
+
+/// Decodes the file at [path] and measures it, off the UI isolate. Null if the
+/// file cannot be decoded. [durationMs] is the song's own, 0 when not known.
+typedef AnalysisFileRunner = Future<TrackAnalysis?> Function(
+    String path, int rate, String trackId, int durationMs);
+
+/// What the analyser is given for [audio]: the song's own duration when the
+/// player knows it, else the length of what was decoded.
+AnalysisInput _inputFor(DecodedAudio audio, String trackId, int durationMs,
+        [int regionStartMs = 0]) =>
+    AnalysisInput(
+      pcm: audio.mid,
+      side: audio.side,
+      trackId: trackId,
+      durationMs: durationMs > 0
+          ? durationMs
+          : audio.mid.length * 1000 ~/ AudioAnalyzer.sampleRate,
+      regionStartMs: regionStartMs,
+    );
+
+/// Measures the PCM the decoder wrote to [pcmPath]: interleaved little-endian
+/// 16-bit left/right at [AudioAnalyzer.sampleRate]. Null if it holds no audio.
+///
+/// Runs on a background isolate (see [AnalysisPlatform.analyzeFile]), so it is
+/// top-level and takes plain values only. It does not delete the file; whoever
+/// asked for the decode owns it.
+TrackAnalysis? analyzePcmFile(String pcmPath, String trackId, int durationMs,
+    [int regionStartMs = 0]) {
+  final bytes = File(pcmPath).readAsBytesSync();
+  // Every platform Flutter runs on is little-endian, so the bytes ARE the
+  // samples. A file read comes back in a buffer of its own, which an Int16List
+  // can sit on.
+  final st = Int16List.view(bytes.buffer, bytes.offsetInBytes, bytes.lengthInBytes ~/ 2);
+  final audio = DecodedAudio.fromInterleavedStereo(st);
+  if (audio.mid.isEmpty) return null;
+  return analyzeInput(_inputFor(audio, trackId, durationMs, regionStartMs));
+}
+
+/// What a fast first pass over part of a song may say about it. [tail]: the last part (the song as the
+/// OUTGOING one of a mix), else the head (as the INCOMING one). The fields a part cannot know are
+/// cleared: a head knows nothing of the song's end, and a tail nothing of its start. [fromMs, toMs) is
+/// the part. The row is marked [TrackAnalysis.srcRegion]; its loudness is approximate.
+TrackAnalysis regionRowOf(TrackAnalysis part, {required bool tail, required int fromMs, required int toMs}) =>
+    TrackAnalysis(
+      trackId: part.trackId,
+      durationMs: part.durationMs,
+      audibleStartMs: tail ? 0 : part.audibleStartMs,
+      mixInMs: tail ? 0 : part.mixInMs,
+      outroStartMs: tail ? part.outroStartMs : 0,
+      contentEndMs: tail ? part.contentEndMs : 0,
+      mixOutMs: tail ? part.mixOutMs : 0,
+      bpm: part.bpm,
+      beatConfidence: part.beatConfidence,
+      beatsMs: part.beatsMs,
+      downbeatsMs: part.downbeatsMs,
+      integratedLufs: part.integratedLufs,
+      levelsLufs: part.levelsLufs,
+      src: TrackAnalysis.srcRegion,
+      key: part.key,
+      keyConf: part.keyConf,
+      regionFromMs: fromMs,
+      regionToMs: toMs,
+      vocal: part.vocal,
+      vocalFromMs: part.vocalFromMs,
+      hardEnd: tail && part.hardEnd, // a head knows nothing of how the song ends
+    );
 
 /// Whether this device may spend mobile data on analysis right now.
 typedef NetworkPolicy = Future<bool> Function({required bool allowCellular});
@@ -168,34 +262,86 @@ class AnalysisPlatform {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  static Future<DecodedAudio?> decode(String path, int rate) async {
-    if (!supported) return null;
+  static bool _swept = false;
+
+  /// Where the working copies go. The first use in a run clears what a killed
+  /// one left behind: each is a whole song (or its samples), and nothing else
+  /// ever removes them.
+  static Future<Directory> _workDir() async {
+    final dir = await getTemporaryDirectory();
+    if (!_swept) {
+      _swept = true;
+      await sweepLeftovers(dir);
+    }
+    return dir;
+  }
+
+  @visibleForTesting
+  static Future<void> sweepLeftovers(Directory dir) async {
     try {
-      final bytes = await _channel.invokeMethod<Uint8List>('decode', {
+      final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final name = p.basename(e.path);
+        if (!name.startsWith('automix_')) continue;
+        if (!name.endsWith('.pcm') && !name.endsWith('.audio')) continue;
+        if ((await e.stat()).modified.isBefore(cutoff)) await _delete(e.path);
+      }
+    } catch (_) {}
+  }
+
+  /// Has the platform decode [path] to a PCM file in the temp directory, then
+  /// measures that file on a background isolate, and returns only the analysis.
+  /// The ~10 MB of samples never reach the UI isolate (and the channel carries
+  /// a byte count, not the song). Null if the file cannot be decoded.
+  static Future<TrackAnalysis?> analyzeFile(
+      String path, int rate, String trackId, int durationMs) async {
+    if (!supported) return null;
+    final dir = await _workDir();
+    final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
+    try {
+      final written = await _channel.invokeMethod<int>('decodeToFile', {
         'path': path,
         'rate': rate,
         'maxSeconds': AnalysisService.maxSongMs ~/ 1000,
         'channels': 2,
+        'out': pcm,
       });
-      if (bytes == null || bytes.lengthInBytes < 2) return null;
-      // Interleaved little-endian 16-bit left/right; every platform Flutter runs
-      // on is little-endian, so the bytes ARE the samples. The channel hands back
-      // a view that may start on an odd offset, which an Int16List cannot sit on,
-      // so take one copy to a fresh, aligned buffer.
-      final aligned = Uint8List.fromList(bytes);
-      final st = Int16List.view(aligned.buffer, 0, aligned.lengthInBytes ~/ 2);
-      final frames = st.length ~/ 2;
-      final mid = Int16List(frames);
-      final side = Int16List(frames);
-      for (var i = 0; i < frames; i++) {
-        final l = st[2 * i];
-        final r = st[2 * i + 1];
-        mid[i] = (l + r) >> 1;
-        side[i] = (l - r) >> 1;
-      }
-      return DecodedAudio(mid, side);    } on PlatformException catch (e) {
+      if (written == null || written < 2) return null;
+      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs));
+    } on PlatformException catch (e) {
       if (kDebugMode) debugPrint('AnalysisPlatform: decode failed: ${e.message}');
       return null;
+    } finally {
+      await _delete(pcm);
+    }
+  }
+
+  /// [analyzeFile] for PART of a song: [maxSeconds] of [path] from [startMs] (a whole second), measured with
+  /// every time on the song's own timeline. A file that holds only the first bytes of the song (a head)
+  /// ends where its bytes do.
+  static Future<TrackAnalysis?> analyzeRegion(
+      String path, int rate, String trackId, int durationMs,
+      {required int startMs, required int maxSeconds}) async {
+    if (!supported) return null;
+    final dir = await _workDir();
+    final pcm = p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.pcm');
+    try {
+      final written = await _channel.invokeMethod<int>('decodeToFile', {
+        'path': path,
+        'rate': rate,
+        'maxSeconds': maxSeconds,
+        'startMs': startMs,
+        'channels': 2,
+        'out': pcm,
+      });
+      if (written == null || written < 2) return null;
+      return await Isolate.run(() => analyzePcmFile(pcm, trackId, durationMs, startMs));
+    } on PlatformException catch (e) {
+      if (kDebugMode) debugPrint('AnalysisPlatform: region decode failed: ${e.message}');
+      return null;
+    } finally {
+      await _delete(pcm);
     }
   }
 
@@ -210,7 +356,7 @@ class AnalysisPlatform {
     final shareable = shared != null &&
         !File(shared).existsSync() &&
         !File('$shared.part').existsSync();
-    final dir = await getTemporaryDirectory();
+    final dir = await _workDir();
     final target = shareable
         ? '$shared.analysis'
         : p.join(dir.path, 'automix_${DateTime.now().microsecondsSinceEpoch}.audio');
@@ -284,21 +430,40 @@ class AnalysisService {
     required this.allowCellular,
     required this.onResult,
     AnalysisStore? store,
+    AnalysisFileRunner? analyzeFile,
+    AnalysisRegionRunner? analyzeRegion,
     AnalysisDecoder? decode,
     AnalysisFetcher? fetch,
     AnalysisRunner? run,
     NetworkPolicy? network,
     bool? supported,
+    ValueListenable<ThermalStatus>? thermal,
     DateTime Function()? now,
     this.cooldown = const Duration(minutes: 10),
     this.maxKnown = 200,
   })  : store = store ?? SqfliteAnalysisStore(),
-        _decode = decode ?? AnalysisPlatform.decode,
+        _thermal = thermal,
+        _analyze = analyzeFile ??
+            _inTwoStages(decode, run) ??
+            AnalysisPlatform.analyzeFile,
+        _analyzeRegion = analyzeRegion ?? AnalysisPlatform.analyzeRegion,
         _fetch = fetch ?? AnalysisPlatform.fetch,
-        _run = run ?? ((input) => compute(analyzeInput, input)),
         _network = network ?? AnalysisPlatform.networkAllowed,
         _supported = supported ?? AnalysisPlatform.supported,
         _now = now ?? DateTime.now;
+
+  /// Tests that fake the decoder and the isolate separately pass [decode] and
+  /// [run] together (and no [analyzeFile]); this joins them into the one stage
+  /// the service works with. Production passes neither.
+  static AnalysisFileRunner? _inTwoStages(
+      AnalysisDecoder? decode, AnalysisRunner? run) {
+    if (decode == null || run == null) return null;
+    return (path, rate, trackId, durationMs) async {
+      final audio = await decode(path, rate);
+      if (audio == null || audio.mid.isEmpty) return null;
+      return run(_inputFor(audio, trackId, durationMs));
+    };
+  }
 
   final AnalysisLocator locate;
   final bool Function() isEnabled;
@@ -308,11 +473,12 @@ class AnalysisService {
   final void Function() onResult;
 
   final AnalysisStore store;
-  final AnalysisDecoder _decode;
+  final AnalysisFileRunner _analyze;
+  final AnalysisRegionRunner _analyzeRegion;
   final AnalysisFetcher _fetch;
-  final AnalysisRunner _run;
   final NetworkPolicy _network;
   final bool _supported;
+  final ValueListenable<ThermalStatus>? _thermal;
   final DateTime Function() _now;
   final Duration cooldown;
   final int maxKnown;
@@ -326,6 +492,7 @@ class AnalysisService {
   final LinkedHashMap<String, TrackAnalysis> _known =
       LinkedHashMap<String, TrackAnalysis>();
   final Map<String, DateTime> _failed = <String, DateTime>{};
+
   final Queue<_Job> _queue = Queue<_Job>();
   final Set<String> _pending = <String>{};
   bool _running = false;
@@ -345,13 +512,71 @@ class AnalysisService {
   /// it on every tick.
   void request(String trackId, {int durationMs = 0}) {
     if (_disposed || !_supported || !isEnabled()) return;
-    if (lookup(trackId, durationMs) != null) return;
+    final known = lookup(trackId, durationMs);
+    if (known != null && !known.isRegion) return;
     if (_pending.contains(trackId)) return;
     final failedAt = _failed[trackId];
     if (failedAt != null && _now().difference(failedAt) < cooldown) return;
     _pending.add(trackId);
     _queue.add(_Job(trackId, durationMs));
     unawaited(_pump());
+  }
+
+  /// A fast first pass over part of a song (see [regionRowOf]): its [tail] (the last [regionTailMs], for the
+  /// song as the OUTGOING one of a mix) or its head (for the INCOMING one), read from [path]: a file that
+  /// holds that part of the song (the first bytes fetched with Range requests, or the song's cache file).
+  /// Only for a song with no full measurement; one is asked for as usual and replaces this row. One at a
+  /// time with the full jobs, and under the same rules (enabled, not THERMAL_STATUS_SEVERE).
+  void requestRegion(String trackId, {required String path, required bool tail, required int durationMs}) {
+    if (_disposed || !_supported || !isEnabled() || durationMs <= 0 || durationMs > maxSongMs) return;
+    final known = lookup(trackId, durationMs);
+    if (known != null && (!known.isRegion || (tail ? known.coversTail : known.coversHead))) return;
+    final key = '$trackId|${tail ? 'tail' : 'head'}';
+    if (!_regionPending.add(key)) return;
+    final failedAt = _failed[key];
+    if (failedAt != null && _now().difference(failedAt) < cooldown) {
+      _regionPending.remove(key);
+      return;
+    }
+    _queue.add(_Job(trackId, durationMs, region: _RegionJob(path, tail, key)));
+    unawaited(_pump());
+  }
+
+  /// The tail a region pass reads, and how much of a head.
+  static const int regionTailMs = 75000;
+  static const int regionHeadMs = 45000;
+  final Set<String> _regionPending = <String>{};
+
+  /// Songs analysed from a part of them in this session (for tests and diagnostics).
+  int regionAnalysed = 0;
+
+  Future<void> _workRegion(_Job job) async {
+    final region = job.region!;
+    try {
+      if (!isEnabled() || _disposed) return;
+      final have = lookup(job.id, job.durationMs);
+      if (have != null && (!have.isRegion || (region.tail ? have.coversTail : have.coversHead))) return;
+      if (_thermal == null) await ThermalService.instance.refresh();
+      if ((_thermal ?? ThermalService.instance.status).value.isSevere) return;
+
+      final startMs = region.tail ? ((job.durationMs - regionTailMs).clamp(0, job.durationMs) ~/ 1000) * 1000 : 0;
+      final spanMs = region.tail ? job.durationMs - startMs : math.min(regionHeadMs, job.durationMs);
+      final part = await _analyzeRegion(region.path, AudioAnalyzer.sampleRate, job.id, job.durationMs,
+          startMs: startMs, maxSeconds: (spanMs + 999) ~/ 1000);
+      if (part == null) return _fail(region.key, 'undecodable region');
+      if (_disposed) return;
+      // A full measurement may have landed meanwhile: it stands.
+      final now = lookup(job.id, job.durationMs);
+      if (now != null && !now.isRegion) return;
+      final row = regionRowOf(part, tail: region.tail, fromMs: startMs, toMs: startMs + spanMs);
+      regionAnalysed++;
+      _failed.remove(region.key);
+      _remember(row);
+      await store.write(row);
+      onResult();
+    } finally {
+      _regionPending.remove(region.key);
+    }
   }
 
   Future<void> _pump() async {
@@ -365,7 +590,7 @@ class AnalysisService {
         } catch (e) {
           _fail(job.id, 'unexpected: $e');
         } finally {
-          _pending.remove(job.id);
+          if (job.region == null) _pending.remove(job.id);
         }
       }
     } finally {
@@ -374,17 +599,39 @@ class AnalysisService {
   }
 
   Future<void> _work(_Job job) async {
+    if (job.region != null) return _workRegion(job);
     if (!isEnabled()) return; // switched off while it waited
 
-    // Saved from an earlier session.
-    final saved = await store.read(job.id);
-    if (saved != null && saved.isUsable && saved.matchesDuration(job.durationMs)) {
-      _remember(saved);
-      onResult();
-      return;
+    // What is already known of this song stays in use while a better measurement is made.
+    var have = lookup(job.id, job.durationMs);
+    if (have == null) {
+      // Saved from an earlier session.
+      final saved = await store.read(job.id);
+      if (saved != null && saved.isUsable && saved.matchesDuration(job.durationMs)) {
+        _remember(saved);
+        onResult();
+        have = saved;
+      }
     }
+    // A region row is a stand-in for a measurement that has not been made: the full one is made as if there
+    // were none, and replaces it.
+    if (have != null && have.isRegion) have = null;
+    if (have != null) return;
 
     if (job.durationMs > maxSongMs) return _fail(job.id, 'too long to be a song');
+
+    // A phone at THERMAL_STATUS_SEVERE is missing the vsync of every frame, and
+    // the decode and the measurement below are what keep it there. Nothing
+    // waits for them, so a job that has not started leaves the song unmeasured:
+    // the engine plans a plain crossfade, exactly as when analysis is
+    // unavailable, and asks again on its next tick. A refusal is not a failure,
+    // so there is no cooldown. An analysis already past this point finishes.
+    //
+    // The OS listener goes with the activity while this engine lives on, so a
+    // "severe" heard before the UI was swiped away can be stale: read it fresh
+    // (one channel call per analysis). Not when a status was injected.
+    if (_thermal == null) await ThermalService.instance.refresh();
+    if ((_thermal ?? ThermalService.instance.status).value.isSevere) return;
 
     final source = await locate(job.id);
     if (source == null) return; // not known right now; the engine will ask again
@@ -406,18 +653,8 @@ class AnalysisService {
       }
       if (path == null) return _fail(job.id, 'no audio');
 
-      final audio = await _decode(path, AudioAnalyzer.sampleRate);
-      if (audio == null || audio.mid.isEmpty) {
-        return _fail(job.id, 'undecodable');
-      }
-
-      final decodedMs = audio.mid.length * 1000 ~/ AudioAnalyzer.sampleRate;
-      final analysis = await _run(AnalysisInput(
-        pcm: audio.mid,
-        side: audio.side,
-        trackId: job.id,
-        durationMs: job.durationMs > 0 ? job.durationMs : decodedMs,
-      ));
+      final analysis = await _analyze(path, AudioAnalyzer.sampleRate, job.id, job.durationMs);
+      if (analysis == null) return _fail(job.id, 'undecodable');
       if (_disposed) return;
       analysed++;
       _failed.remove(job.id);
@@ -449,7 +686,15 @@ class AnalysisService {
 }
 
 class _Job {
-  const _Job(this.id, this.durationMs);
+  const _Job(this.id, this.durationMs, {this.region});
   final String id;
   final int durationMs;
+  final _RegionJob? region;
+}
+
+class _RegionJob {
+  const _RegionJob(this.path, this.tail, this.key);
+  final String path;
+  final bool tail;
+  final String key;
 }

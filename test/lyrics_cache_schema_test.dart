@@ -5,11 +5,18 @@ import 'package:music_streaming_app/services/lyrics/lyrics_cache_db.dart';
 
 /// A database that understands just the statements the schema code issues.
 class _FakeDb implements LyricsSchemaDb {
-  _FakeDb({Set<String> columns = const {}, this.rows = 0})
-      : columns = {...columns};
+  _FakeDb({
+    Set<String> columns = const {},
+    int rows = 0,
+    List<String>? providers,
+  })  : columns = {...columns},
+        providers = providers ?? List.filled(rows, 'lrclib', growable: true);
 
   final Set<String> columns;
-  int rows;
+
+  /// One entry per row: who the row says answered.
+  List<String> providers;
+  int get rows => providers.length;
   final List<String> executed = [];
 
   @override
@@ -21,8 +28,13 @@ class _FakeDb implements LyricsSchemaDb {
       }
     } else if (sql.contains('ADD COLUMN timings')) {
       columns.add('timings');
-    } else if (sql.startsWith('DELETE FROM')) {
-      rows = 0;
+    } else if (sql == 'DELETE FROM lyrics') {
+      providers = [];
+    } else if (sql.startsWith('DELETE FROM lyrics WHERE provider IN')) {
+      providers = [
+        for (final p in providers)
+          if (!sql.contains("'$p'")) p,
+      ];
     }
   }
 
@@ -74,7 +86,26 @@ void main() {
       expect(db.rows, 40);
     });
 
-    test('the version is 3', () => expect(LyricsCacheSchema.version, 3));
+    test('rows from the removed sources are dropped, the others kept', () async {
+      final db = _FakeDb(columns: {'timings'}, providers: [
+        'musixmatch',
+        'lrcRed',
+        'paxSenix',
+        'paxSenixSpotify',
+        'lrclib',
+        'paxSenixMusixmatch',
+      ]);
+      await LyricsCacheSchema.upgrade(db, 3, LyricsCacheSchema.version);
+      expect(db.providers, ['lrcRed', 'lrclib']);
+    });
+
+    test('words KuGou may have given for another song are dropped', () async {
+      final db = _FakeDb(columns: {'timings'}, providers: ['lrcRed', 'kugou']);
+      await LyricsCacheSchema.upgrade(db, 4, LyricsCacheSchema.version);
+      expect(db.providers, ['lrcRed']);
+    });
+
+    test('the version is 5', () => expect(LyricsCacheSchema.version, 5));
   });
 
   group('shell back', () {
@@ -83,6 +114,7 @@ void main() {
       bool playerCanPop = false,
       bool detail = false,
       bool search = false,
+      bool onTop = false,
       int tab = 0,
     }) =>
         resolveShellBack(
@@ -90,6 +122,7 @@ void main() {
           playerCanPop: playerCanPop,
           detailCanPop: detail,
           searchMode: search,
+          searchOnTop: onTop,
           tabIndex: tab,
         );
 
@@ -109,6 +142,12 @@ void main() {
       expect(resolve(search: true, tab: 2), ShellBackAction.exitSearch);
       expect(resolve(tab: 2), ShellBackAction.goHome);
       expect(resolve(), ShellBackAction.none);
+    });
+
+    test('search opened over a page closes before that page', () {
+      expect(resolve(detail: true, search: true, onTop: true),
+          ShellBackAction.exitSearch);
+      expect(resolve(detail: true, onTop: true), ShellBackAction.popDetail);
     });
 
     test('a player route does not matter once the player is closed', () {

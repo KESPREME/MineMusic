@@ -3,11 +3,11 @@ import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../models/track.dart';
 import 'glass_options_sheet.dart';
-import 'material_you_options_sheet.dart';
+import '../m3/sheets/m3_song_sheets.dart';
 import 'song_sheet_plan.dart';
 
 /// Theme-aware options sheet wrapper
-/// Conditionally renders GlassOptionsSheet or MaterialYouOptionsSheet based on theme
+/// Conditionally renders GlassOptionsSheet or the Material 3 song sheet
 class ThemedOptionsSheet extends StatelessWidget {
   final Track track;
   final String? playlistId;
@@ -15,7 +15,7 @@ class ThemedOptionsSheet extends StatelessWidget {
   final bool isRecentlyPlayedContext;
 
   /// Where the sheet was opened from; the glass sheet shows only the rows that
-  /// make sense there (song_sheet_plan.dart). Material You ignores it.
+  /// make sense there (song_sheet_plan.dart).
   final SongSheetOrigin origin;
 
   const ThemedOptionsSheet({
@@ -34,7 +34,7 @@ class ThemedOptionsSheet extends StatelessWidget {
     String? playlistId,
     bool isInQueueContext = false,
     bool isRecentlyPlayedContext = false,
-    VoidCallback? onDislike, // glass sheet only; MY variant frozen
+    VoidCallback? onDislike,
     SongSheetOrigin origin = SongSheetOrigin.auto,
   }) async {
     final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
@@ -50,12 +50,14 @@ class ThemedOptionsSheet extends StatelessWidget {
         origin: origin,
       );
     } else {
-      await MaterialYouOptionsSheet.show(
+      await showM3SongSheet(
         context,
         track: track,
         playlistId: playlistId,
-        isInQueueContext: isInQueueContext,
-        isRecentlyPlayedContext: isRecentlyPlayedContext,
+        inQueue: isInQueueContext,
+        recentlyPlayed: isRecentlyPlayedContext,
+        origin: origin,
+        onDislike: onDislike,
       );
     }
   }
@@ -73,11 +75,12 @@ class ThemedOptionsSheet extends StatelessWidget {
             origin: origin,
           );
         } else {
-          return MaterialYouOptionsSheet(
+          return M3SongMenu(
             track: track,
             playlistId: playlistId,
-            isInQueueContext: isInQueueContext,
-            isRecentlyPlayedContext: isRecentlyPlayedContext,
+            inQueue: isInQueueContext,
+            recentlyPlayed: isRecentlyPlayedContext,
+            origin: origin,
           );
         }
       },

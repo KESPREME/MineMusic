@@ -19,13 +19,17 @@ class TransitionDiagram extends StatefulWidget {
     required this.seconds,
     required this.style,
     required this.enabled,
-    this.height = 132,
+    this.height = 150,
   });
 
   final int seconds;
   final TransitionStyle style;
   final bool enabled;
   final double height;
+
+  /// AutoMix finds its own length for every pair, so its picture shows one
+  /// typical overlap and never a number.
+  static const int automixSeconds = 9;
 
   @override
   State<TransitionDiagram> createState() => _TransitionDiagramState();
@@ -66,16 +70,17 @@ class _TransitionDiagramState extends State<TransitionDiagram>
     final reduce = MediaQuery.of(context).disableAnimations;
     if (reduce && _sweep.isAnimating) _sweep.stop();
     return Semantics(
-      label: widget.enabled
-          ? 'Preview: a ${widget.seconds} second ${widget.style == TransitionStyle.automix ? 'AutoMix' : 'crossfade'} between two songs'
-          : 'Preview: song transitions are off',
+      label: !widget.enabled
+          ? 'Preview: song transitions are off'
+          : widget.style == TransitionStyle.automix
+              ? 'Preview: AutoMix between two songs'
+              : 'Preview: a ${widget.seconds} second crossfade between two songs',
       child: RepaintBoundary(
         child: Container(
           height: widget.height,
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
           ),
           clipBehavior: Clip.antiAlias,
           child: Stack(
@@ -84,7 +89,9 @@ class _TransitionDiagramState extends State<TransitionDiagram>
                 child: CustomPaint(
                   painter: _DiagramPainter(
                     sweep: _sweep,
-                    seconds: widget.seconds,
+                    seconds: widget.style == TransitionStyle.automix
+                        ? TransitionDiagram.automixSeconds
+                        : widget.seconds,
                     automix: widget.style == TransitionStyle.automix,
                     enabled: widget.enabled,
                     accent: accent,
@@ -94,13 +101,13 @@ class _TransitionDiagramState extends State<TransitionDiagram>
               Positioned(
                 left: 14,
                 top: 10,
-                child: _Label(widget.enabled ? 'SONG A' : 'SONG A  →  SONG B'),
+                child: _Label(widget.enabled ? 'Song A' : 'Song A, then song B'),
               ),
               if (widget.enabled)
                 const Positioned(
                   right: 14,
-                  bottom: 10,
-                  child: _Label('SONG B'),
+                  bottom: 8,
+                  child: _Label('Song B'),
                 ),
             ],
           ),
@@ -118,10 +125,9 @@ class _Label extends StatelessWidget {
   Widget build(BuildContext context) => Text(
         text,
         style: AppFont.style(
-          color: Colors.white38,
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.2,
+          color: Colors.white60,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
         ),
       );
 }
@@ -149,9 +155,10 @@ class _DiagramPainter extends CustomPainter {
     final padX = 14.0;
     final left = padX;
     final width = size.width - padX * 2;
-    final laneH = (size.height - 52) / 2;
-    final topLane = Rect.fromLTWH(left, 28, width, laneH);
-    final bottomLane = Rect.fromLTWH(left, 28 + laneH + 10, width, laneH);
+    // The lanes stop short of the labels in the two corners.
+    final laneH = (size.height - 66) / 2;
+    final topLane = Rect.fromLTWH(left, 30, width, laneH);
+    final bottomLane = Rect.fromLTWH(left, 30 + laneH + 8, width, laneH);
 
     final pxPerSec = width / spanSeconds;
     final mid = width / 2;
@@ -204,7 +211,7 @@ class _DiagramPainter extends CustomPainter {
 
     // The overlap, held in an accent veil.
     final veil = Rect.fromLTRB(
-        left + overlapStart, 22, left + overlapEnd, size.height - 16);
+        left + overlapStart, 24, left + overlapEnd, size.height - 22);
     canvas.drawRRect(
       RRect.fromRectAndRadius(veil, const Radius.circular(10)),
       Paint()..color = accent.withValues(alpha: 0.10),
@@ -257,8 +264,8 @@ class _DiagramPainter extends CustomPainter {
     // The playhead.
     final x = left + head;
     canvas.drawLine(
-      Offset(x, 20),
-      Offset(x, size.height - 14),
+      Offset(x, 22),
+      Offset(x, size.height - 20),
       Paint()
         ..strokeWidth = 1.5
         ..color = Colors.white.withValues(alpha: 0.65),

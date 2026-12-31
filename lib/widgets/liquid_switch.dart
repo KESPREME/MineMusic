@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Liquid-glass toggle. Track is a frosted pill; when ON an ink-drop
-/// radial accent bloom diffuses from the thumb side. Thumb is a white
-/// glass circle that slides with a spring.
+import '../design/tokens/motion.dart';
+
+/// Liquid-glass toggle. Off, a neutral pane with a white thumb. On, the track
+/// is the accent itself, lit softly from above, and the thumb is dark or white,
+/// whichever reads on it. It glides to its side and stops on it (a state change
+/// never overshoots, invariant 16).
 ///
 /// Touch: the thumb stretches along the track while the finger is down (the
 /// way an iOS switch does) and springs back past its rest width on release, so
@@ -21,6 +24,14 @@ class LiquidSwitch extends StatefulWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
   final bool enabled;
+
+  /// The ink that reads on [accent]: whichever of near-black and white has
+  /// the higher contrast with it. (White wins only on deep colours: a pastel
+  /// that looks "medium" still takes dark ink far better.)
+  static Color inkOn(Color accent) {
+    final light = accent.computeLuminance() + 0.05;
+    return light * light > 1.05 * 0.05 ? const Color(0xFF17151C) : Colors.white;
+  }
 
   static const double _trackHeight = 32;
   static const double _trackBorder = 0.8;
@@ -55,6 +66,10 @@ class _LiquidSwitchState extends State<LiquidSwitch> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final stretched = _held && widget.enabled && !still;
+    final thumbOn = LiquidSwitch.inkOn(accent);
+    final off = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.06);
 
     return GestureDetector(
       onTap: widget.enabled
@@ -75,47 +90,29 @@ class _LiquidSwitchState extends State<LiquidSwitch> {
         height: LiquidSwitch._trackHeight,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          // Ink bloom when ON
-          gradient: value
-              ? RadialGradient(
-                  center: const Alignment(0.55, 0),
-                  radius: 1.4,
-                  colors: [
-                    accent.withValues(alpha: isDark ? 0.32 : 0.22),
-                    accent.withValues(alpha: 0.10),
-                    Colors.white.withValues(alpha: isDark ? 0.06 : 0.08),
-                  ],
-                  stops: const [0.0, 0.55, 1.0],
-                )
-              : null,
-          color: value
-              ? null
-              : (isDark
-                  ? Colors.white.withValues(alpha: 0.10)
-                  : Colors.black.withValues(alpha: 0.06)),
+          // Light from above, on the accent or on the neutral pane.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: value
+                ? [Color.lerp(accent, Colors.white, 0.28)!, accent]
+                : [off, off],
+            stops: const [0.0, 0.6],
+          ),
           border: Border.all(
             color: value
-                ? accent.withValues(alpha: 0.35)
+                ? Colors.white.withValues(alpha: 0.22)
                 : (isDark
                     ? Colors.white.withValues(alpha: 0.14)
                     : Colors.black.withValues(alpha: 0.10)),
             width: LiquidSwitch._trackBorder,
           ),
-          boxShadow: value
-              ? [
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.20),
-                    blurRadius: 12,
-                    spreadRadius: 0,
-                  ),
-                ]
-              : null,
         ),
         child: Stack(
           children: [
             AnimatedAlign(
               duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutBack,
+              curve: Motion.standard,
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: AnimatedContainer(
                 // Out quickly on touch, back with a hair of overshoot: the same
@@ -127,17 +124,11 @@ class _LiquidSwitchState extends State<LiquidSwitch> {
                 height: LiquidSwitch.restThumb,
                 decoration: BoxDecoration(
                   color: value
-                      ? Colors.white
+                      ? thumbOn
                       : (isDark ? Colors.white.withValues(alpha: 0.9) : Colors.white),
                   // A circle at rest; a stadium while it stretches. The radius is
                   // fixed rather than switching shape so the widening animates.
                   borderRadius: BorderRadius.circular(LiquidSwitch.restThumb / 2),
-                  border: Border.all(
-                    color: value
-                        ? accent.withValues(alpha: 0.25)
-                        : Colors.transparent,
-                    width: 1,
-                  ),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.15),

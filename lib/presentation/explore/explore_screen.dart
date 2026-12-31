@@ -27,6 +27,7 @@ import 'explore_feed_card.dart';
 import 'explore_tokens.dart';
 import 'explore_top_pill.dart';
 import 'explore_wheel_physics.dart';
+import '../../widgets/baked_shadow.dart';
 
 /// Immersive Explore Stream: vertical swipe discovery with autoplay on
 /// page settle, artwork-driven ambient theming and a ranked session
@@ -253,7 +254,7 @@ ExploreController bootstrapExploreController(BuildContext context,
         recentlyPlayed: provider.recentlyPlayed,
         regionalChart: [...charts, ...homeShelves],
         globalChart: officialChartTracks,
-        newReleases: releases,
+        newReleases: releases.where((t) => t.id.length == 11).toList(),
       );
     },
     play: (track, upcoming) => provider.playTrack(track,
@@ -824,7 +825,7 @@ class _ExploreHeader extends StatelessWidget {
                 child: const SizedBox.shrink(),
               ),
             ),
-            const Text(
+            const BakedShadowText(
               'Explore',
               style: TextStyle(
                 fontSize: 34,
@@ -862,7 +863,7 @@ class _ExploreHeader extends StatelessWidget {
                   width: 44,
                   height: 44,
                   child: Center(
-                    child: Icon(
+                    child: BakedShadowIcon(
                       Icons.more_horiz_rounded,
                       size: 26,
                       color: Colors.white,
