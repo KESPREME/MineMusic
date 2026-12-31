@@ -3439,13 +3439,18 @@ class InnerTubeService {
           found.where(const MusicQualityFilter(requireCover: false).accepts).toList();
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final tracks = songs(_parseHomeResults(data, limit));
+      // Every row is read and filtered before counting, or a teaser near the
+      // top would cost a song.
+      const all = 1000;
+      final tracks =
+          songs(_parseHomeResults(data, all)).take(limit).toList();
       if (tracks.isNotEmpty) return tracks;
       // Charts sometimes serve music-video/playlist shelves first (all
       // VL/UC ids → skipped by _parseHomeResults). Walk every shelf and
       // keep real songs (11-char videoId) from anywhere in the payload
       // before giving up — "Trending" must not silently be empty.
-      final loose = songs(_songsFromAllShelves(data, limit));
+      final loose =
+          songs(_songsFromAllShelves(data, all)).take(limit).toList();
       if (loose.isNotEmpty) return loose;
       // Or it lists no song at all, only its charts as playlists. The first
       // is the country's own.
