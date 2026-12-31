@@ -169,10 +169,8 @@ class _M3SearchPageState extends State<M3SearchPage> {
     _focus.unfocus();
     final push = widget.onPushDetail;
     if (push != null) return push(screen);
-    final nav = mainNavigatorKey.currentState ??
-        rootNavigatorKey.currentState ??
-        Navigator.of(context);
-    nav.push(MaterialPageRoute<void>(builder: (_) => screen));
+    // A page of its own, opened by a link: what it leads to goes on top of it.
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
   /// Closes the keyboard first, then search.

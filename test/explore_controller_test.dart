@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/explore/explore_controller.dart';
@@ -83,6 +85,52 @@ void main() {
       expect(h.played.map((t) => t.id), ['aaa11111111']);
       await c.settle(1);
       expect(h.played.map((t) => t.id), ['aaa11111111', 'bbb11111111']);
+    });
+
+    test('refreshed twice, the late answer to the first is dropped', () async {
+      final asked = <Completer<ExploreSources>>[];
+      final played = <String>[];
+      final c = ExploreController(
+        engine: ExploreEngine(),
+        fetchSources: (anchor) {
+          if (asked.length == 2) return Future.value(const ExploreSources());
+          asked.add(Completer());
+          return asked.last.future;
+        },
+        play: (track, upcoming) async => played.add(track.id),
+        profileProvider: () => TasteProfile.build(events: const []),
+        recordSwipeOutcome: (_, {required wasAccepted}) {},
+        isCurrentTrack: (_) => false,
+        onAutoplayChanged: (_) {},
+      );
+      final first = c.refresh();
+      final second = c.refresh();
+      asked[1].complete(ExploreSources(regionalChart: [_t('new11111111')]));
+      await second;
+      asked[0].complete(ExploreSources(regionalChart: [_t('old11111111')]));
+      await first;
+      expect([for (final i in c.session!.items) i.track.id], ['new11111111']);
+      expect(c.isLoading, isFalse);
+      expect(played, ['new11111111']);
+    });
+
+    test('closed while loading, it stays quiet', () async {
+      final answer = Completer<ExploreSources>();
+      final played = <String>[];
+      final c = ExploreController(
+        engine: ExploreEngine(),
+        fetchSources: (anchor) => answer.future,
+        play: (track, upcoming) async => played.add(track.id),
+        profileProvider: () => TasteProfile.build(events: const []),
+        recordSwipeOutcome: (_, {required wasAccepted}) {},
+        isCurrentTrack: (_) => false,
+        onAutoplayChanged: (_) {},
+      );
+      final start = c.start();
+      c.dispose();
+      answer.complete(ExploreSources(regionalChart: [_t('old11111111')]));
+      await start;
+      expect(played, isEmpty);
     });
 
     test('same-index settle is a no-op (no restart)', () async {

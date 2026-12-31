@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/core/navigation/root_navigator.dart';
+import 'package:music_streaming_app/m3/components/m3_empty.dart';
 import 'package:music_streaming_app/m3/components/m3_search_field.dart';
 import 'package:music_streaming_app/m3/pages/library/m3_downloads_page.dart';
 import 'package:music_streaming_app/m3/pages/library/m3_import_page.dart';
@@ -75,6 +77,9 @@ class _Music extends MusicProvider {
 
   @override
   List<Track> get searchedTracks => results;
+  List<Track> albums = [];
+  @override
+  List<Track> get albumSearchResults => albums;
   @override
   SearchPhase get searchPhase => phase;
   @override
@@ -150,6 +155,7 @@ void main() {
     Size size = const Size(360, 640),
     double textScale = 1,
     bool rtl = false,
+    bool settled = true,
   }) async {
     tester.view
       ..physicalSize = size
@@ -173,7 +179,7 @@ void main() {
         home: page,
       ),
     ));
-    await settle(tester);
+    if (settled) await settle(tester);
   }
 
   testWidgets('library: tabs, grid and list keep every playlist',
@@ -315,6 +321,52 @@ void main() {
     await settle(tester);
     expect(music.log, contains('search albums song'));
     expect(find.text('No albums found'), findsOneWidget);
+  });
+
+  testWidgets('search: until the recents are read, nothing says there are none',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'recent_searches': ['one', 'two'],
+    });
+    final seen = <bool>[];
+    await pump(tester, const M3SearchPage(), settled: false);
+    for (var i = 0; i < 20; i++) {
+      seen.add(find.byType(M3Empty).evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(seen, everyElement(isFalse));
+    expect(find.text('one'), findsOneWidget);
+    await settle(tester);
+  });
+
+  testWidgets('search opened by a link: what it leads to goes on top of it',
+      (tester) async {
+    music.albums = [_song('MPREb_x', 'Found')];
+    addTearDown(() => music.albums = []);
+    await pump(
+      tester,
+      Navigator(
+        key: mainNavigatorKey,
+        onGenerateRoute: (_) =>
+            MaterialPageRoute<void>(builder: (_) => const Text('shell')),
+      ),
+      size: const Size(400, 900),
+    );
+    final root =
+        Navigator.of(tester.element(find.text('shell')), rootNavigator: true);
+    unawaited(root.push(
+        MaterialPageRoute<void>(builder: (_) => const M3SearchPage())));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'found');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('Albums'));
+    await settle(tester);
+    await tester.tap(find.text('Found').first);
+    await settle(tester);
+    expect(mainNavigatorKey.currentState!.canPop(), isFalse);
+    expect(find.byType(M3SearchPage), findsNothing);
+    root.popUntil((r) => r.isFirst);
+    await settle(tester);
   });
 
   testWidgets('search: recents can be removed and cleared', (tester) async {

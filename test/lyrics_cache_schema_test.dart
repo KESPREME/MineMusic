@@ -114,6 +114,7 @@ void main() {
       bool playerCanPop = false,
       bool detail = false,
       bool search = false,
+      bool onTop = false,
       int tab = 0,
     }) =>
         resolveShellBack(
@@ -121,6 +122,7 @@ void main() {
           playerCanPop: playerCanPop,
           detailCanPop: detail,
           searchMode: search,
+          searchOnTop: onTop,
           tabIndex: tab,
         );
 
@@ -140,6 +142,12 @@ void main() {
       expect(resolve(search: true, tab: 2), ShellBackAction.exitSearch);
       expect(resolve(tab: 2), ShellBackAction.goHome);
       expect(resolve(), ShellBackAction.none);
+    });
+
+    test('search opened over a page closes before that page', () {
+      expect(resolve(detail: true, search: true, onTop: true),
+          ShellBackAction.exitSearch);
+      expect(resolve(detail: true, onTop: true), ShellBackAction.popDetail);
     });
 
     test('a player route does not matter once the player is closed', () {

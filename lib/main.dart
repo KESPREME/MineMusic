@@ -771,10 +771,12 @@ class _MainScreenState extends State<MainScreen> {
         switch (resolveShellBack(
           isPanelOpen: isPanelOpen,
           playerCanPop: playerNav != null && playerNav.canPop(),
-          // The search page is left by closing search, not by popping it.
-          detailCanPop: shellNav != null &&
-              shellNav.canPop() &&
-              !(_searchMode && _searchStage.isOnTop),
+          detailCanPop: shellNav != null && shellNav.canPop(),
+          // Material You's search is never one of the navigator's pages: unless
+          // a result covers it, it is on top.
+          searchOnTop: themeProvider.isMaterialYou
+              ? !_searchSuspended
+              : _searchStage.isOnTop,
           searchMode: _searchMode,
           tabIndex: _currentIndex,
         )) {

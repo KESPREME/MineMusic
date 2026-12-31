@@ -37,12 +37,15 @@ ShellBackAction resolveShellBack({
   required bool detailCanPop,
   required bool searchMode,
   required int tabIndex,
+  bool searchOnTop = false,
 }) {
   if (isPanelOpen) {
     return playerCanPop
         ? ShellBackAction.popPlayerRoute
         : ShellBackAction.collapsePlayer;
   }
+  // Search opened over a page is closed before that page.
+  if (searchMode && searchOnTop) return ShellBackAction.exitSearch;
   if (detailCanPop) return ShellBackAction.popDetail;
   if (searchMode) return ShellBackAction.exitSearch;
   if (tabIndex != 0) return ShellBackAction.goHome;
