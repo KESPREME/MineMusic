@@ -114,7 +114,11 @@ class _LoginScreenState extends State<LoginScreen>
   /// and its cookies may come a moment after it.
   Timer? _poll;
   static const Duration _pollEvery = Duration(milliseconds: 1500);
+  int _looks = 0;
   bool _reading = false;
+
+  /// Counts the pages: what was read of one says nothing about the next.
+  int _pages = 0;
 
   /// A page that shows nothing at all for this long is given up on.
   Timer? _patience;
@@ -164,6 +168,13 @@ class _LoginScreenState extends State<LoginScreen>
       _progress = null;
     });
     await _browser.empty();
+    // Never on top of what is left of another session.
+    final left = LoginSessionProbe.hasSigningCookie(await _browser.cookies());
+    if (!mounted || start != _starts) return;
+    if (left) {
+      return onUnreachable("The sign-in page couldn't be made ready. Try again, "
+          'or restart the app if this goes on.');
+    }
     final agent =
         _asChrome ? SignInFlow.asChrome(await _browser.userAgent()) : null;
     if (!mounted || start != _starts) return;
@@ -189,6 +200,7 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void onStarted(Uri? url) {
     if (!mounted) return;
+    _pages++;
     setState(() => _flow.started(url));
     _wait();
   }
@@ -204,7 +216,8 @@ class _LoginScreenState extends State<LoginScreen>
 
   @override
   void onFinished(Uri? url) {
-    if (!mounted) return;
+    // Late word of a page that has been left already.
+    if (!mounted || _flow.page?.host != url?.host) return;
     _patience?.cancel();
     setState(() => _progress = null);
     unawaited(_look(finished: true, at: url));
@@ -231,7 +244,7 @@ class _LoginScreenState extends State<LoginScreen>
   Future<void> _look({bool finished = false, Uri? at}) async {
     if (!mounted || _view == null || (_reading && !finished)) return;
     _reading = true;
-    final start = _starts;
+    final look = ++_looks, page = _pages, start = _starts;
     var step = SignInStep.none;
     try {
       final url = at ?? await _browser.url();
@@ -242,16 +255,17 @@ class _LoginScreenState extends State<LoginScreen>
         loggedIn = said is bool ? said : null;
         canSign = LoginSessionProbe.hasSigningCookie(await _browser.cookies());
       }
-      if (!mounted || start != _starts) return;
-      // The page went on while it was being read.
-      if (_flow.page?.host != url?.host) return;
+      // It went on, or was looked at again, while it was being read.
+      if (!mounted || start != _starts || page != _pages || look != _looks) {
+        return;
+      }
       setState(() => step = finished
           ? _flow.finished(url, loggedIn: loggedIn, canSign: canSign)
           : _flow.read(url, loggedIn: loggedIn, canSign: canSign));
     } catch (e) {
       debugPrint('LoginScreen: page not read: $e');
     } finally {
-      _reading = false;
+      if (look == _looks) _reading = false;
     }
     switch (step) {
       case SignInStep.none:

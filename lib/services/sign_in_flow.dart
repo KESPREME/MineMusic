@@ -59,7 +59,7 @@ class SignInFlow {
   bool _painted = false;
   bool _reloaded = false;
   bool _asChrome = false;
-  int _silent = 0;
+  int _unsure = 0;
 
   SignInStage get stage => _stage;
 
@@ -125,14 +125,14 @@ class SignInFlow {
     _loading = false;
     _painted = false;
     _reloaded = false;
-    _silent = 0;
+    _unsure = 0;
   }
 
   void started(Uri? url) {
     _page = url;
     _loading = true;
     if (_stage == SignInStage.checking) return;
-    _silent = 0;
+    _unsure = 0;
     _reason = null;
     // Another account picked from the avatar goes by way of Google and back.
     _stage = isMusic(url) ? SignInStage.returning : SignInStage.google;
@@ -181,13 +181,16 @@ class SignInFlow {
       _reloaded = true;
       return SignInStep.reload;
     }
-    // A page that says nothing at all, for some seconds: the cookie decides,
-    // and the check with YouTube has the last word.
-    final silent = loggedIn == null && ++_silent > _patience;
-    if (canSign && (loggedIn == true || silent)) {
+    if (canSign && loggedIn == true) {
+      _unsure = 0;
       if (_stage != SignInStage.notAccepted) _stage = SignInStage.ready;
-    } else if (loggedIn == false || silent) {
+    } else if (loggedIn == false) {
       _stage = SignInStage.signedOut;
+    } else if (++_unsure > _patience) {
+      // Signed in without a cookie to use, or a page that says nothing at all.
+      // The jar was empty at the start, so for the second a cookie will do, and
+      // the check with YouTube has the last word.
+      _stage = canSign ? SignInStage.ready : SignInStage.signedOut;
     }
     return SignInStep.none;
   }
@@ -210,7 +213,7 @@ class SignInFlow {
     _reason = reason;
   }
 
-  /// Looks at a page that says nothing before its cookie is taken for it.
+  /// Looks at a page before its cookie, or the lack of one, is taken for it.
   static const int _patience = 3;
 
   // --- Pages -----------------------------------------------------------------

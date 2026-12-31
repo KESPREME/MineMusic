@@ -194,6 +194,38 @@ void main() {
         await close(tester);
       });
 
+      testWidgets('what cannot be emptied is not signed in with',
+          (tester) async {
+        await pump(tester, hold: true);
+        browser
+          ..cookie = true
+          ..emptied.single.complete();
+        await settle(tester);
+        expect(browser.views, isEmpty);
+        await tester.tap(button('Try again'));
+        browser.emptied.last.complete();
+        await settle(tester);
+        expect(browser.views, hasLength(1));
+        await close(tester);
+      });
+
+      testWidgets('late word of the page before does not count',
+          (tester) async {
+        await pump(tester);
+        browser.open(_google);
+        browser
+          ..at = _music
+          ..loggedIn = false;
+        browser.events
+          ..onStarted(_music)
+          ..onFinished(_google);
+        // The wait for the new page goes on.
+        await tester.pump(const Duration(seconds: 31));
+        await settle(tester);
+        expect(find.textContaining('too long'), findsOneWidget);
+        await close(tester);
+      });
+
       testWidgets('refused as a web view: tried again as Chrome',
           (tester) async {
         await pump(tester);

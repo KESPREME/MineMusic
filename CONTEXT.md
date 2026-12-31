@@ -730,7 +730,8 @@ Rebuilt to match the reference app's flow. Read this before touching auth UI.
 - **Sign-in rules are `SignInFlow`** (pure): it starts with an EMPTY WebView jar
   (awaited before the first load), never navigates away from a Google page by
   itself (Google's `continue` URL does), and offers "Use this profile" only on
-  music.youtube.com with `LOGGED_IN` true and a signing cookie. A leftover cookie
+  music.youtube.com with `LOGGED_IN` true and a signing cookie (a page that says
+  nothing for some looks: the cookie, and the check with YouTube decides). A leftover cookie
   used to count as a finished sign-in and sent the password page away (2027-01).
   `SignInBrowser` is the WebView's seam for tests. The phone's own user agent;
   as Chrome only after Google's `/signin/rejected`. No

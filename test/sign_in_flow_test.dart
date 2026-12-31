@@ -59,6 +59,23 @@ void main() {
     expect(flow.canUse, isTrue);
   });
 
+  test('and is not waited for without end, nor kept once it is gone', () {
+    arrive(_music, loggedIn: true);
+    for (var i = 0; i < 3; i++) {
+      flow.read(_music, loggedIn: true);
+    }
+    expect(flow.stage, SignInStage.signedOut);
+    expect(flow.covered, isFalse);
+    expect(flow.canRetry, isTrue);
+
+    flow.read(_music, loggedIn: true, canSign: true);
+    expect(flow.canUse, isTrue);
+    for (var i = 0; i < 4; i++) {
+      flow.read(_music, loggedIn: true);
+    }
+    expect(flow.canUse, isFalse);
+  });
+
   test('cookies the page does not know of: read again once, then signed out',
       () {
     expect(arrive(_music, loggedIn: false, canSign: true), SignInStep.reload);
