@@ -12,8 +12,9 @@ String m3PrimaryArtist(String credit) =>
     ArtistPickerSheet.getPrimaryArtist(credit);
 
 /// The artist's page, asking which one first when [credit] names several.
+/// [onLeaving] runs just before the page, to close what the asking was over.
 Future<void> openM3ArtistOrPicker(BuildContext context, String credit,
-    {String? fallbackImage}) async {
+    {String? fallbackImage, VoidCallback? onLeaving}) async {
   final music = context.read<MusicProvider>();
   final navigator = Navigator.of(context);
   final artists = ArtistPickerSheet.parseArtists(credit);
@@ -21,11 +22,21 @@ Future<void> openM3ArtistOrPicker(BuildContext context, String credit,
     _open(music, navigator, credit.trim(), fallbackImage);
     return;
   }
+  final picked = await pickM3Artist(context, credit);
+  if (picked != null && navigator.mounted) {
+    onLeaving?.call();
+    _open(music, navigator, picked, fallbackImage);
+  }
+}
+
+/// Which of the artists [credit] names, or null if none was picked.
+Future<String?> pickM3Artist(BuildContext context, String credit) async {
+  final music = context.read<MusicProvider>();
+  final artists = ArtistPickerSheet.parseArtists(credit);
   final wasHidden = music.hideMiniPlayer;
   music.setHideMiniPlayer(true);
-  String? picked;
   try {
-    picked = await openM3Sheet<String>(
+    return await openM3Sheet<String>(
       context,
       label: 'Choose artist',
       builder: (context, controller) => Column(
@@ -52,9 +63,6 @@ Future<void> openM3ArtistOrPicker(BuildContext context, String credit,
     );
   } finally {
     if (!wasHidden) music.setHideMiniPlayer(false);
-  }
-  if (picked != null && navigator.mounted) {
-    _open(music, navigator, picked, fallbackImage);
   }
 }
 

@@ -44,6 +44,6 @@ Future<void> showM3LyricsSourceSheet(BuildContext context) =>
     openM3LyricsSource(context);
 
 /// Which playlists [tracks] go in.
-Future<void> showM3AddToPlaylistSheet(
+Future<bool> showM3AddToPlaylistSheet(
         BuildContext context, List<Track> tracks) =>
     openM3AddToPlaylist(context, tracks);

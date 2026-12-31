@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/m3/components/m3_sheet.dart';
 import 'package:music_streaming_app/m3/components/m3_track_row.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_album_page.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_artist_page.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_liked_page.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_own_playlist_page.dart';
 import 'package:music_streaming_app/m3/pages/detail/m3_playlist_page.dart';
+import 'package:music_streaming_app/m3/pages/library/m3_collection_sheet.dart';
+import 'package:music_streaming_app/m3/pages/library/m3_playlist_actions.dart';
 import 'package:music_streaming_app/m3/player/m3_queue_list.dart';
+import 'package:music_streaming_app/m3/sheets/m3_sheet_parts.dart';
 import 'package:music_streaming_app/models/bitchord_page_models.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/presentation/detail/detail_canvas.dart';
@@ -392,4 +398,180 @@ void main() {
       }
     });
   }
+
+  group('a menu that opens another sheet stays under it', () {
+    Finder sheets() => find.byType(M3Sheet);
+
+    Future<void> tap(WidgetTester tester, Finder what) async {
+      await tester.ensureVisible(what);
+      await tester.tap(what);
+      await _settle(tester);
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+    }
+
+    Future<_Music> liked(WidgetTester tester) async {
+      final music = _Music()
+        ..likeSong(_song('Bravo'))
+        ..likeSong(_song('Alpha'));
+      // In the order liked: Alpha last, so it leads.
+      await _showWithSheets(tester, music, const M3LikedSongsPage());
+      await tap(tester, find.bySemanticsLabel('More'));
+      return music;
+    }
+
+    testWidgets('a sort is adjusted and the menu shows it', (tester) async {
+      await liked(tester);
+      // What the menu's row shows as chosen.
+      Finder chosen(String sort) => find.descendant(
+          of: find.ancestor(
+              of: find.text('Sort by'), matching: find.byType(M3SheetRow)),
+          matching: find.text(sort));
+      expect(chosen('Recently added'), findsOneWidget);
+      await tap(tester, find.text('Sort by'));
+      expect(sheets(), findsNWidgets(2));
+      await tap(tester, find.text('Title').last);
+      expect(sheets(), findsOneWidget);
+      expect(chosen('Title'), findsOneWidget);
+    });
+
+    testWidgets('saving as a playlist closes both, leaving it closes one',
+        (tester) async {
+      final music = await liked(tester);
+      await tap(tester, find.text('Save as playlist'));
+      expect(sheets(), findsNWidgets(2));
+      await back(tester);
+      expect(sheets(), findsOneWidget);
+      await tap(tester, find.text('Save as playlist'));
+      await tester.enterText(find.byType(TextField).first, 'Kept');
+      await tester.pump();
+      await tap(tester, find.text('Save'));
+      expect(music.userPlaylists.map((p) => p.name), contains('Kept'));
+      expect(sheets(), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('an album: add to a playlist', (tester) async {
+      final music = _Music();
+      await _playlist(music, []);
+      await _showWithSheets(tester, music, _album());
+      await tap(tester, find.bySemanticsLabel('More'));
+      await tap(tester, find.text('Add to a playlist'));
+      expect(sheets(), findsNWidgets(2));
+      await back(tester);
+      expect(sheets(), findsOneWidget);
+      await tap(tester, find.text('Add to a playlist'));
+      await tap(tester, find.text('Mine').last);
+      await tap(tester, find.text('Add to Mine'));
+      expect(sheets(), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a playlist of your own: edit, and add songs', (tester) async {
+      final music = _Music()..likeSong(_song('Zulu'));
+      final id = await _playlist(music, ['Alpha']);
+      await _showWithSheets(tester, music, M3OwnPlaylistPage(playlistId: id));
+      await tap(tester, find.bySemanticsLabel('More'));
+      for (final row in ['Edit details', 'Add songs']) {
+        await tap(tester, find.text(row).last);
+        expect(sheets(), findsNWidgets(2), reason: row);
+        await back(tester);
+        expect(sheets(), findsOneWidget, reason: row);
+      }
+      await tap(tester, find.text('Edit details'));
+      await tester.enterText(find.byType(TextField).first, 'Ours');
+      await tester.pump();
+      await tap(tester, find.text('Save'));
+      expect(music.playlistById(id)!.name, 'Ours');
+      expect(sheets(), findsNothing);
+
+      // Songs added finish the job; none added comes back.
+      await tap(tester, find.bySemanticsLabel('More'));
+      await tap(tester, find.text('Add songs').last);
+      await tap(tester, find.text('Liked'));
+      await tap(tester, find.bySemanticsLabel(RegExp('^Add Zulu')).first);
+      await tap(tester, find.text('Done'));
+      expect(sheets(), findsNothing);
+    });
+
+    Widget opener(void Function(BuildContext) open) => Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                  onPressed: () => open(context), child: const Text('open')),
+            ),
+          ),
+        );
+
+    testWidgets('a collection menu: add to a playlist', (tester) async {
+      final music = _Music();
+      await _playlist(music, []);
+      await _showWithSheets(
+          tester,
+          music,
+          opener((context) => showM3CollectionSheet(context,
+              title: 'Record',
+              subtitle: 'Album',
+              loadTracks: () async => [_song('Alpha')])));
+      await tap(tester, find.text('open'));
+      await tap(tester, find.text('Add to a playlist'));
+      expect(sheets(), findsNWidgets(2));
+      await back(tester);
+      expect(sheets(), findsOneWidget);
+      await tap(tester, find.text('Add to a playlist'));
+      await tap(tester, find.text('Mine'));
+      await tap(tester, find.text('Add to Mine'));
+      expect(sheets(), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('songs that arrive late do not close what is over the menu',
+        (tester) async {
+      final songs = Completer<List<Track>>();
+      final music = _Music();
+      await _showWithSheets(
+          tester,
+          music,
+          opener((context) => showM3CollectionSheet(context,
+              title: 'Record',
+              subtitle: 'Album',
+              artistName: 'One & Two',
+              loadTracks: () => songs.future)));
+      await tap(tester, find.text('open'));
+      await tester.ensureVisible(find.text('Add to queue'));
+      await tester.tap(find.text('Add to queue'));
+      await tester.pump();
+      await tap(tester, find.text('Go to artist'));
+      songs.complete([_song('Alpha')]);
+      await _settle(tester);
+      expect(sheets(), findsNWidgets(2));
+      expect(find.text('One'), findsOneWidget);
+      expect(music.queue.map((t) => t.trackName), contains('Alpha'));
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a playlist menu: edit details', (tester) async {
+      final music = _Music();
+      final id = await _playlist(music, ['Alpha']);
+      await _showWithSheets(
+          tester,
+          music,
+          opener((context) =>
+              showM3PlaylistMenu(context, music.playlistById(id)!)));
+      await tap(tester, find.text('open'));
+      await tap(tester, find.text('Edit details'));
+      expect(sheets(), findsNWidgets(2));
+      await back(tester);
+      expect(sheets(), findsOneWidget);
+      await tap(tester, find.text('Edit details'));
+      await tester.enterText(find.byType(TextField).first, 'Ours');
+      await tester.pump();
+      await tap(tester, find.text('Save'));
+      expect(music.playlistById(id)!.name, 'Ours');
+      expect(sheets(), findsNothing);
+    });
+  });
 }

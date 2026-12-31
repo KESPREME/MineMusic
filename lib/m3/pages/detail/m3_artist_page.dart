@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/navigation/sheet_stack.dart';
 import '../../../models/bitchord_page_models.dart';
 import '../../../models/track.dart';
 import '../../../presentation/detail/artist_art_view.dart';
@@ -226,17 +227,27 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
           () => m3PlayNext(context, _songs)),
       M3Choice(Icons.queue_music_rounded, 'Add to queue',
           () => m3Queue(context, _songs)),
-      M3Choice(Icons.playlist_add_rounded, 'Add to a playlist',
-          () => showM3AddToPlaylistSheet(context, _songs)),
+      M3Choice.over(
+          Icons.playlist_add_rounded,
+          'Add to a playlist',
+          () async => await showM3AddToPlaylistSheet(context, _songs)
+              ? sheetDone
+              : null),
       M3Choice(Icons.library_add_rounded, 'Save top songs as playlist',
           () => _save(context)),
       M3Choice(Icons.download_rounded, 'Download top songs',
           () => m3Download(context, _songs)),
       M3Choice(Icons.ios_share_rounded, 'Share', _share),
-      M3Choice(
-          Icons.account_circle_rounded,
-          auth != null && auth.isLoggedIn ? 'Account' : 'Sign in',
-          () => _account(context, auth)),
+      if (auth != null && auth.isLoggedIn)
+        M3Choice.over(Icons.account_circle_rounded, 'Account', () async {
+          // Its rows that go to a page take the menu with them.
+          VoidCallback? then;
+          await openM3AccountSwitcher(context, onLeave: (go) => then = go);
+          return then;
+        }, value: () => auth?.activeProfile?.name ?? '')
+      else
+        M3Choice(Icons.account_circle_rounded, 'Sign in',
+            () => _account(context, auth)),
     ]);
   }
 

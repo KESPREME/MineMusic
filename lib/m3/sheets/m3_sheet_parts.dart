@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../providers/music_provider.dart';
 import '../../widgets/fallback_network_image.dart';
 import '../components/m3_dialog.dart';
@@ -29,6 +30,7 @@ Future<T?> openM3Sheet<T>(
   required String label,
   bool expandable = false,
   double initialFraction = 0.6,
+  bool folds = false,
 }) =>
     showM3Sheet<T>(
       context: context,
@@ -36,6 +38,7 @@ Future<T?> openM3Sheet<T>(
       label: label,
       expandable: expandable,
       initialFraction: initialFraction,
+      folds: folds,
       useRootNavigator: m3OnRoot(context),
     );
 
@@ -228,7 +231,7 @@ class M3SheetRow extends StatelessWidget {
             );
           }
           return M3Press(
-            onTap: onTap,
+            onTap: onTap == null ? null : () => tapSheetRow(context, onTap!),
             toggled: toggled,
             selected: selected ?? (active ? true : null),
             semanticLabel: semanticLabel,

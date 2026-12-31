@@ -94,15 +94,17 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
     );
   }
 
-  Future<void> _saveAsPlaylist(List<Track> tracks) async {
-    if (tracks.isEmpty) return;
+  /// False if it was left unnamed.
+  Future<bool> _saveAsPlaylist(List<Track> tracks) async {
+    if (tracks.isEmpty) return false;
     final name = await openM3Dialog<String>(context,
         builder: (_) => const _NameDialog());
-    if (name == null || !mounted) return;
+    if (name == null || !mounted) return false;
     final made = await _music.createPlaylistWith(name: name, tracks: tracks);
-    if (made == null || !mounted) return;
+    if (made == null || !mounted) return true;
     showM3Snack(context,
         message: 'Saved ${made.name} with ${tracks.length} songs');
+    return true;
   }
 
   void _toggle(Track t) => setState(() =>
@@ -135,8 +137,18 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
                   M3SheetGroup(children: [
                     row(Icons.queue_music_rounded, 'Add shown songs to queue',
                         () => _queue(visible)),
-                    row(Icons.playlist_add_rounded, 'Save as playlist',
-                        () => _saveAsPlaylist(visible)),
+                    // The name is asked over the menu.
+                    M3SheetRow(
+                      icon: Icons.playlist_add_rounded,
+                      label: 'Save as playlist',
+                      onTap: () async {
+                        if (!await _saveAsPlaylist(visible)) return;
+                        if (sheet.mounted &&
+                            (ModalRoute.of(sheet)?.isCurrent ?? false)) {
+                          Navigator.of(sheet).pop();
+                        }
+                      },
+                    ),
                     row(Icons.checklist_rounded, 'Select songs', () {
                       if (visible.isNotEmpty) _toggle(visible.first);
                     }),

@@ -126,7 +126,9 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
     m3Teller(context)('Added ${m3Count(tracks.length)} to the queue');
   }
 
-  Future<void> _remove(List<Track> tracks, {bool all = false}) async {
+  /// [asked] runs once the answer is yes, before anything goes.
+  Future<void> _remove(List<Track> tracks,
+      {bool all = false, VoidCallback? asked}) async {
     if (tracks.isEmpty) return;
     final n = tracks.length;
     final ok = await m3Confirm(
@@ -142,6 +144,7 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
       action: 'Remove',
     );
     if (!ok || !mounted) return;
+    asked?.call();
     final music = context.read<MusicProvider>();
     for (final t in tracks) {
       await music.deleteDownloadedTrack(t.id);
@@ -198,7 +201,13 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
                 icon: Icons.delete_sweep_rounded,
                 label: 'Remove all downloads',
                 danger: true,
-                onTap: () => run(() => _remove(_tracks, all: true)),
+                // Asked over the menu.
+                onTap: () => _remove(_tracks, all: true, asked: () {
+                  if (sheet.mounted &&
+                      (ModalRoute.of(sheet)?.isCurrent ?? false)) {
+                    Navigator.of(sheet).pop();
+                  }
+                }),
               ),
             ]),
           ],

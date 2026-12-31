@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/navigation/sheet_stack.dart';
 import '../../../core/navigation/root_navigator.dart';
 import '../../../models/bitchord_page_models.dart';
 import '../../../models/track.dart';
@@ -282,17 +283,30 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
           () => m3PlayNext(context, _ordered)),
       M3Choice(Icons.queue_music_rounded, 'Add to queue',
           () => m3Queue(context, _ordered)),
-      M3Choice(Icons.playlist_add_rounded, 'Add to a playlist',
-          () => showM3AddToPlaylistSheet(context, _tracks)),
+      M3Choice.over(
+          Icons.playlist_add_rounded,
+          'Add to a playlist',
+          () async => await showM3AddToPlaylistSheet(context, _tracks)
+              ? sheetDone
+              : null),
       M3Choice(Icons.library_add_rounded, 'Save as playlist',
           () => _save(context)),
       if (m3CanDownload(_tracks))
         M3Choice(Icons.download_rounded, 'Download album',
             () => m3Download(context, _tracks)),
       M3Choice(Icons.ios_share_rounded, 'Share', _share),
-      if (_linkable != null)
-        M3Choice(Icons.person_rounded, 'Go to artist',
-            () => _openArtist(context)),
+      if (_linkable case final artist?)
+        // Several to pick from: that is a choice, made over the menu.
+        if (ArtistPickerSheet.parseArtists(artist).length > 1)
+          M3Choice.over(Icons.person_rounded, 'Go to artist', () async {
+            final picked = await pickM3Artist(context, artist);
+            return picked == null
+                ? null
+                : () => openM3ArtistOrPicker(context, picked);
+          })
+        else
+          M3Choice(Icons.person_rounded, 'Go to artist',
+              () => _openArtist(context)),
     ]);
   }
 

@@ -128,50 +128,81 @@ List<Widget> m3HeaderButtons({
 // ── Sheets ──────────────────────────────────────────────────────────────────
 
 class M3Choice {
-  const M3Choice(this.icon, this.label, this.onTap,
-      {this.danger = false, this.active = false});
+  const M3Choice(this.icon, this.label, VoidCallback this.onTap,
+      {this.danger = false, this.active = false})
+      : over = null,
+        value = null;
+
+  /// Opens something over the menu, which stays behind. [over] answers with
+  /// null to come back to the menu, or, the job done, with what to do once the
+  /// menu has closed too. [value] is what the row shows as chosen.
+  const M3Choice.over(
+      this.icon, this.label, Future<VoidCallback?> Function() this.over,
+      {this.value})
+      : onTap = null,
+        danger = false,
+        active = false;
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final Future<VoidCallback?> Function()? over;
+  final String Function()? value;
   final bool danger;
   final bool active;
 }
 
-/// A sheet of things to do. The sheet closes, then the one picked runs.
+/// A sheet of things to do. The sheet closes, then the one picked runs, or for
+/// one that opens over it, the sheet waits underneath.
 Future<void> m3ShowChoices(
   BuildContext context, {
   required String title,
   required List<M3Choice> choices,
 }) async {
-  final picked = await openM3Sheet<M3Choice>(
+  final picked = await openM3Sheet<VoidCallback>(
     context,
     label: title,
-    builder: (sheet, controller) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        M3SheetHeading(title),
-        Flexible(
-          child: M3SheetScroll(
-            controller: controller,
-            children: [
-              M3SheetGroup(children: [
-                for (final c in choices)
-                  M3SheetRow(
-                    icon: c.icon,
-                    label: c.label,
-                    danger: c.danger,
-                    active: c.active,
-                    onTap: () => Navigator.of(sheet).pop(c),
-                  ),
-              ]),
-            ],
+    builder: (_, controller) => StatefulBuilder(
+      builder: (sheet, again) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          M3SheetHeading(title),
+          Flexible(
+            child: M3SheetScroll(
+              controller: controller,
+              children: [
+                M3SheetGroup(children: [
+                  for (final c in choices)
+                    M3SheetRow(
+                      icon: c.icon,
+                      label: c.label,
+                      detail: c.value?.call(),
+                      danger: c.danger,
+                      active: c.active,
+                      onTap: () async {
+                        final over = c.over;
+                        if (over == null) {
+                          Navigator.of(sheet).pop(c.onTap);
+                          return;
+                        }
+                        final then = await over();
+                        if (!sheet.mounted) return;
+                        if (then == null) {
+                          again(() {});
+                        } else if (ModalRoute.of(sheet)?.isCurrent ?? false) {
+                          Navigator.of(sheet).pop(then);
+                        }
+                      },
+                    ),
+                ]),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
-  if (context.mounted) picked?.onTap();
+  if (context.mounted) picked?.call();
 }
 
 // ── Page pieces ─────────────────────────────────────────────────────────────

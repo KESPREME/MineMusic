@@ -281,8 +281,21 @@ void main() {
 
   Finder action(SongAction a) => find.byKey(ValueKey(a)).first;
 
-  Future<void> tapAction(WidgetTester tester, SongAction a) async {
+  /// Pulls the sheet up first when [a] is still below the screen.
+  Future<void> reveal(WidgetTester tester, SongAction a) async {
+    final foot = tester.view.physicalSize.height - 24;
+    if (tester.getCenter(action(a)).dy > foot &&
+        find.bySemanticsLabel('Expand sheet').evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(M3Sheet.handleKey).first);
+      // Not pumpAndSettle: a download's loader never settles.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
     await tester.ensureVisible(action(a));
+  }
+
+  Future<void> tapAction(WidgetTester tester, SongAction a) async {
+    await reveal(tester, a);
     await tester.tap(action(a));
     await tester.pump();
   }
@@ -473,6 +486,7 @@ void main() {
       await tapAction(tester, SongAction.goToArtist);
       await tester.pumpAndSettle();
       expect(find.text('Choose artist'), findsOneWidget);
+      expect(find.byType(M3Sheet), findsNWidgets(2));
       await tester.tap(find.text('Bo'));
       final routes = <Route<dynamic>>[];
       mainNavigatorKey.currentState!.popUntil((route) {
@@ -536,7 +550,7 @@ void main() {
       expect(find.text('3:05'), findsOneWidget);
       expect(find.text('YouTube'), findsOneWidget);
       expect(find.text('Quality'), findsNothing, reason: 'it is not known');
-      expect(find.byType(M3Sheet), findsOneWidget);
+      expect(find.byType(M3Sheet), findsNWidgets(2));
       await tester.pumpWidget(const SizedBox());
 
       music.facts = const AudioFacts('Opus', kbps: 141);
@@ -550,8 +564,9 @@ void main() {
       await song(tester);
       await tapAction(tester, SongAction.sleepTimer);
       await tester.pumpAndSettle();
-      expect(find.text('Sleep timer'), findsOneWidget);
-      expect(find.byType(M3Sheet), findsOneWidget);
+      // The sheet's heading, over the menu's row.
+      expect(find.text('Sleep timer'), findsNWidgets(2));
+      expect(find.byType(M3Sheet), findsNWidgets(2));
     });
 
     testWidgets('Material You opens it through the themed sheet',
@@ -815,11 +830,219 @@ void main() {
       // The dialog is there too, over the sheet.
       navigator.pop();
       await tester.pumpAndSettle();
+      expect(find.byType(M3Sheet), findsNWidgets(2));
+      navigator.pop();
+      await tester.pumpAndSettle();
+      // The song's sheet waited under it.
+      expect(find.byType(M3SongMenu), findsOneWidget);
       expect(find.text('Add to playlist'), findsOneWidget);
       navigator.pop();
       await tester.pumpAndSettle();
       gone();
       expect(navigator.canPop(), isFalse);
+    });
+  });
+
+  group('a sheet over the song\'s', () {
+    Finder sheets() => find.byType(M3Sheet);
+
+    testWidgets('the sleep timer comes back with the choice on its row',
+        (tester) async {
+      await song(tester);
+      for (final (choice, shown) in [
+        ('30 min', '30 min'),
+        ('End of song', 'End of song'),
+        ('Turn off', null),
+      ]) {
+        await tapAction(tester, SongAction.sleepTimer);
+        await tester.pumpAndSettle();
+        expect(sheets(), findsNWidgets(2));
+        // The last one is the upper sheet's.
+        await tester.tap(find.text(choice).last);
+        await tester.pumpAndSettle();
+        expect(sheets(), findsOneWidget, reason: choice);
+        final row = action(SongAction.sleepTimer);
+        for (final value in ['30 min', 'End of song']) {
+          expect(find.descendant(of: row, matching: find.text(value)),
+              value == shown ? findsOneWidget : findsNothing,
+              reason: choice);
+        }
+      }
+    });
+
+    testWidgets('a song added to a playlist closes both', (tester) async {
+      await music.createPlaylistWith(name: 'Road');
+      await song(tester);
+      await tapAction(tester, SongAction.addToPlaylist);
+      await tester.pumpAndSettle();
+      expect(sheets(), findsNWidgets(2));
+      await tapText(tester, 'Road');
+      await tapText(tester, 'Add to Road');
+      expect(find.text('Added to Road'), findsOneWidget);
+      gone();
+    });
+
+    testWidgets('a new playlist closes both too', (tester) async {
+      await song(tester);
+      await tapAction(tester, SongAction.addToPlaylist);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'New playlist');
+      await tester.enterText(find.byType(TextField).first, 'Fresh');
+      await tester.pump();
+      await tapText(tester, 'Create');
+      expect(find.text('Created "Fresh"'), findsOneWidget);
+      gone();
+    });
+
+    testWidgets('back, or a tap above, closes the upper one only',
+        (tester) async {
+      await song(tester);
+      for (final close in [
+        () => tester.binding.handlePopRoute(),
+        () => tester.tapAt(const Offset(200, 10)),
+      ]) {
+        await tapAction(tester, SongAction.songInfo);
+        await tester.pumpAndSettle();
+        expect(sheets(), findsNWidgets(2));
+        await close();
+        await tester.pumpAndSettle();
+        expect(sheets(), findsOneWidget);
+        expect(find.byType(M3SongMenu), findsOneWidget);
+      }
+    });
+
+    testWidgets('a double tap opens one', (tester) async {
+      await song(tester);
+      for (final a in [
+        SongAction.addToPlaylist,
+        SongAction.songInfo,
+        SongAction.sleepTimer,
+      ]) {
+        await reveal(tester, a);
+        await tester.pumpAndSettle();
+        await tester.tap(action(a));
+        await tester.tap(action(a), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(sheets(), findsNWidgets(2), reason: '$a');
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(sheets(), findsOneWidget, reason: '$a');
+      }
+    });
+
+    testWidgets('the song code is a dialog over the menu', (tester) async {
+      await song(tester);
+      await tapAction(tester, SongAction.code);
+      await tester.pumpAndSettle();
+      expect(find.byType(M3SongMenu), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+    });
+
+    testWidgets('a screen reader is brought back to the row', (tester) async {
+      final handle = tester.ensureSemantics();
+      final focused = <int>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(SystemChannels.accessibility,
+              (message) async {
+        final event = message! as Map<Object?, Object?>;
+        if (event['type'] == 'focus') focused.add(event['nodeId']! as int);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(
+              SystemChannels.accessibility, null));
+
+      await song(tester);
+      await tapAction(tester, SongAction.sleepTimer);
+      await tester.pumpAndSettle();
+      focused.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(focused,
+          contains(tester.getSemantics(action(SongAction.sleepTimer)).id));
+      handle.dispose();
+    });
+
+    testWidgets('it opens where it was left, pulled up', (tester) async {
+      await song(tester);
+      await reveal(tester, SongAction.sleepTimer);
+      await tester.pumpAndSettle();
+      final row = tester.getRect(action(SongAction.sleepTimer));
+      await tester.tap(action(SongAction.sleepTimer));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(action(SongAction.sleepTimer)), row);
+    });
+  });
+
+  group('the song sheet opens at its main actions', () {
+    Future<void> open(WidgetTester tester,
+            {Size size = const Size(412, 915),
+            double textScale = 1,
+            bool rtl = false}) =>
+        pump(
+          tester,
+          (context) => showM3SongSheet(context,
+              track: _song(), origin: SongSheetOrigin.nowPlaying),
+          size: size,
+          textScale: textScale,
+          rtl: rtl,
+        );
+    double top(WidgetTester tester) =>
+        tester.getTopLeft(find.byKey(M3Sheet.surfaceKey)).dy;
+
+    testWidgets('the rest is a pull away', (tester) async {
+      music.current = _song();
+      await open(tester);
+      // The player's own header stays clear above it.
+      expect(top(tester), greaterThan(915 * 0.2));
+      final rest = top(tester);
+      expect(tester.getRect(action(SongAction.goToArtist)).bottom,
+          lessThanOrEqualTo(915));
+      expect(tester.getRect(action(SongAction.sleepTimer)).top,
+          greaterThanOrEqualTo(915));
+      expect(find.bySemanticsLabel('Expand sheet'), findsOneWidget);
+
+      await tester.drag(find.text('Animated cover art'), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(top(tester), lessThan(rest));
+      for (final a in [SongAction.songInfo, SongAction.sleepTimer]) {
+        expect(tester.getRect(action(a)).bottom, lessThanOrEqualTo(915));
+      }
+    });
+
+    testWidgets('small screen, large text, right to left', (tester) async {
+      for (final rtl in [false, true]) {
+        await open(tester,
+            size: const Size(360, 640), textScale: 1.3, rtl: rtl);
+        expect(tester.takeException(), isNull, reason: 'rtl $rtl');
+        await reveal(tester, SongAction.sleepTimer);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(action(SongAction.sleepTimer)).bottom,
+            lessThanOrEqualTo(640),
+            reason: 'rtl $rtl');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('with reduced motion it is there at once', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await open(tester);
+      expect(top(tester), greaterThan(915 * 0.2));
+    });
+
+    testWidgets('for a screen reader it opens whole', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await open(tester);
+      expect(tester.getRect(action(SongAction.sleepTimer)).bottom,
+          lessThanOrEqualTo(915));
     });
   });
 

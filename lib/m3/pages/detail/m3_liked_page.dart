@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/navigation/sheet_stack.dart';
 import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
 import '../../../providers/music_provider.dart';
@@ -92,18 +93,19 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
     );
   }
 
-  Future<void> _save(BuildContext context, List<Track> tracks) async {
-    if (tracks.isEmpty) return;
+  Future<bool> _save(BuildContext context, List<Track> tracks) async {
+    if (tracks.isEmpty) return false;
     final made =
         await showM3PlaylistEditSheet(context, initialTracks: tracks);
     if (made != null && context.mounted) {
       showM3Snack(context,
           message: 'Saved ${made.name} with ${m3Songs(tracks.length)}');
     }
+    return made != null;
   }
 
-  void _sortSheet(BuildContext context) {
-    m3ShowChoices(context, title: 'Sort by', choices: [
+  Future<void> _sortSheet(BuildContext context) {
+    return m3ShowChoices(context, title: 'Sort by', choices: [
       for (final s in LikedSort.values)
         M3Choice(
             switch (s) {
@@ -131,14 +133,17 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
           Icons.queue_music_rounded,
           narrowed ? 'Add shown songs to queue' : 'Add all to queue',
           () => m3Queue(context, visible)),
-      M3Choice(
+      M3Choice.over(
           Icons.playlist_add_rounded,
           narrowed ? 'Save shown songs as playlist' : 'Save as playlist',
-          () => _save(context, visible)),
+          () async => await _save(context, visible) ? sheetDone : null),
       if (visible.isNotEmpty)
         M3Choice(Icons.checklist_rounded, 'Select songs',
             () => setState(() => _selected.add(visible.first.id))),
-      M3Choice(Icons.sort_rounded, 'Sort by', () => _sortSheet(context)),
+      M3Choice.over(Icons.sort_rounded, 'Sort by', () async {
+        await _sortSheet(context);
+        return null;
+      }, value: () => _query.sort.label),
     ]);
   }
 

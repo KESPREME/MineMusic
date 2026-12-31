@@ -152,14 +152,16 @@ class _M3LibraryPageState extends State<M3LibraryPage>
   void _push(Widget page) => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => page));
 
-  Future<void> _create() async {
+  Future<VoidCallback?> _create() async {
     final made = await showM3PlaylistEditSheet(context);
-    if (made == null || !mounted) return;
-    _push(m3PlaylistPage(made));
+    if (made == null) return null;
+    return () {
+      if (mounted) _push(m3PlaylistPage(made));
+    };
   }
 
   void _add() => m3ShowChoices(context, title: 'Add to library', choices: [
-        M3Choice(Icons.playlist_add_rounded, 'New playlist', _create),
+        M3Choice.over(Icons.playlist_add_rounded, 'New playlist', _create),
         M3Choice(Icons.ios_share_rounded, 'Import from Spotify',
             () => _push(const ThemedPlaylistImportScreen())),
       ]);

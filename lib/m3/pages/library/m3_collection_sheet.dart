@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../../models/track.dart';
 import '../../../providers/music_provider.dart';
 import '../../../utils/share_text.dart';
+import '../../../widgets/artist_picker_sheet.dart' show ArtistPickerSheet;
 import '../../../widgets/collection_play_disc.dart' show CollectionPlay;
 import '../../../widgets/download_message.dart';
 import '../../components/m3_buttons.dart';
@@ -27,7 +28,8 @@ Widget m3MenuCover(String url, {IconData icon = Icons.album_rounded}) =>
 
 /// What an added row of the sheet gets to work with.
 typedef M3CollectionCall = ({
-  /// Outlives the sheet, which has closed by now.
+  /// Outlives the sheet, which has closed by now. For a row that opens over
+  /// the sheet, the sheet itself.
   BuildContext host,
   MusicProvider music,
   List<Track> tracks,
@@ -40,7 +42,17 @@ class M3CollectionRow {
     required this.onTap,
     this.danger = false,
     this.needsTracks = false,
-  });
+  }) : over = null;
+
+  /// Opens something over the menu, which waits. [over] answers true once the
+  /// job is done, and the menu closes too.
+  const M3CollectionRow.over({
+    required this.icon,
+    required this.label,
+    required Future<bool> Function(M3CollectionCall call) this.over,
+  })  : onTap = null,
+        danger = false,
+        needsTracks = false;
 
   final IconData icon;
   final String label;
@@ -48,7 +60,8 @@ class M3CollectionRow {
 
   /// Waits for the songs first.
   final bool needsTracks;
-  final Future<void> Function(M3CollectionCall call) onTap;
+  final Future<void> Function(M3CollectionCall call)? onTap;
+  final Future<bool> Function(M3CollectionCall call)? over;
 }
 
 /// The menu of an album or playlist: the same actions as the glass one, with
@@ -150,9 +163,11 @@ class _BodyState extends State<_Body> {
     });
   }
 
-  /// Closes the sheet and runs [action] with the songs once they are in.
+  /// Closes the sheet and runs [action] with the songs once they are in. With
+  /// [stays] the sheet waits for it instead.
   Future<void> _withTracks(
-      String key, Future<void> Function(List<Track>) action) async {
+      String key, Future<void> Function(List<Track>) action,
+      {bool stays = false}) async {
     if (_waiting != null) return;
     if (_failed) {
       // The failure may have been a dropped connection.
@@ -175,8 +190,22 @@ class _BodyState extends State<_Body> {
       });
       return;
     }
-    Navigator.of(context).pop();
+    // The songs may have taken a while, and something else may be up by now.
+    final front = ModalRoute.of(context)?.isCurrent ?? false;
+    if (!stays && front) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _waiting = null);
+      // What opens over this sheet waits for it to be in front.
+      if (stays && !front) return;
+    }
     await action(tracks);
+  }
+
+  void _close() {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).pop();
+    }
   }
 
   void _tell(String message) {
@@ -212,9 +241,7 @@ class _BodyState extends State<_Body> {
   }
 
   Future<void> _add(List<Track> tracks) async {
-    if (widget.host.mounted) {
-      await showM3AddToPlaylistSheet(widget.host, tracks);
-    }
+    if (await showM3AddToPlaylistSheet(context, tracks)) _close();
   }
 
   Widget _row(String key, IconData icon, String label, VoidCallback onTap,
@@ -231,8 +258,15 @@ class _BodyState extends State<_Body> {
       );
 
   Widget _added(M3CollectionRow row) {
-    Future<void> run(List<Track> tracks) => row
-        .onTap((host: widget.host, music: widget.music, tracks: tracks));
+    if (row.over case final over?) {
+      return _row(row.label, row.icon, row.label, () async {
+        final done = await over(
+            (host: context, music: widget.music, tracks: const []));
+        if (done) _close();
+      });
+    }
+    Future<void> run(List<Track> tracks) => row.onTap!(
+        (host: widget.host, music: widget.music, tracks: tracks));
     return _row(
       row.label,
       row.icon,
@@ -299,14 +333,18 @@ class _BodyState extends State<_Body> {
           _row('queue', Icons.queue_music_rounded, 'Add to queue',
               () => _withTracks('queue', _queue)),
           _row('add', Icons.playlist_add_rounded, 'Add to a playlist',
-              () => _withTracks('add', _add)),
+              () => _withTracks('add', _add, stays: true)),
           _row('download', Icons.download_rounded, 'Download',
               () => _withTracks('download', _download)),
           for (final row in widget.extraRows) _added(row),
           if (artist.isNotEmpty)
             _row('artist', Icons.person_rounded, 'Go to artist', () {
-              Navigator.of(context).pop();
-              openM3ArtistOrPicker(widget.host, artist);
+              final navigator = Navigator.of(context);
+              final several =
+                  ArtistPickerSheet.parseArtists(artist).length > 1;
+              if (!several) navigator.pop();
+              openM3ArtistOrPicker(several ? context : widget.host, artist,
+                  onLeaving: several ? navigator.pop : null);
             }),
           if (link)
             _row('share', Icons.share_rounded, 'Share', () {

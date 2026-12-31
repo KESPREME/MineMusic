@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../m3_foot_fade.dart';
+import '../../../core/navigation/sheet_stack.dart';
 import '../../../models/playlist.dart';
 import '../../../models/track.dart';
 import '../../../presentation/liked/liked_songs_query.dart';
@@ -134,11 +135,25 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
       }
     }
 
+    // Over the menu: saved or added, both go; left alone, the menu is back.
+    Future<VoidCallback?> edit() async {
+      final now = _live;
+      if (now == null) return () => live((_) {});
+      final saved = await showM3PlaylistEditSheet(context, existing: now);
+      return saved == null ? null : sheetDone;
+    }
+
+    Future<VoidCallback?> addSongs() async {
+      final now = _live;
+      if (now == null) return () => live((_) {});
+      final before = now.tracks.length;
+      await showM3AddSongsSheet(context, now.id);
+      return (_live?.tracks.length ?? 0) > before ? sheetDone : null;
+    }
+
     m3ShowChoices(context, title: p.name, choices: [
-      M3Choice(Icons.edit_rounded, 'Edit details',
-          () => live((l) => showM3PlaylistEditSheet(context, existing: l))),
-      M3Choice(Icons.playlist_add_rounded, 'Add songs',
-          () => live((l) => showM3AddSongsSheet(context, l.id))),
+      M3Choice.over(Icons.edit_rounded, 'Edit details', edit),
+      M3Choice.over(Icons.playlist_add_rounded, 'Add songs', addSongs),
       if (p.tracks.length > 1)
         M3Choice(
             Icons.drag_indicator_rounded, 'Reorder songs', _startReorder),

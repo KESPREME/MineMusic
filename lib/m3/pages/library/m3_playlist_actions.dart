@@ -76,14 +76,13 @@ Future<void> showM3PlaylistMenu(BuildContext context, Playlist playlist) {
         onTap: (c) async =>
             c.music.setPlaylistPinned(playlist.id, !playlist.pinned),
       ),
-      M3CollectionRow(
+      M3CollectionRow.over(
         icon: Icons.edit_rounded,
         label: 'Edit details',
-        onTap: (c) async {
+        over: (c) async {
           final live = c.music.playlistById(playlist.id);
-          if (live != null && c.host.mounted) {
-            await showM3PlaylistEditSheet(c.host, existing: live);
-          }
+          if (live == null || !c.host.mounted) return false;
+          return await showM3PlaylistEditSheet(c.host, existing: live) != null;
         },
       ),
     ],

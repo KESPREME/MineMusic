@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/navigation/sheet_stack.dart';
 import '../../../models/track.dart';
 import '../../../presentation/detail/detail_page_loader.dart';
 import '../../../presentation/detail/pending_play.dart';
@@ -186,8 +187,12 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
           () => m3PlayNext(context, _tracks)),
       M3Choice(Icons.queue_music_rounded, 'Add to queue',
           () => m3Queue(context, _tracks)),
-      M3Choice(Icons.playlist_add_rounded, 'Add to a playlist',
-          () => showM3AddToPlaylistSheet(context, _tracks)),
+      M3Choice.over(
+          Icons.playlist_add_rounded,
+          'Add to a playlist',
+          () async => await showM3AddToPlaylistSheet(context, _tracks)
+              ? sheetDone
+              : null),
       M3Choice(Icons.library_add_rounded, 'Save as playlist',
           () => _save(context)),
       if (m3CanDownload(_tracks))

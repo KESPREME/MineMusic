@@ -253,6 +253,9 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('More options'));
     await frames(tester);
+    // It is under the fold of the sheet.
+    await tester.tap(find.bySemanticsLabel('Expand sheet'));
+    await frames(tester);
     await tester.ensureVisible(find.text('Not interested'));
     await frames(tester);
     await tester.tap(find.text('Not interested'));

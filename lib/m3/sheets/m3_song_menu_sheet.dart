@@ -10,12 +10,14 @@ import '../../design/tokens/motion.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../utils/share_text.dart';
+import '../../widgets/artist_picker_sheet.dart' show ArtistPickerSheet;
 import '../../widgets/song_sheet_plan.dart';
 import '../../widgets/themed_album_detail_screen.dart';
 import '../components/m3_buttons.dart';
 import '../components/m3_dialog.dart';
 import '../components/m3_loading_indicator.dart';
 import '../components/m3_press.dart';
+import '../components/m3_sheet.dart' show M3SheetFold;
 import '../components/m3_shaped_art.dart';
 import '../components/m3_switch.dart';
 import '../motion/m3_spring_builder.dart';
@@ -47,6 +49,7 @@ Future<void> openM3SongMenu(
     await openM3Sheet<void>(
       context,
       label: 'Song options',
+      folds: true,
       builder: (_, controller) => M3SongMenu(
         track: track,
         playlistId: playlistId,
@@ -161,29 +164,21 @@ class _M3SongMenuState extends State<M3SongMenu> {
     SharePlus.instance.share(ShareParams(text: songShareText(track)));
   }
 
-  // What follows is opened straight after the pop, while this context still
-  // has the sheet's colours and navigator.
+  // What shows a choice or details opens over this sheet, which stays.
 
-  void _addToPlaylist() {
-    Navigator.of(context).pop();
-    openM3AddToPlaylist(context, [track]);
+  Future<void> _addToPlaylist() async {
+    final added = await openM3AddToPlaylist(context, [track]);
+    // The song is in: the job is done, and this sheet goes too.
+    if (added && mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).pop();
+    }
   }
 
-  void _info() {
-    Navigator.of(context).pop();
-    openM3SongInfo(context, track);
-  }
+  void _info() => openM3SongInfo(context, track);
 
-  void _sleep() {
-    Navigator.of(context).pop();
-    openM3SleepTimer(context);
-  }
+  void _sleep() => openM3SleepTimer(context);
 
-  void _code() {
-    final host = Navigator.of(context).context;
-    Navigator.of(context).pop();
-    openM3SongCode(host, track);
-  }
+  void _code() => openM3SongCode(context, track);
 
   void _notInterested() {
     Navigator.of(context).pop();
@@ -219,9 +214,13 @@ class _M3SongMenuState extends State<M3SongMenu> {
   }
 
   void _goToArtist() {
-    Navigator.of(context).pop();
+    final navigator = Navigator.of(context);
+    final several =
+        ArtistPickerSheet.parseArtists(track.artistName).length > 1;
+    if (!several) navigator.pop();
     openM3ArtistOrPicker(context, track.artistName,
-        fallbackImage: track.albumArtUrl);
+        fallbackImage: track.albumArtUrl,
+        onLeaving: several ? navigator.pop : null);
   }
 
   void _removeFromQueue() =>
@@ -320,6 +319,7 @@ class _M3SongMenuState extends State<M3SongMenu> {
           bool inUpNext,
           _Download download,
           int playlists,
+          int? sleep,
           bool lofi,
           bool canvas,
         })>(
@@ -333,6 +333,7 @@ class _M3SongMenuState extends State<M3SongMenu> {
               p.upcomingCollection.any((t) => t.id == track.id),
           download: _downloadOf(p, track.id),
           playlists: p.playlistsContaining(track.id).length,
+          sleep: p.sleepTimerChoice,
           lofi: p.isLofiEnabled,
           canvas: p.animatedCanvasEnabled,
         );
@@ -362,20 +363,20 @@ class _M3SongMenuState extends State<M3SongMenu> {
               if (plan.tiles.isNotEmpty) _tiles(plan.tiles, watch.download),
               if (origin == SongSheetOrigin.nowPlaying)
                 _player(watch.lofi, watch.canvas),
-              for (final group in [
-                // One group: apart, each is often a single row.
-                [...plan.library, ...plan.navigate],
-                plan.more,
-              ])
+              // One group: apart, each is often a single row.
+              if ([...plan.library, ...plan.navigate] case final main
+                  when main.isNotEmpty)
+                M3SheetGroup(children: [
+                  for (final action in main) _row(action, watch.playlists),
+                ]),
+              // It opens this far; the rest is a pull away.
+              M3SheetFold(),
+              for (final group in [plan.more, plan.danger])
                 if (group.isNotEmpty)
                   M3SheetGroup(children: [
-                    for (final action in group) _row(action, watch.playlists),
+                    for (final action in group)
+                      _row(action, watch.playlists, watch.sleep),
                   ]),
-              if (plan.danger.isNotEmpty)
-                M3SheetGroup(children: [
-                  for (final action in plan.danger)
-                    _row(action, watch.playlists),
-                ]),
             ],
           ),
         ),
@@ -573,7 +574,7 @@ class _M3SongMenuState extends State<M3SongMenu> {
     }
   }
 
-  Widget _row(SongAction action, int playlists) {
+  Widget _row(SongAction action, int playlists, [int? sleep]) {
     M3SheetRow row(IconData icon, String label, VoidCallback onTap,
             {String? detail, bool danger = false}) =>
         M3SheetRow(
@@ -603,7 +604,16 @@ class _M3SongMenuState extends State<M3SongMenu> {
       SongAction.code =>
         row(Icons.qr_code_2_rounded, 'Mine Music code', _code),
       SongAction.songInfo => row(Icons.info_outline_rounded, 'Song info', _info),
-      SongAction.sleepTimer => row(Icons.bedtime_rounded, 'Sleep timer', _sleep),
+      SongAction.sleepTimer => row(
+          Icons.bedtime_rounded,
+          'Sleep timer',
+          _sleep,
+          detail: switch (sleep) {
+            null => null,
+            0 => 'End of song',
+            _ => '$sleep min',
+          },
+        ),
       SongAction.notInterested => row(Icons.heart_broken_rounded,
           'Not interested', _notInterested),
       SongAction.removeFromQueue => row(Icons.remove_circle_outline_rounded,

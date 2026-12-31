@@ -14,10 +14,11 @@ import '../tokens/m3_haptics.dart';
 import '../tokens/m3_type.dart';
 import 'm3_sheet_parts.dart';
 
-/// Puts [tracks] in any number of playlists, or in a new one.
-Future<void> openM3AddToPlaylist(
+/// Puts [tracks] in any number of playlists, or in a new one. True once done,
+/// false if it was closed without.
+Future<bool> openM3AddToPlaylist(
     BuildContext context, List<Track> tracks) async {
-  if (tracks.isEmpty) return;
+  if (tracks.isEmpty) return false;
   final tell = m3Teller(context);
   final message = await openM3Sheet<String>(
     context,
@@ -25,6 +26,7 @@ Future<void> openM3AddToPlaylist(
     builder: (_, controller) => _AddToPlaylist(tracks, controller),
   );
   if (message != null) tell(message);
+  return message != null;
 }
 
 class _AddToPlaylist extends StatefulWidget {

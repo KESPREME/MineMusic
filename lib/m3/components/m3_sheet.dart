@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../motion/m3_spring.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
@@ -17,13 +18,15 @@ typedef M3SheetBuilder = Widget Function(
 /// Opens a bottom sheet with a drag handle.
 ///
 /// It is as tall as its content, or with [expandable] starts at
-/// [initialFraction] of the screen and can be pulled to the top. The colours of
-/// [context] go with it.
+/// [initialFraction] of the screen and can be pulled to the top. With [folds],
+/// content with an [M3SheetFold] in it starts showing what is above that. The
+/// colours of [context] go with it.
 Future<T?> showM3Sheet<T>({
   required BuildContext context,
   required M3SheetBuilder builder,
   bool expandable = false,
   double initialFraction = 0.5,
+  bool folds = false,
   bool isDismissible = true,
   String label = 'Sheet',
   bool useRootNavigator = true,
@@ -33,6 +36,7 @@ Future<T?> showM3Sheet<T>({
     builder: builder,
     expandable: expandable,
     initialFraction: initialFraction,
+    folds: folds,
     isDismissible: isDismissible,
     label: label,
     themes: InheritedTheme.capture(from: context, to: navigator.context),
@@ -43,7 +47,7 @@ Future<T?> showM3Sheet<T>({
 
 /// The route behind [showM3Sheet]. Its animation is how much of the sheet has
 /// arrived, driven by a spring.
-class M3SheetRoute<T> extends PopupRoute<T> {
+class M3SheetRoute<T> extends PopupRoute<T> with SheetStackRoute<T> {
   M3SheetRoute({
     required this.builder,
     required this.themes,
@@ -51,6 +55,7 @@ class M3SheetRoute<T> extends PopupRoute<T> {
     required this.dismissLabel,
     this.expandable = false,
     this.initialFraction = 0.5,
+    this.folds = false,
     this.isDismissible = true,
     this.label = 'Sheet',
     super.settings,
@@ -65,6 +70,7 @@ class M3SheetRoute<T> extends PopupRoute<T> {
   final String dismissLabel;
   final bool expandable;
   final double initialFraction;
+  final bool folds;
   final bool isDismissible;
   final String label;
 
@@ -78,7 +84,9 @@ class M3SheetRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => isDismissible;
 
   @override
-  Color get barrierColor => scrim;
+  // On another sheet the darkness goes on that one, not over the page again.
+  Color get barrierColor =>
+      node.onSheet ? scrim.withValues(alpha: 0) : scrim;
 
   @override
   String get barrierLabel => dismissLabel;
@@ -112,7 +120,7 @@ class M3SheetRoute<T> extends PopupRoute<T> {
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
           Animation<double> secondaryAnimation) =>
-      themes.wrap(M3Sheet._(this));
+      themes.wrap(SheetHeldStill(node: node, child: M3Sheet._(this)));
 }
 
 /// A spring that lands exactly on its target, and on the way out ends once the
@@ -132,6 +140,44 @@ class _Arrival extends Simulation {
   @override
   bool isDone(double time) =>
       spring.isDone(time) || (to == 0 && spring.x(time) <= 0);
+}
+
+/// In the content of a sheet opened with folds: it starts showing what is
+/// above this, and is pulled up for the rest.
+class M3SheetFold extends StatefulWidget {
+  // Not const: each build of what is around it measures again.
+  // ignore: prefer_const_constructors_in_immutables
+  M3SheetFold({super.key});
+
+  @override
+  State<M3SheetFold> createState() => _M3SheetFoldState();
+}
+
+class _M3SheetFoldState extends State<M3SheetFold> {
+  _M3SheetState? _sheet;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sheet = context.findAncestorStateOfType<_M3SheetState>()
+      ?.._fold = context
+      .._measureSoon();
+  }
+
+  @override
+  void didUpdateWidget(M3SheetFold oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sheet?._measureSoon();
+  }
+
+  @override
+  void dispose() {
+    if (_sheet?._fold == context) _sheet?._fold = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// The sheet itself. Made by [showM3Sheet].
@@ -165,8 +211,18 @@ class _M3SheetState extends State<M3Sheet>
   /// Pixels below the fully open place.
   M3Spring get _offset => _spring!;
 
-  /// Where an expandable sheet rests half open; 0 for the others.
+  /// Where an expandable or folded sheet rests half open; 0 for the others.
   double _partial = 0;
+
+  /// An [M3SheetFold] in the content.
+  BuildContext? _fold;
+  bool _measuring = false;
+
+  /// A folded sheet stays out of sight until its height is known.
+  bool _measured = false;
+
+  /// Less than this behind the fold is not worth a pull.
+  static const double _worthFolding = 64;
 
   /// The tallest the sheet may be: the screen less the status bar and keyboard.
   double _full = 0;
@@ -190,16 +246,53 @@ class _M3SheetState extends State<M3Sheet>
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final wasPartial = _spring != null && _offset.target == _partial;
     _full = math.max(0, size.height - top - keyboard);
-    _partial = _route.expandable
-        ? math.max(0, _full - size.height * _route.initialFraction)
-        : 0;
+    if (_route.expandable) {
+      _partial = math.max(0, _full - size.height * _route.initialFraction);
+    } else if (_route.folds) {
+      _measureSoon();
+    }
     if (_spring == null) {
       _spring = M3Spring(
-          vsync: this, value: _partial, tolerance: M3Spring.pixels);
+          vsync: this, value: _partial, tolerance: M3Spring.pixels)
+        ..addListener(_route.node.changed);
       _atFull = _partial == 0;
     } else if (wasPartial) {
       _offset.jumpTo(_partial);
     }
+  }
+
+  void _measureSoon() {
+    if (!_route.folds || _measuring) return;
+    _measuring = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+  }
+
+  /// Where a folded sheet rests: what is above the fold, and no more.
+  void _measure() {
+    _measuring = false;
+    if (!mounted) return;
+    final mark = _fold?.findRenderObject() as RenderBox?;
+    final box = _box.currentContext?.findRenderObject() as RenderBox?;
+    var partial = 0.0;
+    // A screen reader gets it whole.
+    if (mark != null &&
+        box != null &&
+        !MediaQuery.accessibleNavigationOf(context)) {
+      final scrolled = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+      final above =
+          mark.localToGlobal(Offset.zero, ancestor: box).dy + scrolled;
+      final hidden = box.size.height -
+          (above + _BarCover._fade + MediaQuery.paddingOf(context).bottom);
+      if (hidden >= _worthFolding) partial = hidden;
+    }
+    if (_measured && (partial - _partial).abs() < 0.5) return;
+    final atRest = !_measured || (_partial > 0 && _offset.target == _partial);
+    setState(() {
+      _measured = true;
+      _partial = partial;
+      if (atRest) _offset.jumpTo(partial);
+      _atFull = _offset.target == 0;
+    });
   }
 
   @override
@@ -357,7 +450,9 @@ class _M3SheetState extends State<M3Sheet>
               child: body,
             ),
             builder: (context, child) {
-              final arrived = _route.animation!.value.clamp(0.0, 1.0);
+              final arrived = _route.folds && !_measured
+                  ? 0.0
+                  : _route.animation!.value.clamp(0.0, 1.0);
               final sink =
                   arrived * _offset.value + (1 - arrived) * _full;
               // The last stretch to the top: the surface covers the status bar
@@ -371,24 +466,35 @@ class _M3SheetState extends State<M3Sheet>
                 translation: Offset(0, 1 - arrived),
                 child: Transform.translate(
                   offset: Offset(0, arrived * _offset.value),
-                  child: CustomPaint(
-                    key: M3Sheet.surfaceKey,
-                    painter: _Surface(
-                      color: colors.surfaceContainerLow,
-                      radius: M3Corners.extraLarge * round,
-                      above: above,
-                      below: _tail,
+                  child: SheetStepBack(
+                    node: _route.node,
+                    radius: M3Corners.extraLarge * round,
+                    shade: colors.scrim,
+                    still: M3Motion.of(context).reduced,
+                    restOffset: _partial,
+                    floorInset: media.viewInsets.bottom,
+                    above: above,
+                    below: _tail,
+                    child: CustomPaint(
+                      key: M3Sheet.surfaceKey,
+                      painter: _Surface(
+                        color: colors.surfaceContainerLow,
+                        radius: M3Corners.extraLarge * round,
+                        above: above,
+                        below: _tail,
+                      ),
+                      // Half open, the list runs on below the screen. It must
+                      // not run through the system's buttons on its way.
+                      foregroundPainter: (expandable || _partial > 0) &&
+                              sink > 0
+                          ? _BarCover(
+                              color: colors.surfaceContainerLow,
+                              bar: media.padding.bottom,
+                              below: sink,
+                            )
+                          : null,
+                      child: child,
                     ),
-                    // Half open, the list runs on below the screen. It must
-                    // not run through the system's buttons on its way.
-                    foregroundPainter: expandable && sink > 0
-                        ? _BarCover(
-                            color: colors.surfaceContainerLow,
-                            bar: media.padding.bottom,
-                            below: sink,
-                          )
-                        : null,
-                    child: child,
                   ),
                 ),
               );

@@ -179,14 +179,20 @@ class M3AccountPage extends StatelessWidget {
 }
 
 /// The quick switch, opened from the avatar.
-Future<void> openM3AccountSwitcher(BuildContext context) => openM3Sheet<void>(
+/// With [onLeave], a row that goes to a page hands the way there to the caller,
+/// which has its own sheet to close first.
+Future<void> openM3AccountSwitcher(BuildContext context,
+        {void Function(VoidCallback go)? onLeave}) =>
+    openM3Sheet<void>(
       context,
       label: 'Switch account',
-      builder: (_, scroll) => _Switcher(scroll, context),
+      builder: (_, scroll) => _Switcher(scroll, context, onLeave),
     );
 
 class _Switcher extends StatefulWidget {
-  const _Switcher(this.scroll, this.host);
+  const _Switcher(this.scroll, this.host, this.onLeave);
+
+  final void Function(VoidCallback go)? onLeave;
 
   final ScrollController scroll;
 
@@ -218,8 +224,15 @@ class _SwitcherState extends State<_Switcher> {
   }
 
   void _leave(void Function(BuildContext host) then) {
+    final host = widget.host;
+    void go() {
+      if (host.mounted) then(host);
+    }
+
+    final onLeave = widget.onLeave;
+    onLeave?.call(go);
     Navigator.of(context).pop();
-    if (widget.host.mounted) then(widget.host);
+    if (onLeave == null) go();
   }
 
   @override
