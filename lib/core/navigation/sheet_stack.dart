@@ -15,6 +15,9 @@ import 'package:flutter/scheduler.dart';
 /// darker.
 const double _shrink = 0.064, _rise = 0.033, _darken = 0.31;
 
+/// How strong the shadow round an opaque sheet behind is.
+const double _edgeAlpha = 0.22;
+
 /// More sheets behind than this look no deeper.
 const double _steps = 2;
 
@@ -273,6 +276,7 @@ class SheetStepBack extends StatelessWidget {
     required this.child,
     required this.radius,
     required this.shade,
+    this.edge,
     this.still = false,
     this.restOffset = 0,
     this.floorInset = 0,
@@ -286,6 +290,10 @@ class SheetStepBack extends StatelessWidget {
   /// Of the top corners.
   final double radius;
   final Color shade;
+
+  /// A soft shadow that sets an opaque sheet off from the page once dimmed: on
+  /// a light page the two are nearly the same tone. None for glass.
+  final Color? edge;
 
   /// Reduced motion: dim only.
   final bool still;
@@ -311,6 +319,7 @@ class SheetStepBack extends StatelessWidget {
         statusBar: view.viewPadding.top / view.devicePixelRatio,
         radius: radius,
         shade: shade,
+        edge: edge,
         still: still,
         restOffset: restOffset,
         floorInset: floorInset,
@@ -330,6 +339,7 @@ class _StepBack extends SingleChildRenderObjectWidget {
     required this.statusBar,
     required this.radius,
     required this.shade,
+    required this.edge,
     required this.still,
     required this.restOffset,
     required this.floorInset,
@@ -343,6 +353,7 @@ class _StepBack extends SingleChildRenderObjectWidget {
   final double screenWidth, statusBar, radius, restOffset, floorInset;
   final double above, below;
   final Color shade;
+  final Color? edge;
   final bool still;
 
   @override
@@ -475,16 +486,26 @@ class _RenderStepBack extends RenderProxyBox {
       offset,
       _transform(depth),
       (context, offset) {
+        final surface = RRect.fromLTRBAndCorners(
+          0,
+          -_config.above,
+          size.width,
+          size.height + _config.below,
+          topLeft: Radius.circular(_config.radius),
+          topRight: Radius.circular(_config.radius),
+        ).shift(offset);
+        if (_config.edge case final edge?) {
+          context.canvas.drawRRect(
+            surface,
+            BoxShadow(
+              color: edge.withValues(alpha: _edgeAlpha * math.min(depth, 1)),
+              blurRadius: 18,
+            ).toPaint(),
+          );
+        }
         super.paint(context, offset);
         context.canvas.drawRRect(
-          RRect.fromLTRBAndCorners(
-            0,
-            -_config.above,
-            size.width,
-            size.height + _config.below,
-            topLeft: Radius.circular(_config.radius),
-            topRight: Radius.circular(_config.radius),
-          ).shift(offset),
+          surface,
           Paint()
             ..color = _config.shade.withValues(
                 alpha: 1 - math.pow(1 - _darken, depth).toDouble()),

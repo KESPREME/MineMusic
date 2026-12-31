@@ -161,6 +161,20 @@ void main() {
     expect(await _pixel(tester, spot), closeTo(before, 1));
   });
 
+  testWidgets('on a light page the sheet behind still shows its edge',
+      (tester) async {
+    debugDisableShadows = false;
+    try {
+      await _host(tester, [500, 200]);
+      await _next(tester, 0);
+      final top = _sheet(tester, 0).top;
+      final page = await _pixel(tester, const Offset(200, 60));
+      expect(await _pixel(tester, Offset(200, top - 3)), lessThan(page - 4));
+    } finally {
+      debugDisableShadows = true;
+    }
+  });
+
   testWidgets('it follows the one above on the way in', (tester) async {
     await _host(tester, [500, 200]);
     final rest = _sheet(tester, 0);

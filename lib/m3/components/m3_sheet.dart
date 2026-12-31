@@ -470,6 +470,7 @@ class _M3SheetState extends State<M3Sheet>
                     node: _route.node,
                     radius: M3Corners.extraLarge * round,
                     shade: colors.scrim,
+                    edge: colors.shadow,
                     still: M3Motion.of(context).reduced,
                     restOffset: _partial,
                     floorInset: media.viewInsets.bottom,
