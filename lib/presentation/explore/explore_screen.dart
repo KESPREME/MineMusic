@@ -628,6 +628,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           physics: SnapScrollPhysics(
             parent: const ClampingScrollPhysics(),
             itemExtent: _itemExtent,
+            settledRow: _settledRow,
           ),
           itemExtent: _itemExtent,
           itemCount: items.length,
@@ -668,6 +669,9 @@ class _ExploreScreenState extends State<ExploreScreen>
       );
     });
   }
+
+  int _settledRow() =>
+      max(0, context.read<ExploreController>().session?.currentIndex ?? 0);
 
   /// Fire-and-forget haptic: never awaited (platform futures can hang
   /// in tests) with async errors swallowed.
