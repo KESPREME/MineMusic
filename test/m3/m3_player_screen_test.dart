@@ -891,7 +891,7 @@ void main() {
     await tester.pump();
     expect(labelled('Lo-fi'), findsOneWidget);
     expect(labelled('Animated cover art'), findsOneWidget);
-    // The four that stay do not move, neither now nor later.
+    // One at each end: the four that stay do not move, now or later.
     expect(places(), before);
     await frames(tester);
     expect(places(), before);
@@ -901,7 +901,14 @@ void main() {
     await frames(tester);
     expect(player.lofiController.enabled, isFalse);
     expect(labelled('Lo-fi'), findsNothing);
-    expect(places(), before);
+    // Five of them stand in the middle, as four and six do.
+    final all = [
+      ...places(),
+      tester.getRect(labelled('Animated cover art')),
+    ];
+    final middle = tester.getCenter(find.byType(M3PlayerToggles)).dx;
+    expect((all.first.left + all.last.right) / 2, closeTo(middle, .5));
+    expect(all[1].left - all[0].left, closeTo(all[4].left - all[3].left, .5));
     semantics.dispose();
   });
 

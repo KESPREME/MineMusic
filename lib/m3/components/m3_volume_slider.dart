@@ -12,6 +12,7 @@ class M3VolumeSlider extends StatelessWidget {
     this.onChangeEnd,
     this.semanticLabel = 'Volume',
     this.held = false,
+    this.quiet = false,
   });
 
   /// 0 to 1.
@@ -26,6 +27,9 @@ class M3VolumeSlider extends StatelessWidget {
   /// Shows the pressed look with no finger, for the gallery.
   final bool held;
 
+  /// Beside something that matters more, such as the play button.
+  final bool quiet;
+
   @override
   Widget build(BuildContext context) => M3Slider(
         value: value,
@@ -34,6 +38,7 @@ class M3VolumeSlider extends StatelessWidget {
         onChangeEnd: onChangeEnd,
         semanticLabel: semanticLabel,
         held: held,
+        quiet: quiet,
         // Thick enough to hold the icon.
         trackThickness: 24,
         icon: value <= 0

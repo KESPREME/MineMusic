@@ -32,6 +32,7 @@ class M3Slider extends StatefulWidget {
     this.icon,
     this.trackThickness = 16,
     this.held = false,
+    this.quiet = false,
   }) : assert(max > min);
 
   final double value;
@@ -65,6 +66,9 @@ class M3Slider extends StatefulWidget {
 
   /// Shows the pressed look with no finger, for the gallery.
   final bool held;
+
+  /// Filled with the secondary colour, to leave the primary to something else.
+  final bool quiet;
 
   @override
   State<M3Slider> createState() => _M3SliderState();
@@ -391,12 +395,16 @@ class _SliderPainter extends CustomPainter {
     final length = vertical ? size.height : size.width;
     const v = _M3SliderState._across / 2;
     final enabled = slider._enabled;
-    final active =
-        enabled ? colors.primary : colors.onSurface.withValues(alpha: 0.38);
+    final quiet = widget.quiet;
+    final active = enabled
+        ? (quiet ? colors.secondary : colors.primary)
+        : colors.onSurface.withValues(alpha: 0.38);
     final rest = enabled
         ? colors.secondaryContainer
         : colors.onSurface.withValues(alpha: 0.12);
-    final onActive = enabled ? colors.onPrimary : colors.surface;
+    final onActive = enabled
+        ? (quiet ? colors.onSecondary : colors.onPrimary)
+        : colors.surface;
     final onRest = enabled ? colors.onSecondaryContainer : active;
 
     const inset = _M3SliderState._inset;

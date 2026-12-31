@@ -268,13 +268,13 @@ void main() {
 
   group('discover', () {
     Future<_Playing> open(WidgetTester tester, List<Track> songs,
-        {bool tight = false}) async {
+        {bool tight = false, List<Track> later = const []}) async {
       final music = _Playing(FakeAudio());
       var call = 0;
       final feed = ExploreController(
         engine: ExploreEngine(),
         fetchSources: (_) async =>
-            ExploreSources(regionalChart: call++ == 0 ? songs : const []),
+            ExploreSources(regionalChart: call++ == 0 ? songs : later),
         play: (track, upcoming) => music.playTrack(track),
         profileProvider: () => TasteProfile.build(events: const []),
         recordSwipeOutcome: (artist, {required wasAccepted}) {},
@@ -332,6 +332,24 @@ void main() {
       expect(find.byType(M3DiscoverCard), findsNothing);
       await frames(tester, 400);
       expect(find.byType(M3DiscoverCard), findsOneWidget);
+    });
+
+    testWidgets('a slow cover of the songs before does not hold up new ones',
+        (tester) async {
+      // Read by nobody in a test: it only ends by giving up after 2 s.
+      final slow = File('${Directory.systemTemp.path}/b4_slow.png')
+        ..writeAsBytesSync(const [1, 2, 3]);
+      addTearDown(slow.deleteSync);
+      await open(tester, [
+        _t('Slow', art: slow.path, id: vid(6)),
+      ], later: [
+        _t('Fresh', artist: 'New', id: vid(7)),
+      ]);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(M3DiscoverCard), findsNothing);
+      await tester.tap(find.bySemanticsLabel(RegExp('^(Refresh|New songs)')));
+      await frames(tester, 400);
+      expect(find.text('Fresh'), findsOneWidget);
     });
 
     testWidgets('how far the song has played shows on its card',

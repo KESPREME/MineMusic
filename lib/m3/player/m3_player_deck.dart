@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:provider/provider.dart';
@@ -410,80 +412,85 @@ class M3PlayerToggles extends StatelessWidget {
     final (kind, name) = context.select<AudioOutputService?, (String?, String)>(
         (a) => (a?.active?.kind, a?.activeName ?? 'This phone'));
 
-    // A 40 dp circle in a 48 dp slot.
-    M3GroupButton toggle(
-            IconData icon, String label, bool on, VoidCallback onPressed) =>
-        M3GroupButton(
-          icon: icon,
-          semanticLabel: label,
-          selected: on,
-          tone: M3Tone.surface,
-          width: kMinInteractiveDimension,
-          inset: 4,
-          onPressed: onPressed,
-        );
-
     return LayoutBuilder(
       builder: (context, box) {
-        // The extras have a place of their own at each end, empty while off,
-        // so that the other four never move. A very narrow column has no room
-        // to keep them.
-        final keep = box.maxWidth >= 6 * kMinInteractiveDimension;
-        final extra = [
-          if (lofi)
-            toggle(Icons.coffee_rounded, 'Lo-fi', true, provider.lofi.toggle)
-          else if (keep)
-            const M3GroupButton.space(kMinInteractiveDimension),
-          if (canvas)
-            toggle(
-              Icons.motion_photos_on_rounded,
-              'Animated cover art',
-              true,
-              () => provider.setAnimatedCanvasEnabled(false),
-            )
-          else if (keep)
-            const M3GroupButton.space(kMinInteractiveDimension),
-        ];
-        final first = lofi || keep ? 1 : 0;
-        return M3ButtonGroup(
-          height: M3ButtonSize.small.height,
-          iconSize: M3ButtonSize.small.iconButtonIcon,
-          spread: box.maxWidth,
-          buttons: [
-            ...extra.take(first),
-            toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
-                provider.toggleShuffle),
-            toggle(
-              repeat == RepeatMode.one
-                  ? Icons.repeat_one_rounded
-                  : Icons.repeat_rounded,
-              switch (repeat) {
-                RepeatMode.off => 'Repeat off',
-                RepeatMode.all => 'Repeat all',
-                RepeatMode.one => 'Repeat one',
-              },
-              repeat != RepeatMode.off,
-              provider.cycleRepeatMode,
-            ),
-            toggle(
-              sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
-              switch (sleep) {
-                null => 'Sleep timer',
-                0 => 'Sleep timer, end of song',
-                final minutes => 'Sleep timer, $minutes minutes',
-              },
-              sleep != null,
-              () => showM3SleepTimerSheet(context),
-            ),
-            // Lit while the sound goes somewhere else than the phone.
-            toggle(
-              _outputIcon(kind),
-              'Output, $name',
-              const {'bluetooth', 'wired', 'usb', 'hdmi'}.contains(kind),
-              () => showM3OutputSheet(context),
-            ),
-            ...extra.skip(first),
-          ],
+        // One step between buttons however many there are, so that they stand
+        // in the middle and move by half a step when one comes or goes.
+        final step = math.max((box.maxWidth - kMinInteractiveDimension) / 5,
+            kMinInteractiveDimension);
+        // Where the middle of the four is, in steps.
+        final centre = ((lofi ? 1 : 0) - (canvas ? 1 : 0)) / 2;
+        final forward = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
+        return M3SpringValue(
+          target: centre,
+          spring: (m) => m.spatialFast,
+          builder: (context, at) {
+            final shift =
+                _Along(at, (at) => (at - centre) * step * forward);
+            M3GroupButton toggle(IconData icon, String label, bool on,
+                    VoidCallback onPressed) =>
+                // A 40 dp circle in a 48 dp slot.
+                M3GroupButton(
+                  icon: icon,
+                  semanticLabel: label,
+                  selected: on,
+                  tone: M3Tone.surface,
+                  width: kMinInteractiveDimension,
+                  inset: 4,
+                  shift: shift,
+                  onPressed: onPressed,
+                );
+            return Center(
+              child: M3ButtonGroup(
+                height: M3ButtonSize.small.height,
+                iconSize: M3ButtonSize.small.iconButtonIcon,
+                gap: step - kMinInteractiveDimension,
+                buttons: [
+                  if (lofi)
+                    toggle(Icons.coffee_rounded, 'Lo-fi', true,
+                        provider.lofi.toggle),
+                  toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
+                      provider.toggleShuffle),
+                  toggle(
+                    repeat == RepeatMode.one
+                        ? Icons.repeat_one_rounded
+                        : Icons.repeat_rounded,
+                    switch (repeat) {
+                      RepeatMode.off => 'Repeat off',
+                      RepeatMode.all => 'Repeat all',
+                      RepeatMode.one => 'Repeat one',
+                    },
+                    repeat != RepeatMode.off,
+                    provider.cycleRepeatMode,
+                  ),
+                  toggle(
+                    sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
+                    switch (sleep) {
+                      null => 'Sleep timer',
+                      0 => 'Sleep timer, end of song',
+                      final minutes => 'Sleep timer, $minutes minutes',
+                    },
+                    sleep != null,
+                    () => showM3SleepTimerSheet(context),
+                  ),
+                  // Lit while the sound goes somewhere else than the phone.
+                  toggle(
+                    _outputIcon(kind),
+                    'Output, $name',
+                    const {'bluetooth', 'wired', 'usb', 'hdmi'}.contains(kind),
+                    () => showM3OutputSheet(context),
+                  ),
+                  if (canvas)
+                    toggle(
+                      Icons.motion_photos_on_rounded,
+                      'Animated cover art',
+                      true,
+                      () => provider.setAnimatedCanvasEnabled(false),
+                    ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -506,6 +513,7 @@ class _M3PlayerVolumeState extends State<M3PlayerVolume> {
     final audio = context.watch<AudioOutputService?>();
     if (audio == null) return const SizedBox.shrink();
     return M3VolumeSlider(
+      quiet: true,
       value: (_dragged ?? audio.volume).clamp(0.0, 1.0),
       onChanged: (v) {
         setState(() => _dragged = v);

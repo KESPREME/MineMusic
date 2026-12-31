@@ -141,7 +141,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
           final side = math.max(
               120.0,
               math.min(
-                  math.min(wide - 128, media.size.height * _coverShare),
+                  math.min(wide - 144, media.size.height * _coverShare),
                   360.0));
           coverEnd = top + 8 + side;
           cover = Padding(

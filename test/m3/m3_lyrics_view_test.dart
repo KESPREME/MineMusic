@@ -286,6 +286,23 @@ void main() {
     expect(_top(tester, 2), moreOrLessEquals(_anchor, epsilon: 1));
   });
 
+  testWidgets('a tap beside Resume does not seek to a line hidden there',
+      (tester) async {
+    final provider = _Provider(_lines(40));
+    await _start(tester, provider, clock);
+    await tester.drag(_text('line number 2'), const Offset(0, -120));
+    await tester.pump(const Duration(milliseconds: 300));
+    final pill = tester.getRect(find.text('Resume'));
+    for (var x = pill.right + 30; x < pill.right + 90; x += 15) {
+      for (var y = pill.top - 10; y < pill.bottom + 10; y += 10) {
+        await tester.tapAt(Offset(x, y));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+    expect(provider.seeks, isEmpty);
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+  });
+
   testWidgets('a line is a button that says it seeks', (tester) async {
     final handle = tester.ensureSemantics();
     final provider = _Provider(_lines(5));

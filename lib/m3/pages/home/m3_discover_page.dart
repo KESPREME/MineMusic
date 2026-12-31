@@ -338,7 +338,8 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
       _preload(at);
       await precacheImage(picture, context, onError: (_, __) {})
           .timeout(_coverWait, onTimeout: () {});
-      if (mounted) setState(() => _ready = id);
+      // Another session may have come meanwhile, and waits for its own.
+      if (mounted && _reading == id) setState(() => _ready = id);
     });
     return false;
   }

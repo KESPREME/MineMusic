@@ -234,6 +234,7 @@ class _Top extends StatelessWidget {
     return M3SettingRow(
       color: scheme.tertiaryContainer,
       ink: scheme.onTertiaryContainer,
+      leading: const M3TonalIcon(Icons.system_update_alt_rounded, tone: 2),
       title: downloading
           ? 'Downloading ${(service.progress * 100).round()}%'
           : 'Update available',

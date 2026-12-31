@@ -133,7 +133,7 @@ class _M3SignInRowState extends State<M3SignInRow> {
               Icon(Icons.account_circle_rounded, color: scheme.primary),
               const SizedBox(width: 12),
               Expanded(
-                child: Text('Get your own picks',
+                child: Text('Your YouTube Music',
                     style: type.emphasized.titleSmall!
                         .copyWith(color: scheme.onSurface)),
               ),

@@ -467,7 +467,20 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   // ── The finger ──
 
+  /// How much of each end of the view shows nothing of the lines under it.
+  double _hiddenTop = 0, _hiddenFoot = 0;
+
+  /// The last touch was on such a part: a line there is not what was meant.
+  bool _touchedHidden = false;
+
   void _down(PointerDownEvent event) {
+    final gone = widget.away.value;
+    final height = context.size?.height ?? double.infinity;
+    final at = event.localPosition.dy;
+    double left(double solid, double keep) =>
+        solid - math.max(0.0, solid - keep) * gone;
+    _touchedHidden = at < left(_hiddenTop, _barClear) ||
+        at > height - left(_hiddenFoot, _resumeShown ? _toolsHeight : _barClear);
     _pointers++;
     _resumeTimer?.cancel();
     _travel.jumpTo(_travel.value);
@@ -476,6 +489,8 @@ class _M3LyricsViewState extends State<M3LyricsView>
 
   void _up(PointerEvent event) {
     _pointers = math.max(0, _pointers - 1);
+    // Once the line under it has been told: a screen reader taps without one.
+    scheduleMicrotask(() => _touchedHidden = false);
     if (_pointers > 0) return;
     if (!_following) {
       _armResume();
@@ -726,6 +741,8 @@ class _M3LyricsViewState extends State<M3LyricsView>
         _anchorPx = _anchorPx.clamp(0.0, height);
         final anchor = _anchor.clamp(0, lyrics.length - 1);
         final sides = EdgeInsets.only(left: padding.left, right: padding.right);
+        _hiddenTop = padding.top;
+        _hiddenFoot = padding.bottom + _toolsHeight;
 
         final list = CustomScrollView(
           controller: _scroll,
@@ -861,7 +878,11 @@ class _M3LyricsViewState extends State<M3LyricsView>
       subFade: _subFade,
       trail: _trail,
       trailSteps: (index - _target).clamp(0, 4),
-      onSeek: _synced ? () => _seek(index) : null,
+      onSeek: _synced
+          ? () {
+              if (!_touchedHidden) _seek(index);
+            }
+          : null,
       onMount: (i, context) => _rows[i] = context,
       onUnmount: (i, context) {
         if (identical(_rows[i], context)) _rows.remove(i);
