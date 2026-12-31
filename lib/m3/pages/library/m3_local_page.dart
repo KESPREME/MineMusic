@@ -4,11 +4,14 @@ import 'package:permission_handler/permission_handler.dart'
 import 'package:provider/provider.dart';
 
 import '../../../models/track.dart';
+import '../../../presentation/detail/detail_page_loader.dart'
+    show RouteEntrance;
 import '../../../presentation/liked/liked_songs_query.dart'
     show formatCollectionDuration;
 import '../../../presentation/local/local_library.dart';
 import '../../../providers/music_provider.dart';
 import '../../../services/local_music_service.dart' show SortCriteria;
+import '../../../utils/last_result.dart';
 import '../../../widgets/local_artwork.dart';
 import '../../../widgets/song_sheet_plan.dart';
 import '../../components/m3_buttons.dart';
@@ -64,10 +67,16 @@ class _M3LocalPageState extends State<M3LocalPage> {
   String? _openKey;
   String _query = '';
 
+  final _entrance = RouteEntrance();
+  final _matching = LastResult<List<Track>>();
+  final _groups = LastResult<List<LocalGroup>>();
+  final _duration = LastResult<String?>();
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // A first scan (and the permission question) waits for the page to arrive.
+    _entrance.done.then((_) {
       if (!mounted) return;
       final music = context.read<MusicProvider>();
       if (music.localTracks.isEmpty && !music.isLoadingLocal) {
@@ -77,7 +86,14 @@ class _M3LocalPageState extends State<M3LocalPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance.attach(context);
+  }
+
+  @override
   void dispose() {
+    _entrance.dispose();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -197,10 +213,11 @@ class _M3LocalPageState extends State<M3LocalPage> {
             ));
     _selected.removeWhere((id) => !all.any((t) => t.id == id));
 
-    final matching = searchLocal(all, _query);
+    final matching =
+        _matching.of(all, [_query], () => searchLocal(all, _query));
     final groups = _view == LocalView.songs
         ? const <LocalGroup>[]
-        : groupLocal(matching, _view);
+        : _groups.of(matching, [_view], () => groupLocal(matching, _view));
     // Read again from what is there now, so a rescan updates an open group.
     final open = groups.where((g) => g.key == _openKey).firstOrNull;
     final songs =
@@ -208,6 +225,8 @@ class _M3LocalPageState extends State<M3LocalPage> {
     final showingSongs = _view == LocalView.songs || open != null;
     final selecting = _selected.isNotEmpty;
     final hasMusic = all.isNotEmpty;
+    // Also the moment before a first scan, which waits for the page to arrive.
+    final looking = loading || (!loadedOnce && !hasMusic);
     final playable = showingSongs ? songs : matching;
     List<Track> picked() =>
         [for (final t in songs) if (_selected.contains(t.id)) t];
@@ -219,7 +238,9 @@ class _M3LocalPageState extends State<M3LocalPage> {
 
     void closeGroup() => setState(() => _openKey = null);
 
-    final length = formatCollectionDuration(open?.tracks ?? all);
+    final counted = open?.tracks ?? all;
+    final length = _duration.of(
+        counted, const [], () => formatCollectionDuration(counted));
     final subtitle = open != null
         ? [
             if (_view == LocalView.albums && open.subtitle.isNotEmpty)
@@ -227,7 +248,7 @@ class _M3LocalPageState extends State<M3LocalPage> {
             m3Count(open.tracks.length),
             if (length != null) length,
           ].join(' · ')
-        : loading && !hasMusic
+        : looking && !hasMusic
             ? 'Looking for music on this phone'
             : [
                 m3Count(all.length),
@@ -239,7 +260,7 @@ class _M3LocalPageState extends State<M3LocalPage> {
       body = [
         SliverFillRemaining(
           hasScrollBody: false,
-          child: loading
+          child: looking
               ? const M3LoadingGate(
                   loading: true, child: SizedBox.expand())
               : denied

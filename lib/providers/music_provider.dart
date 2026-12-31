@@ -1020,11 +1020,13 @@ for (final track in releases)
       }
     },
     removeLocalTrackByPath: (path) {
-      final before = _localTracks.length;
-      _localTracks.removeWhere((t) => t.previewUrl == path);
-      if (_localTracks.length != before) {
-        _localTracks = LocalMusicService.sortTracks(
-            _localTracks, _localTracksSortCriteria);
+      // Taking one out leaves the rest in order.
+      final left = [
+        for (final t in _localTracks)
+          if (t.previewUrl != path) t
+      ];
+      if (left.length != _localTracks.length) {
+        _localTracks = left;
         notifyListeners();
       }
     },
@@ -6777,9 +6779,17 @@ for (final track in releases)
     _isLoadingLocal = true;
     notifyListeners();
     try {
-      _localTracks = await _localMusicService.fetchLocalMusicFromMediaStore();
-      _localTracks =
-          LocalMusicService.sortTracks(_localTracks, _localTracksSortCriteria);
+      final found = await _localMusicService.fetchLocalMusicFromMediaStore();
+      // Published sorted, never in scan order. Sorted again if the choice
+      // changed while this was being done.
+      SortCriteria criteria;
+      List<Track> sorted;
+      do {
+        criteria = _localTracksSortCriteria;
+        sorted =
+            await LocalMusicService.sortTracksInBackground(found, criteria);
+      } while (criteria != _localTracksSortCriteria);
+      _localTracks = sorted;
       _errorMessage = null;
       _localPermissionDenied = false;
       _localLoadedOnce = true;
@@ -6874,9 +6884,24 @@ for (final track in releases)
   void sortLocalTracks(SortCriteria criteria) {
     if (_localTracksSortCriteria == criteria && _localTracks.isNotEmpty) return;
     _localTracksSortCriteria = criteria;
-    _localTracks = LocalMusicService.sortTracks(_localTracks, criteria);
     _saveSettings();
-    notifyListeners();
+    final from = _localTracks;
+    if (from.length <= LocalMusicService.backgroundSortAbove) {
+      _localTracks = LocalMusicService.sortTracks(from, criteria);
+      notifyListeners();
+      return;
+    }
+    notifyListeners(); // the menu shows the choice while the songs are sorted
+    unawaited(LocalMusicService.sortTracksInBackground(from, criteria)
+        .then((sorted) {
+      // Rescanned, or another order picked meanwhile: that one stands.
+      if (!identical(from, _localTracks) ||
+          criteria != _localTracksSortCriteria) {
+        return;
+      }
+      _localTracks = sorted;
+      notifyListeners();
+    }));
   }
 
   Future<void> addLocalMusicFolder() async {
