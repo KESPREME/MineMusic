@@ -132,6 +132,9 @@ void homeTest(String name, Future<void> Function(WidgetTester tester) body) {
     final semantics = tester.ensureSemantics();
     try {
       await body(tester);
+      // A touch on a card starts reading its picture's colours; no picture
+      // loads here, so that waits out its limit.
+      await tester.pump(const Duration(seconds: 4));
     } finally {
       semantics.dispose();
     }
