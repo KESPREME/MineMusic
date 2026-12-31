@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/widgets/player_dock.dart';
 
-/// THE DOCK: the open player's artwork flies home into the mini player's cover
-/// (BitChord's numbers), the rest of the player fades ahead of it, and the two
-/// real artworks stand aside only while the copy flies.
+/// THE DOCK: the open player becomes the mini player's pill - one sheet, with
+/// the artwork flying home into the cover - and the real cover, words and
+/// controls stand aside only while the copies fly.
 
 class _CountPaints extends CustomPainter {
   _CountPaints(this.onPaint);
@@ -16,59 +16,97 @@ class _CountPaints extends CustomPainter {
 }
 
 void main() {
+  const screen = Size(412, 915);
+  const pill = Rect.fromLTWH(16, 752, 380, 52);
   const mini = Rect.fromLTWH(24, 760, 36, 36);
   const open = Rect.fromLTWH(0, 0, 412, 760);
-  const travel = 860.0;
 
-  DockFrame at(double t) =>
-      dockFrame(t: t, mini: mini, open: open, travel: travel, miniCorner: 10, openCorner: 20);
+  DockFrame at(double t) => dockFrame(
+      t: t,
+      screen: screen,
+      pill: pill,
+      mini: mini,
+      open: open,
+      miniCorner: 10,
+      openCorner: 20);
 
   group('geometry', () {
-    test('open is the player\'s artwork, closed is the cover', () {
-      expect(at(1).rect, open);
-      expect(at(1).corner, 20);
-      expect(at(1).playerAlpha, 1);
-      expect(at(0).rect, mini);
-      expect(at(0).corner, 10);
-      expect(at(0).playerAlpha, 0);
+    test('open is the screen and the player\'s artwork, closed is the pill and its cover', () {
+      expect(at(1).surface, Offset.zero & screen);
+      expect(at(1).radius, 0);
+      expect(at(1).cover, open);
+      expect(at(1).coverCorner, 20);
+      expect(at(1).washAlpha, 0);
+      expect(at(1).shadow, 0);
+      expect(at(1).controls, 0);
+      expect(at(0).surface, pill);
+      expect(at(0).radius, kDockPillRadius);
+      expect(at(0).cover, mini);
+      expect(at(0).coverCorner, 10);
+      expect(at(0).washAlpha, 0, reason: 'the pill\'s own glass, not paint');
+      expect(at(0).shadow, 0);
+      expect(at(0).controls, 1);
     });
 
-    test('the player is fully faded with 15% of the way still to go', () {
-      expect(at(kDockFadeLead).playerAlpha, 0);
-      expect(at(0.1).playerAlpha, 0);
-      expect(at((1 + kDockFadeLead) / 2).playerAlpha, closeTo(0.5, 1e-9));
-    });
-
-    test('the player is drawn opaque for the last stretch, so it needs no layer of its own', () {
-      // 0.98 and over is a ghost of the page nobody can see; an opacity of 1 is
-      // free, anything under it is a full-screen offscreen pass.
-      expect(at(1 - 0.001).playerAlpha, 1.0);
-      expect(at(0.99).playerAlpha, 1.0);
-      expect(at(0.9).playerAlpha, lessThan(1.0));
-      var last = -1.0;
+    test('the sheet\'s top is linear in progress: it stays under the finger', () {
       for (var i = 0; i <= 100; i++) {
-        final a = at(i / 100).playerAlpha;
-        expect(a, greaterThanOrEqualTo(last), reason: 'never fades back in at t=${i / 100}');
-        last = a;
+        final t = i / 100;
+        expect(at(t).surface.top, closeTo((1 - t) * pill.top, 1e-9), reason: 't=$t');
       }
     });
 
-    test('it never passes the cover and moves monotonically toward it', () {
-      var lastTop = -double.infinity;
-      for (var i = 100; i >= 0; i--) {
-        final r = at(i / 100).rect;
-        expect(r.top, lessThanOrEqualTo(mini.top + 1e-9), reason: 't=${i / 100}');
-        expect(r.top, greaterThanOrEqualTo(lastTop - 1e-9), reason: 'no climbing back at t=${i / 100}');
-        lastTop = r.top;
+    test('every edge closes in one direction only, and never past the pill', () {
+      var last = at(1);
+      for (var i = 999; i >= 0; i--) {
+        final f = at(i / 1000);
+        final why = 't=${i / 1000}';
+        expect(f.surface.left, greaterThanOrEqualTo(last.surface.left), reason: why);
+        expect(f.surface.top, greaterThanOrEqualTo(last.surface.top), reason: why);
+        expect(f.surface.right, lessThanOrEqualTo(last.surface.right), reason: why);
+        expect(f.surface.bottom, lessThanOrEqualTo(last.surface.bottom), reason: why);
+        expect(f.radius, greaterThanOrEqualTo(last.radius), reason: why);
+        expect(f.cover.center.dy, greaterThanOrEqualTo(last.cover.center.dy), reason: why);
+        expect(f.cover.width, lessThanOrEqualTo(last.cover.width), reason: why);
+        expect(f.surface.left, lessThanOrEqualTo(pill.left), reason: why);
+        expect(f.surface.bottom, greaterThanOrEqualTo(pill.bottom), reason: why);
+        // Nothing jumps: a thousandth of the way is at most a couple of pixels.
+        expect((f.surface.top - last.surface.top).abs(), lessThan(2), reason: why);
+        expect((f.surface.height - last.surface.height).abs(), lessThan(3), reason: why);
+        expect((f.cover.center - last.cover.center).distance, lessThan(2), reason: why);
+        last = f;
       }
     });
 
-    test('it follows the sheet most of the way (rides with the finger)', () {
-      // Halfway, the artwork has come down by much more than a plain lerp of
-      // the two rects would put it: it is carried by the sheet.
-      final half = at(0.5).rect;
-      final plain = Rect.lerp(mini, open, 0.5)!;
-      expect(half.top, greaterThan(plain.top + 100));
+    test('the cover stays on the sheet all the way down', () {
+      for (var i = 0; i <= 100; i++) {
+        final f = at(i / 100);
+        expect(f.surface.inflate(0.5).contains(f.cover.topLeft), isTrue, reason: 't=${i / 100}');
+        expect(f.surface.inflate(0.5).contains(f.cover.center), isTrue, reason: 't=${i / 100}');
+      }
+    });
+
+    test('the player is painted over before it stops being painted', () {
+      // Skipping the player's paint is only invisible under an opaque wash.
+      for (var i = 0; i <= 1000; i++) {
+        final f = at(i / 1000);
+        if (f.playerHidden && f.c <= kDockUncoverFrom) {
+          expect(f.washAlpha, 1.0, reason: 't=${i / 1000}');
+          expect(f.wash, f.surface, reason: 't=${i / 1000}');
+        }
+      }
+    });
+
+    test('the wash draws back into the cover to uncover the pill\'s glass', () {
+      expect(at(1 - kDockUncoverFrom).wash, at(1 - kDockUncoverFrom).surface);
+      var last = at(1 - kDockUncoverFrom).wash;
+      for (var c = kDockUncoverFrom; c < 1; c += 0.005) {
+        final f = at(1 - c);
+        expect(f.wash.width, lessThanOrEqualTo(last.width + 1e-9), reason: 'c=$c');
+        expect(f.wash.height, lessThanOrEqualTo(last.height + 1e-9), reason: 'c=$c');
+        expect(f.surface.inflate(0.5).contains(f.wash.topLeft), isTrue, reason: 'c=$c');
+        last = f.wash;
+      }
+      expect(at(0).wash, mini);
     });
   });
 
@@ -208,17 +246,29 @@ void main() {
   });
 
   group('edge fade', () {
-    const mini = Rect.fromLTWH(10, 700, 40, 40);
+    const screen = Size(412, 915);
+    const pill = Rect.fromLTWH(10, 694, 380, 52);
+    const mini = Rect.fromLTWH(20, 700, 40, 40);
     const open = Rect.fromLTWH(20, 56, 46, 46);
-    test('a soft-edged hero fades in with progress', () {
-      final f = dockFrame(t: 0.6, mini: mini, open: open, travel: 800, miniCorner: 8, openCorner: 8);
-      expect(f.edgeFade, closeTo(0.6, 1e-9));
+    DockFrame at(double t, {bool softEdge = true}) => dockFrame(
+        t: t,
+        screen: screen,
+        pill: pill,
+        mini: mini,
+        open: open,
+        miniCorner: 8,
+        openCorner: 8,
+        softEdge: softEdge);
+
+    test('a soft-edged hero firms up over the first half of the way', () {
+      expect(at(1).edgeFade, 1);
+      expect(at(0.75).edgeFade, closeTo(0.5, 1e-9));
+      expect(at(0.5).edgeFade, 0);
+      expect(at(0).edgeFade, 0);
     });
     test('a hard-edged header cover never fades', () {
       for (final t in [0.0, 0.3, 1.0]) {
-        final f = dockFrame(
-            t: t, mini: mini, open: open, travel: 800, miniCorner: 8, openCorner: 8, softEdge: false);
-        expect(f.edgeFade, 0);
+        expect(at(t, softEdge: false).edgeFade, 0);
       }
     });
   });
