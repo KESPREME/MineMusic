@@ -129,12 +129,14 @@ jobs:
       - name: Build the APKs
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
+        # No --no-pub here: resolving again is what writes the plugin list for a release.
+        # The one left by "flutter pub get" names test-only plugins, and does not compile.
         run: |
-          flutter build apk --release --no-pub --target-platform android-arm64 \
+          flutter build apk --release --target-platform android-arm64 \
             --build-name "${{ steps.plan.outputs.name }}" \
             --build-number "${{ steps.plan.outputs.build }}"
           cp build/app/outputs/flutter-apk/app-release.apk build/app-arm64.apk
-          flutter build apk --release --no-pub \
+          flutter build apk --release \
             --build-name "${{ steps.plan.outputs.name }}" \
             --build-number "${{ steps.plan.outputs.build }}"
 

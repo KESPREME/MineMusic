@@ -9,7 +9,7 @@ Thank you for contributing. These guidelines exist to keep the app fast, legible
 
 ## Branch and pull request workflow
 
-Check the repository for the current active branch before starting work. At present development lives on `refactor/liquid-glass` (see `CONTEXT.md`); `main`/`master` is the release branch.
+Check the repository for the current active branch before starting work. `master` is the release branch: every push to it that passes CI is published.
 
 When contributing:
 
