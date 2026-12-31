@@ -274,7 +274,8 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
       cover: Stack(
         fit: StackFit.expand,
         children: [
-          M3CoverImage(_photo, large: true, icon: Icons.person_rounded),
+          M3CoverImage(_photo,
+              large: true, icon: Icons.person_rounded, alignment: _crop),
           _ApplePhoto(_art?.photo),
         ],
       ),
@@ -411,6 +412,9 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   }
 }
 
+/// Faces sit in the upper third of a portrait: the foot is cut, not the head.
+const Alignment _crop = Alignment(0, -.6);
+
 /// Apple's photo, coming in over the one that was there.
 class _ApplePhoto extends StatelessWidget {
   const _ApplePhoto(this.photo);
@@ -431,6 +435,7 @@ class _ApplePhoto extends StatelessWidget {
                   key: const ValueKey('artist_art_photo'),
                   image: photo!,
                   fit: BoxFit.cover,
+                  alignment: _crop,
                   gaplessPlayback: true,
                   excludeFromSemantics: true,
                 ),
@@ -449,7 +454,6 @@ class _ArtistName extends StatelessWidget {
   /// There is a picture to stand on, and to be kept readable against.
   final bool onPhoto;
 
-  static const double _logoHeight = 96;
   static const double _shade = .65;
 
   @override
@@ -463,18 +467,22 @@ class _ArtistName extends StatelessWidget {
     final logo = art?.logo;
     final shade = logo != null ? art!.logoShade : (onPhoto ? _shade : 0.0);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            scheme.scrim.withValues(alpha: 0),
-            scheme.scrim.withValues(alpha: shade * .7),
-            scheme.scrim.withValues(alpha: shade),
-          ],
-          stops: const [0, .45, 1],
+    return M3SpringBuilder(
+      target: shade,
+      spring: (m) => m.effectsDefault,
+      builder: (context, shade, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              for (final part in const [.0, .7, 1.0])
+                scheme.scrim.withValues(alpha: (shade * part).clamp(0.0, 1.0)),
+            ],
+            stops: const [0, .45, 1],
+          ),
         ),
+        child: child,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(kM3PageSide, 48, kM3PageSide, 16),
@@ -500,7 +508,7 @@ class _ArtistName extends StatelessWidget {
                   fittedNameStyle(context, name, box.maxWidth, styles) ??
                       styles.last;
               final aspect = art?.logoAspect ?? 1;
-              final height = math.min(_logoHeight, box.maxWidth / aspect);
+              final height = artistLogoHeight(aspect, box.maxWidth);
               return M3SpringBuilder(
                 target: logo == null ? 0 : 1,
                 spring: (m) => m.effectsDefault,

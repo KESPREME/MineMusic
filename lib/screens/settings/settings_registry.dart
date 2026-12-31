@@ -353,7 +353,7 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
   SettingItem(
     'artwork.artistPhotos',
     page: SettingsPageId.artwork,
-    title: 'Artist photos from Apple Music',
+    title: 'Apple Music artist photos',
     keywords: ['artist picture', 'name logo', 'Apple'],
     builder: () => const ArtistPhotosItem(),
   ),

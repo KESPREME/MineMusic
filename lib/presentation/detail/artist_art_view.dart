@@ -68,6 +68,15 @@ class ArtistHeaderArt {
   final Color? background;
 }
 
+/// How tall a logo stands on a page with [width] to spare: not from edge to
+/// edge, and not up over the face.
+double artistLogoHeight(double aspect, double width) =>
+    math.min(72, width * .8 / aspect);
+
+/// The least shade under a logo: the foot of a photo is seldom as even as its
+/// mean says.
+const double _leastShade = .38;
+
 /// How much black to lay over a picture whose lower part has the luminance
 /// [foot] so that a logo of luminance [logo] stands out three to one; null if
 /// no amount does and the name is better lettered. A dark logo is used only on
@@ -81,10 +90,10 @@ double? logoShade(
     return !darkPage && contrast(logo, foot) >= 3 ? 0 : null;
   }
   final under = (logo + .05) / 3 - .05;
-  if (foot <= under) return .2;
+  if (foot <= under) return _leastShade;
   // Black laid over a picture dims its light by about this power.
   final shade = 1 - math.pow(under / foot, 1 / 2.2).toDouble();
-  return shade.clamp(.2, .85);
+  return shade.clamp(_leastShade, .85);
 }
 
 /// Looks [name] up, if the listener allows it, and decodes what was found.

@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/core/navigation/root_navigator.dart';
+import 'package:music_streaming_app/m3/components/m3_buttons.dart';
 import 'package:music_streaming_app/m3/components/m3_mini_player.dart';
 import 'package:music_streaming_app/m3/player/m3_mini_host.dart';
 import 'package:music_streaming_app/m3/components/m3_carousel.dart';
@@ -527,7 +528,42 @@ void main() {
     });
   });
 
-  testWidgets('artist: the status bar and back arrow stand on a scrim',
+  testWidgets('artist: the bar has a Play button once the page\'s is gone',
+      (tester) async {
+    final music = _Music()
+      ..artist = ArtistDetailData(
+          name: 'A',
+          heroImageUrl: '',
+          topSongs: [for (var i = 0; i < 20; i++) _t('Song $i')],
+          shelves: const []);
+    await _page(tester, music,
+        const M3ArtistPage(artistId: 'UCx', artistName: 'A'),
+        size: const Size(412, 480), top: 36);
+    final handle = tester.ensureSemantics();
+    final play = find.bySemanticsLabel('Play');
+    final scroll = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final from = tester.getRect(play);
+    // Where the page's button ends under the bar's foot.
+    final gone = from.bottom - 36 - 64;
+    var seen = 0;
+    for (final at in [gone - 30, gone + 10]) {
+      expect(scroll.maxScrollExtent, greaterThan(at));
+      scroll.jumpTo(at);
+      await tester.pumpAndSettle();
+      final inBar = find.byWidgetPredicate((w) =>
+          w is M3IconButton && w.semanticLabel == 'Play');
+      final shown = tester
+          .widget<Opacity>(
+              find.ancestor(of: inBar, matching: find.byType(Opacity)).first)
+          .opacity;
+      expect(shown, seen++ == 0 ? 0 : 1, reason: 'scrolled by $at');
+    }
+    handle.dispose();
+  });
+
+  testWidgets('artist: the clock stands on a scrim that leaves the face clear',
       (tester) async {
     final music = _Music()
       ..artist = ArtistDetailData(
@@ -536,14 +572,16 @@ void main() {
         const M3ArtistPage(artistId: 'UCx', artistName: 'A'),
         top: 36);
     final scrim = find.byKey(const ValueKey('detail_scrim'));
-    final back = tester.getRect(find.bySemanticsLabel('Back'));
-    expect(tester.getRect(scrim).bottom, greaterThanOrEqualTo(back.bottom));
+    expect(tester.getRect(scrim).bottom, lessThanOrEqualTo(36 + 32));
     final gradient = (tester.widget<DecoratedBox>(scrim).decoration
             as BoxDecoration)
         .gradient! as LinearGradient;
-    // Still strong where the clock and the arrow are.
-    expect(gradient.colors[1].a, greaterThanOrEqualTo(.6));
-    expect(gradient.stops![1] * tester.getSize(scrim).height,
-        greaterThanOrEqualTo(36));
+    // Enough of it behind the clock for 4.5 to 1 on any photo.
+    const clock = 18 / (36 + 32);
+    expect(gradient.stops, [0, .5, 1]);
+    expect(
+        gradient.colors[0].a +
+            (gradient.colors[1].a - gradient.colors[0].a) * clock / .5,
+        greaterThanOrEqualTo(.48));
   });
 }

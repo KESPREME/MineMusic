@@ -31,16 +31,20 @@ ImageProvider? m3CardImage(String url,
 /// lands on top of it.
 class M3CoverImage extends StatelessWidget {
   const M3CoverImage(this.url,
-      {super.key, this.large = false, this.icon = Icons.album_rounded});
+      {super.key,
+      this.large = false,
+      this.icon = Icons.album_rounded,
+      this.alignment = Alignment.center});
 
   final String url;
   final bool large;
   final IconData icon;
+  final Alignment alignment;
 
   @override
   Widget build(BuildContext context) {
     // As every card shows it, so that a page opens with its picture there.
-    final card = M3Art(url, icon: icon);
+    final card = M3Art(url, icon: icon, alignment: alignment);
     if (!large || url.isEmpty || isLocalImagePath(url)) return card;
     final sharp = ImageQualityUtils.getHighResArtwork(url);
     return Stack(
@@ -50,6 +54,7 @@ class M3CoverImage extends StatelessWidget {
         Image(
           image: FallbackNetworkImage.providerFor(sharp, memCacheWidth: 1080),
           fit: BoxFit.cover,
+          alignment: alignment,
           gaplessPlayback: true,
           excludeFromSemantics: true,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),

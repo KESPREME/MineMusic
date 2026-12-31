@@ -176,7 +176,7 @@ final Map<String, Widget Function()> kM3SettingRows = {
         (p, v) => p.setAnimatedCanvasEnabled(v),
       ),
   'artwork.artistPhotos': () => _switch(
-        'Artist photos from Apple Music',
+        'Apple Music artist photos',
         "Looks up the artist's name on Apple's public pages",
         (p) => p.artistPhotosFromApple,
         (p, v) => p.setArtistPhotosFromApple(v),

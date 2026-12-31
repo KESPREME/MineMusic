@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
 
 import '../../../providers/music_provider.dart';
@@ -93,6 +94,10 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
   final ValueNotifier<bool> _collapsed = ValueNotifier(false);
   double _threshold = double.infinity;
 
+  /// The page's own Play button has gone under the bar: the bar's stands in.
+  final ValueNotifier<bool> _playGone = ValueNotifier(false);
+  final GlobalKey _buttons = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -104,11 +109,26 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
     _scroll.removeListener(_onScroll);
     _own?.dispose();
     _collapsed.dispose();
+    _playGone.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (_scroll.hasClients) _collapsed.value = _scroll.offset > _threshold;
+    if (!_scroll.hasClients) return;
+    _collapsed.value = _scroll.offset > _threshold;
+    final row = _buttons.currentContext?.findRenderObject();
+    if (row is! RenderBox || !row.attached) {
+      _playGone.value = _collapsed.value;
+      return;
+    }
+    // By where it stands in the page: this is called before the frame that
+    // moves it. The first line only, should the buttons take two.
+    final foot =
+        RenderAbstractViewport.of(row).getOffsetToReveal(row, 0).offset -
+            _scroll.offset +
+            math.min(row.size.height, 56);
+    _playGone.value = _collapsed.value &&
+        foot <= MediaQuery.paddingOf(context).top + kM3DetailBar + 8;
   }
 
   @override
@@ -229,6 +249,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: Wrap(
+                              key: _buttons,
                               spacing: 4,
                               runSpacing: 8,
                               crossAxisAlignment: WrapCrossAlignment.center,
@@ -245,13 +266,13 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                 const M3PageEnd(),
               ],
             ),
-            // The clock stays readable over any cover, and on a picture that
-            // runs to the top so does the back arrow.
+            // The clock stays readable over any cover. The back arrow has a
+            // ground of its own.
             Positioned(
               top: 0,
               left: 0,
               right: 0,
-              height: widget.wideCover ? top + kM3DetailBar + 32 : top + 8,
+              height: widget.wideCover ? top + 32 : top + 8,
               child: IgnorePointer(
                 child: DecoratedBox(
                   key: const ValueKey('detail_scrim'),
@@ -260,18 +281,13 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        scheme.surface.withValues(alpha: .9),
-                        scheme.surface.withValues(alpha: .65),
-                        scheme.surface.withValues(alpha: 0),
+                        // A face is not to be lost in it.
+                        for (final alpha in widget.wideCover
+                            ? const [.6, .4, .0]
+                            : const [.9, .65, .0])
+                          scheme.surface.withValues(alpha: alpha),
                       ],
-                      stops: [
-                        0,
-                        widget.wideCover
-                            ? (top + kM3DetailBar / 2) /
-                                (top + kM3DetailBar + 32)
-                            : .5,
-                        1
-                      ],
+                      stops: const [0, .5, 1],
                     ),
                   ),
                 ),
@@ -339,19 +355,25 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                     ),
                   ),
                   if (widget.onPlay != null)
-                    IgnorePointer(
-                      ignoring: !collapsed,
-                      child: ExcludeSemantics(
-                        excluding: !collapsed,
-                        child: Opacity(
-                          opacity: shown,
-                          child: M3IconButton(
-                            icon: widget.playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            semanticLabel: widget.playing ? 'Pause' : 'Play',
-                            variant: M3IconButtonVariant.filled,
-                            onPressed: widget.onPlay,
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _playGone,
+                      child: M3IconButton(
+                        icon: widget.playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        semanticLabel: widget.playing ? 'Pause' : 'Play',
+                        variant: M3IconButtonVariant.filled,
+                        onPressed: widget.onPlay,
+                      ),
+                      builder: (context, there, button) => IgnorePointer(
+                        ignoring: !there,
+                        child: ExcludeSemantics(
+                          excluding: !there,
+                          child: M3SpringBuilder(
+                            target: there ? 1 : 0,
+                            spring: (m) => m.effectsDefault,
+                            builder: (context, t, _) => Opacity(
+                                opacity: t.clamp(0.0, 1.0), child: button),
                           ),
                         ),
                       ),

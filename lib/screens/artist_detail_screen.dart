@@ -423,8 +423,6 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     );
   }
 
-  static const double _logoHeight = 96;
-
   /// The artist's own logo where there is one, else large lettering.
   Widget _nameBlock() {
     final logo = _art?.logo;
@@ -466,7 +464,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
             style: style,
           );
           if (logo == null) return lettering;
-          final height = math.min(_logoHeight, box.maxWidth / aspect);
+          final height = artistLogoHeight(aspect, box.maxWidth);
           return TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: 1),
             duration: Motion.resolve(context, Motion.emphasized),
@@ -672,7 +670,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                   // A logo gets as much more shade as its picture asks for.
                   titleScrim: _art?.logo == null
                       ? 0.2
-                      : math.max(0.2, _art!.logoShade * .7),
+                      : _art!.logoShade,
                   child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
                 ),
               ),

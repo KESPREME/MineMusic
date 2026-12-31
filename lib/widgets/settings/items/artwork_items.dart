@@ -44,7 +44,7 @@ class ArtistPhotosItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsSwitchRow(
-      title: 'Artist photos from Apple Music',
+      title: 'Apple Music artist photos',
       subtitle: "Looks up the artist's name on Apple's public pages",
       value: context
           .select<MusicProvider, bool>((p) => p.artistPhotosFromApple),
