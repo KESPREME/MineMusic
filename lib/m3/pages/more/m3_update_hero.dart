@@ -95,6 +95,13 @@ IconData _iconOf(UpdateLook look) => switch (look) {
       _ => Icons.system_update_alt_rounded,
     };
 
+/// The corners of the squarer shapes reach further than the round ones, so
+/// those are drawn smaller: the same air inside the ring for all.
+double _fitOf(UpdateLook look) => switch (look) {
+      UpdateLook.blocked || UpdateLook.permission || UpdateLook.failed => 0.84,
+      _ => 1,
+    };
+
 /// The states where a loader stands for the icon: waits that end by themselves.
 bool _waits(UpdateLook look) =>
     look == UpdateLook.checking ||
@@ -130,6 +137,7 @@ class M3UpdateHeroState extends State<M3UpdateHero>
   /// The colours the current tint left from, when it was cut short.
   _Dress? _fromDress;
   double _sweepFrom = 0;
+  late double _fitFrom = _fitOf(widget.look);
   M3Morph? _shape;
   late M3Motion _motion;
 
@@ -144,6 +152,9 @@ class M3UpdateHeroState extends State<M3UpdateHero>
     final to = _sweepOf(look) ?? widget.progress.value;
     return _sweepFrom + (to - _sweepFrom) * _arc.value.clamp(0.0, 1.0);
   }
+
+  double _fit(UpdateLook look) =>
+      _fitFrom + (_fitOf(look) - _fitFrom) * _morph.value;
 
   @override
   void initState() {
@@ -170,6 +181,7 @@ class M3UpdateHeroState extends State<M3UpdateHero>
     if (look == oldWidget.look) return;
 
     _sweepFrom = _sweep(oldWidget.look);
+    _fitFrom = _fit(oldWidget.look);
     // Whatever is still on its way carries on from where it stands.
     final scheme = Theme.of(context).colorScheme;
     final left = _fromDress ?? _dressOf(_from, scheme);
@@ -312,7 +324,8 @@ class _Painter extends CustomPainter {
     final look = hero.widget.look;
 
     // The shape, turning a little as the file comes in.
-    final side = (radius - _amplitude - 12) * 2 * hero._pop.value;
+    final side =
+        (radius - _amplitude - 12) * 2 * hero._pop.value * hero._fit(look);
     final box =
         Rect.fromCircle(center: center, radius: math.max(0, side / 2));
     final turn = hero.widget.progress.value * math.pi / 2;

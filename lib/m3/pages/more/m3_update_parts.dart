@@ -111,6 +111,7 @@ class M3UpdateJourneySlot extends StatelessWidget {
             progress: progress,
             downloading: state.status == UpdateStatus.downloading ||
                 state.failedDuring == UpdateStatus.downloading,
+            resting: state.reconnecting,
           ),
         ],
       );
@@ -208,6 +209,7 @@ class _Rail extends StatelessWidget {
     required this.steps,
     required this.progress,
     required this.downloading,
+    required this.resting,
   });
 
   final List<({String label, RailState state})> steps;
@@ -215,6 +217,9 @@ class _Rail extends StatelessWidget {
 
   /// The first bar shows how much of the file is here.
   final bool downloading;
+
+  /// Waiting for the network: the bar rests with the ring.
+  final bool resting;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -232,14 +237,15 @@ class _Rail extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final state = step.state;
-    final color = state == RailState.failed ? scheme.error : scheme.primary;
-    final track = scheme.secondaryContainer;
+    final color = switch (state) {
+      RailState.failed => scheme.error,
+      RailState.done => scheme.tertiary,
+      _ => resting ? scheme.outline : scheme.primary,
+    };
+    final track = scheme.surfaceContainerHighest;
     final live = i == 0 &&
         downloading &&
         (state == RailState.current || state == RailState.failed);
-    // The step in hand, when nothing measures it, is half lit.
-    final shown =
-        state == RailState.current && !live ? color.withValues(alpha: 0.5) : color;
     final target = state == RailState.pending ? 0.0 : 1.0;
     final quiet = state == RailState.pending;
     final label = (quiet ? type.baseline : type.emphasized).labelMedium!.copyWith(
@@ -262,7 +268,7 @@ class _Rail extends StatelessWidget {
                     spring: (m) => m.effectsSlow,
                     builder: (context, value, _) => CustomPaint(
                       painter: _Bar(
-                          AlwaysStoppedAnimation(value), shown, track),
+                          AlwaysStoppedAnimation(value), color, track),
                     ),
                   ),
           ),
@@ -273,7 +279,7 @@ class _Rail extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (state == RailState.done) ...[
-                  Icon(Icons.check_rounded, size: 14, color: scheme.primary),
+                  Icon(Icons.check_rounded, size: 14, color: scheme.tertiary),
                   const SizedBox(width: 4),
                 ],
                 Text(step.label, maxLines: 1, style: label),

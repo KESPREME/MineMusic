@@ -9,6 +9,8 @@
     </style>
     <!-- The window behind the Flutter UI from then on. -->
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <!-- No system focus frame round the whole app when a keyboard is used. -->
+        <item name="android:defaultFocusHighlightEnabled" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="26">false</item>
         <item name="android:windowBackground">@color/launch_background</item>
     </style>
 </resources>

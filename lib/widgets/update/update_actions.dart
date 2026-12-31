@@ -4,7 +4,6 @@
 // updater. The Software Update screen and the update sheet both use it, so a
 // retry does the same thing from either.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -68,20 +67,11 @@ class UpdateActionButton extends StatelessWidget {
     super.key,
     required this.copy,
     required this.onPressed,
-    this.progress,
-    this.live,
     this.quiet = false,
   });
 
   final UpdateCopy copy;
   final VoidCallback onPressed;
-
-  /// 0..1 draws a fill inside the button while downloading.
-  final double? progress;
-
-  /// The same fill as it moves. Takes the place of [progress], and only
-  /// repaints the fill.
-  final ValueListenable<double>? live;
 
   /// Nothing here asks to be pressed (up to date): no accent.
   final bool quiet;
@@ -103,9 +93,6 @@ class UpdateActionButton extends StatelessWidget {
       HapticFeedback.mediumImpact();
       onPressed();
     }
-
-    final level = live ??
-        (progress == null ? null : AlwaysStoppedAnimation<double>(progress!));
 
     return Semantics(
       button: true,
@@ -140,15 +127,6 @@ class UpdateActionButton extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              if (cancel && level != null)
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter:
-                          _ButtonFill(level, accent.withValues(alpha: 0.3)),
-                    ),
-                  ),
-                ),
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -202,23 +180,4 @@ class UpdateActionButton extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ButtonFill extends CustomPainter {
-  _ButtonFill(this.level, this.color) : super(repaint: level);
-
-  final ValueListenable<double> level;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & Size(size.width * level.value.clamp(0.0, 1.0), size.height),
-      Paint()..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ButtonFill old) =>
-      old.level != level || old.color != color;
 }

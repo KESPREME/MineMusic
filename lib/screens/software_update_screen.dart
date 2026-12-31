@@ -216,9 +216,6 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
                   const SizedBox(height: 20),
                   UpdateActionButton(
                     copy: copy,
-                    live: state.status == UpdateStatus.downloading
-                        ? _progress
-                        : null,
                     quiet: look == UpdateLook.upToDate,
                     onPressed: () => runUpdateAction(service, copy.action),
                   ),

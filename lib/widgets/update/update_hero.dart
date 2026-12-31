@@ -34,7 +34,9 @@ const Color kUpdateWarn = Color(0xFFFFB347);
 
 /// The colour of a state's ring, rail and badge.
 Color updateTint(UpdateLook look, UpdateTone tone, Color accent) {
-  if (look == UpdateLook.offline) return const Color(0xFFB9BCC4);
+  if (look == UpdateLook.offline || look == UpdateLook.reconnecting) {
+    return const Color(0xFFB9BCC4);
+  }
   return switch (tone) {
     UpdateTone.good => kUpdateGood,
     UpdateTone.bad => kUpdateWarn,

@@ -136,7 +136,7 @@ class _SheetLayout extends StatelessWidget {
             child: Stack(
               children: [
                 SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 20),
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
                   child: column(content),
                 ),
                 SheetFootFade(
@@ -225,7 +225,7 @@ class _PromptBodyState extends State<_PromptBody>
         const SizedBox(height: 12),
         UpdateHeadline(
           source: service,
-          lines: 2,
+          lines: 3,
           words: () => updatePromptWords(
               service.state, service.installed, DateTime.now()),
         ),
@@ -266,35 +266,37 @@ class _PromptBodyState extends State<_PromptBody>
       actions: [
         UpdateActionButton(
           copy: updatePromptCopy(state, copy),
-          live: status == UpdateStatus.downloading ? _progress : null,
           onPressed: () => runUpdateAction(service, copy.action),
         ),
         const SizedBox(height: 4),
-        Wrap(
-          alignment: offered || status == UpdateStatus.failed
-              ? WrapAlignment.spaceBetween
-              : WrapAlignment.center,
-          children: [
-            TextButton(
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                Navigator.of(context).pop();
-              },
-              child: Text(working ? 'Close' : 'Later',
-                  style: _quiet(Colors.white.withValues(alpha: 0.72))),
-            ),
-            if (offered || status == UpdateStatus.failed)
+        SheetFootSwap(
+          name: '${working ? 'close' : 'later'}-${offered || status == UpdateStatus.failed}',
+          child: Wrap(
+            alignment: offered || status == UpdateStatus.failed
+                ? WrapAlignment.spaceBetween
+                : WrapAlignment.center,
+            children: [
               TextButton(
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () async {
-                  await service.skipThisVersion();
-                  if (context.mounted) Navigator.of(context).pop();
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).pop();
                 },
-                child: Text('Skip this version',
-                    style: _quiet(Colors.white.withValues(alpha: 0.5))),
+                child: Text(working ? 'Close' : 'Later',
+                    style: _quiet(Colors.white.withValues(alpha: 0.72))),
               ),
-          ],
+              if (offered || status == UpdateStatus.failed)
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: () async {
+                    await service.skipThisVersion();
+                    if (context.mounted) Navigator.of(context).pop();
+                  },
+                  child: Text('Skip this version',
+                      style: _quiet(Colors.white.withValues(alpha: 0.5))),
+                ),
+            ],
+          ),
         ),
       ],
     );
@@ -316,6 +318,7 @@ class _PromptBodyState extends State<_PromptBody>
             ),
             Expanded(
               child: ReleaseNoteText(text,
+                  maxLines: 2,
                   style: AppFont.style(
                       color: Colors.white.withValues(alpha: 0.86),
                       fontSize: 14.5,

@@ -75,7 +75,7 @@ class _Layout extends StatelessWidget {
               children: [
                 SingleChildScrollView(
                   controller: scroll,
-                  padding: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.only(bottom: 24),
                   child: column(content),
                 ),
                 SheetFootFade(color: ground),
@@ -160,7 +160,7 @@ class _PromptState extends State<_Prompt> with SingleTickerProviderStateMixin {
         const SizedBox(height: 12),
         _padded(M3UpdateHeadline(
           source: service,
-          lines: 2,
+          lines: 3,
           words: () => updatePromptWords(
               service.state, service.installed, DateTime.now()),
         )),
@@ -201,7 +201,9 @@ class _PromptState extends State<_Prompt> with SingleTickerProviderStateMixin {
                           ),
                           Expanded(
                             child: ReleaseNoteText(line,
-                                style: body, accent: scheme.primary),
+                                maxLines: 2,
+                                style: body,
+                                accent: scheme.primary),
                           ),
                         ],
                       ),
@@ -234,25 +236,28 @@ class _PromptState extends State<_Prompt> with SingleTickerProviderStateMixin {
               : () => runUpdateAction(service, copy.action),
         ),
         const SizedBox(height: 4),
-        Wrap(
-          alignment:
-              skippable ? WrapAlignment.spaceBetween : WrapAlignment.center,
-          children: [
-            M3Button(
-              label: state.isBusy ? 'Close' : 'Later',
-              variant: M3ButtonVariant.text,
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            if (skippable)
+        SheetFootSwap(
+          name: '${state.isBusy ? 'close' : 'later'}-$skippable',
+          child: Wrap(
+            alignment:
+                skippable ? WrapAlignment.spaceBetween : WrapAlignment.center,
+            children: [
               M3Button(
-                label: 'Skip this version',
+                label: state.isBusy ? 'Close' : 'Later',
                 variant: M3ButtonVariant.text,
-                onPressed: () async {
-                  await service.skipThisVersion();
-                  if (context.mounted) Navigator.of(context).pop();
-                },
+                onPressed: () => Navigator.of(context).pop(),
               ),
-          ],
+              if (skippable)
+                M3Button(
+                  label: 'Skip this version',
+                  variant: M3ButtonVariant.text,
+                  onPressed: () async {
+                    await service.skipThisVersion();
+                    if (context.mounted) Navigator.of(context).pop();
+                  },
+                ),
+            ],
+          ),
         ),
       ],
     );

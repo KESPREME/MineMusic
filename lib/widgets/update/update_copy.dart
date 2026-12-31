@@ -88,7 +88,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       }
       return UpdateCopy(
         title: s.status == UpdateStatus.idle && s.checkedAt == null
-            ? 'Software Update'
+            ? 'Mine Music'
             : 'Mine Music is up to date',
         subtitle: installedLabel,
         detail: s.checkedAt == null
@@ -129,12 +129,14 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       final speed = formatSpeed(s.bytesPerSecond);
       final eta = formatEta(s.etaSeconds);
       return UpdateCopy(
-        title: r == null ? 'Downloading\u2026' : 'Downloading ${r.version}',
+        title: s.reconnecting
+            ? 'Waiting for connection'
+            : (r == null ? 'Downloading\u2026' : 'Downloading ${r.version}'),
         subtitle: total.isEmpty
             ? (got.isEmpty ? 'Starting\u2026' : got)
             : '$pct% \u00b7 ${got.isEmpty ? '0 B' : got} of $total',
         detail: s.reconnecting
-            ? 'Connection lost. It continues by itself'
+            ? 'The download continues by itself'
             : [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
         action: UpdateAction.cancel,
         actionLabel: 'Cancel',

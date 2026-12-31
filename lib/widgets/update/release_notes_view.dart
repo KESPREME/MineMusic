@@ -269,10 +269,13 @@ class _Bullet extends StatelessWidget {
 /// bold, links show their text, and every other marker is dropped.
 class ReleaseNoteText extends StatefulWidget {
   const ReleaseNoteText(this.text,
-      {super.key, required this.style, required this.accent});
+      {super.key, required this.style, required this.accent, this.maxLines});
 
   final String text;
   final TextStyle style;
+
+  /// Longer text ends in an ellipsis.
+  final int? maxLines;
 
   /// The colour of links.
   final Color accent;
@@ -300,11 +303,32 @@ class _ReleaseNoteTextState extends State<ReleaseNoteText> {
   @override
   Widget build(BuildContext context) {
     _disposeTaps();
-    return Text.rich(TextSpan(
-      style: widget.style,
-      children: inlineSpans(widget.text, widget.accent, _taps),
-    ));
+    return Text.rich(
+      TextSpan(
+        style: widget.style,
+        children: inlineSpans(widget.text, widget.accent, _taps,
+            bold: _bold(widget.style)),
+      ),
+      maxLines: widget.maxLines,
+      overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
+    );
   }
+}
+
+const TextStyle _w800 = TextStyle(fontWeight: FontWeight.w800);
+
+/// Bold for text in [style]. A variable face keeps its own weight axis, which
+/// would otherwise be inherited unchanged.
+TextStyle _bold(TextStyle style) {
+  final axes = style.fontVariations;
+  if (axes == null || axes.isEmpty) return _w800;
+  return TextStyle(
+    fontWeight: FontWeight.w700,
+    fontVariations: [
+      for (final v in axes)
+        v.axis == 'wght' ? const FontVariation('wght', 700) : v,
+    ],
+  );
 }
 
 /// Code, image, link, autolink, HTML tag, bold, strike, italic - in that order.
@@ -330,8 +354,9 @@ final RegExp _headingMarks = RegExp(r'^\s{0,3}#{1,6}\s+');
 List<InlineSpan> inlineSpans(
   String text,
   Color accent,
-  List<TapGestureRecognizer> taps,
-) {
+  List<TapGestureRecognizer> taps, {
+  TextStyle bold = _w800,
+}) {
   // A pathological line is shown as it is rather than scanned.
   if (text.length > 2000) return [TextSpan(text: stripStrayStars(text))];
   final source = text.replaceFirst(_headingMarks, '');
@@ -346,7 +371,7 @@ List<InlineSpan> inlineSpans(
   for (final m in _inline.allMatches(source)) {
     if (m.start > last) plain(source.substring(last, m.start));
     last = m.end;
-    final bold = m[5] ?? m[6];
+    final strong = m[5] ?? m[6];
     final inner = m[7] ?? m[8] ?? m[9];
     if (m[1] != null) {
       spans.add(TextSpan(
@@ -374,13 +399,13 @@ List<InlineSpan> inlineSpans(
       ));
     } else if (m[4] != null) {
       plain(m[4]!);
-    } else if (bold != null) {
+    } else if (strong != null) {
       spans.add(TextSpan(
-        style: const TextStyle(fontWeight: FontWeight.w800),
-        children: inlineSpans(bold, accent, taps),
+        style: bold,
+        children: inlineSpans(strong, accent, taps, bold: bold),
       ));
     } else if (inner != null) {
-      spans.addAll(inlineSpans(inner, accent, taps));
+      spans.addAll(inlineSpans(inner, accent, taps, bold: bold));
     }
   }
   if (last < source.length) plain(source.substring(last));

@@ -214,7 +214,7 @@ void main() {
 
     test('before any check it does not claim to be up to date', () {
       final c = d(const UpdateState());
-      expect(c.title, 'Software Update');
+      expect(c.title, 'Mine Music');
       expect(c.detail, 'Not checked yet');
     });
 
@@ -281,7 +281,8 @@ void main() {
     test('a download waiting for the network says it continues by itself', () {
       final c = d(UpdateState(
           status: UpdateStatus.downloading, release: release(), reconnecting: true, progress: .4));
-      expect(c.detail, startsWith('Connection lost'));
+      expect(c.title, 'Waiting for connection');
+      expect(c.detail, contains('continues by itself'));
       expect(c.action, UpdateAction.cancel);
     });
 

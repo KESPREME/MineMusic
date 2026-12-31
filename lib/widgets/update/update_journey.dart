@@ -16,6 +16,7 @@ import '../../design/tokens/motion.dart';
 import '../../services/app_platform.dart';
 import '../../services/update/update_models.dart';
 import '../../theme/app_font.dart';
+import 'update_copy.dart' show UpdateTone;
 import 'update_hero.dart';
 import 'update_view.dart';
 
@@ -138,7 +139,11 @@ class UpdateJourneySlot extends StatelessWidget {
             progress: progress,
             downloading: state.status == UpdateStatus.downloading ||
                 state.failedDuring == UpdateStatus.downloading,
-            accent: accent,
+            // Nothing is coming in: the bar rests with the ring.
+            accent: state.reconnecting
+                ? updateTint(
+                    UpdateLook.reconnecting, UpdateTone.neutral, accent)
+                : accent,
           ),
         ],
       );

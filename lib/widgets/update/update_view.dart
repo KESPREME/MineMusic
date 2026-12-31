@@ -389,6 +389,25 @@ UpdateCopy updatePromptCopy(UpdateState s, UpdateCopy c) =>
             tone: c.tone,
           );
 
+/// The quiet buttons at a sheet's foot ("Later", "Close"): one set fades into
+/// the next, in room that never changes.
+class SheetFootSwap extends StatelessWidget {
+  const SheetFootSwap({super.key, required this.name, required this.child});
+
+  /// The same name, the same buttons: nothing fades.
+  final Object name;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+        duration: Motion.resolve(context, Motion.emphasized),
+        switchInCurve: Motion.enter,
+        switchOutCurve: Motion.exit,
+        child: SizedBox(
+            key: ValueKey(name), width: double.infinity, child: child),
+      );
+}
+
 /// The end of a sheet's scrolling part melts into the sheet's own [color]
 /// instead of being cut where the buttons begin.
 class SheetFootFade extends StatelessWidget {
@@ -401,7 +420,7 @@ class SheetFootFade extends StatelessWidget {
         left: 0,
         right: 0,
         bottom: 0,
-        height: 20,
+        height: 32,
         child: IgnorePointer(
           child: DecoratedBox(
             decoration: BoxDecoration(

@@ -15,7 +15,6 @@ import 'package:music_streaming_app/services/update/update_models.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/widgets/settings/update_notice.dart';
 import 'package:music_streaming_app/widgets/update/release_notes_view.dart';
-import 'package:music_streaming_app/widgets/update/update_actions.dart';
 import 'package:music_streaming_app/widgets/update/update_hero.dart';
 import 'package:music_streaming_app/widgets/update/update_sheets.dart';
 import 'package:provider/provider.dart';
@@ -297,12 +296,12 @@ void main() {
     });
   }
 
-  testWidgets('the glass button\u2019s fill glides between ticks',
+  testWidgets('the glass ring\u2019s fill glides between ticks',
       (tester) async {
     final svc = FakeUpdates(downloading(0.2));
     await pumpUpdate(tester, page(Skin.glass, svc));
     final fill = tester
-        .widget<UpdateActionButton>(find.byType(UpdateActionButton))
+        .widget<UpdateHero>(find.byType(UpdateHero))
         .live!;
     expect(fill.value, 0.2);
     svc.set(downloading(0.6));
@@ -315,7 +314,7 @@ void main() {
     svc.set(downloading(0.6, reconnecting: true));
     await settle(tester);
     expect(fill.value, closeTo(0.6, 1e-9));
-    expect(find.textContaining('Connection lost'), findsOneWidget);
+    expect(find.text('Waiting for connection'), findsOneWidget);
   });
 
   group('the glass Settings notice', () {
