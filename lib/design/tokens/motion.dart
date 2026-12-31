@@ -82,6 +82,11 @@ abstract final class Motion {
   /// gets going gently and arrives gently.
   static const Curve drain = Curves.easeInOutCubic;
 
+  /// The cover that leaves in a mix fading over the one that arrives: evenly,
+  /// or, where the fade is a short one, at once and slower towards its end.
+  static const Curve mixCover = Curves.easeInOut;
+  static const Curve mixCoverShort = Curves.easeOut;
+
   /// Spring for physical surfaces (glass press, nav pill, sheets).
   static final SpringDescription spring = SpringDescription.withDampingRatio(
     mass: 1.0,

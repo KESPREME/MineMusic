@@ -42,7 +42,7 @@ double dissolveAt(double progress,
     [int spanMs = 0,
     double handoff = TransitionEngine.handoffAt,
     int crossMs = mixCrossoverMs,
-    Curve curve = Curves.easeInOut]) {
+    Curve curve = Motion.mixCover]) {
   final left = 1.0 - handoff;
   if (left <= 0) return progress >= handoff ? 1.0 : 0.0;
   final window = spanMs > 0 ? (crossMs / spanMs).clamp(0.0, left) : left;
@@ -62,7 +62,7 @@ class _Dissolve extends StatelessWidget {
     required this.spanMs,
     required this.handoff,
     this.crossMs = mixCrossoverMs,
-    this.curve = Curves.easeInOut,
+    this.curve = Motion.mixCover,
     required this.child,
   });
 
@@ -94,7 +94,7 @@ class MixOutgoingArt extends StatelessWidget {
     required this.trackFor,
     required this.buildArt,
     this.crossMs = mixCrossoverMs,
-    this.curve = Curves.easeInOut,
+    this.curve = Motion.mixCover,
   });
 
   /// See [dissolveAt].

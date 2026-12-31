@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../../design/tokens/motion.dart';
+
 /// A spring for position, size, shape and rotation. May overshoot.
 ///
 /// A type of its own, so that a parameter asking for one cannot be handed an
@@ -28,7 +30,7 @@ class M3Motion {
   /// The cover of the song that leaves in a mix fades with the colours, not
   /// after them: at once, and slower only towards its end.
   static const int mixCoverMs = 1200;
-  static const Curve mixCover = Curves.easeOut;
+  static const Curve mixCover = Motion.mixCoverShort;
 
   /// Typing has stopped for long enough to search.
   static const Duration typingRest = Duration(milliseconds: 420);
