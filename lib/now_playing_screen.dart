@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:palette_generator/palette_generator.dart';
 
+import 'core/gestures/fine_scrub.dart';
 import 'design/tokens/motion.dart';
 import 'widgets/swap_icon.dart';
 import 'theme/app_font.dart';
@@ -161,6 +162,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   int _currentTab = -1; // Default: Album mode has no active bottom tab
   double? _draggedPositionSec;
   bool _isScrubbing = false;
+  SeekSpeed _seekSpeed = SeekSpeed.full;
   String? _lastAttachedTrackId;
   bool? _lastAttachedCanvasEnabled;
 
@@ -1908,6 +1910,7 @@ child: Transform.scale(
                   _draggedPositionSec = val * maxSec;
                 });
               },
+              onSpeedChanged: (speed) => setState(() => _seekSpeed = speed),
               onValueChangeFinished: () {
                 final targetSec = _draggedPositionSec;
                 if (targetSec != null) {
@@ -1966,10 +1969,28 @@ child: Transform.scale(
                     ],
                   ),
                   // Between the two times, where there is room: names a real
-                  // mix while it runs, and takes no layout of its own.
+                  // mix while it runs, and takes no layout of its own. A
+                  // slowed drag has the place while it lasts.
                   Positioned.fill(
-                    child: MixLabel(
-                        state: provider.transitionState, style: _scrubberTimeStyle),
+                    child: Visibility(
+                      visible: _seekSpeed == SeekSpeed.full,
+                      maintainState: true,
+                      child: MixLabel(
+                          state: provider.transitionState,
+                          style: _scrubberTimeStyle),
+                    ),
+                  ),
+                  AnimatedSwitcher(
+                    duration: Motion.resolve(context, Motion.fast),
+                    child: _seekSpeed.label == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            _seekSpeed.label!,
+                            key: ValueKey(_seekSpeed),
+                            maxLines: 1,
+                            style: _scrubberTimeStyle.copyWith(
+                                color: Colors.white.withValues(alpha: 0.9)),
+                          ),
                   ),
                 ],
               ),

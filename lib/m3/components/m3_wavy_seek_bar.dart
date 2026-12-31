@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/gestures/fine_scrub.dart';
 import '../../design/motion/ambient_loop.dart';
 import '../motion/m3_spring.dart';
 import '../tokens/m3_haptics.dart';
@@ -23,6 +24,8 @@ String m3Clock(Duration d) {
 /// The player's seek bar: what has played is a travelling wave, what is left a
 /// straight line with a dot at its end.
 ///
+/// A drag that moves away from the bar, up or down, scrubs slower ([SeekSpeed]).
+///
 /// The wave lies down on pause, under a finger and close to either end (unless
 /// a mix is [mixing] there), and while it lies down nothing runs: only a new
 /// [position] repaints.
@@ -37,6 +40,7 @@ class M3WavySeekBar extends StatefulWidget {
     this.onSeekStart,
     this.onSeekEnd,
     this.onSeekCancel,
+    this.onSpeedChanged,
     this.markAt,
     this.handover,
     this.semanticLabel = 'Seek',
@@ -63,6 +67,9 @@ class M3WavySeekBar extends StatefulWidget {
 
   /// A drag the system took away: nothing was asked for.
   final VoidCallback? onSeekCancel;
+
+  /// The drag's speed, for the player to name. Back to full when it ends.
+  final ValueChanged<SeekSpeed>? onSpeedChanged;
 
   /// Where AutoMix will leave this song.
   final Duration? markAt;
@@ -134,6 +141,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
   Duration _anchorAt = Duration.zero;
 
   Duration? _scrub;
+  FineScrub? _fine;
   int _bucket = 0;
   bool _touched = false;
   bool _focused = false;
@@ -231,6 +239,13 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     if (!_enabled) {
       _scrub = null;
       _touched = false;
+      // Not from inside a build: the listener may rebuild a neighbour.
+      if (_fine case final fine? when fine.speed != SeekSpeed.full) {
+        final say = widget.onSpeedChanged;
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => say?.call(SeekSpeed.full));
+      }
+      _fine = null;
     }
     _seconds.value = _now.inSeconds;
     _sync();
@@ -378,15 +393,23 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
   double get _trackWidth =>
       (context.findRenderObject()! as RenderBox).size.width;
 
-  Duration _timeAt(double dx) {
-    final width = _trackWidth;
-    var x = dx;
-    if (Directionality.of(context) == TextDirection.rtl) x = width - x;
-    final f = (x - _inset) / (width - _inset * 2);
+  /// The handle's travel.
+  double get _run => _trackWidth - _inset * 2;
+
+  /// How far along that travel [dx] is, the way the song goes.
+  double _along(double dx) =>
+      (Directionality.of(context) == TextDirection.rtl
+          ? _trackWidth - dx
+          : dx) -
+      _inset;
+
+  Duration _at(double f) {
     if (f <= 0) return Duration.zero;
     if (f >= 1) return widget.duration;
     return widget.duration * f;
   }
+
+  Duration _timeAt(double dx) => _at(_along(dx) / _run);
 
   void _touch(bool down) {
     if (_touched == down) return;
@@ -396,17 +419,22 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
 
   void _startScrub(DragStartDetails details) {
     _endPass();
-    _scrub = _timeAt(details.localPosition.dx);
+    final fine = _fine = FineScrub(_along(details.localPosition.dx), _run);
+    _scrub = _at(fine.fraction);
     _bucket = _scrub!.inSeconds ~/ _hapticSeconds;
     widget.onSeekStart?.call();
     _scrubbed();
   }
 
   void _updateScrub(DragUpdateDetails details) {
-    if (_scrub == null) return;
-    final to = _timeAt(details.localPosition.dx);
+    final fine = _fine;
+    if (_scrub == null || fine == null) return;
+    final zoned = fine.move(_along(details.localPosition.dx),
+        details.localPosition.dy - _height / 2, _run);
+    if (zoned) widget.onSpeedChanged?.call(fine.speed);
+    final to = _at(fine.fraction);
     final bucket = to.inSeconds ~/ _hapticSeconds;
-    if (bucket != _bucket) M3Haptics.step();
+    if (zoned || bucket != _bucket) M3Haptics.step();
     _bucket = bucket;
     _scrub = to;
     _scrubbed();
@@ -418,9 +446,16 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
     _repaint.poke();
   }
 
+  void _dropFine() {
+    final slowed = _fine != null && _fine!.speed != SeekSpeed.full;
+    _fine = null;
+    if (slowed) widget.onSpeedChanged?.call(SeekSpeed.full);
+  }
+
   void _endScrub() {
     final to = _scrub;
     if (to == null) return;
+    _dropFine();
     _scrub = null;
     _touched = false;
     // Stands where it was let go until the player reports.
@@ -431,6 +466,7 @@ class M3WavySeekBarState extends State<M3WavySeekBar>
 
   void _cancelScrub() {
     if (_scrub == null) return;
+    _dropFine();
     _scrub = null;
     _touched = false;
     widget.onSeekCancel?.call();

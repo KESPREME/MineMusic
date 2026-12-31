@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:provider/provider.dart';
 
+import '../../core/gestures/fine_scrub.dart';
 import '../../models/lyrics_entry.dart';
 import '../../providers/music_provider.dart';
 import '../../services/audio_output_service.dart';
@@ -28,8 +29,9 @@ import 'm3_player_screen.dart';
 import 'm3_player_swap.dart';
 
 /// The wavy bar with the time behind and ahead under it, the mark where AutoMix
-/// will leave the song, and "Mixing" while it does.
-class M3PlayerSeek extends StatelessWidget {
+/// will leave the song, and "Mixing" while it does. A slowed scrub is named
+/// there too.
+class M3PlayerSeek extends StatefulWidget {
   const M3PlayerSeek({
     super.key,
     required this.provider,
@@ -54,18 +56,33 @@ class M3PlayerSeek extends StatelessWidget {
   final ValueChanged<Duration> onSeek;
 
   @override
+  State<M3PlayerSeek> createState() => _M3PlayerSeekState();
+}
+
+class _M3PlayerSeekState extends State<M3PlayerSeek> {
+  final ValueNotifier<SeekSpeed> _speed = ValueNotifier(SeekSpeed.full);
+
+  @override
+  void dispose() {
+    _speed.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final provider = widget.provider;
     return Stack(
       children: [
         Positioned(
           left: 0,
           right: 0,
           top: M3PlayerLayout.timesTop,
-          height: timeLine,
+          height: widget.timeLine,
           child: _Times(
             provider: provider,
-            position: position,
-            duration: duration,
+            position: widget.position,
+            duration: widget.duration,
+            speed: _speed,
           ),
         ),
         // Last, so a finger on the times' row still finds the bar.
@@ -81,20 +98,23 @@ class M3PlayerSeek extends StatelessWidget {
               // A plain crossfade too: it is as close to the ends.
               when: (s) => s.isFading,
               builder: (context, mixing) => M3WavySeekBar(
-                position: position,
-                duration: duration,
-                playing: playing,
+                position: widget.position,
+                duration: widget.duration,
+                playing: widget.playing,
                 mixing: mixing,
-                handover: handover,
+                handover: widget.handover,
                 // The length check keeps a plan for another cut off this bar.
                 markAt: mix != null &&
                         !mix.isNone &&
                         mix.isMix &&
-                        mix.currentId == trackId &&
-                        (mix.durationMs - duration.inMilliseconds).abs() <= 1500
+                        mix.currentId == widget.trackId &&
+                        (mix.durationMs - widget.duration.inMilliseconds)
+                                .abs() <=
+                            1500
                     ? Duration(milliseconds: mix.startAtMs)
                     : null,
-                onSeekEnd: onSeek,
+                onSeekEnd: widget.onSeek,
+                onSpeedChanged: (speed) => _speed.value = speed,
               ),
             ),
           ),
@@ -110,11 +130,13 @@ class _Times extends StatefulWidget {
     required this.provider,
     required this.position,
     required this.duration,
+    required this.speed,
   });
 
   final MusicProvider provider;
   final ValueNotifier<Duration> position;
   final Duration duration;
+  final ValueListenable<SeekSpeed> speed;
 
   @override
   State<_Times> createState() => _TimesState();
@@ -178,7 +200,21 @@ class _TimesState extends State<_Times> {
               ),
             ],
           ),
-          _Mixing(state: widget.provider.transitionState),
+          // One place between the times: the drag's speed while it is
+          // slowed, else "Mixing".
+          ValueListenableBuilder<SeekSpeed>(
+            valueListenable: widget.speed,
+            child: _Mixing(state: widget.provider.transitionState),
+            builder: (context, speed, mixing) => M3Swap(
+              identity: speed,
+              from: const Offset(0, 4),
+              child: speed.label == null
+                  ? mixing!
+                  : Text(speed.label!,
+                      maxLines: 1,
+                      style: style.copyWith(color: scheme.primary)),
+            ),
+          ),
         ],
       ),
     );

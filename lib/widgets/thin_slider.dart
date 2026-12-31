@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/gestures/fine_scrub.dart';
 import 'seek_zone.dart';
 
 /// Apple Music & BitChord style capsule slider with no thumb knob.
@@ -13,6 +14,7 @@ import 'seek_zone.dart';
 ///   are 100% pixel-perfect aligned with the track ends.
 /// - Generous invisible touch target ([touchHeight]) supporting both tap-to-seek and dragging.
 /// - Can show the song's transition inside the bar itself ([zone], see seek_zone.dart).
+/// - With [onSpeedChanged], a drag that moves away from the bar scrubs slower.
 class ThinSlider extends StatefulWidget {
   final double value; // 0.0 to 1.0
   final ValueChanged<double> onValueChange;
@@ -29,6 +31,9 @@ class ThinSlider extends StatefulWidget {
   /// the played fill (see seek_zone.dart). Null: a plain bar.
   final SeekZoneFrame? zone;
 
+  /// Turns fine seeking on and hears the drag's speed; full when it ends.
+  final ValueChanged<SeekSpeed>? onSpeedChanged;
+
   const ThinSlider({
     super.key,
     required this.value,
@@ -42,6 +47,7 @@ class ThinSlider extends StatefulWidget {
     this.touchHeight = 36.0,
     this.semanticLabel,
     this.zone,
+    this.onSpeedChanged,
   });
 
   @override
@@ -53,6 +59,7 @@ class _ThinSliderState extends State<ThinSlider>
   late final AnimationController _animController;
   late final Animation<double> _heightAnim;
   bool _isDragging = false;
+  FineScrub? _fine;
 
   @override
   void initState() {
@@ -93,22 +100,31 @@ class _ThinSliderState extends State<ThinSlider>
     super.dispose();
   }
 
-  void _startDrag(double localX, double totalW) {
+  void _startDrag(Offset at, double totalW) {
     if (!_isDragging) {
       _isDragging = true;
       _animController.forward();
       HapticFeedback.selectionClick();
       widget.onValueChangeStart?.call();
+      _fine = widget.onSpeedChanged == null || totalW <= 0
+          ? null
+          : FineScrub(at.dx, totalW);
     }
-    _updatePosition(localX, totalW);
+    _updatePosition(at, totalW);
   }
 
-  void _updateDrag(double localX, double totalW) {
+  void _updateDrag(Offset at, double totalW) {
     if (!_isDragging) {
-      _startDrag(localX, totalW);
+      _startDrag(at, totalW);
     } else {
-      _updatePosition(localX, totalW);
+      _updatePosition(at, totalW);
     }
+  }
+
+  void _dropFine() {
+    final slowed = _fine != null && _fine!.speed != SeekSpeed.full;
+    _fine = null;
+    if (slowed) widget.onSpeedChanged?.call(SeekSpeed.full);
   }
 
   void _endDrag() {
@@ -116,6 +132,7 @@ class _ThinSliderState extends State<ThinSlider>
       _isDragging = false;
       _animController.reverse();
       HapticFeedback.selectionClick();
+      _dropFine();
       widget.onValueChangeFinished?.call();
     }
   }
@@ -123,15 +140,24 @@ class _ThinSliderState extends State<ThinSlider>
   void _cancelDrag() {
     if (_isDragging) {
       _isDragging = false;
+      _dropFine();
       _animController.reverse();
       widget.onValueChangeFinished?.call();
     }
   }
 
-  void _updatePosition(double localX, double width) {
+  void _updatePosition(Offset at, double width) {
     if (width <= 0) return;
-    final double fraction = (localX / width).clamp(0.0, 1.0);
-    widget.onValueChange(fraction);
+    final fine = _fine;
+    if (fine == null) {
+      widget.onValueChange((at.dx / width).clamp(0.0, 1.0));
+      return;
+    }
+    if (fine.move(at.dx, at.dy - widget.touchHeight / 2, width)) {
+      HapticFeedback.selectionClick();
+      widget.onSpeedChanged?.call(fine.speed);
+    }
+    widget.onValueChange(fine.fraction);
   }
 
   @override
@@ -148,15 +174,15 @@ class _ThinSliderState extends State<ThinSlider>
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (details) =>
-                _startDrag(details.localPosition.dx, totalW),
+                _startDrag(details.localPosition, totalW),
             onTapUp: (_) => _endDrag(),
             onTapCancel: _cancelDrag,
             onHorizontalDragDown: (details) =>
-                _startDrag(details.localPosition.dx, totalW),
+                _startDrag(details.localPosition, totalW),
             onHorizontalDragStart: (details) =>
-                _startDrag(details.localPosition.dx, totalW),
+                _startDrag(details.localPosition, totalW),
             onHorizontalDragUpdate: (details) =>
-                _updateDrag(details.localPosition.dx, totalW),
+                _updateDrag(details.localPosition, totalW),
             onHorizontalDragEnd: (_) => _endDrag(),
             onHorizontalDragCancel: _cancelDrag,
             child: SizedBox(
