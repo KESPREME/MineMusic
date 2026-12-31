@@ -23,6 +23,7 @@ import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_corners.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import '../../player/m3_mini_host.dart';
 import 'm3_library_parts.dart';
 
 IconData _sortIcon(SortCriteria c) => switch (c) {
@@ -179,7 +180,10 @@ class _M3LocalPageState extends State<M3LocalPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final all =
         context.select<MusicProvider, List<Object>>(
             (p) => [for (final t in p.localTracks) t]).cast<Track>();

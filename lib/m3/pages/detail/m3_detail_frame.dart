@@ -7,6 +7,7 @@ import '../../../providers/music_provider.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_press.dart';
 import '../../motion/m3_spring_builder.dart';
+import '../../player/m3_mini_host.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_foot_fade.dart';
@@ -103,7 +104,10 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final media = MediaQuery.of(context);

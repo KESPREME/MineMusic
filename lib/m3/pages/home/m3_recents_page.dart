@@ -24,6 +24,7 @@ import '../../tokens/m3_type.dart';
 import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import '../../player/m3_mini_host.dart';
 
 /// History: what was played, newest first, by day. A tap plays on from there,
 /// a swipe queues or removes, a hold picks songs out.
@@ -157,7 +158,10 @@ class _M3RecentsPageState extends State<M3RecentsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     context.select<MusicProvider, ReadSignature>((p) => ReadSignature([
           List.of(p.recentlyPlayed),
           {

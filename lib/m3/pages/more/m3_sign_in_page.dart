@@ -4,6 +4,7 @@ import '../../../core/navigation/root_navigator.dart';
 import '../../../screens/login_screen.dart' show LoginScreen, LoginView;
 import '../../components/m3_buttons.dart';
 import '../../components/m3_loading_indicator.dart';
+import '../../player/m3_mini_host.dart';
 import '../../tokens/m3_type.dart';
 
 /// Above the shell, full bleed. The saved account id, or null if given up.
@@ -30,7 +31,10 @@ class M3SignInFrame extends StatelessWidget {
   final LoginView view;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final media = MediaQuery.of(context);

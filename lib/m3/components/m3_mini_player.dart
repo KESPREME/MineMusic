@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -43,6 +45,28 @@ class M3MiniPlayer extends StatefulWidget {
 
   /// Around the container.
   static const EdgeInsets margin = EdgeInsets.fromLTRB(8, 0, 8, 8);
+
+  static const double _artSize = 48;
+  static const double _nextSize = 48;
+  static const double _lineHeight = 3;
+  static const EdgeInsetsDirectional _rowPadding =
+      EdgeInsetsDirectional.fromSTEB(8, 8, 4, 8);
+  static const EdgeInsets _linePadding = EdgeInsets.fromLTRB(16, 0, 16, 8);
+
+  /// The strip's whole height, margin included, with the flat line.
+  static double heightFor(BuildContext context) {
+    final type = M3Type.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle style) =>
+        scaler.scale(style.fontSize!) * style.height!;
+    final names = line(type.emphasized.titleSmall!) +
+        line(type.baseline.bodySmall!);
+    return margin.vertical +
+        _rowPadding.vertical +
+        math.max(math.max(_artSize, _nextSize), names) +
+        _lineHeight +
+        _linePadding.vertical;
+  }
 
   final String title;
   final String artist;
@@ -223,7 +247,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 4, 8),
+            padding: M3MiniPlayer._rowPadding,
             child: Row(
               children: [
                 Expanded(
@@ -252,7 +276,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
                   semanticLabel: 'Next track',
                   stateLayerColor: colors.onPrimaryContainer,
                   builder: (context, pressed, _) => SizedBox.square(
-                    dimension: 48,
+                    dimension: M3MiniPlayer._nextSize,
                     child: Transform.scale(
                       scale: 1 - 0.1 * pressed,
                       child: Icon(Icons.skip_next_rounded,
@@ -267,7 +291,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: M3MiniPlayer._linePadding,
             child: widget.progressBar ?? _line(colors),
           ),
         ],
@@ -318,7 +342,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
         );
 
   Widget _art() => SizedBox.square(
-        dimension: 48,
+        dimension: M3MiniPlayer._artSize,
         child: widget.contentOnly
             ? null
             : M3SpringBuilder(
@@ -348,7 +372,7 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
   Widget _line(ColorScheme colors) => RepaintBoundary(
         child: CustomPaint(
           key: M3MiniPlayer.progressKey,
-          size: const Size(double.infinity, 3),
+          size: const Size(double.infinity, M3MiniPlayer._lineHeight),
           painter: _Line(
             progress: widget.progress,
             active: colors.primary,

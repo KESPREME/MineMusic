@@ -34,6 +34,7 @@ import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import '../m3_art.dart';
+import '../../player/m3_mini_host.dart';
 
 const _kinds = {
   SearchKind.songs: 'Songs',
@@ -193,7 +194,10 @@ class _M3SearchPageState extends State<M3SearchPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: scheme.surface,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../components/m3_app_bar.dart';
 import '../components/m3_buttons.dart';
 import '../components/m3_pull_refresh.dart';
+import '../player/m3_mini_host.dart';
 import '../tokens/m3_type.dart';
 import 'm3_foot_fade.dart';
 
@@ -50,13 +51,15 @@ class M3Page extends StatelessWidget {
         const M3PageEnd(),
       ],
     );
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      resizeToAvoidBottomInset: false,
-      body: M3FootFade(
-        child: onRefresh == null
-            ? list
-            : M3PullRefresh(onRefresh: onRefresh!, child: list),
+    return M3ClearOfMini(
+      child: Scaffold(
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        resizeToAvoidBottomInset: false,
+        body: M3FootFade(
+          child: onRefresh == null
+              ? list
+              : M3PullRefresh(onRefresh: onRefresh!, child: list),
+        ),
       ),
     );
   }

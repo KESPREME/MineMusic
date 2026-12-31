@@ -14,6 +14,7 @@ import '../m3_page.dart';
 import 'm3_library_parts.dart';
 import 'm3_playlist_actions.dart';
 import '../m3_art.dart';
+import '../../player/m3_mini_host.dart';
 
 /// One finished import.
 class M3ImportResult {
@@ -284,7 +285,10 @@ class _M3ImportPageState extends State<M3ImportPage> {
       ]);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final music = context.watch<MusicProvider>();
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);

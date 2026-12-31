@@ -21,6 +21,7 @@ import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import '../../player/m3_mini_host.dart';
 import 'm3_library_parts.dart';
 
 enum M3DownloadSort {
@@ -207,7 +208,10 @@ class _M3DownloadsPageState extends State<M3DownloadsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     // What changes the files or the queue, and nothing that only ticks.
     final seen = context.select<MusicProvider, String>((p) => [
           p.currentlyDownloadingTracks.map((t) => t.id).join(','),

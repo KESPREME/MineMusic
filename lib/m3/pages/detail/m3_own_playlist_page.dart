@@ -19,6 +19,7 @@ import '../../player/m3_queue_list.dart';
 import '../../player/m3_queue_rows.dart' show m3QueueCover;
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_type.dart';
+import '../../player/m3_mini_host.dart';
 import '../m3_song_rows.dart';
 import 'm3_detail_art.dart';
 import 'm3_detail_frame.dart';
@@ -215,10 +216,10 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
               _closeSearch();
             }
           },
-          child: Builder(
-              builder: (context) => _reordering
-                  ? _reorder(context, p)
-                  : _page(context, p, cover)),
+          child: _reordering
+              ? M3ClearOfMini(
+                  child: Builder(builder: (context) => _reorder(context, p)))
+              : Builder(builder: (context) => _page(context, p, cover)),
         ),
       ),
     );

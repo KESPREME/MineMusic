@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/root_navigator.dart';
+import '../components/m3_mini_player.dart';
 import '../components/m3_nav_bar.dart';
 import '../motion/m3_spring.dart';
 import '../tokens/m3_motion.dart';
@@ -41,6 +42,11 @@ class M3MiniAtFoot extends StatefulWidget {
   /// Whether the mini player is here, on its way included.
   static final ValueNotifier<bool> shown = ValueNotifier(false);
 
+  /// Whether there is a mini player at all: it then stands on the foot of
+  /// every page over the shell, wherever it is just now.
+  static final ValueNotifier<bool> present = ValueNotifier(false);
+  static int _mounted = 0;
+
   @override
   State<M3MiniAtFoot> createState() => _M3MiniAtFootState();
 }
@@ -57,6 +63,13 @@ class _M3MiniAtFootState extends State<M3MiniAtFoot>
     super.initState();
     _atRoot.addListener(_onRoute);
     _tell(_here);
+    _count(1);
+  }
+
+  static void _count(int by) {
+    M3MiniAtFoot._mounted += by;
+    scheduleMicrotask(
+        () => M3MiniAtFoot.present.value = M3MiniAtFoot._mounted > 0);
   }
 
   /// Not at once: the shell may be building, or on its way out with this.
@@ -91,6 +104,7 @@ class _M3MiniAtFootState extends State<M3MiniAtFoot>
     _atRoot.removeListener(_onRoute);
     _y.dispose();
     _tell(false);
+    _count(-1);
     super.dispose();
   }
 
@@ -103,4 +117,60 @@ class _M3MiniAtFootState extends State<M3MiniAtFoot>
           builder: (context, y, child) =>
               Transform.translate(offset: Offset(0, y), child: child),
         );
+}
+
+/// For a page on the root navigator, which the mini player floats over: adds
+/// its height to what the page sees as covered at the foot, so that its end and
+/// its floating buttons clear it. Nothing while the keyboard is up, and nothing
+/// for a page inside the shell, which the shell pads itself.
+///
+/// It goes by whether there is a mini player, not by where it is, so the space
+/// does not change while a page slides in or out.
+class M3ClearOfMini extends StatelessWidget {
+  const M3ClearOfMini({super.key, required this.child});
+
+  final Widget child;
+
+  static bool _overShell(BuildContext context) {
+    final route = ModalRoute.of(context);
+    return route is PageRoute &&
+        !route.isFirst &&
+        route.navigator == rootNavigatorKey.currentState;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // A frame inside a frame: it is counted already.
+    if (context.getInheritedWidgetOfExactType<_Cleared>() != null) {
+      return child;
+    }
+    final over = _overShell(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: M3MiniAtFoot.present,
+      child: _Cleared(child: child),
+      builder: (context, present, child) {
+        final media = MediaQuery.of(context);
+        final extra = over && present && media.viewInsets.bottom == 0
+            ? M3MiniPlayer.heightFor(context)
+            : 0.0;
+        return MediaQuery(
+          data: extra == 0
+              ? media
+              : media.copyWith(
+                  padding: media.padding
+                      .copyWith(bottom: media.padding.bottom + extra),
+                  viewPadding: media.viewPadding
+                      .copyWith(bottom: media.viewPadding.bottom + extra)),
+          child: child!,
+        );
+      },
+    );
+  }
+}
+
+class _Cleared extends InheritedWidget {
+  const _Cleared({required super.child});
+
+  @override
+  bool updateShouldNotify(_Cleared old) => false;
 }

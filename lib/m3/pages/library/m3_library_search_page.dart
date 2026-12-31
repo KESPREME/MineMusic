@@ -7,6 +7,7 @@ import '../../../providers/music_provider.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_search_field.dart';
+import '../../player/m3_mini_host.dart';
 import '../m3_foot_fade.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
@@ -49,7 +50,10 @@ class _M3LibrarySearchPageState extends State<M3LibrarySearchPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final music = context.watch<MusicProvider>();
     final q = _query.trim().toLowerCase();
     final playlists = <Playlist>[

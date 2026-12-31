@@ -12,6 +12,7 @@ import '../../../services/replay/replay_summary.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../motion/m3_spring.dart';
+import '../../player/m3_mini_host.dart';
 import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_motion.dart';
@@ -93,7 +94,10 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      M3ClearOfMini(child: Builder(builder: _story));
+
+  Widget _story(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
     final page = _pages[_index];
