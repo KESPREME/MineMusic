@@ -262,6 +262,8 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
                 state: provider.transitionState,
                 trackFor: provider.windowedTrack,
                 buildArt: _image,
+                crossMs: M3Motion.mixCoverMs,
+                curve: M3Motion.mixCover,
               ),
               if (widget.canvas && shown.id == track.id)
                 Positioned.fill(

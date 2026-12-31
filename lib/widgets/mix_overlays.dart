@@ -36,12 +36,17 @@ const int mixCrossoverMs = 4000;
 /// How far the art and colour crossover has got, 0..1, at [progress] of an overlap that lasts
 /// [spanMs] (0 when unknown: it is then taken to run to the end of the mix). Nothing happens
 /// before the [handoff]; from it the crossover takes [mixCrossoverMs], or whatever is left of the
-/// overlap when that is shorter (so never past progress 1). Eased, never overshoots.
-double dissolveAt(double progress, [int spanMs = 0, double handoff = TransitionEngine.handoffAt]) {
+/// overlap when that is shorter (so never past progress 1). Eased, never overshoots. A theme with
+/// a quicker change of its own brings its [crossMs] and [curve].
+double dissolveAt(double progress,
+    [int spanMs = 0,
+    double handoff = TransitionEngine.handoffAt,
+    int crossMs = mixCrossoverMs,
+    Curve curve = Curves.easeInOut]) {
   final left = 1.0 - handoff;
   if (left <= 0) return progress >= handoff ? 1.0 : 0.0;
-  final window = spanMs > 0 ? (mixCrossoverMs / spanMs).clamp(0.0, left) : left;
-  return Curves.easeInOut.transform(((progress - handoff) / window).clamp(0.0, 1.0));
+  final window = spanMs > 0 ? (crossMs / spanMs).clamp(0.0, left) : left;
+  return curve.transform(((progress - handoff) / window).clamp(0.0, 1.0));
 }
 
 /// The mix is running and the session has moved on to the incoming song: what these overlays
@@ -52,11 +57,20 @@ bool _crossing(TransitionUiState s) =>
 /// [child] at the outgoing song's remaining opacity (1 at the handoff, 0 when the crossover is
 /// done), following [progress] frame by frame without rebuilding [child].
 class _Dissolve extends StatelessWidget {
-  const _Dissolve({required this.progress, required this.spanMs, required this.handoff, required this.child});
+  const _Dissolve({
+    required this.progress,
+    required this.spanMs,
+    required this.handoff,
+    this.crossMs = mixCrossoverMs,
+    this.curve = Curves.easeInOut,
+    required this.child,
+  });
 
   final ValueListenable<double> progress;
   final int spanMs;
   final double handoff;
+  final int crossMs;
+  final Curve curve;
   final Widget child;
 
   @override
@@ -65,7 +79,8 @@ class _Dissolve extends StatelessWidget {
       valueListenable: progress,
       child: child,
       builder: (context, p, child) =>
-          Opacity(opacity: 1.0 - dissolveAt(p, spanMs, handoff), child: child),
+          Opacity(
+              opacity: 1.0 - dissolveAt(p, spanMs, handoff, crossMs, curve), child: child),
     );
   }
 }
@@ -78,7 +93,13 @@ class MixOutgoingArt extends StatelessWidget {
     required this.state,
     required this.trackFor,
     required this.buildArt,
+    this.crossMs = mixCrossoverMs,
+    this.curve = Curves.easeInOut,
   });
+
+  /// See [dissolveAt].
+  final int crossMs;
+  final Curve curve;
 
   final ValueListenable<TransitionUiState> state;
   final Track? Function(String id) trackFor;
@@ -101,6 +122,8 @@ class MixOutgoingArt extends StatelessWidget {
               progress: progress,
               spanMs: s.spanMs,
               handoff: s.handoffProgress,
+              crossMs: crossMs,
+              curve: curve,
               child: SizedBox.expand(child: buildArt(track)),
             ),
           ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/m3/tokens/m3_motion.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
 import 'package:music_streaming_app/design/tokens/motion.dart';
 import 'package:music_streaming_app/services/transition/transition_engine.dart';
@@ -65,6 +66,12 @@ void main() {
     expect(dissolveAt(0.67, 20000, 0.47), closeTo(1, 1e-5));
     // A handoff at the very end leaves no window: done, not NaN.
     expect(dissolveAt(1, 20000, 1), 1);
+    // Material You's: under way at once, over in 1.2 s of the 20.
+    double quick(double p) =>
+        dissolveAt(p, 20000, 0.47, M3Motion.mixCoverMs, M3Motion.mixCover);
+    expect(quick(0.47), 0);
+    expect(quick(0.47 + 0.3 / 20), greaterThan(0.35));
+    expect(quick(0.47 + 1.2 / 20), closeTo(1, 1e-6));
   });
 
   final state = ValueNotifier<TransitionUiState>(TransitionUiState.idle);

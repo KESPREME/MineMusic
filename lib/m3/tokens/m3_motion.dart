@@ -25,6 +25,11 @@ class M3Motion {
   /// How long lyrics moved by a finger stay put before they follow the song.
   static const Duration wordsRest = Duration(milliseconds: 3500);
 
+  /// The cover of the song that leaves in a mix fades with the colours, not
+  /// after them: at once, and slower only towards its end.
+  static const int mixCoverMs = 1200;
+  static const Curve mixCover = Curves.easeOut;
+
   /// Typing has stopped for long enough to search.
   static const Duration typingRest = Duration(milliseconds: 420);
 
