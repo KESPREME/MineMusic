@@ -25,6 +25,7 @@ class UpdateHeadline extends StatelessWidget {
     required this.source,
     required this.words,
     this.titleSize = 24,
+    this.lines = 3,
   });
 
   /// The updater; [words] is read again each time it speaks.
@@ -32,15 +33,18 @@ class UpdateHeadline extends StatelessWidget {
   final UpdateWords Function() words;
   final double titleSize;
 
+  /// The lines under the title that room is held for.
+  final int lines;
+
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context);
-    // A title, two lines under it and two quieter ones.
+    // A title, the lines under it and a quieter one.
     final room = scale.scale(titleSize) * 1.25 +
         6 +
-        scale.scale(14.5) * 1.4 * 2 +
+        scale.scale(14.5) * 1.4 * (lines - 1) +
         4 +
-        scale.scale(13) * 1.4 * 2;
+        scale.scale(13) * 1.4;
 
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: room, minWidth: double.infinity),

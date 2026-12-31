@@ -80,7 +80,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         return UpdateCopy(
           title: 'A newer version is out',
           subtitle: 'It ${s.error!.replaceFirst('Needs', 'needs')} or later.',
-          detail: 'Mine Music will keep working as it is. $installedLabel',
+          detail: 'Mine Music will keep working as it is.',
           action: UpdateAction.check,
           actionLabel: 'Check again',
           tone: UpdateTone.attention,
@@ -134,7 +134,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
             ? (got.isEmpty ? 'Starting\u2026' : got)
             : '$pct% \u00b7 ${got.isEmpty ? '0 B' : got} of $total',
         detail: s.reconnecting
-            ? 'Connection lost. It continues by itself when you are back online'
+            ? 'Connection lost. It continues by itself'
             : [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
         action: UpdateAction.cancel,
         actionLabel: 'Cancel',
@@ -198,7 +198,6 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         return UpdateCopy(
           title: 'This update can\u2019t be installed here',
           subtitle: s.error ?? 'Android would refuse it over this copy of the app.',
-          detail: installedLabel,
           action: UpdateAction.openPage,
           actionLabel: 'Open the release page',
           tone: UpdateTone.bad,
@@ -208,12 +207,12 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         return UpdateCopy(
           title: 'Not enough storage',
           subtitle: s.error ?? 'Free some space, then try again.',
-          detail: installedLabel,
           action: UpdateAction.retry,
           actionLabel: 'Try again',
           tone: UpdateTone.bad,
         );
       }
+      // Beside a release the version line already says what is installed.
       final (title, label) = switch (during) {
         UpdateStatus.checking => ('Couldn\u2019t check for updates', 'Try again'),
         UpdateStatus.downloading => ('The download stopped', 'Resume download'),
@@ -224,7 +223,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
       return UpdateCopy(
         title: title,
         subtitle: s.error ?? 'Please try again in a moment.',
-        detail: installedLabel,
+        detail: r == null ? installedLabel : null,
         action: during == UpdateStatus.checking ? UpdateAction.check : UpdateAction.retry,
         actionLabel: label,
         tone: UpdateTone.bad,

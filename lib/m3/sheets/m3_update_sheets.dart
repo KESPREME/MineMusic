@@ -153,6 +153,7 @@ class _PromptState extends State<_Prompt> with SingleTickerProviderStateMixin {
         const SizedBox(height: 12),
         _padded(M3UpdateHeadline(
           source: service,
+          lines: 2,
           words: () => updatePromptWords(
               service.state, service.installed, DateTime.now()),
         )),

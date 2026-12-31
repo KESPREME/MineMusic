@@ -19,7 +19,11 @@ class M3UpdateHeadline extends StatelessWidget {
     super.key,
     required this.source,
     required this.words,
+    this.lines = 3,
   });
+
+  /// The lines under the title that room is held for.
+  final int lines;
 
   /// The updater; [words] is read again each time it speaks.
   final Listenable source;
@@ -34,10 +38,10 @@ class M3UpdateHeadline extends StatelessWidget {
     final quiet = M3Type.tabular(
         type.baseline.bodyMedium!.copyWith(color: scheme.onSurfaceVariant));
     final scale = MediaQuery.textScalerOf(context);
-    // A title, two lines under it and two more.
+    // A title and the lines under it.
     final room = scale.scale(title.fontSize!) * title.height! +
         8 +
-        scale.scale(quiet.fontSize!) * quiet.height! * 4 +
+        scale.scale(quiet.fontSize!) * quiet.height! * lines +
         4;
 
     return ConstrainedBox(

@@ -194,20 +194,19 @@ class _PromptBodyState extends State<_PromptBody>
     final offered = status == UpdateStatus.available;
     final working = state.isBusy;
 
-    final top = notes.bannerUrl != null
-        ? ReleaseNotesView(
-            notes: ReleaseNotes(bannerUrl: notes.bannerUrl), accent: accent)
-        : Center(
-            child: UpdateHero(
-              status: status,
-              look: updateLook(state),
-              progress: state.progress,
-              live: _progress,
-              tone: copy.tone,
-              size: 120,
-              accent: accent,
-            ),
-          );
+    // Always the picture, never the release's banner: once "Update now" is
+    // pressed, this is the progress.
+    final top = Center(
+      child: UpdateHero(
+        status: status,
+        look: updateLook(state),
+        progress: state.progress,
+        live: _progress,
+        tone: copy.tone,
+        size: 128,
+        accent: accent,
+      ),
+    );
 
     return _SheetLayout(
       content: [
@@ -215,6 +214,7 @@ class _PromptBodyState extends State<_PromptBody>
         const SizedBox(height: 12),
         UpdateHeadline(
           source: service,
+          lines: 2,
           words: () => updatePromptWords(
               service.state, service.installed, DateTime.now()),
         ),
