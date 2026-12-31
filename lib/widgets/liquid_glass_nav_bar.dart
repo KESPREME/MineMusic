@@ -81,7 +81,8 @@ class LiquidGlassNavBar extends StatelessWidget {
       // In isolated tests without MusicProvider in context
     }
     final palette = state?.palette;
-    final targetAccent = ColorUtils.getVibrantAccent(palette, scheme.primary);
+    final targetAccent =
+        ColorUtils.onDark(ColorUtils.getVibrantAccent(palette, scheme.primary));
     final away = state?.away;
     // Deliberately NOT gated on isPlayerExpanded, even though the accessory is
     // fully covered once the player is open.

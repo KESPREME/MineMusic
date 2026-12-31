@@ -83,6 +83,11 @@ class ColorUtils {
     return Colors.white;
   }
 
+  /// [accent] for a small label or a thin line on the app's dark glass and near
+  /// black pages, where a black cover's or a deep red could not be seen.
+  static Color onDark(Color accent) =>
+      readableOn(accent, const Color(0xFF1C1C1E), ratio: 4.5);
+
   /// The colour behind the player's and the queue's glyphs: the blurred cover
   /// (its dominant colour) under the accent wash and the scrim drawn over it.
   static Color playerBackdrop(PaletteGenerator? palette, Color accent,

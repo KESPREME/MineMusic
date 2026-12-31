@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/explore/explore_palette.dart';
+import 'package:music_streaming_app/utils/color_utils.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -41,15 +42,16 @@ void main() {
         Color(0xFFB00010),
         Color(0xFF101060),
       ]) {
-        final accent = ExplorePaletteCache.readable(c);
-        expect(accent.computeLuminance(), greaterThanOrEqualTo(.23));
+        final accent = ColorUtils.onDark(c);
+        expect(ColorUtils.contrastRatio(accent, const Color(0xFF1C1C1E)),
+            greaterThanOrEqualTo(4.4));
         if (HSLColor.fromColor(c).saturation > .1) {
           expect(HSLColor.fromColor(accent).hue,
               closeTo(HSLColor.fromColor(c).hue, 3));
         }
       }
       const light = Color(0xFFFFCBA4);
-      expect(ExplorePaletteCache.readable(light).toARGB32(), light.toARGB32());
+      expect(ColorUtils.onDark(light).toARGB32(), light.toARGB32());
     });
 
     test('neutral background is dark', () {
