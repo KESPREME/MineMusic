@@ -46,6 +46,7 @@ class M3ConnectedGroup<T> extends StatefulWidget {
     this.height = 40,
     this.tone = M3Tone.secondaryContainer,
     this.selectedTone = M3Tone.primary,
+    this.squeeze = false,
   });
 
   final List<M3Segment<T>> segments;
@@ -59,6 +60,9 @@ class M3ConnectedGroup<T> extends StatefulWidget {
   final double height;
   final M3Tone tone;
   final M3Tone selectedTone;
+
+  /// The pressed segment widens and its neighbours give way.
+  final bool squeeze;
 
   @override
   State<M3ConnectedGroup<T>> createState() => _M3ConnectedGroupState<T>();
@@ -146,6 +150,7 @@ class _M3ConnectedGroupState<T> extends State<M3ConnectedGroup<T>>
     const pad = M3Corners.medium;
 
     var height = widget.height;
+    final squeeze = widget.squeeze && !M3Motion.of(context).reduced;
     final slots = <M3GroupSlot>[];
     final children = <Widget>[];
     for (final (i, segment) in widget.segments.indexed) {
@@ -166,11 +171,16 @@ class _M3ConnectedGroupState<T> extends State<M3ConnectedGroup<T>>
       final compact = icon == null
           ? null
           : math.max(2 * pad + iconSize, kMinInteractiveDimension);
+      part.press.squeeze = widget.squeeze;
       slots.add(
         M3GroupSlot(
           width: natural,
           compactWidth: compact,
-          minContent: natural,
+          // A squeeze may take some of the padding, never the label.
+          minContent: squeeze
+              ? math.max(kMinInteractiveDimension,
+                  natural - 2 * (pad - M3Corners.small))
+              : natural,
           color: enabled
               ? widget.tone.container(scheme)
               : m3DisabledContainer(scheme),
@@ -247,7 +257,7 @@ class _M3ConnectedGroupState<T> extends State<M3ConnectedGroup<T>>
                   height: height,
                   gap: 2,
                   pressedRadius: M3Corners.extraSmall,
-                  expandedRatio: 0,
+                  expandedRatio: squeeze ? 0.15 : 0,
                   connected: true,
                   children: children,
                 ),

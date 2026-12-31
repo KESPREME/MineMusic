@@ -14,6 +14,7 @@ import '../components/m3_buttons.dart';
 import '../components/m3_connected_group.dart';
 import '../components/m3_play_pause.dart';
 import '../components/m3_press.dart';
+import '../components/m3_spring_value.dart';
 import '../components/m3_tone.dart';
 import '../components/m3_volume_slider.dart';
 import '../components/m3_wavy_seek_bar.dart';
@@ -281,59 +282,69 @@ class M3PlayerTransport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget side(IconData icon, String label, VoidCallback onPressed) => compact
-        ? M3IconButton(
-            icon: icon,
-            semanticLabel: label,
-            onPressed: onPressed,
-            size: M3ButtonSize.medium,
-            variant: M3IconButtonVariant.tonal,
-          )
-        : M3ButtonGroup(
-            height: height,
-            buttons: [
-              M3GroupButton(
-                icon: icon,
-                semanticLabel: label,
-                onPressed: onPressed,
-                tone: M3Tone.secondaryContainer,
-                width: height * 5 / 6,
-              ),
-            ],
-          );
-
     final shift =
         _reach(other, !compact) * height / other - _reach(height, compact);
-    Widget kept(double sign, Widget child) => AnimatedBuilder(
-          animation: travel,
-          child: child,
-          builder: (context, child) => Transform.translate(
-            offset: Offset(
-                sign * shift * (compact ? 1 - travel.value : travel.value), 0),
-            child: child,
-          ),
+    M3GroupButton side(
+            double sign, IconData icon, String label, VoidCallback onPressed) =>
+        M3GroupButton(
+          icon: icon,
+          semanticLabel: label,
+          onPressed: onPressed,
+          tone: M3Tone.secondaryContainer,
+          width: compact ? M3ButtonSize.medium.height : height * 5 / 6,
+          shift: _Along(
+              travel, (t) => sign * shift * (compact ? 1 - t : t)),
         );
 
+    // One group, so that the pressed one takes its room from the others.
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          kept(-1,
-              side(Icons.skip_previous_rounded, 'Previous', onPrevious)),
-          SizedBox(width: compact ? 24 : 16),
-          M3PlayPause(
-            playing: playing,
-            loading: loading,
-            onPressed: onPlayPause,
-            size: height,
-          ),
-          SizedBox(width: compact ? 24 : 16),
-          kept(1, side(Icons.skip_next_rounded, 'Next', onNext)),
-        ],
+      child: M3SpringValue(
+        target: playing ? 1 : 0,
+        spring: (m) => m.spatialFast,
+        builder: (context, play) => M3ButtonGroup(
+          height: height,
+          gap: compact ? 24 : 16,
+          buttons: [
+            side(-1, Icons.skip_previous_rounded, 'Previous', onPrevious),
+            M3GroupButton.custom(
+              tone: M3Tone.primary,
+              width: height,
+              square: play,
+              squareRadius: height * 28 / 96,
+              onPressed: onPlayPause,
+              builder: (press, outline) => M3PlayPause(
+                playing: playing,
+                loading: loading,
+                onPressed: onPlayPause,
+                size: height,
+                press: press,
+                outline: outline,
+              ),
+            ),
+            side(1, Icons.skip_next_rounded, 'Next', onNext),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// [of] the travel, for a painter to listen to.
+class _Along implements ValueListenable<double> {
+  const _Along(this.travel, this.of);
+
+  final ValueListenable<double> travel;
+  final double Function(double travel) of;
+
+  @override
+  double get value => of(travel.value);
+
+  @override
+  void addListener(VoidCallback listener) => travel.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => travel.removeListener(listener);
 }
 
 /// Shuffle, repeat, sleep timer, output, lo-fi and animated cover.
@@ -370,19 +381,25 @@ class M3PlayerToggles extends StatelessWidget {
     final (kind, name) = context.select<AudioOutputService?, (String?, String)>(
         (a) => (a?.active?.kind, a?.activeName ?? 'This phone'));
 
-    Widget toggle(IconData icon, String label, bool on, VoidCallback onPressed) =>
-        M3IconButton(
+    // A 40 dp circle in a 48 dp slot.
+    M3GroupButton toggle(
+            IconData icon, String label, bool on, VoidCallback onPressed) =>
+        M3GroupButton(
           icon: icon,
           semanticLabel: label,
           selected: on,
-          variant: M3IconButtonVariant.filled,
+          tone: M3Tone.surface,
+          width: kMinInteractiveDimension,
+          inset: 4,
           onPressed: onPressed,
         );
 
     return LayoutBuilder(
-      builder: (context, box) => Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
+      builder: (context, box) => M3ButtonGroup(
+        height: M3ButtonSize.small.height,
+        iconSize: M3ButtonSize.small.iconButtonIcon,
+        spread: box.maxWidth,
+        buttons: [
           toggle(Icons.shuffle_rounded, 'Shuffle', shuffle,
               provider.toggleShuffle),
           toggle(
@@ -606,6 +623,7 @@ class M3PlayerViews extends StatelessWidget {
               label: 'Up next'),
         ],
         selected: {view},
+        squeeze: true,
         onChanged: (chosen) => onChanged(chosen.first),
       );
 }

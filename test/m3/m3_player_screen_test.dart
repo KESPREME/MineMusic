@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/m3/components/group_layout.dart';
 import 'package:music_streaming_app/m3/components/m3_connected_group.dart';
 import 'package:music_streaming_app/m3/components/m3_play_pause.dart';
 import 'package:music_streaming_app/m3/components/m3_volume_slider.dart';
@@ -25,6 +26,7 @@ import 'package:music_streaming_app/services/screen_reader.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'b1_harness.dart' show rrects;
 import 'host.dart';
 import 'm3_host.dart' show frames;
 
@@ -217,6 +219,67 @@ void main() {
       expect((Offset.zero & size).overlaps(rect), isTrue);
     });
   }
+
+  group('buttons give way', () {
+    /// The painted containers of the group around [inside].
+    Finder groupOf(Finder inside) =>
+        find.ancestor(of: inside, matching: find.byType(M3GroupLayout)).first;
+    List<double> widths(WidgetTester tester, Finder group) =>
+        [for (final r in rrects(tester, group)) r.width];
+
+    Future<(List<double>, List<double>)> press(
+      WidgetTester tester,
+      Finder on,
+    ) async {
+      final group = groupOf(on);
+      final rest = widths(tester, group);
+      final box = tester.getRect(group);
+      final gesture = await tester.startGesture(tester.getCenter(on));
+      await frames(tester, 40);
+      final held = widths(tester, group);
+      expect(tester.getRect(group), box, reason: 'nothing is laid out again');
+      await gesture.cancel();
+      await frames(tester);
+      return (rest, held);
+    }
+
+    testWidgets('previous, play and next are one group', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _open(tester);
+      await frames(tester);
+      final (rest, held) = await press(tester, find.byType(M3PlayPause));
+      expect(rest, hasLength(3));
+      expect(held[1], greaterThan(rest[1] * 1.1));
+      expect(held[0], lessThan(rest[0] - 3));
+      expect(held[2], lessThan(rest[2] - 3));
+      final (_, side) = await press(tester, labelled('Next'));
+      expect(side[2], greaterThan(rest[2] * 1.1));
+      expect(side[1], lessThan(rest[1] - 3));
+      semantics.dispose();
+    });
+
+    testWidgets('so is the row of small round ones', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _open(tester);
+      await frames(tester);
+      final (rest, held) = await press(tester, labelled('Repeat off'));
+      expect(rest, everyElement(closeTo(40, .01)));
+      expect(held[1], greaterThan(44));
+      expect(held[0], lessThan(39));
+      expect(held[2], lessThan(39));
+      semantics.dispose();
+    });
+
+    testWidgets('and the row of views', (tester) async {
+      await _open(tester);
+      await frames(tester);
+      final (rest, held) = await press(tester, find.text('Lyrics'));
+      expect(held[1], greaterThan(rest[1] + 6));
+      expect(held[0], lessThan(rest[0] - 1));
+      expect(held.reduce((a, b) => a + b),
+          closeTo(rest.reduce((a, b) => a + b), .5));
+    });
+  });
 
   testWidgets('the transport calls the player', (tester) async {
     final semantics = tester.ensureSemantics();

@@ -69,7 +69,8 @@ void main() {
       _expectSound(tester);
       peak = math.max(peak, _widths(tester)[1]);
     }
-    expect(peak, greaterThan(92), reason: 'it overshoots');
+    // The way in is measured from the reference: no bounce on it.
+    expect(peak, lessThan(92.3));
     final held = _widths(tester);
     expect(held[1], closeTo(92, 0.1));
     expect(held[0], closeTo(74, 0.1));
@@ -78,6 +79,61 @@ void main() {
     await gesture.up();
     await frames(tester);
     expect(_widths(tester), [80, 80, 80]);
+  });
+
+  testWidgets('in by 217 ms, out by 333 with a small bounce', (tester) async {
+    await tester.pumpWidget(app(_group()));
+    final gesture = await tester.startGesture(_slot(tester, 1));
+    await frames(tester, 14);
+    expect(_widths(tester)[1], inExclusiveRange(86, 91), reason: 'not at once');
+    await frames(tester, 14);
+    expect(_widths(tester)[1], closeTo(92, .4));
+    await frames(tester, 30);
+    await gesture.up();
+    var low = 100.0;
+    for (var i = 0; i < 42; i++) {
+      await tester.pump(frame);
+      low = math.min(low, _widths(tester)[1]);
+    }
+    expect(low, inExclusiveRange(79, 79.7));
+    expect(_widths(tester)[1], closeTo(80, .3));
+  });
+
+  testWidgets('a quick tap still shows the whole squeeze', (tester) async {
+    final taps = <int>[];
+    await tester.pumpWidget(app(_group(taps: taps)));
+    await tester.tapAt(_slot(tester, 1));
+    var peak = 0.0;
+    for (var i = 0; i < 150; i++) {
+      await tester.pump(frame);
+      peak = math.max(peak, _widths(tester)[1]);
+    }
+    expect(peak, greaterThan(91.5));
+    expect(_widths(tester), [80, 80, 80]);
+    expect(taps, [1]);
+  });
+
+  testWidgets('a neighbour never goes under 48 dp', (tester) async {
+    await tester.pumpWidget(app(M3ButtonGroup(
+      buttons: [
+        for (var i = 0; i < 3; i++)
+          M3GroupButton(
+            icon: _icons[i],
+            semanticLabel: _names[i],
+            width: i == 1 ? 120 : 52,
+            onPressed: () {},
+          ),
+      ],
+    )));
+    final gesture = await tester.startGesture(tester.getCenter(_layout));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(frame);
+      expect(_widths(tester)[0], greaterThanOrEqualTo(48));
+      expect(_widths(tester)[2], greaterThanOrEqualTo(48));
+      expect(tester.getSize(_layout).width, 240);
+    }
+    expect(_widths(tester)[1], greaterThan(126));
+    await gesture.up();
   });
 
   testWidgets('an end pushes inward only', (tester) async {
@@ -96,7 +152,8 @@ void main() {
   testWidgets('release keeps its speed and recoils past rest', (tester) async {
     await tester.pumpWidget(app(_group()));
     final gesture = await tester.startGesture(_slot(tester, 1));
-    await frames(tester, 9);
+    // 96 ms in: the squeeze spring is a little over halfway to 92.
+    await frames(tester, 12);
     final mid = _widths(tester)[1];
     expect(mid, greaterThan(88), reason: 'most of the way, still moving');
     expect(mid, lessThan(92));

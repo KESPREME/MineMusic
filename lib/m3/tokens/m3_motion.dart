@@ -28,6 +28,11 @@ class M3Motion {
   /// Typing has stopped for long enough to search.
   static const Duration typingRest = Duration(milliseconds: 420);
 
+  /// A button group's squeeze, measured from the reference: in within 217 ms
+  /// without a bounce, out within 333 ms with a small one.
+  static final M3SpatialSpring squeezeIn = M3SpatialSpring(1, 720);
+  static final M3SpatialSpring squeezeOut = M3SpatialSpring(0.7, 340);
+
   M3Motion({
     required this.spatialFast,
     required this.spatialDefault,

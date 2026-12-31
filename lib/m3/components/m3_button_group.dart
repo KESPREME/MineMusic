@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -20,10 +22,14 @@ class M3GroupButton {
     required this.onPressed,
     this.tone = M3Tone.secondaryContainer,
     this.width,
+    this.selected,
+    this.inset = 0,
+    this.shift,
   })  : assert(icon != null || label != null),
         assert(label != null || semanticLabel != null),
         _face = null,
         _square = null,
+        _child = null,
         _squareRadius = null,
         _haptic = M3Haptic.tap;
 
@@ -39,10 +45,35 @@ class M3GroupButton {
     required M3Haptic haptic,
   })  : icon = null,
         label = null,
+        selected = null,
+        inset = 0,
+        shift = null,
+        _child = null,
         _face = face,
         _square = square,
         _squareRadius = squareRadius,
         _haptic = haptic;
+
+  /// A button that presses and announces itself. The group paints its
+  /// container and hands it what it needs to move with.
+  const M3GroupButton.custom({
+    required Widget Function(M3PressController, M3GroupOutline) builder,
+    required this.onPressed,
+    required this.tone,
+    required this.width,
+    required ValueListenable<double> square,
+    required double squareRadius,
+    this.shift,
+  })  : icon = null,
+        label = null,
+        semanticLabel = null,
+        selected = null,
+        inset = 0,
+        _face = null,
+        _child = builder,
+        _square = square,
+        _squareRadius = squareRadius,
+        _haptic = M3Haptic.tap;
 
   final IconData? icon;
   final String? label;
@@ -58,7 +89,18 @@ class M3GroupButton {
   /// Of its slot. By default as wide as it is tall, or as its label needs.
   final double? width;
 
+  /// Set to make it a switch: filled with the primary pair and squared up
+  /// while true. [tone] is its look while false.
+  final bool? selected;
+
+  /// Painted this much inside each side of its slot.
+  final double inset;
+
+  /// A painted sideways offset.
+  final ValueListenable<double>? shift;
+
   final Widget? _face;
+  final Widget Function(M3PressController, M3GroupOutline)? _child;
   final ValueListenable<double>? _square;
   final double? _squareRadius;
   final M3Haptic _haptic;
@@ -72,24 +114,52 @@ class M3ButtonGroup extends StatefulWidget {
     required this.buttons,
     this.height = 56,
     this.gap = M3Corners.small,
+    this.spread,
+    this.iconSize,
   });
 
   final List<M3GroupButton> buttons;
   final double height;
   final double gap;
 
+  /// The width to spread evenly over, in place of [gap].
+  final double? spread;
+
+  /// By default it follows the [height].
+  final double? iconSize;
+
   @override
   State<M3ButtonGroup> createState() => _M3ButtonGroupState();
 }
 
-class _M3ButtonGroupState extends State<M3ButtonGroup> {
+class _M3ButtonGroupState extends State<M3ButtonGroup>
+    with TickerProviderStateMixin {
   final List<M3PressController> _presses = [];
   final List<M3GroupOutline> _outlines = [];
+
+  /// Shape and colour of the switches, by place.
+  final Map<int, (M3Spring, M3Spring)> _switches = {};
+
+  (M3Spring, M3Spring) _switch(int i, bool on) {
+    final motion = M3Motion.of(context);
+    final to = on ? 1.0 : 0.0;
+    final springs = _switches[i] ??= (
+      M3Spring(vsync: this, value: to),
+      M3Spring(vsync: this, value: to),
+    );
+    springs.$1.drive(to, motion.spatialFast, motion);
+    springs.$2.drive(to, motion.effectsDefault, motion);
+    return springs;
+  }
 
   @override
   void dispose() {
     for (final press in _presses) {
       press.dispose();
+    }
+    for (final (shape, fill) in _switches.values) {
+      shape.dispose();
+      fill.dispose();
     }
     super.dispose();
   }
@@ -103,8 +173,11 @@ class _M3ButtonGroupState extends State<M3ButtonGroup> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final height = widget.height;
-    final iconSize = height >= 96 ? 32.0 : (height >= 56 ? 24.0 : 20.0);
+    final iconSize = widget.iconSize ??
+        (height >= 96 ? 32.0 : (height >= 56 ? 24.0 : 20.0));
     final style = height >= 56 ? text.titleMedium : text.labelLarge;
+    // Widths hold still for someone who asked for no movement.
+    final squeeze = !M3Motion.of(context).reduced;
 
     final slots = <M3GroupSlot>[];
     final children = <Widget>[];
@@ -122,10 +195,22 @@ class _M3ButtonGroupState extends State<M3ButtonGroup> {
       final side = label == null ? M3Corners.small : M3Corners.large;
       final width =
           button.width ?? (natural + 48).clamp(height, double.infinity);
+      final toggle = button.selected == null
+          ? null
+          : _switch(i, button.selected!);
+      final selectedContent = enabled ? scheme.onPrimary : content;
+      _presses[i].squeeze = true;
+      // What a neighbour's press may leave of it: no less than a touch target,
+      // unless it is smaller already or painted inside one.
+      final least = natural + 2 * side;
       slots.add(
         M3GroupSlot(
           width: width,
-          minContent: natural + 2 * side,
+          minContent: button.inset > 0
+              ? least
+              : math.max(least, math.min(width, kMinInteractiveDimension)),
+          inset: button.inset,
+          shift: button.shift,
           floor: label == null
               ? kMinInteractiveDimension
               : iconSize + M3Corners.small + 2 * side,
@@ -134,10 +219,34 @@ class _M3ButtonGroupState extends State<M3ButtonGroup> {
               : m3DisabledContainer(scheme),
           press: _presses[i],
           outline: _outlines[i],
-          shape: button._square,
-          squareRadius: button._squareRadius,
+          shape: toggle?.$1 ?? button._square,
+          squareRadius:
+              toggle != null ? M3Corners.medium : button._squareRadius,
+          fill: toggle?.$2,
+          selectedColor:
+              enabled ? scheme.primary : m3DisabledContainer(scheme),
         ),
       );
+
+      final outline = _outlines[i];
+      if (button._child case final child?) {
+        children.add(child(_presses[i], outline));
+        continue;
+      }
+
+      final iconWidget = button.icon == null
+          ? null
+          : toggle == null
+              ? Icon(button.icon, size: iconSize, color: content)
+              : AnimatedBuilder(
+                  animation: toggle.$2,
+                  builder: (context, _) => Icon(
+                    button.icon,
+                    size: iconSize,
+                    color: Color.lerp(content, selectedContent,
+                        toggle.$2.value.clamp(0.0, 1.0)),
+                  ),
+                );
 
       final face = Center(
         child: button._face ??
@@ -148,8 +257,7 @@ class _M3ButtonGroupState extends State<M3ButtonGroup> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (button.icon case final icon?)
-                    Icon(icon, size: iconSize, color: content),
+                  if (iconWidget != null) iconWidget,
                   if (button.icon != null && label != null)
                     const SizedBox(width: M3Corners.small),
                   if (label != null)
@@ -165,30 +273,38 @@ class _M3ButtonGroupState extends State<M3ButtonGroup> {
               ),
             ),
       );
-      final outline = _outlines[i];
       children.add(
         M3Press(
           controller: _presses[i],
           onTap: button.onPressed,
           semanticLabel: button.semanticLabel,
-          haptic: button._haptic,
-          stateLayerColor: content,
+          toggled: button.selected,
+          haptic: button.selected == null
+              ? button._haptic
+              : (button.selected! ? M3Haptic.toggleOff : M3Haptic.toggleOn),
+          stateLayerColor:
+              (button.selected ?? false) ? selectedContent : content,
           stateLayerShape: (_) => outline.border,
           builder: (context, pressed, states) => face,
         ),
       );
     }
 
+    var gap = widget.gap;
+    if (widget.spread case final width?) {
+      final used = slots.fold(0.0, (sum, slot) => sum + slot.width);
+      gap = math.max(0, (width - used) / (slots.length + 1));
+    }
+
     return RepaintBoundary(
       child: M3GroupLayout(
         slots: slots,
         height: height,
-        gap: widget.gap,
+        gap: gap,
         pressedRadius: height >= 96
             ? M3Corners.large
             : (height >= 56 ? M3Corners.medium : M3Corners.small),
-        // Widths hold still for someone who asked for no movement.
-        expandedRatio: M3Motion.of(context).reduced ? 0 : 0.15,
+        expandedRatio: squeeze ? 0.15 : 0,
         children: children,
       ),
     );
@@ -280,7 +396,7 @@ class _M3TransportGroupState extends State<M3TransportGroup>
             ),
             M3GroupButton._morphing(
               face: M3PlayFace(
-                progress: _play,
+                playing: widget.playing,
                 waiting: waiting,
                 color: content,
                 size: height,

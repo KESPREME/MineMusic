@@ -20,6 +20,10 @@ typedef M3PressBuilder = Widget Function(
 /// disposes it.
 class M3PressController extends ChangeNotifier
     implements ValueListenable<double> {
+  /// Set by a group that squeezes its neighbours: the press then moves on the
+  /// squeeze springs, and a quick tap still goes all the way in.
+  bool squeeze = false;
+
   M3Spring? _source;
 
   @override
@@ -92,6 +96,15 @@ class _M3PressState extends State<M3Press> with TickerProviderStateMixin {
   /// A tap shorter than the spring stays down until it has dipped this far, or
   /// it would be invisible.
   static const double _minTravel = 0.75;
+  static const double _squeezeTravel = 0.98;
+
+  bool get _squeezes =>
+      (widget.controller?.squeeze ?? false) && !_motion.reduced;
+  double get _enough => _squeezes ? _squeezeTravel : _minTravel;
+  M3SpatialSpring get _in =>
+      _squeezes ? M3Motion.squeezeIn : _motion.spatialFast;
+  M3SpatialSpring get _out =>
+      _squeezes ? M3Motion.squeezeOut : _motion.spatialFast;
 
   static const double _hoverOpacity = 0.08;
   static const double _focusOpacity = 0.10;
@@ -147,7 +160,7 @@ class _M3PressState extends State<M3Press> with TickerProviderStateMixin {
     if (!_enabled && _held) {
       _pointer = null;
       _held = _liftWhenDeep = false;
-      _press.animateTo(0, _motion.spatialFast);
+      _press.animateTo(0, _out);
     }
     _fadeLayer();
   }
@@ -181,13 +194,13 @@ class _M3PressState extends State<M3Press> with TickerProviderStateMixin {
   void _dip() {
     _liftWhenDeep = false;
     _changed(() => _held = true);
-    _press.animateTo(1, _motion.spatialFast);
+    _press.animateTo(1, _in);
   }
 
   /// Lets go once the dip has been seen.
   void _release() {
     if (!_held) return;
-    if (_press.value < _minTravel) {
+    if (_press.value < _enough) {
       _liftWhenDeep = true;
     } else {
       _lift();
@@ -199,11 +212,11 @@ class _M3PressState extends State<M3Press> with TickerProviderStateMixin {
     if (!_held) return;
     _liftWhenDeep = false;
     _changed(() => _held = false);
-    _press.animateTo(0, _motion.spatialFast);
+    _press.animateTo(0, _out);
   }
 
   void _onPress() {
-    if (_liftWhenDeep && _press.value >= _minTravel) _lift();
+    if (_liftWhenDeep && _press.value >= _enough) _lift();
   }
 
   // Raw pointers, not onTapDown: inside a scroll view that waits 100 ms before

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../tokens/m3_haptics.dart';
 import '../tokens/m3_loading.dart';
+import '../tokens/m3_motion.dart';
 import 'group_layout.dart';
 import 'm3_loading_indicator.dart';
 import 'm3_press.dart';
@@ -13,7 +14,7 @@ import 'm3_spring_value.dart';
 import 'm3_tone.dart';
 
 /// The play button: a circle when paused, a rounded square while playing, with
-/// a glyph that morphs between the two marks.
+/// a glyph that shrinks, changes and grows back.
 class M3PlayPause extends StatelessWidget {
   const M3PlayPause({
     super.key,
@@ -22,6 +23,8 @@ class M3PlayPause extends StatelessWidget {
     required this.onPressed,
     this.size = 96,
     this.tone = M3Tone.primary,
+    this.press,
+    this.outline,
   });
 
   final bool playing;
@@ -32,6 +35,11 @@ class M3PlayPause extends StatelessWidget {
   final VoidCallback? onPressed;
   final double size;
   final M3Tone tone;
+
+  /// Given by a button group that holds this button: it then paints the
+  /// container, into [outline], and moves with [press].
+  final M3PressController? press;
+  final M3GroupOutline? outline;
 
   RRect _shape(double playing, double pressed) {
     final full = size / 2;
@@ -56,26 +64,29 @@ class M3PlayPause extends StatelessWidget {
           builder: (context, waiting) {
             final face = Center(
               child: M3PlayFace(
-                progress: play,
+                playing: playing,
                 waiting: waiting,
                 color: content,
                 size: size,
               ),
             );
             return M3Press(
+              controller: press,
               onTap: onPressed,
               semanticLabel: waiting ? 'Loading' : (playing ? 'Pause' : 'Play'),
               haptic: playing ? M3Haptic.toggleOff : M3Haptic.toggleOn,
               stateLayerColor: content,
-              stateLayerShape: (pressed) => (M3GroupOutline()
-                    ..rrect = _shape(play.value, pressed))
+              stateLayerShape: (pressed) => (outline ??
+                      (M3GroupOutline()..rrect = _shape(play.value, pressed)))
                   .border,
               builder: (context, pressed, states) => SizedBox.square(
                 dimension: size,
-                child: CustomPaint(
-                  painter: _Container(this, play, pressed, container),
-                  child: face,
-                ),
+                child: outline != null
+                    ? face
+                    : CustomPaint(
+                        painter: _Container(this, play, pressed, container),
+                        child: face,
+                      ),
               ),
             );
           },
@@ -113,13 +124,13 @@ class _Container extends CustomPainter {
 class M3PlayFace extends StatelessWidget {
   const M3PlayFace({
     super.key,
-    required this.progress,
+    required this.playing,
     required this.waiting,
     required this.color,
     required this.size,
   });
 
-  final ValueListenable<double> progress;
+  final bool playing;
   final bool waiting;
   final Color color;
   final double size;
@@ -130,84 +141,101 @@ class M3PlayFace extends StatelessWidget {
         child: Center(
           child: waiting
               ? M3LoadingIndicator(color: color, size: size * 0.5)
-              : M3PlayPauseGlyph(
-                  progress: progress,
-                  color: color,
-                  size: size * 0.44,
+              : M3SpringValue(
+                  target: playing ? 1 : 0,
+                  // Reduced motion fades from one mark to the other, so there
+                  // the value travels on an effects spring.
+                  spring: (m) => m.reduced ? m.effectsDefault : m.spatialFast,
+                  builder: (context, progress) => M3PlayPauseGlyph(
+                    progress: progress,
+                    color: color,
+                    size: size * 0.44,
+                    crossFade: M3Motion.of(context).reduced,
+                  ),
                 ),
         ),
       );
 }
 
-/// A play triangle at 0, pause bars at 1. One path the whole way, so nothing
-/// fades.
+/// A play triangle at 0, pause bars at 1. On the way the mark shrinks to
+/// [smallest] of its size, changes there and grows back; [progress] may spring
+/// past either end. With [crossFade] it keeps its size and fades instead.
 class M3PlayPauseGlyph extends StatelessWidget {
   const M3PlayPauseGlyph({
     super.key,
     required this.progress,
     required this.color,
     required this.size,
+    this.crossFade = false,
   });
+
+  static const double smallest = 0.46;
 
   final ValueListenable<double> progress;
   final Color color;
   final double size;
+  final bool crossFade;
 
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size.square(size), painter: _Glyph(progress, color));
+  Widget build(BuildContext context) => CustomPaint(
+        size: Size.square(size),
+        painter: _Glyph(progress, color, crossFade),
+      );
 }
 
 /// A corner of the glyph: where it is and how round, in the unit square.
 typedef _Corner = (double x, double y, double radius);
 
 class _Glyph extends CustomPainter {
-  _Glyph(this.progress, this.color) : super(repaint: progress);
+  _Glyph(this.progress, this.color, this.crossFade) : super(repaint: progress);
 
   final ValueListenable<double> progress;
   final Color color;
+  final bool crossFade;
 
-  // The triangle is two halves, each of which becomes one bar. The halves
-  // overlap at first, and their shared corners stay sharp. All upright edges
-  // stay upright, and each half stays the mirror of itself top to bottom.
   static const List<List<_Corner>> _play = [
-    [(.26, .16, .05), (.57, .3176, 0), (.57, .6824, 0), (.26, .84, .05)],
-    [(.54, .3024, 0), (.86, .465, .05), (.86, .535, .05), (.54, .6976, 0)],
+    [(.26, .16, .05), (.86, .465, .05), (.86, .535, .05), (.26, .84, .05)],
   ];
   static const List<List<_Corner>> _pause = [
     [(.24, .18, .04), (.42, .18, .04), (.42, .82, .04), (.24, .82, .04)],
     [(.58, .18, .04), (.76, .18, .04), (.76, .82, .04), (.58, .82, .04)],
   ];
 
-  /// How far into the morph the halves begin to part. Until then they overlap,
-  /// so no seam shows down the triangle.
-  static const double _part = 0.15;
-
   @override
   void paint(Canvas canvas, Size size) {
     final t = progress.value;
-    final apart = math.max(0.0, (t - _part) / (1 - _part));
-    final path = Path();
-    for (var half = 0; half < 2; half++) {
-      final points = <Offset>[];
-      final radii = <double>[];
-      for (var i = 0; i < 4; i++) {
-        final (ax, ay, ar) = _play[half][i];
-        final (bx, by, br) = _pause[half][i];
-        // The edges the halves share: the right of the first, the left of the
-        // second.
-        final shared = half == 0 ? i == 1 || i == 2 : i == 0 || i == 3;
-        points.add(Offset(
-              ax + (bx - ax) * (shared ? apart : t),
-              ay + (by - ay) * t,
-            ) *
-            size.width);
-        radii.add(math.max(0, ar + (br - ar) * t) * size.width);
+    void mark(List<List<_Corner>> shape, double scale, double opacity) {
+      final path = Path();
+      final middle = size.center(Offset.zero);
+      for (final part in shape) {
+        _outline(
+          path,
+          [
+            for (final (x, y, _) in part)
+              middle + (Offset(x, y) * size.width - middle) * scale,
+          ],
+          [for (final (_, _, r) in part) r * size.width * scale],
+        );
       }
-      _outline(path, points, radii);
+      canvas.drawPath(
+          path, Paint()..color = color.withValues(alpha: color.a * opacity));
     }
-    canvas.drawPath(path, Paint()..color = color);
+
+    if (crossFade) {
+      final fade = t.clamp(0.0, 1.0);
+      if (fade < 1) mark(_play, 1, 1 - fade);
+      if (fade > 0) mark(_pause, 1, fade);
+      return;
+    }
+    // Full size at both ends, smallest half way, a little over past an end.
+    final scale =
+        math.max(M3PlayPauseGlyph.smallest, _at((2 * t - 1).abs()));
+    mark(t < .5 ? _play : _pause, scale, 1);
   }
+
+  static double _at(double fromMiddle) =>
+      M3PlayPauseGlyph.smallest +
+      (1 - M3PlayPauseGlyph.smallest) * fromMiddle;
 
   static void _outline(Path path, List<Offset> points, List<double> radii) {
     final n = points.length;
@@ -231,7 +259,9 @@ class _Glyph extends CustomPainter {
 
   @override
   bool shouldRepaint(_Glyph old) =>
-      color != old.color || progress != old.progress;
+      color != old.color ||
+      crossFade != old.crossFade ||
+      progress != old.progress;
 }
 
 /// Turns [loading] on only after it has lasted [M3Loading.delay], so that a wait nobody

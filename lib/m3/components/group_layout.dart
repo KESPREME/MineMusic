@@ -33,6 +33,8 @@ class M3GroupSlot {
     this.fill,
     this.shape,
     this.squareRadius,
+    this.inset = 0,
+    this.shift,
   });
 
   final double width;
@@ -64,6 +66,13 @@ class M3GroupSlot {
 
   /// 0 at rest, 1 held down.
   final ValueListenable<double> press;
+
+  /// Painted this much inside each side of the slot, for a button smaller than
+  /// its touch target.
+  final double inset;
+
+  /// A painted sideways offset. Touches stay with the slot.
+  final ValueListenable<double>? shift;
 
   final M3GroupOutline outline;
 }
@@ -158,6 +167,7 @@ class RenderM3Group extends RenderBox
         slot.press,
         if (slot.shape != null) slot.shape!,
         if (slot.fill != null) slot.fill!,
+        if (slot.shift != null) slot.shift!,
       ],
     ];
     for (final source in _listening) {
@@ -272,7 +282,12 @@ class RenderM3Group extends RenderBox
       slotWidths: widths,
       minContentWidths: [
         for (final (i, slot) in slots.indexed)
-          math.min(widths[i], slot.minContent),
+          // With icons alone there are no labels to keep clear of.
+          math.min(
+              widths[i],
+              compact
+                  ? math.min(slot.minContent, kMinInteractiveDimension)
+                  : slot.minContent),
       ],
       gap: _config.gap,
       height: _config.height,
@@ -315,10 +330,12 @@ class RenderM3Group extends RenderBox
       final slot = slots[i];
       final item = items[i];
       final data = child.parentData! as _SlotData;
+      final width = item.width - 2 * slot.inset;
+      final moved = slot.shift?.value ?? 0;
       var rrect = RRect.fromLTRBAndCorners(
         0,
         0,
-        item.width,
+        width,
         _config.height,
         topLeft: Radius.circular(item.topLeft),
         topRight: Radius.circular(item.topRight),
@@ -326,7 +343,7 @@ class RenderM3Group extends RenderBox
         bottomRight: Radius.circular(item.bottomRight),
       );
       if (slot.squareRadius case final square?) {
-        final full = math.min(item.width, _config.height) / 2;
+        final full = math.min(width, _config.height) / 2;
         final rest = full + (math.min(square, full) - full) * slot.shape!.value;
         final radius = (rest + (_config.pressedRadius - rest) * _pressed[i])
             .clamp(0.0, full);
@@ -336,11 +353,12 @@ class RenderM3Group extends RenderBox
         );
       }
       slot.outline.rrect = rrect.shift(
-        Offset(-item.width / 2, -_config.height / 2),
+        Offset(-width / 2, -_config.height / 2),
       );
       final fill = slot.fill?.value.clamp(0.0, 1.0) ?? 0;
       context.canvas.drawRRect(
-        rrect.shift(offset + Offset(origin + item.left, top)),
+        rrect.shift(
+            offset + Offset(origin + item.left + slot.inset + moved, top)),
         Paint()
           ..color = fill == 0
               ? slot.color
@@ -348,7 +366,8 @@ class RenderM3Group extends RenderBox
       );
       data.shift =
           origin + item.centerX - (data.offset.dx + child.size.width / 2);
-      context.paintChild(child, offset + data.offset.translate(data.shift, 0));
+      context.paintChild(
+          child, offset + data.offset.translate(data.shift + moved, 0));
       child = data.nextSibling;
     }
   }
@@ -357,8 +376,13 @@ class RenderM3Group extends RenderBox
   @override
   void applyPaintTransform(RenderBox child, Matrix4 transform) {
     final data = child.parentData! as _SlotData;
+    // Read now, not at the last paint: a faded out group is not painted.
+    var i = 0;
+    for (var at = firstChild; at != child; at = childAfter(at!)) {
+      i++;
+    }
     transform.translateByDouble(
-      data.offset.dx + data.shift,
+      data.offset.dx + data.shift + (_config.slots[i].shift?.value ?? 0),
       data.offset.dy,
       0,
       1,
