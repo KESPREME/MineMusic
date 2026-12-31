@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import '../providers/music_provider.dart';
@@ -181,8 +182,6 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     Navigator.of(context).maybePop();
   }
 
-  void _edit(Playlist p) => showPlaylistEditSheet(context, existing: p);
-
   void _endSelection() => setState(_selected.clear);
 
   void _toggleSelected(String id) {
@@ -201,6 +200,23 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     }
   }
 
+  // Over the menu: saved or added, both go; left alone, the menu is back.
+  Future<VoidCallback?> _editOver() async {
+    final live = context.read<MusicProvider>().playlistById(widget.playlistId);
+    if (live == null) return () => _onLive((_) {});
+    final saved = await showPlaylistEditSheet(context, existing: live);
+    return saved == null ? null : sheetDone;
+  }
+
+  Future<VoidCallback?> _addSongsOver() async {
+    final music = context.read<MusicProvider>();
+    int? count() => music.playlistById(widget.playlistId)?.tracks.length;
+    final before = count();
+    if (before == null) return () => _onLive((_) {});
+    await showAddSongsSheet(context, widget.playlistId);
+    return (count() ?? 0) > before ? sheetDone : null;
+  }
+
   void _openMenu(Playlist p) {
     HapticFeedback.lightImpact();
     showCollectionSheet<void>(
@@ -208,8 +224,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
       (sheet) => [
         Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: CollectionStyle.title(18)),
         const SizedBox(height: 6),
-        SheetRow(icon: Icons.edit_rounded, label: 'Edit details', onTap: () => _onLive(_edit)),
-        SheetRow(icon: Icons.playlist_add_rounded, label: 'Add songs', onTap: () => _onLive((l) => showAddSongsSheet(context, l.id))),
+        SheetRow.over(icon: Icons.edit_rounded, label: 'Edit details', over: _editOver),
+        SheetRow.over(icon: Icons.playlist_add_rounded, label: 'Add songs', over: _addSongsOver),
         if (p.tracks.length > 1)
           SheetRow(
             icon: Icons.drag_indicator_rounded,

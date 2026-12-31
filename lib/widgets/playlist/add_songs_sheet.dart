@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../utils/app_image_cache.dart';
@@ -53,8 +54,9 @@ Future<void> showAddSongsSheet(
   String playlistId, {
   Future<List<Track>> Function(String query)? searchOverride,
 }) {
-  return showModalBottomSheet<void>(
+  return showStackedSheet<void>(
     context: context,
+    radius: 24,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,

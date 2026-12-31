@@ -295,6 +295,28 @@ void main() {
       expect(find.text('2 downloads removed'), findsOneWidget);
     });
 
+    testWidgets('removing all is asked over the menu, which stays', (tester) async {
+      p.fakeDownloads = [_t('a'), _t('b')];
+      await pump(tester, const DownloadedSongsScreen());
+      await tester.tap(find.bySemanticsLabel('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove all downloads'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove all downloads?'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(p.fakeDownloads, hasLength(2));
+
+      await tester.tap(find.text('Remove all downloads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(p.fakeDownloads, isEmpty);
+    });
+
     testWidgets('the progress bar follows the download without a provider notify',
         (tester) async {
       p.fakeActive = [_t('z', 'Arriving')];

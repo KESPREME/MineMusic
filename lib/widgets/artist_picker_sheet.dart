@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/navigation/sheet_stack.dart';
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
 import '../theme/glass_tokens.dart';
@@ -66,6 +67,8 @@ class ArtistPickerSheet extends StatelessWidget {
     MusicProvider provider,
     String artistString, {
     String? fallbackImage,
+    // Runs before the page of a picked artist, to close what this was over.
+    VoidCallback? onLeaving,
   }) async {
     final artists = parseArtists(artistString);
 
@@ -82,8 +85,9 @@ class ArtistPickerSheet extends StatelessWidget {
       // Show sheet and wait for result
       String? selectedArtist;
       try {
-        selectedArtist = await showModalBottomSheet<String>(
+        selectedArtist = await showStackedSheet<String>(
           context: context,
+          radius: GlassTokens.radiusSheet,
           backgroundColor: Colors.transparent,
           isScrollControlled: true,
           useSafeArea: true,
@@ -100,6 +104,7 @@ class ArtistPickerSheet extends StatelessWidget {
 
       // Navigate using the PARENT context
       if (selectedArtist != null && context.mounted) {
+        onLeaving?.call();
         await _navigateToArtist(context, provider, selectedArtist,
             fallbackImage: fallbackImage);
       }

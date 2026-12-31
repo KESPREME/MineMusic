@@ -71,15 +71,11 @@ Future<void> showUserPlaylistSheet(BuildContext context, Playlist playlist) {
         label: playlist.pinned ? 'Unpin' : 'Pin to top',
         onTap: (c) async => c.provider.setPlaylistPinned(playlist.id, !playlist.pinned),
       ),
-      CollectionSheetRow(
+      CollectionSheetRow.over(
         icon: Icons.edit_rounded,
         label: 'Edit details',
-        onTap: (c) async {
-          // After the sheet's own exit, like every chained sheet.
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-          if (!c.host.mounted) return;
-          await showPlaylistEditSheet(c.host, existing: c.provider.playlistById(playlist.id) ?? playlist);
-        },
+        over: (c) async =>
+            await showPlaylistEditSheet(c.host, existing: c.provider.playlistById(playlist.id) ?? playlist) != null,
       ),
     ],
     dangerRows: [

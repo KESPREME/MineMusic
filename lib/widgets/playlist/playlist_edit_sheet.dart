@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/sheet_stack.dart';
 import '../../theme/app_font.dart';
 import '../../models/playlist.dart';
 import '../../models/track.dart';
@@ -34,8 +35,9 @@ Future<Playlist?> showPlaylistEditSheet(
   String? initialName,
   CoverPicker? coverPicker,
 }) {
-  return showModalBottomSheet<Playlist>(
+  return showStackedSheet<Playlist>(
     context: context,
+    radius: 26,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,

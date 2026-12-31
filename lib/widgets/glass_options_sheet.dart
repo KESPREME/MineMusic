@@ -20,6 +20,7 @@ import 'glass_surface.dart';
 import 'playlist_selection_dialog.dart';
 import 'glass_snackbar.dart';
 import '../core/navigation/root_navigator.dart';
+import '../core/navigation/sheet_stack.dart';
 import 'artist_picker_sheet.dart'; // Multi-artist selection
 import 'glass_download_selection_sheet.dart';
 import '../presentation/explore/explore_top_pill.dart';
@@ -98,8 +99,9 @@ class GlassOptionsSheet extends StatelessWidget {
         effectiveAccent;
 
     try {
-      await showModalBottomSheet(
+      await showStackedSheet<void>(
         context: context,
+        radius: 32,
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black.withValues(alpha: 0.28),
         isScrollControlled: true,
@@ -144,6 +146,7 @@ class GlassOptionsSheet extends StatelessWidget {
         inUpNext: p.upNext.any((t) => t.id == track.id),
         download: _downloadStateOf(p, track.id),
         playlists: p.playlistsContaining(track.id).length,
+        sleep: p.sleepTimerChoice,
       ),
       builder: (context, _, child) {
         final provider = context.read<MusicProvider>();
@@ -299,6 +302,7 @@ typedef _SheetWatch = ({
   bool inUpNext,
   _Dl download,
   int playlists,
+  int? sleep,
 });
 
 /// The sheet's header, quick tiles and grouped rows.
@@ -395,7 +399,10 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     setState(() => _done[action] = doneLabel);
     _closeTimer?.cancel();
     _closeTimer = Timer(_checkBeat, () {
-      if (mounted) Navigator.pop(context);
+      // Not if a sheet was opened on this one meanwhile: that one stays.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+        Navigator.pop(context);
+      }
     });
   }
 
@@ -414,15 +421,17 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     SharePlus.instance.share(ShareParams(text: songShareText(track)));
   }
 
+  // What shows a choice or details opens over this sheet, which stays.
+
   Future<void> _addToPlaylist() async {
-    final host = _host;
-    Navigator.pop(context);
-    await Future.delayed(const Duration(milliseconds: 100));
-    if (host.mounted) await showPlaylistSelectionDialog(host, track);
+    final added = await showPlaylistSelectionDialog(context, track);
+    // The song is in: the job is done, and this sheet goes too.
+    if (added && mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.pop(context);
+    }
   }
 
   void _code() {
-    Navigator.pop(context);
     final accent = ColorUtils.getVibrantAccent(provider.paletteGenerator, const Color(0xFFE89838));
     showDialog(
       context: context,
@@ -432,14 +441,12 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
 
   void _info() {
     final facts = provider.audioFactsFor(track);
-    Navigator.pop(context);
     showDialog(
         context: context,
         builder: (_) => SongInfoDialog(track: track, facts: facts));
   }
 
   void _sleep() {
-    Navigator.pop(context);
     _showSleepTimerSheet(context, provider);
   }
 
@@ -457,10 +464,13 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
 
   void _goToArtist() {
     final target = _host;
-    Navigator.pop(context);
+    final navigator = Navigator.of(context);
     if (ArtistPickerSheet.hasMultipleArtists(track.artistName)) {
-      ArtistPickerSheet.showIfNeeded(target, provider, track.artistName, fallbackImage: track.albumArtUrl);
+      // The choice is made over this sheet; picking one closes both.
+      ArtistPickerSheet.showIfNeeded(target, provider, track.artistName,
+          fallbackImage: track.albumArtUrl, onLeaving: navigator.pop);
     } else {
+      navigator.pop();
       _navigateToArtist(target, provider, track.artistName, fallbackImage: track.albumArtUrl);
     }
   }
@@ -758,7 +768,16 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
       case SongAction.songInfo:
         return _SheetRow(icon: Icons.info_outline_rounded, label: 'Song Info', onTap: _info);
       case SongAction.sleepTimer:
-        return _SheetRow(icon: Icons.timer_outlined, label: 'Sleep Timer', onTap: _sleep);
+        return _SheetRow(
+          icon: Icons.timer_outlined,
+          label: 'Sleep Timer',
+          subtitle: switch (provider.sleepTimerChoice) {
+            null => null,
+            0 => 'End of track',
+            final minutes => '$minutes min',
+          },
+          onTap: _sleep,
+        );
       case SongAction.notInterested:
         return _SheetRow(icon: Icons.heart_broken_rounded, label: 'Not interested', onTap: _notInterested);
       case SongAction.removeFromQueue:
@@ -840,8 +859,9 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
     Widget? tick(int choice) => active == choice
         ? const Icon(Icons.check_rounded, color: Colors.white)
         : null;
-    showModalBottomSheet(
+    showStackedSheet<void>(
       context: context,
+      radius: GlassTokens.radiusSheet,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1164,10 +1184,10 @@ class _SheetRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fg = color ?? scheme.onSurface;
     return InkWell(
-      onTap: () {
+      onTap: () => tapSheetRow(context, () {
         HapticFeedback.lightImpact();
         onTap();
-      },
+      }),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
@@ -1409,8 +1429,9 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
     final hides = !provider.hideMiniPlayer && !provider.isPlayerExpanded;
     if (hides) provider.setHideMiniPlayer(true);
     try {
-      await showModalBottomSheet(
+      await showStackedSheet<void>(
         context: context,
+        radius: GlassTokens.radiusSheet,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
         useSafeArea: true,
@@ -1507,20 +1528,22 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
                       icon: Icons.checklist_rounded,
                       label: 'Select to Download',
                       onTap: () async {
-                        final host = Navigator.of(context).context;
-                        Navigator.pop(context);
-                        await Future.delayed(const Duration(milliseconds: 100));
-                        if (host.mounted) {
-                          await showModalBottomSheet(
-                            context: host,
-                            isScrollControlled: true,
-                            useSafeArea: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (c) => GlassDownloadSelectionSheet(
-                              tracks: tracks,
-                              playlistName: playlistName,
-                            ),
-                          );
+                        // Chosen over this sheet; once queued, both go.
+                        final queued = await showStackedSheet<bool>(
+                          context: context,
+                          radius: GlassTokens.radiusSheet,
+                          isScrollControlled: true,
+                          useSafeArea: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (c) => GlassDownloadSelectionSheet(
+                            tracks: tracks,
+                            playlistName: playlistName,
+                          ),
+                        );
+                        if (queued == true &&
+                            context.mounted &&
+                            (ModalRoute.of(context)?.isCurrent ?? false)) {
+                          Navigator.pop(context);
                         }
                       },
                     ),
@@ -1570,17 +1593,19 @@ class GlassPlaylistOptionsSheet extends StatelessWidget {
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final effectiveColor = color ?? colorScheme.onSurface;
-    return ListTile(
-      leading: Icon(icon, color: effectiveColor),
-      title: Text(
-        label,
-        style: AppFont.style(
-          color: effectiveColor,
-          fontWeight: FontWeight.w500,
-          fontSize: 16,
+    return Builder(
+      builder: (row) => ListTile(
+        leading: Icon(icon, color: effectiveColor),
+        title: Text(
+          label,
+          style: AppFont.style(
+            color: effectiveColor,
+            fontWeight: FontWeight.w500,
+            fontSize: 16,
+          ),
         ),
+        onTap: () => tapSheetRow(row, onTap),
       ),
-      onTap: onTap,
     );
   }
 }

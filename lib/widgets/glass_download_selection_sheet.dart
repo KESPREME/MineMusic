@@ -57,7 +57,7 @@ class _GlassDownloadSelectionSheetState
         widget.tracks.where((t) => _selectedIds.contains(t.id)).toList();
     provider.downloadTracks(selectedTracks);
 
-    Navigator.pop(context);
+    Navigator.pop(context, true);
     showGlassSnackBar(
       context,
       'Queued ${selectedTracks.length} tracks for download',

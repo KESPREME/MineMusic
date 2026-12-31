@@ -14,6 +14,7 @@
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/sheet_stack.dart';
 import '../jelly_icon_button.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -128,8 +129,9 @@ Future<T?> showCollectionSheet<T>(
   BuildContext context,
   List<Widget> Function(BuildContext sheet) children,
 ) {
-  return showModalBottomSheet<T>(
+  return showStackedSheet<T>(
     context: context,
+    radius: 24,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
     useSafeArea: true,
@@ -193,37 +195,78 @@ class SheetHandle extends StatelessWidget {
 }
 
 /// One 52 dp row of a sheet: icon, label, optional check.
-class SheetRow extends StatelessWidget {
+class SheetRow extends StatefulWidget {
   const SheetRow({
     super.key,
     required this.icon,
     required this.label,
-    required this.onTap,
+    required VoidCallback this.onTap,
     this.checked = false,
     this.destructive = false,
-  });
+  })  : over = null,
+        value = null;
+
+  /// Opens something over the sheet, which stays behind. [over] answers with
+  /// null to come back to the sheet, or, the job done, with what to do once the
+  /// sheet has closed too. [value] is what the row shows as chosen.
+  const SheetRow.over({
+    super.key,
+    required this.icon,
+    required this.label,
+    required Future<VoidCallback?> Function() this.over,
+    this.value,
+    this.destructive = false,
+  })  : onTap = null,
+        checked = false;
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final Future<VoidCallback?> Function()? over;
+  final String Function()? value;
   final bool checked;
   final bool destructive;
 
   @override
+  State<SheetRow> createState() => _SheetRowState();
+}
+
+class _SheetRowState extends State<SheetRow> {
+  Future<void> _tap() async {
+    final over = widget.over;
+    if (over == null) {
+      Navigator.pop(context);
+      widget.onTap!();
+      return;
+    }
+    final then = await over();
+    if (!mounted) return;
+    if (then == null) {
+      setState(() {});
+    } else if (ModalRoute.of(context)?.isCurrent ?? false) {
+      Navigator.pop(context);
+      then();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final color = destructive ? CollectionStyle.accent : Colors.white;
+    final color = widget.destructive ? CollectionStyle.accent : Colors.white;
+    final checked = widget.checked;
+    final value = widget.value?.call();
     return ListTile(
       contentPadding: EdgeInsets.zero,
       minTileHeight: 52,
-      leading: Icon(icon, color: color.withValues(alpha: checked ? 1 : 0.75)),
-      title: Text(label,
+      leading: Icon(widget.icon, color: color.withValues(alpha: checked ? 1 : 0.75)),
+      title: Text(widget.label,
           style: CollectionStyle.meta(size: 15, alpha: checked ? 1 : 0.88, w: checked ? FontWeight.w700 : FontWeight.w500)
-              .copyWith(color: destructive ? CollectionStyle.accent : null)),
-      trailing: checked ? const Icon(Icons.check_rounded, color: Colors.white) : null,
-      onTap: () {
-        Navigator.pop(context);
-        onTap();
-      },
+              .copyWith(color: widget.destructive ? CollectionStyle.accent : null)),
+      trailing: checked
+          ? const Icon(Icons.check_rounded, color: Colors.white)
+          : value == null
+              ? null
+              : Text(value, style: CollectionStyle.meta(size: 13)),
+      onTap: () => tapSheetRow(context, _tap),
     );
   }
 }

@@ -22,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/navigation/sheet_stack.dart';
 import '../models/track.dart';
 import '../presentation/liked/liked_songs_query.dart';
 import '../providers/music_provider.dart';
@@ -172,13 +173,14 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
     );
   }
 
-  Future<void> _saveAsPlaylist(List<Track> tracks) async {
-    if (tracks.isEmpty) return;
+  Future<bool> _saveAsPlaylist(List<Track> tracks) async {
+    if (tracks.isEmpty) return false;
     final made = await showPlaylistEditSheet(context, initialTracks: tracks);
     if (made != null && mounted) {
       showCollectionToast(context, 'Saved "${made.name}" with ${tracks.length} songs',
           icon: Icons.playlist_add_check_rounded);
     }
+    return made != null;
   }
 
   // ── Selection ────────────────────────────────────────────────────────────
@@ -192,9 +194,9 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
 
   // ── Sheets ───────────────────────────────────────────────────────────────
 
-  void _openSort() {
+  Future<void> _openSort() {
     HapticFeedback.lightImpact();
-    showCollectionSheet<void>(
+    return showCollectionSheet<void>(
       context,
       (sheet) => [
         Text('Sort by', style: CollectionStyle.title(18)),
@@ -229,10 +231,10 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
           label: _query.isNarrowed ? 'Add shown songs to queue' : 'Add all to queue',
           onTap: () => _queue(visible),
         ),
-        SheetRow(
+        SheetRow.over(
           icon: Icons.playlist_add_rounded,
           label: _query.isNarrowed ? 'Save shown songs as playlist' : 'Save as playlist',
-          onTap: () => _saveAsPlaylist(visible),
+          over: () async => await _saveAsPlaylist(visible) ? sheetDone : null,
         ),
         SheetRow(
           icon: Icons.checklist_rounded,
@@ -241,7 +243,15 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
             if (visible.isNotEmpty) setState(() => _selected.add(visible.first.id));
           },
         ),
-        SheetRow(icon: Icons.swap_vert_rounded, label: 'Sort by…', onTap: _openSort),
+        SheetRow.over(
+          icon: Icons.swap_vert_rounded,
+          label: 'Sort by…',
+          over: () async {
+            await _openSort();
+            return null;
+          },
+          value: () => _query.sort.label,
+        ),
       ],
     );
   }

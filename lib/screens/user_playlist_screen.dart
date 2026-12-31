@@ -17,6 +17,7 @@
 // Built from the collection kit. Material You has its own screen.
 
 import 'package:flutter/material.dart';
+import '../core/navigation/sheet_stack.dart';
 import '../widgets/jelly_icon_button.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -219,10 +220,15 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
           onTap: () => _onLive(p.id, (l) => context.read<MusicProvider>().setPlaylistPinned(l.id, !p.pinned)),
         ),
         SheetRow(icon: Icons.download_rounded, label: 'Download', onTap: () => _onLive(p.id, _download)),
-        SheetRow(
+        SheetRow.over(
           icon: Icons.edit_rounded,
           label: 'Edit details',
-          onTap: () => _onLive(p.id, (l) => showPlaylistEditSheet(context, existing: l)),
+          over: () async {
+            final live = context.read<MusicProvider>().playlistById(p.id);
+            if (live == null) return () => _onLive(p.id, (_) {});
+            final saved = await showPlaylistEditSheet(context, existing: live);
+            return saved == null ? null : sheetDone;
+          },
         ),
         SheetRow(
             icon: Icons.delete_outline_rounded,

@@ -130,7 +130,11 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
   }
 
   Future<void> _confirmRemove(List<Track> tracks, {bool all = false}) async {
-    if (tracks.isEmpty) return;
+    if (await _askRemove(tracks, all: all)) await _removeDownloads(tracks);
+  }
+
+  Future<bool> _askRemove(List<Track> tracks, {required bool all}) async {
+    if (tracks.isEmpty) return false;
     final n = tracks.length;
     final ok = await showDialog<bool>(
       context: context,
@@ -148,7 +152,11 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    return ok == true && mounted;
+  }
+
+  Future<void> _removeDownloads(List<Track> tracks) async {
+    final n = tracks.length;
     final p = context.read<MusicProvider>();
     for (final t in tracks) {
       await p.deleteDownloadedTrack(t.id);
@@ -161,9 +169,9 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
     }
   }
 
-  void _openSort() {
+  Future<void> _openSort() {
     HapticFeedback.lightImpact();
-    showCollectionSheet<void>(
+    return showCollectionSheet<void>(
       context,
       (sheet) => [
         Text('Sort by', style: CollectionStyle.title(18)),
@@ -198,12 +206,23 @@ class _DownloadedSongsScreenState extends State<DownloadedSongsScreen> {
             if (visible.isNotEmpty) setState(() => _selected.add(visible.first.id));
           },
         ),
-        SheetRow(icon: Icons.swap_vert_rounded, label: 'Sort by…', onTap: _openSort),
-        SheetRow(
+        SheetRow.over(
+          icon: Icons.swap_vert_rounded,
+          label: 'Sort by…',
+          over: () async {
+            await _openSort();
+            return null;
+          },
+          value: () => _sort.label,
+        ),
+        SheetRow.over(
           icon: Icons.delete_sweep_rounded,
           label: 'Remove all downloads',
           destructive: true,
-          onTap: () => _confirmRemove(_tracks, all: true),
+          over: () async {
+            if (!await _askRemove(_tracks, all: true)) return null;
+            return () => _removeDownloads(_tracks);
+          },
         ),
       ],
     );

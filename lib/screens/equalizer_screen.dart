@@ -86,7 +86,8 @@ class _EqualizerScreenState extends State<EqualizerScreen>
   }
 
   Future<void> _userPresetMenu(UserEqPreset preset) async {
-    final action = await showModalBottomSheet<String>(
+    // Null to delete; the new name once it has one.
+    final action = await showModalBottomSheet<({String? rename})>(
       context: context,
       backgroundColor: AmoledTheme.surfaceOf(context, const Color(0xFF161616)),
       shape: const RoundedRectangleBorder(
@@ -119,13 +120,17 @@ class _EqualizerScreenState extends State<EqualizerScreen>
             ListTile(
               leading: const Icon(Icons.edit_rounded, color: Colors.white70),
               title: Text('Rename', style: AppFont.style(color: Colors.white)),
-              onTap: () => Navigator.pop(context, 'rename'),
+              onTap: () async {
+                // Named over this menu; left alone, the menu is still there.
+                final name = await _askName(context, title: 'Rename preset', initial: preset.name);
+                if (name != null && context.mounted) Navigator.pop(context, (rename: name));
+              },
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFF6B6B)),
               title: Text('Delete',
                   style: AppFont.style(color: const Color(0xFFFF6B6B))),
-              onTap: () => Navigator.pop(context, 'delete'),
+              onTap: () => Navigator.pop(context, (rename: null)),
             ),
             const SizedBox(height: 8),
           ],
@@ -133,12 +138,11 @@ class _EqualizerScreenState extends State<EqualizerScreen>
         ),
       ),
     );
-    if (!mounted) return;
-    if (action == 'delete') {
+    if (!mounted || action == null) return;
+    if (action.rename case final name?) {
+      _eq.renameUserPreset(preset.id, name);
+    } else {
       _eq.deleteUserPreset(preset.id);
-    } else if (action == 'rename') {
-      final name = await _askName(context, title: 'Rename preset', initial: preset.name);
-      if (name != null) _eq.renameUserPreset(preset.id, name);
     }
   }
 
