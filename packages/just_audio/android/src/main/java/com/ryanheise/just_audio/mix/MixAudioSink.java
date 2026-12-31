@@ -194,6 +194,9 @@ public final class MixAudioSink extends ForwardingAudioSink {
     private long renderedNs;
     private long collectNs;
     private int collected;
+    /** Media time of the incoming song before which its frames are not played; TIME_UNSET = play all. */
+    private long clipStartUs = C.TIME_UNSET;
+    private long prerollFrames;
     private int foundLag;
     private double foundCorrelation;
     private boolean spliceDone;
@@ -353,6 +356,34 @@ public final class MixAudioSink extends ForwardingAudioSink {
         return state == State.DROP && !aEnded && streamOffsetUs == latestOffsetUs;
     }
 
+    /**
+     * What a clip needs decoded ahead of its start, us: an Opus decoder settles in 80 ms, and every other
+     * codec here in less.
+     */
+    static final long DECODE_LEAD_US = 100_000;
+
+    /**
+     * Whether the packet at {@code timeUs} of the stream with this offset comes before what the mix leaves
+     * of the incoming song. A clip is read from the seek point before its start, which in a WebM file is
+     * up to 10 s earlier, and decoding all of that takes longer than the runway lasts. Playback thread.
+     */
+    boolean isBeforeResume(long timeUs, long streamOffsetUs) {
+        final MixArm a = armed;
+        return a != null && pipe && streamOffsetUs != C.TIME_UNSET
+                && (aEnded || streamOffsetUs != this.streamOffsetUs)
+                && timeUs - streamOffsetUs < resumeUs(a) - DECODE_LEAD_US;
+    }
+
+    /** The rate of the buffers coming in, before any conversion. */
+    private int inputRate() {
+        final Format f = lastFormat;
+        return f != null && f.sampleRate > 0 ? f.sampleRate : Math.max(1, outRate);
+    }
+
+    private static long resumeUs(MixArm a) {
+        return Math.round(a.resumeMs * 1000);
+    }
+
     /** The next buffers belong to another item (or the stream jumped). */
     private void onStreamBoundary() {
         needBase = true;
@@ -403,6 +434,14 @@ public final class MixAudioSink extends ForwardingAudioSink {
             // Enough of the player's copy is in; it waits here until the delegate has taken the runway.
             maybeSplice();
             if (state == State.COLLECT || !tryWrite()) return false;
+        }
+        if (clipStartUs != C.TIME_UNSET) {
+            final int skipped = skipToClipStart(buffer, presentationTimeUs);
+            if (!buffer.hasRemaining()) {
+                pumpRunway();
+                return true;
+            }
+            presentationTimeUs += skipped * 1_000_000L / inputRate();
         }
         if (state == State.COLLECT) {
             final int start = buffer.position();
@@ -913,10 +952,29 @@ public final class MixAudioSink extends ForwardingAudioSink {
         eCount = 0;
         eBaseSet = false;
         eBaseIdx = contentIdx;
+        prerollFrames = 0;
+        clipStartUs = armed != null && armed.resumeMs > 0 ? resumeUs(armed) : C.TIME_UNSET;
         final int needed = spliceWindow + 2 * spliceLag;
         if (eStore.length < 2 * (needed + BLOCK)) {
             eStore = new float[2 * (needed + BLOCK)];
         }
+    }
+
+    /**
+     * Takes the frames before {@link #clipStartUs} off the front of a buffer: the player was asked for the
+     * song from there, and what comes before it has been heard in the mix. Returns how many it took. The
+     * first frame that stays ends it, so nothing later in the stream is ever touched.
+     */
+    private int skipToClipStart(ByteBuffer buffer, long ptsUs) {
+        final int bytesPerFrame = floatPcm ? 8 : 4;
+        final int frames = buffer.remaining() / bytesPerFrame;
+        final long aheadUs = clipStartUs - (ptsUs - streamOffsetUs);
+        final long wanted = aheadUs <= 0 ? 0 : (aheadUs * inputRate() + 500_000) / 1_000_000L;
+        final int skip = (int) Math.min(frames, wanted);
+        buffer.position(buffer.position() + skip * bytesPerFrame);
+        prerollFrames += skip;
+        if (skip < frames) clipStartUs = C.TIME_UNSET;
+        return skip;
     }
 
     /** The incoming song's own frames, kept until there are enough to find the lag. */
@@ -1157,6 +1215,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
                 + " limiterDb=" + String.format(Locale.US, "%.2f", limiterDb)
                 + (renderedNs == 0 || collectNs == 0 ? "" : " tailMs=" + (collectNs - renderedNs) / 1_000_000L
                         + " collectMs=" + (System.nanoTime() - collectNs) / 1_000_000L + "/" + collected + " runwayMs=" + framesToUs(runwayOut) / 1000)
+                + " prerollMs=" + prerollFrames * 1000L / inputRate()
                 + " underruns=" + underruns + " region=" + (exhausted ? "exhausted" : "ok")
                 + " from=" + was + " outcome=" + outcome);
         raiseFor(a, done ? MixEvent.DONE : MixEvent.ABORTED, done ? null : outcome, info);
@@ -1362,6 +1421,7 @@ public final class MixAudioSink extends ForwardingAudioSink {
         anchorEmitIdx = 0;
         anchorPtsUs = 0;
         writtenEndUs = C.TIME_UNSET;
+        clipStartUs = C.TIME_UNSET;
         needBase = true;
         endFlushed = false;
         aEnded = false;

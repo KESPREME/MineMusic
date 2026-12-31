@@ -13,8 +13,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.MediaSource;
 
 /**
- * The stock audio renderer, except that what is left of a song after its mix is not decoded (see
- * {@link SkippingCodecAdapter}). It knows which song the packets being READ belong to; the
+ * The stock audio renderer, except that what is left of a song after its mix is not decoded, nor what the
+ * next one has before the place it goes on from (see {@link SkippingCodecAdapter}). It knows which song the packets being READ belong to; the
  * {@link MixAudioSink} knows which song it is dropping.
  */
 final class MixAudioRenderer extends MediaCodecAudioRenderer {
@@ -36,7 +36,8 @@ final class MixAudioRenderer extends MediaCodecAudioRenderer {
                              @Nullable AudioRendererEventListener listener, MixAudioSink sink, Reading reading) {
         super(context,
                 configuration -> new SkippingCodecAdapter(codecs.createAdapter(configuration),
-                        timeUs -> sink.isDropping(reading.offsetUs) ? reading.offsetUs : SkippingCodecAdapter.Policy.KEEP),
+                        timeUs -> sink.isDropping(reading.offsetUs) || sink.isBeforeResume(timeUs, reading.offsetUs)
+                                ? reading.offsetUs : SkippingCodecAdapter.Policy.KEEP),
                 selector, enableDecoderFallback, handler, listener, sink);
         this.reading = reading;
     }

@@ -621,9 +621,13 @@ public class MixPipelineTest {
     }
 
     private void checkContinuousB(float[] out, int m) {
+        checkContinuousB(out, m, 200_000);
+    }
+
+    private void checkContinuousB(float[] out, int m, long cueIdx) {
         final long t = takeoverIdx(500);
         final long mixEnd = t + m;
-        final long resumeIdx = 200_000 + m;
+        final long resumeIdx = cueIdx + m;
         final int from = (int) mixEnd;
         final int to = out.length / 2;
         assertTrue("there is B to check: " + to, to - from > 8000);
@@ -1197,6 +1201,83 @@ public class MixPipelineTest {
     private MixEvent eventOf(String type, String id) {
         for (MixEvent e : events) if (e.type.equals(type) && id.equals(e.id)) return e;
         return null;
+    }
+
+    /**
+     * A whole mix, then B as a clip whose file can only be read from {@code prerollFrames} before the
+     * clip's start (the seek points of a WebM file are up to 10 s apart): those frames come first, on
+     * B's own clock, and must not be heard.
+     */
+    private float[] mixThenBWithPreroll(long resumeIdx, long prerollFrames) throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final int m = 6000;
+        final FakeRenderer r = new FakeRenderer(m, resumeIdx - m);
+        assertTrue(MixControl.arm(77, new MixArm("A->B", "F", 500, 100, RATE, r, resumeIdx * 1000.0 / RATE)));
+        feedA(0, t + L + m + 4096 + 1536 + 4000);
+        sink.setOutputStreamOffsetUs(OFFSET_B);
+        sink.handleDiscontinuity();
+        feed(k -> bFull(k), resumeIdx - prerollFrames, resumeIdx + 12000, OFFSET_B, 0);
+        sink.playToEndOfStream();
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertEquals(true, event("done").info.get("spliced"));
+        final float[] out = delegate.floats();
+        assertEquals("A, the mix and B once: nothing twice, nothing missing", t + m + 12000, out.length / 2);
+        return out;
+    }
+
+    @Test
+    public void whatAClipHasBeforeItsStart_isNotHeard() throws Exception {
+        // The run that was recorded: the mix left off at 25.086 s and the file was read from 20 s.
+        final long resumeIdx = 25_086L * 48;
+        checkContinuousB(mixThenBWithPreroll(resumeIdx, 5_086L * 48), 6000, resumeIdx - 6000);
+        assertEquals(0, ((Number) event("done").info.get("lagFrames")).intValue());
+    }
+
+    @Test
+    public void aClipReadFromTheVeryStartOfTheFile_isNotHeardTwice() throws Exception {
+        final long resumeIdx = 480_000;
+        checkContinuousB(mixThenBWithPreroll(resumeIdx, resumeIdx), 6000, resumeIdx - 6000);
+    }
+
+    @Test
+    public void aBufferAcrossTheClipsStart_isCutAtTheFrame() throws Exception {
+        final long resumeIdx = 480_000;
+        checkContinuousB(mixThenBWithPreroll(resumeIdx, 1337), 6000, resumeIdx - 6000);
+    }
+
+    @Test
+    public void aMixGivenUpWhileThePrerollComesIn_stillStartsTheClipAtItsStart() throws Exception {
+        open(true);
+        final long t = takeoverIdx(500);
+        final long resumeIdx = 480_000;
+        final FakeRenderer r = new FakeRenderer(6000, resumeIdx - 6000);
+        assertTrue(MixControl.arm(77, new MixArm("A->B", "F", 500, 100, RATE, r, resumeIdx * 1000.0 / RATE)));
+        feedA(0, t + L + 6000 + 4096 + 1536 + 4000);
+        sink.setOutputStreamOffsetUs(OFFSET_B);
+        sink.handleDiscontinuity();
+        feed(k -> bFull(k), resumeIdx - 48_000, resumeIdx - 24_000, OFFSET_B, 0);
+        MixControl.abort(77, "user");
+        final int before = delegate.bytes.size() / 8;
+        feed(k -> bFull(k), resumeIdx - 24_000, resumeIdx + 12_000, OFFSET_B, 0);
+        sink.playToEndOfStream();
+        assertEquals(MixAudioSink.State.PASS, sink.stateForTest());
+        assertTrue("no more than the clip itself follows", delegate.bytes.size() / 8 - before <= 12_000 + L);
+        final float[] out = delegate.floats();
+        assertEquals("and it ends on the clip's last frame", bFull(resumeIdx + 11_999), out[out.length - 1], 1e-6);
+    }
+
+    @Test
+    public void packetsBeforeTheClipsStart_needNoDecoding_andOnlyThose() throws Exception {
+        open(true);
+        final long resumeUs = 25_086_000;
+        assertFalse("nothing is armed", sink.isBeforeResume(OFFSET_B + 20_000_000, OFFSET_B));
+        assertTrue(MixControl.arm(77, new MixArm("A->B", "F", 500, 100, RATE, new FakeRenderer(6000, 0), resumeUs / 1000.0)));
+        feedA(0, takeoverIdx(500) + 100);
+        assertFalse("the outgoing song is not the clip", sink.isBeforeResume(OFFSET_A + 600_000, OFFSET_A));
+        assertTrue(sink.isBeforeResume(OFFSET_B + 20_000_000, OFFSET_B));
+        assertFalse("the decoder gets a run-up", sink.isBeforeResume(OFFSET_B + resumeUs - 80_000, OFFSET_B));
+        assertFalse(sink.isBeforeResume(OFFSET_B + resumeUs, OFFSET_B));
     }
 
     @Test
