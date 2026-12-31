@@ -614,4 +614,87 @@ void main() {
     await _open(tester);
     await close(tester, scene);
   });
+
+  /// Closes the open player by itself until the slide is [c] of the way.
+  Future<void> closeTo_(WidgetTester tester, FlightScene scene, double c) async {
+    scene.provider.setPlayerExpanded(false);
+    await tester.pump();
+    for (var i = 0; i < 120 && (_frame(tester)?.c ?? 0) < c; i++) {
+      await tester.pump(_dt);
+    }
+    expect(_frame(tester)!.c, greaterThanOrEqualTo(c));
+  }
+
+  /// Where the pill's transport buttons are, left to right.
+  List<Offset> buttons() =>
+      [for (final glyph in PlayerDock.instance.texts(DockSlot.miniControls)) glyph.rect.center];
+
+  testWidgets('a transport button that cannot be seen yet does not act: the tap reopens',
+      (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    expect(buttons(), hasLength(3));
+    for (var button = 0; button < 3; button++) {
+      await closeTo_(tester, scene, 0.6);
+      await tester.tapAt(buttons()[button]);
+      expect(scene.asked, isEmpty, reason: 'button $button');
+      expect(scene.provider.isPlayerExpanded, isTrue, reason: 'the pill took the tap');
+      await _settle(tester);
+    }
+  });
+
+  testWidgets('once the buttons are where they are drawn, they act', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    await closeTo_(tester, scene, 0.995);
+    await tester.tapAt(buttons().last);
+    expect(scene.asked, ['next']);
+    expect(scene.provider.isPlayerExpanded, isFalse);
+    await _settle(tester);
+    await tester.tapAt(buttons().first);
+    expect(scene.asked, ['next', 'previous'], reason: 'and at rest');
+  });
+
+  /// A finger that has pulled the open player down and stopped there.
+  Future<_Finger> held(WidgetTester tester) async {
+    final finger = await _Finger.down(tester, const Offset(200, 120));
+    await finger.move(20);
+    for (var i = 0; i < 8; i++) {
+      await finger.move(30);
+    }
+    return finger;
+  }
+
+  testWidgets('a finger holding still through a change of song shows the new one', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    final finger = await held(tester);
+    final at = _title(tester)!.line.anchor;
+    scene.changeTrack('Elephant');
+    await _settle(tester, 60);
+    expect(_title(tester), isNull);
+    expect(_title(tester, 'Elephant'), isNotNull);
+    // In its place, not caught half way up from under it.
+    expect(_title(tester, 'Elephant')!.line.anchor.dy, closeTo(at.dy, 0.5));
+    final artist = _flight(tester)!.drawn
+        .singleWhere((d) => d.painter.text!.toPlainText() == 'Tame Impala');
+    expect(artist.line.anchor.dy - _title(tester, 'Elephant')!.line.anchor.dy, closeTo(23, 6));
+    await finger.up();
+    await _settle(tester);
+  });
+
+  testWidgets('a finger holding still through a rotation has the new shape', (tester) async {
+    await mountFlightScene(tester);
+    await _open(tester);
+    final finger = await held(tester);
+    tester.view.physicalSize = const Size(900, 420);
+    await _settle(tester, 30);
+    final f = _frame(tester)!;
+    final pill = PlayerDock.instance.pillRect()!;
+    expect(pill.right, greaterThan(500), reason: 'the pill took the new width');
+    expect(f.surface.top, closeTo(f.c * pill.top, 0.5));
+    expect(f.surface.right, closeTo(900 + (pill.right - 900) * f.c * f.c, 0.5));
+    await finger.up();
+    await _settle(tester);
+  });
 }

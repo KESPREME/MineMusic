@@ -515,7 +515,9 @@ class RenderDockFlight extends RenderBox with RenderObjectWithChildMixin<RenderB
     }
 
     _clip.layer = context.pushClipRRect(
-      needsCompositing,
+      // The soft edge is a layer of its own, which a clip on the canvas would
+      // not reach: a picture from the device or a placeholder has none.
+      needsCompositing || _frame.edgeFade > 0.02,
       offset,
       window,
       RRect.fromRectAndRadius(window, Radius.circular(_frame.coverCorner)),

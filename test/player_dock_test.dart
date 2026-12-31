@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/widgets/dock_flight.dart';
 import 'package:music_streaming_app/widgets/player_dock.dart';
 
 /// THE DOCK: the open player becomes the mini player's pill - one sheet, with
@@ -373,6 +375,51 @@ void main() {
       // Mid-flight neither end is attached: the plain slide.
       await tester.pumpWidget(art(hero: false, queue: false));
       expect(PlayerDock.instance.artRect(), isNull);
+    });
+  });
+
+  group('the travelling copy', () {
+    testWidgets('keeps its round corners while the hero\'s soft edge is on it, '
+        'with a picture that needs no layer of its own', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const open = Rect.fromLTWH(50, 50, 300, 300);
+      final frame = dockFrame(
+          t: 0.8,
+          screen: const Size(400, 800),
+          pill: const Rect.fromLTWH(16, 700, 368, 52),
+          mini: const Rect.fromLTWH(24, 708, 36, 36),
+          open: open,
+          miniCorner: 40,
+          openCorner: 40);
+      expect(frame.edgeFade, greaterThan(0.02));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: RepaintBoundary(
+          key: boundary,
+          child: DockFlight(
+            frame: frame,
+            // As a placeholder or a picture on the device: canvas only.
+            sleeve: (_) => const ColoredBox(color: Color(0xFFFF0000)),
+            open: open,
+            mini: const Rect.fromLTWH(24, 708, 36, 36),
+            pill: const Rect.fromLTWH(16, 700, 368, 52),
+            playerWords: const [],
+            miniWords: const [],
+            miniControls: const [],
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      final box = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = (await tester.runAsync(() => box.toImage()))!;
+      final data = (await tester.runAsync(() => image.toByteData()))!;
+      int red(Offset at) => data.getUint8((at.dy.floor() * image.width + at.dx.floor()) * 4);
+      expect(red(frame.cover.center), 255);
+      expect(red(frame.cover.topLeft + const Offset(2, 2)), 0, reason: 'outside the round corner');
+      image.dispose();
     });
   });
 

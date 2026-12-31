@@ -36,6 +36,18 @@ import '../widgets/glass_snackbar.dart';
 import '../widgets/mini_player.dart';
 import 'player_dock.dart';
 
+/// One frame of the slide and the ends it was drawn from.
+typedef _Dock = ({
+  DockFrame frame,
+  Rect pill,
+  Rect mini,
+  Rect open,
+  WidgetBuilder sleeve,
+  List<DockText> playerWords,
+  List<DockText> miniWords,
+  List<DockText> miniControls,
+});
+
 /// The mini-pill <-> Now Playing transition.
 ///
 /// ## What this is
@@ -269,6 +281,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
       _dock.onPullCancel = null;
     }
     _dock.setDocking(false);
+    _remeasure.dispose();
     _cover.dispose();
     _pageTop.dispose();
     _panelController.dispose();
@@ -556,7 +569,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
               // Scrim then card, above the pill so the pill dims with the page.
               if (gate.track != null)
                 AnimatedBuilder(
-                  animation: _panelController,
+                  animation: Listenable.merge([_panelController, _remeasure]),
                   child: player,
                   builder: (context, playerChild) {
                     final t = _panelController.value;
@@ -598,6 +611,8 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     // The real cover, words and controls stand aside only while
                     // the copies fly.
                     _dock.setDocking(dock != null);
+                    _dock.controlsInPlace =
+                        frame != null && frame.controlsInPlace(dock!.mini);
                     // Opening onto a pill, the first frame only measures the
                     // player: off the screen, or the plain slide's sliver would
                     // show under the pill and jump up a frame later.
@@ -611,6 +626,9 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
                     final drop = frame?.surface.top ??
                         (measuring ? pageHeight : cardOffset);
                     _lastCardOffset = drop;
+                    _builtDock = dock;
+                    _builtSize = pageSize;
+                    if (isGlassTheme && t < 1.0) _watchEnds();
                     _pageTop.value = _pageTopFor(t, drop, frame);
 
                     return Stack(
@@ -734,20 +752,56 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   /// position.
   double? _lastCardOffset;
 
+  /// What the last build drew the slide from, for [_watchEnds].
+  _Dock? _builtDock;
+  Size _builtSize = Size.zero;
+
+  /// Asks the slide to be drawn again from the same place.
+  final ValueNotifier<int> _remeasure = ValueNotifier<int>(0);
+  bool _watching = false;
+
+  /// A panel held or parked part way gets no ticks, yet an end can change under
+  /// it: a new song's words, a rotation. After each frame that has one, the ends
+  /// are read again, and the slide is drawn once more if they moved.
+  void _watchEnds() {
+    if (_watching || _panelController.isAnimating) return;
+    _watching = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _watching = false;
+      if (!mounted || _panelController.isAnimating) return;
+      final t = _panelController.value;
+      if (t <= 0.0 || t >= 1.0) return;
+      if (_sameEnds(_builtDock, _dockFor(t, _builtSize))) {
+        _watchEnds();
+      } else {
+        _remeasure.value++;
+      }
+    });
+  }
+
+  static bool _sameEnds(_Dock? a, _Dock? b) {
+    if (a == null || b == null) return a == b;
+    bool same(List<DockText> x, List<DockText> y) {
+      if (x.length != y.length) return false;
+      for (var i = 0; i < x.length; i++) {
+        if (!x[i].sameAs(y[i])) return false;
+      }
+      return true;
+    }
+
+    return dockNear(a.pill, b.pill) &&
+        dockNear(a.mini, b.mini) &&
+        dockNear(a.open, b.open) &&
+        same(a.playerWords, b.playerWords) &&
+        same(a.miniWords, b.miniWords) &&
+        same(a.miniControls, b.miniControls);
+  }
+
   /// This frame of the slide into the pill, or null for the plain slide: reduce
   /// motion, no pill on screen (hidden), no artwork attached in the player, a
   /// player subroute, or the first frame of an open before the player has been
   /// laid out.
-  ({
-    DockFrame frame,
-    Rect pill,
-    Rect mini,
-    Rect open,
-    WidgetBuilder sleeve,
-    List<DockText> playerWords,
-    List<DockText> miniWords,
-    List<DockText> miniControls,
-  })? _dockFor(double t, Size screen) {
+  _Dock? _dockFor(double t, Size screen) {
     if (MediaQuery.disableAnimationsOf(context)) return null;
     if (_playerNavHasSubroute) return null;
     final lastOffset = _lastCardOffset;

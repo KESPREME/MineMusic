@@ -107,7 +107,19 @@ class DockFrame {
 
   /// The player is fading away: it takes no touches any more.
   bool get inert => c >= kDockInertFrom;
+
+  /// The controls in flight are all but on the pill's own ([mini] being the
+  /// resting cover they ride level with), so a tap on one means that button.
+  bool controlsInPlace(Rect mini) =>
+      c >= kDockControlsTo && (cover.center.dy - mini.center.dy).abs() <= 8;
 }
+
+/// Whether two measured rects are one, rounding aside.
+bool dockNear(Rect a, Rect b) =>
+    (a.left - b.left).abs() < 0.05 &&
+    (a.top - b.top).abs() < 0.05 &&
+    (a.right - b.right).abs() < 0.05 &&
+    (a.bottom - b.bottom).abs() < 0.05;
 
 /// [x] from [from] to [to] as 0..1, eased at both ends.
 double dockRamp(double x, double from, double to) {
@@ -254,6 +266,9 @@ class DockText {
         minWidth: minWidth,
         maxWidth: maxWidth,
       );
+
+  /// The same paragraph in the same place.
+  bool sameAs(DockText o) => dockNear(rect, o.rect) && sameSetting(o);
 
   /// The same paragraph, wherever it stands.
   bool sameSetting(DockText o) =>
@@ -459,6 +474,11 @@ class PlayerDock extends ChangeNotifier {
   /// The flight is drawing its own copies: the real ones stand aside.
   bool get docking => _docking;
 
+  /// While [docking], whether the pill's buttons may act: until then they are
+  /// not to be seen, and a touch on one is a touch on the pill. Read by hit
+  /// tests only.
+  bool controlsInPlace = false;
+
   void setDocking(bool value) {
     if (_docking == value) return;
     _docking = value;
@@ -548,6 +568,7 @@ class PlayerDock extends ChangeNotifier {
     _sleeve = null;
     _slots.clear();
     _docking = false;
+    controlsInPlace = false;
     onPull = null;
     onPullEnd = null;
     onPullCancel = null;
@@ -718,29 +739,37 @@ class _DockAnchorState extends State<DockAnchor> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _DockGate(off: !widget.enabled || !widget.hides, child: widget.child);
+  Widget build(BuildContext context) => _DockGate(
+      off: !widget.enabled || !widget.hides,
+      buttons: widget.slot == DockSlot.miniControls,
+      child: widget.child);
 }
 
 class _DockGate extends SingleChildRenderObjectWidget {
-  const _DockGate({super.child, this.off = false});
+  const _DockGate({super.child, this.off = false, this.buttons = false});
 
   /// Never hide (this one is not taking part).
   final bool off;
 
+  /// Holds buttons, which must not act while they cannot be seen.
+  final bool buttons;
+
   @override
-  RenderObject createRenderObject(BuildContext context) => RenderDockGate(PlayerDock.instance, off);
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderDockGate(PlayerDock.instance, off, buttons);
 
   @override
   void updateRenderObject(BuildContext context, RenderDockGate renderObject) => renderObject.off = off;
 }
 
-/// Skips its child's paint while the copies fly. Layout and hits are untouched.
+/// Skips its child's paint while the copies fly. Layout is untouched, and so
+/// are hits, but for buttons not yet in their place.
 @visibleForTesting
 class RenderDockGate extends RenderProxyBox {
-  RenderDockGate(this._dock, this._off);
+  RenderDockGate(this._dock, this._off, this._buttons);
 
   final PlayerDock _dock;
+  final bool _buttons;
   bool _off;
   set off(bool v) {
     if (v == _off) return;
@@ -766,5 +795,11 @@ class RenderDockGate extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     if (hidden) return;
     super.paint(context, offset);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (_buttons && hidden && !_dock.controlsInPlace) return false;
+    return super.hitTest(result, position: position);
   }
 }
