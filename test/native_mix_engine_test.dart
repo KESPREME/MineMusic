@@ -846,8 +846,9 @@ void main() {
 
   group('AM2: the mix starts at the outgoing song\'s mix-out cue, not at its end', () {
     // A 100 s song, 120 BPM, music to 97 s, a cue at 72 s (bar 36, a 4-bar phrase); the incoming
-    // one the same tempo. The pair decides the length: 25 s of outro hold 12 bars = 24 s, so the
-    // takeover is 72 s (the cue) and the overlap ends at 96 s. (v4 leaves on
+    // one the same tempo and key, its voice 24 s after its first bar line. The pair decides the
+    // length: 25 s of outro and 24 s of intro hold 12 bars = 24 s, so the takeover is 72 s (the cue)
+    // and the overlap ends at 96 s. (v4 leaves on
     // a phrase next to the cue, so the cue here is one; it was 70 s, bar 35.)
     TrackAnalysis outgoing({int mixOutMs = 72000, int songMs = 100000}) => fixtureAnalysis('a',
         durationMs: songMs,
@@ -855,9 +856,16 @@ void main() {
         contentEndMs: songMs - 3000,
         mixOutMs: mixOutMs,
         bpm: 120,
-        confidence: 0.9);
+        confidence: 0.9,
+        key: '8A');
     TrackAnalysis incoming({int songMs = 100000}) => fixtureAnalysis('b',
-        durationMs: songMs, audibleStartMs: 1200, bpm: 120, confidence: 0.9, firstBeatMs: 1000);
+        durationMs: songMs,
+        audibleStartMs: 1200,
+        bpm: 120,
+        confidence: 0.9,
+        firstBeatMs: 1000,
+        key: '8A',
+        vocal: [for (var s = 0; s < songMs ~/ 1000; s++) s >= 27 ? 80 : 0]);
 
     Future<_Rig> rig({bool withNative = true, int songMs = 100000, int mixOutMs = 72000}) async {
       final r = await _Rig.make(automix: true, withNative: withNative, songMs: songMs);

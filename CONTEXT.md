@@ -898,7 +898,7 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
   `TrackAnalysis.src` `tb`, version 4; older rows are measured again. Confidence >= 0.55 means the
   bar lines are right about 84 % of the time; 3/4 songs are capped below it on purpose. The key is
   `musical_key.dart` (chroma + Krumhansl-Kessler, Camelot). Planner: a key
-  clash shortens the mix; an unknown or weak key changes nothing.
+  clash shortens the mix; an unknown or weak key keeps it at 16 s or less.
 - NOT verified on a device: any audio behaviour, the decoder on real cache files, the
   handoff, lock-screen controls, whether the beat lock lands on the beat the listener hears.
 
@@ -907,8 +907,11 @@ queue heading (tap cycles Off, Crossfade, AutoMix; long-press opens the screen).
 ### Native mixes on a real phone (2026-12-28)
 
 - AutoMix has NO length setting. The pair decides (`MixPlanner.naturalMs`: the smaller of
-  the outro and intro room, 8-32 s, x0.75 on a key clash). `PlanRequest.mixLength` is for
-  the lab and tests only.
+  the outro and intro room, x0.75 on a key clash; 8 s with neither, 12 s at most with one,
+  up to 32 s only with both; 8 s for a weak grid or two voices). `PlanRequest.mixLength` is
+  for the lab and tests only.
+- How a mix sounds (entry, voices, bass, echo, confidence) is in docs/PLAN-automix-v4.md,
+  "Sound". A change there is judged with `tool/mix_render/measure_lab.py <before> <after>`.
 - After a mix the renderer keeps playing the incoming song (the "runway") until the
   player's own copy is spliced in. Without it the song stopped for 3-4 s.
 - The window swap inserts the clipped item first and removes the old one second. Nothing

@@ -763,7 +763,6 @@ class MixPlanner {
   static const int naturalMinMs = 8000;
   static const int naturalMaxMs = 32000;
   static const int naturalFloorMs = 6000;
-  static const int naturalCeilingMs = 40000;
 
   /// A pair that says nothing (no outro, no intro): a longer overlap would add nothing.
   static const int naturalDefaultMs = 8000;
@@ -1161,7 +1160,7 @@ class MixPlanner {
     final first = from(length);
     if (first == null) return null;
     final (plan, o, got) = first;
-    // Two voices over each other smear: one length shorter (F holds its high-pass instead).
+    // Two voices over each other smear: one length shorter (F only crosses its mids, in [_compose]).
     final down = got?.stepDown;
     if (type != MixType.filter &&
         down != null &&
@@ -1282,8 +1281,9 @@ class MixPlanner {
   }
 
   /// The best (start, end) of [bars] bars of the outgoing grid (one free of two voices before one
-  /// that is not, then [MixLandmarks.exitScore]; the later one on a tie), ending within min(35 %, 45 s) of its music's end (12 s when it may not leave
-  /// early) and never starting before 30 % of the song. Null when no bar line qualifies.
+  /// that is not, then [MixLandmarks.exitScore]; the later one on a tie), ending within
+  /// min(35 %, 45 s) of its music's end (12 s when it may not leave early) and never starting before
+  /// 30 % of the song. Null when no bar line qualifies.
   static (int, int)? _bestExit(
     PlanRequest q,
     TrackAnalysis out,
@@ -1601,7 +1601,7 @@ class MixPlanner {
 
   /// F, for a pair that cannot be beat-matched (tempos too far apart, a grid that is not trusted,
   /// no grid at all) while both songs have music at the join: both play at their own tempo, at most
-  /// [filterMaxBars] bars, the outgoing one thinning out under a rising high-pass into its echo as
+  /// [filterMaxBars] bars, the outgoing one thinning out under a rising high-pass as
   /// the incoming one opens up, so two unsynced kicks are never heard together.
   static MixPlan? _filter(MixPlanRequest r) {
     final q = r.request;

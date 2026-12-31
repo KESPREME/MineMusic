@@ -68,7 +68,7 @@ void main() {
 
     test('songs without a grid still get a length inside the rails', () {
       final p = _plan(outgoingSong(bpm: 0, confidence: 0), fixtureAnalysis('b'));
-      expect(_overlap(p), inInclusiveRange(MixPlanner.naturalFloorMs, MixPlanner.naturalCeilingMs));
+      expect(_overlap(p), inInclusiveRange(MixPlanner.naturalFloorMs, MixPlanner.naturalMaxMs));
     });
   });
 }

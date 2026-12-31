@@ -29,6 +29,20 @@ Supersedes docs/PLAN-automix-v3.md (its phases are folded in here; its facts wer
 7. **TinyBeat replaces Beat This! + ONNX Runtime.** A small temporal convolution network (tens of KB of
    weights, pure Dart, every platform, no download) gives beat, downbeat and vocal activity.
 
+## Sound (later pass; replaces the numbers above where they differ)
+- **Confidence.** A grid under 0.30 on either side: a short X, nothing snapped, no echo. Under 0.55,
+  F only with music measured on both sides. The ride needs both curves to cover its window. An unknown
+  key: nothing above 16 s.
+- **Entry.** No anchor and a first 2 s more than 15 LU under the song: enter at one of the next four
+  bar lines (8 s at most) that is 6 LU stronger and within 10 LU of the song. Never past a voice.
+- **Voices.** Exits are chosen on seconds of two voices, the middle 60 % double; at most 1 s of them
+  comes first. Otherwise no ride, no echo, and the mids cross 0/-12 dB over 500 ms on the swap.
+- **Length.** No outro and no intro 8 s, one of them 12 s at most, both up to 32 s; 8 s for a grid
+  under 0.55 or a clash. Two bars (4 s or more) when nothing longer suits.
+- **Bass.** The shelves cross on cos/sin over the 80 ms before the swap bar line.
+- **Echo.** Only over a measured exit still playing, a trusted incoming tempo and no voice around the
+  exit: send 0.18, feedback 0.28, four beats. F's high-pass ends at 1200 Hz.
+
 ## Rules
 Behind AUTOMIX_NATIVE. Crossfade style, gapless and the legacy engine keep their behaviour. A plan that
 uses none of the new fields renders bit-identically to before. Loudness +-1 LU over the overlap, true
