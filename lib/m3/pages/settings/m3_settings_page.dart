@@ -22,6 +22,8 @@ import '../../../widgets/settings/settings_search.dart';
 import '../../../widgets/settings/storage_card.dart' show StorageMeter;
 import '../../../widgets/themed_settings_screen.dart';
 import '../../../widgets/update/update_actions.dart' show maybeUpdateService;
+import '../../../widgets/update/update_copy.dart';
+import '../../../widgets/update/update_view.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_search_field.dart';
@@ -188,9 +190,10 @@ class _UpdatePageRow extends StatelessWidget {
         final installed =
             info != null && info.isKnown ? info.versionName : '';
         if (updates == null) return row(installed, false);
-        return ListenableBuilder(
+        return UpdateSelector<(bool, String?)>(
           listenable: updates,
-          builder: (context, _) {
+          select: () => (updates.hasUpdate, updates.release?.id),
+          builder: (context, _, __) {
             if (!updates.hasUpdate) return row(installed, false);
             final r = updates.release;
             return row(
@@ -216,36 +219,150 @@ class _Top extends StatelessWidget {
   Widget build(BuildContext context) {
     final service = maybeUpdateService(context);
     if (service == null) return M3SettingsGroup(children: [account]);
-    return ListenableBuilder(
+    return UpdateSelector<bool>(
       listenable: service,
-      builder: (context, _) => M3SettingsGroup(
+      select: () => service.hasUpdate,
+      builder: (context, waiting, _) => M3SettingsGroup(
         children: [
           account,
-          if (service.hasUpdate) _update(context, service),
+          if (waiting) _UpdateRow(service: service),
         ],
       ),
     );
   }
+}
 
-  Widget _update(BuildContext context, UpdateService service) {
+/// The update that is waiting: quiet, and live. While it downloads only its
+/// figure and its line move.
+class _UpdateRow extends StatefulWidget {
+  const _UpdateRow({required this.service});
+
+  final UpdateService service;
+
+  @override
+  State<_UpdateRow> createState() => _UpdateRowState();
+}
+
+class _UpdateRowState extends State<_UpdateRow>
+    with SingleTickerProviderStateMixin {
+  late final GlidingProgress _progress = GlidingProgress(
+    vsync: this,
+    source: widget.service,
+    read: () => updateProgressOf(widget.service.state),
+  );
+
+  UpdateService get service => widget.service;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _progress.reduced =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  String _title() => switch (service.status) {
+        UpdateStatus.available => 'Update available',
+        UpdateStatus.downloading =>
+          'Downloading ${(service.progress * 100).round()}%',
+        _ => describeUpdate(service.state, service.installed, DateTime.now())
+            .title,
+      };
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final r = service.release;
-    final downloading = service.status == UpdateStatus.downloading;
-    return M3SettingRow(
-      color: scheme.tertiaryContainer,
-      ink: scheme.onTertiaryContainer,
-      leading: const M3TonalIcon(Icons.system_update_alt_rounded, tone: 2),
-      title: downloading
-          ? 'Downloading ${(service.progress * 100).round()}%'
-          : 'Update available',
-      subtitle: r == null
-          ? null
-          : 'Mine Music ${releaseLabel(r.version, r.build, installed: service.installed.versionName)}',
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => m3Push(context, const M3UpdatePage()),
+    final type = M3Type.of(context);
+    final ink = scheme.onSecondaryContainer;
+    return UpdateSelector<(UpdateStatus, ReleaseInfo?)>(
+      listenable: service,
+      select: () => (service.status, service.release),
+      builder: (context, value, _) {
+        final (status, r) = value;
+        return M3SettingSurface(
+          color: scheme.secondaryContainer,
+          onTap: () => m3Push(context, const M3UpdatePage()),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
+            child: Row(
+              children: [
+                const M3TonalIcon(Icons.system_update_alt_rounded, tone: 2),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      UpdateSelector<String>(
+                        listenable: service,
+                        select: _title,
+                        builder: (context, title, _) => Text(title,
+                            style: M3Type.tabular(
+                                type.baseline.bodyLarge!.copyWith(color: ink))),
+                      ),
+                      if (r != null)
+                        Text(
+                          'Mine Music ${releaseLabel(r.version, r.build, installed: service.installed.versionName)}',
+                          style:
+                              type.baseline.bodyMedium!.copyWith(color: ink),
+                        ),
+                      if (status == UpdateStatus.downloading) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 4,
+                          width: double.infinity,
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _UpdateLine(_progress, scheme.primary,
+                                  ink.withValues(alpha: 0.16)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Icon(Icons.chevron_right_rounded, color: ink),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
+
+class _UpdateLine extends CustomPainter {
+  _UpdateLine(this.progress, this.color, this.track)
+      : super(repaint: progress);
+
+  final ValueListenable<double> progress;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = Radius.circular(size.height / 2);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, radius),
+        Paint()..color = track);
+    final w = size.width * progress.value.clamp(0.0, 1.0);
+    if (w <= 0) return;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(Offset.zero & Size(w, size.height), radius),
+        Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_UpdateLine old) =>
+      old.color != color || old.track != track;
+}
+
 class _Footer extends StatelessWidget {
   const _Footer();
 

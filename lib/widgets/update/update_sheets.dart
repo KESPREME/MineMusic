@@ -4,53 +4,64 @@
 //
 //   * "Update available"  - once per version, a calm bottom sheet with the
 //     picture, the headline, three highlights and the same morphing button as
-//     the full screen. Download from here and the sheet becomes the progress.
+//     the full screen. Update from here and the sheet becomes the progress.
 //   * "What's new"        - the first launch after an update: the notes of the
 //     version you are now running, like the screen after a phone's OTA.
 //
 // Neither is modal in spirit: both dismiss with a swipe, and "Later" costs
 // nothing. Skipping a version is one tap and remembered.
+//
+// This file holds the glass pair; Material You has its own, and
+// [ThemedUpdateSheets] picks the one in use.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../themed_extra_screens.dart';
 import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import '../../theme/amoled_theme.dart';
 import '../../theme/app_font.dart';
 import '../../utils/update_format.dart';
+import '../sheet_safe_area.dart';
+import '../themed_extra_screens.dart';
 import 'release_notes_view.dart';
 import 'update_actions.dart';
 import 'update_copy.dart';
 import 'update_hero.dart';
+import 'update_journey.dart';
+import 'update_view.dart';
 
-Future<void> showUpdatePromptSheet(BuildContext context, UpdateService service) async {
+Future<void> showUpdatePromptSheet(
+    BuildContext context, UpdateService service) async {
   await service.markPrompted();
   if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useRootNavigator: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.6),
-    builder: (_) => _SheetFrame(child: _PromptBody(service: service)),
-  );
+  await ThemedUpdateSheets.prompt(context, service);
 }
 
-Future<void> showWhatsNewSheet(BuildContext context, UpdateService service) async {
+Future<void> showWhatsNewSheet(
+    BuildContext context, UpdateService service) async {
   // The notes may not be on the phone yet; the sheet opens at once and fills in.
   service.loadWhatsNewNotes();
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useRootNavigator: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.6),
-    builder: (_) => _SheetFrame(child: _WhatsNewBody(service: service)),
-  );
+  await ThemedUpdateSheets.whatsNew(context, service);
   await service.dismissWhatsNew();
 }
+
+Future<void> showGlassUpdatePrompt(
+        BuildContext context, UpdateService service) =>
+    _show(context, _PromptBody(service: service));
+
+Future<void> showGlassWhatsNew(BuildContext context, UpdateService service) =>
+    _show(context, _WhatsNewBody(service: service));
+
+Future<void> _show(BuildContext context, Widget body) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      builder: (_) => _SheetFrame(child: body),
+    );
 
 class _SheetFrame extends StatelessWidget {
   const _SheetFrame({required this.child});
@@ -61,7 +72,7 @@ class _SheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final h = MediaQuery.sizeOf(context).height;
     return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: h * 0.9),
+      constraints: BoxConstraints(maxHeight: h * 0.92),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AmoledTheme.surfaceOf(context, const Color(0xFF111113)),
@@ -70,8 +81,7 @@ class _SheetFrame extends StatelessWidget {
             top: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
           ),
         ),
-        child: SafeArea(
-          top: false,
+        child: SheetSafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -93,155 +103,224 @@ class _SheetFrame extends StatelessWidget {
   }
 }
 
-class _PromptBody extends StatelessWidget {
-  const _PromptBody({required this.service});
+/// What can be read scrolls; what can be pressed stays at the foot. On a screen
+/// too short for both, everything scrolls together.
+class _SheetLayout extends StatelessWidget {
+  const _SheetLayout({required this.content, required this.actions});
 
-  final UpdateService service;
+  final List<Widget> content;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return ListenableBuilder(
-      listenable: service,
-      builder: (context, _) {
-        final state = service.state;
-        final copy = describeUpdate(state, service.installed, DateTime.now());
-        final r = state.release;
-        final notes = r?.notes ?? ReleaseNotes.empty;
-        final lines = notes.highlights.isNotEmpty
-            ? notes.highlights
-            : [for (final s in notes.sections) ...s.items].take(3).toList();
-        final size = formatBytes(r?.asset?.size ?? 0);
-
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 18, 24, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (notes.bannerUrl != null)
-                ReleaseNotesView(
-                  notes: ReleaseNotes(bannerUrl: notes.bannerUrl),
-                  accent: accent,
-                )
-              else
-                Center(
-                  child: UpdateHero(
-                    status: state.status,
-                    progress: state.progress,
-                    tone: copy.tone,
-                    size: 112,
-                    accent: accent,
-                  ),
-                ),
-              const SizedBox(height: 16),
-              Text(
-                state.status == UpdateStatus.available || r == null
-                    ? 'Update available'
-                    : copy.title,
-                style: AppFont.style(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                r == null
-                    ? copy.subtitle
-                    : [
-                        'Mine Music ${r.version}',
-                        if (size.isNotEmpty) size,
-                      ].join(' \u00b7 '),
-                style: AppFont.style(
-                    color: Colors.white.withValues(alpha: 0.6), fontSize: 14.5),
-              ),
-              if (state.status == UpdateStatus.downloading ||
-                  state.status == UpdateStatus.verifying ||
-                  state.status == UpdateStatus.failed) ...[
-                const SizedBox(height: 4),
-                Text(
-                  [copy.subtitle, copy.detail ?? '']
-                      .where((e) => e.isNotEmpty)
-                      .join(' \u00b7 '),
-                  style: AppFont.style(
-                      color: Colors.white.withValues(alpha: 0.45), fontSize: 13),
-                ),
-              ],
-              if (lines.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                for (final line in lines)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8, right: 10),
-                          child: Container(
-                            width: 5,
-                            height: 5,
-                            decoration:
-                                BoxDecoration(color: accent, shape: BoxShape.circle),
-                          ),
-                        ),
-                        Expanded(
-                          child: ReleaseNoteText(line,
-                              style: AppFont.style(
-                                  color: Colors.white.withValues(alpha: 0.85),
-                                  fontSize: 14.5,
-                                  height: 1.4),
-                              accent: accent),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 18),
-              UpdateActionButton(
-                copy: copy,
-                progress: state.status == UpdateStatus.downloading ? state.progress : null,
-                onPressed: () => runUpdateAction(service, copy.action),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      Navigator.of(context).pop();
-                    },
-                    child: Text('Later', style: _quiet),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      ThemedSoftwareUpdateScreen.open(context);
-                    },
-                    child: Text('Details', style: _quiet),
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      await service.skipThisVersion();
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                    child: Text('Skip this version', style: _quiet),
-                  ),
-                ],
-              ),
-            ],
-          ),
+    final grown = MediaQuery.textScalerOf(context).scale(16) / 16;
+    Widget column(List<Widget> children) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
         );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 420 * grown) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 18, 24, 16),
+            child: column([...content, const SizedBox(height: 16), ...actions]),
+          );
+        }
+        return column([
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
+              child: column(content),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+            child: column(actions),
+          ),
+        ]);
       },
     );
   }
 }
 
-final TextStyle _quiet = AppFont.style(
-  color: Colors.white.withValues(alpha: 0.55),
-  fontSize: 13.5,
-  fontWeight: FontWeight.w600,
-);
+class _PromptBody extends StatefulWidget {
+  const _PromptBody({required this.service});
+
+  final UpdateService service;
+
+  @override
+  State<_PromptBody> createState() => _PromptBodyState();
+}
+
+class _PromptBodyState extends State<_PromptBody>
+    with SingleTickerProviderStateMixin {
+  late final GlidingProgress _progress = GlidingProgress(
+    vsync: this,
+    source: service,
+    read: () => updateProgressOf(service.state),
+  );
+
+  UpdateService get service => widget.service;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _progress.reduced =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => UpdateSelector<UpdatePhase>(
+        listenable: service,
+        select: () => updatePhase(service),
+        builder: (context, _, __) => _body(context),
+      );
+
+  Widget _body(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final state = service.state;
+    final now = DateTime.now();
+    final copy = describeUpdate(state, service.installed, now);
+    final notes = state.release?.notes ?? ReleaseNotes.empty;
+    final lines = updateHighlights(notes);
+    final status = state.status;
+    final offered = status == UpdateStatus.available;
+    final working = state.isBusy;
+
+    final top = notes.bannerUrl != null
+        ? ReleaseNotesView(
+            notes: ReleaseNotes(bannerUrl: notes.bannerUrl), accent: accent)
+        : Center(
+            child: UpdateHero(
+              status: status,
+              look: updateLook(state),
+              progress: state.progress,
+              live: _progress,
+              tone: copy.tone,
+              size: 120,
+              accent: accent,
+            ),
+          );
+
+    return _SheetLayout(
+      content: [
+        UpdateAnnouncer(service: service, now: DateTime.now, child: top),
+        const SizedBox(height: 12),
+        UpdateHeadline(
+          source: service,
+          words: () => updatePromptWords(
+              service.state, service.installed, DateTime.now()),
+        ),
+        const SizedBox(height: 8),
+        UpdateJourneySlot(
+          state: state,
+          installed: service.installed,
+          now: now,
+          progress: _progress,
+          accent: accent,
+        ),
+        if (lines.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              color: Colors.white.withValues(alpha: 0.05),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final line in lines) _highlight(line, accent)],
+            ),
+          ),
+        ],
+        Center(
+          child: TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () {
+              Navigator.of(context).pop();
+              ThemedSoftwareUpdateScreen.open(context);
+            },
+            child: Text('Details', style: _quiet(accent)),
+          ),
+        ),
+      ],
+      actions: [
+        UpdateActionButton(
+          copy: updatePromptCopy(state, copy),
+          live: status == UpdateStatus.downloading ? _progress : null,
+          onPressed: () => runUpdateAction(service, copy.action),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: offered || status == UpdateStatus.failed
+              ? WrapAlignment.spaceBetween
+              : WrapAlignment.center,
+          children: [
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                Navigator.of(context).pop();
+              },
+              child: Text(working ? 'Close' : 'Later',
+                  style: _quiet(Colors.white.withValues(alpha: 0.72))),
+            ),
+            if (offered || status == UpdateStatus.failed)
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () async {
+                  await service.skipThisVersion();
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+                child: Text('Skip this version',
+                    style: _quiet(Colors.white.withValues(alpha: 0.5))),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _highlight(String text, Color accent) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 8, right: 12),
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration:
+                    BoxDecoration(color: accent, shape: BoxShape.circle),
+              ),
+            ),
+            Expanded(
+              child: ReleaseNoteText(text,
+                  style: AppFont.style(
+                      color: Colors.white.withValues(alpha: 0.86),
+                      fontSize: 14.5,
+                      height: 1.45),
+                  accent: accent),
+            ),
+          ],
+        ),
+      );
+}
+
+TextStyle _quiet(Color color) => AppFont.style(
+      color: color,
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+    );
 
 class _WhatsNewBody extends StatelessWidget {
   const _WhatsNewBody({required this.service});
@@ -256,62 +335,59 @@ class _WhatsNewBody extends StatelessWidget {
       builder: (context, _) {
         final r = service.whatsNew;
         final notes = r?.notes ?? ReleaseNotes.empty;
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF63D68D).withValues(alpha: 0.18),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.check_rounded, color: Color(0xFF63D68D), size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Mine Music was updated',
-                            style: AppFont.style(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3)),
-                        Text(
-                          r == null ? '' : 'Now on version ${versionLabel(r.version, r.build)}',
-                          style: AppFont.style(
-                              color: Colors.white.withValues(alpha: 0.55), fontSize: 13.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+        return _SheetLayout(
+          content: [
+            const Center(
+              child: UpdateHero(
+                status: UpdateStatus.ready,
+                progress: 1,
+                tone: UpdateTone.good,
+                size: 112,
               ),
-              const SizedBox(height: 18),
-              if (notes.isEmpty)
-                Text(
-                  'Fixes and polish. The full notes are on the release page.',
-                  style: AppFont.style(color: Colors.white.withValues(alpha: 0.7), fontSize: 14.5),
-                )
-              else
-                ReleaseNotesView(notes: notes, accent: accent),
-              const SizedBox(height: 22),
-              UpdateActionButton(
-                copy: const UpdateCopy(
-                  title: '',
-                  subtitle: '',
-                  action: UpdateAction.install,
-                  actionLabel: 'Continue',
-                ),
-                onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              header: true,
+              child: Text('Mine Music was updated',
+                  textAlign: TextAlign.center,
+                  style: AppFont.style(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                      height: 1.25)),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              r == null ? '' : 'Now on version ${versionLabel(r.version, r.build)}',
+              textAlign: TextAlign.center,
+              style: AppFont.style(
+                  color: Colors.white.withValues(alpha: 0.6), fontSize: 14),
+            ),
+            const SizedBox(height: 20),
+            if (notes.isEmpty)
+              Text(
+                'Fixes and polish. The full notes are on the release page.',
+                textAlign: TextAlign.center,
+                style: AppFont.style(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 14.5,
+                    height: 1.45),
+              )
+            else
+              ReleaseNotesView(notes: notes, accent: accent),
+          ],
+          actions: [
+            UpdateActionButton(
+              copy: const UpdateCopy(
+                title: '',
+                subtitle: '',
+                action: UpdateAction.install,
+                actionLabel: 'Continue',
               ),
-            ],
-          ),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
         );
       },
     );

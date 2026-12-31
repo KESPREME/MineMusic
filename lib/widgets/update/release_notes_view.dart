@@ -2,7 +2,8 @@
 //
 // A release's notes, laid out for a phone: the banner, a headline and a line of
 // summary, grouped change lists with a coloured chip per group, and a gallery of
-// screenshots you can swipe and tap to enlarge.
+// screenshots you can swipe and tap to enlarge. A long list shows its first few
+// changes and "Show all" unfolds the rest.
 //
 // It draws from the STRUCTURED notes (sections, gallery) the updater already
 // parsed; only when a release has no sections does it fall back to the markdown
@@ -16,12 +17,15 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../design/tokens/motion.dart';
 import '../../services/update/release_notes.dart' show plainFromMarkdown;
 import '../../services/update/update_models.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
+import 'update_view.dart';
 
 /// Chip colour and icon for a section's icon key.
 ({IconData icon, Color color}) releaseSectionStyle(String? key, Color accent) {
@@ -31,11 +35,11 @@ import '../jelly_press.dart';
     'fix' => (icon: Icons.build_circle_rounded, color: const Color(0xFF7BE0A6)),
     'perf' => (icon: Icons.bolt_rounded, color: const Color(0xFFFFA45B)),
     'design' => (icon: Icons.palette_rounded, color: const Color(0xFFD59BFF)),
-    _ => (icon: Icons.circle_notifications_rounded, color: accent),
+    _ => (icon: Icons.notes_rounded, color: accent),
   };
 }
 
-class ReleaseNotesView extends StatelessWidget {
+class ReleaseNotesView extends StatefulWidget {
   const ReleaseNotesView({
     super.key,
     required this.notes,
@@ -52,53 +56,118 @@ class ReleaseNotesView extends StatelessWidget {
   final int? maxSections;
 
   @override
+  State<ReleaseNotesView> createState() => _ReleaseNotesViewState();
+}
+
+class _ReleaseNotesViewState extends State<ReleaseNotesView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _open =
+      AnimationController(vsync: this, duration: Motion.sheet);
+  late final CurvedAnimation _unfold = CurvedAnimation(
+      parent: _open, curve: Motion.standard, reverseCurve: Motion.exit);
+  bool _all = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _open.duration = Motion.resolve(context, Motion.sheet);
+  }
+
+  @override
+  void didUpdateWidget(ReleaseNotesView old) {
+    super.didUpdateWidget(old);
+    if (old.notes != widget.notes) {
+      _all = false;
+      _open.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _unfold.dispose();
+    _open.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    HapticFeedback.selectionClick();
+    setState(() => _all = !_all);
+    _all ? _open.forward() : _open.reverse();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final tone = accent ?? Theme.of(context).colorScheme.primary;
-    final sections = maxSections == null
+    final notes = widget.notes;
+    final tone = widget.accent ?? Theme.of(context).colorScheme.primary;
+    final folded = foldNotes(widget.maxSections == null
         ? notes.sections
-        : notes.sections.take(maxSections!).toList();
+        : notes.sections.take(widget.maxSections!).toList());
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (showBanner && notes.bannerUrl != null) ...[
+        if (widget.showBanner && notes.bannerUrl != null) ...[
           _NetworkPicture(
             url: notes.bannerUrl!,
             aspect: 2,
             radius: 24,
             semanticLabel: 'Release banner',
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
         ],
         if (notes.title != null && notes.title!.isNotEmpty)
-          Text(
-            plainFromMarkdown(notes.title!),
-            style: AppFont.style(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.4,
-              height: 1.2,
+          Semantics(
+            header: true,
+            child: Text(
+              plainNote(notes.title!),
+              style: AppFont.style(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+                height: 1.25,
+              ),
             ),
           ),
         if (notes.summary != null && notes.summary!.isNotEmpty) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           ReleaseNoteText(
             notes.summary!,
             style: AppFont.style(
-                color: Colors.white.withValues(alpha: 0.65), fontSize: 14.5, height: 1.4),
+                color: Colors.white.withValues(alpha: 0.68),
+                fontSize: 15,
+                height: 1.5),
             accent: tone,
           ),
         ],
-        if (sections.isNotEmpty) const SizedBox(height: 18),
-        for (final s in sections) ...[
-          _SectionBlock(section: s, accent: tone),
-          const SizedBox(height: 14),
-        ],
-        if (sections.isEmpty && notes.notesMarkdown.trim().isNotEmpty)
-          _InlineMarkdown(text: notes.notesMarkdown, accent: tone),
+        if (folded.sections.isNotEmpty) const SizedBox(height: 20),
+        for (final s in folded.sections)
+          if (s.shown.isEmpty)
+            RevealBelow(t: _unfold, child: _card(s, tone))
+          else
+            _card(s, tone),
+        if (folded.hidden > 0)
+          TextButton.icon(
+            key: const ValueKey('notes_show_all'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: tone,
+            ),
+            onPressed: _toggle,
+            icon: Icon(_all
+                ? Icons.expand_less_rounded
+                : Icons.expand_more_rounded),
+            label: Text(
+              _all ? 'Show less' : 'Show all (${folded.hidden} more)',
+              style: AppFont.style(
+                  color: tone, fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+          ),
+        if (notes.sections.isEmpty && notes.notesMarkdown.trim().isNotEmpty)
+          _PlainBody(
+              text: notes.notesMarkdown, summary: notes.summary, accent: tone),
         if (notes.gallery.isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Text('SCREENSHOTS',
               style: AppFont.style(
                   color: tone.withValues(alpha: 0.9),
@@ -111,20 +180,14 @@ class ReleaseNotesView extends StatelessWidget {
       ],
     );
   }
-}
 
-class _SectionBlock extends StatelessWidget {
-  const _SectionBlock({required this.section, required this.accent});
-
-  final ReleaseSection section;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = releaseSectionStyle(section.icon, accent);
+  Widget _card(FoldedSection s, Color accent) {
+    final style = releaseSectionStyle(s.section.icon, accent);
+    Widget line(String item) => _Bullet(item, color: style.color);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(22),
         color: Colors.white.withValues(alpha: 0.05),
@@ -133,41 +196,69 @@ class _SectionBlock extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: style.color.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(style.icon, size: 16, color: style.color),
-              ),
-              const SizedBox(width: 10),
-              Text(plainFromMarkdown(section.title),
-                  style: AppFont.style(
-                      color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
-            ],
-          ),
-          const SizedBox(height: 10),
-          for (final item in section.items)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, right: 10),
-                    child: Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(color: style.color, shape: BoxShape.circle),
-                    ),
+          Semantics(
+            header: true,
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: style.color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                  Expanded(child: _bodyText(item, style.color)),
-                ],
+                  child: Icon(style.icon, size: 16, color: style.color),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(plainNote(s.section.title),
+                      style: AppFont.style(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final item in s.shown) line(item),
+          if (s.folded.isNotEmpty)
+            RevealBelow(
+              t: _unfold,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final item in s.folded) line(item)],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One change: a dot level with the first line, then the words.
+class _Bullet extends StatelessWidget {
+  const _Bullet(this.text, {required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = MediaQuery.textScalerOf(context).scale(14.5) * 1.5;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(top: (line - 6) / 2, right: 12),
+            child: Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+          ),
+          Expanded(child: _bodyText(text, color)),
         ],
       ),
     );
@@ -246,8 +337,8 @@ List<InlineSpan> inlineSpans(
   final source = text.replaceFirst(_headingMarks, '');
   final spans = <InlineSpan>[];
   void plain(String s) {
-    // A `**` with no partner (a cut-off line) says nothing to a reader.
-    final clean = s.replaceAll('**', '');
+    // An asterisk with no partner (a cut-off line) says nothing to a reader.
+    final clean = stripStrayStars(s);
     if (clean.isNotEmpty) spans.add(TextSpan(text: clean));
   }
 
@@ -302,60 +393,47 @@ Widget _bodyText(String text, Color accent) => ReleaseNoteText(
       style: AppFont.style(
           color: Colors.white.withValues(alpha: 0.86),
           fontSize: 14.5,
-          height: 1.42),
+          height: 1.5),
       accent: accent,
     );
 
 /// The markdown body when a release has no structured sections: paragraphs,
-/// `#` headings and bullets, with inline formatting.
-class _InlineMarkdown extends StatelessWidget {
-  const _InlineMarkdown({required this.text, required this.accent});
+/// headings and bullets, with inline formatting.
+class _PlainBody extends StatelessWidget {
+  const _PlainBody({required this.text, required this.accent, this.summary});
 
   final String text;
+  final String? summary;
   final Color accent;
 
   @override
   Widget build(BuildContext context) {
-    final blocks = <Widget>[];
-    for (final raw in text.replaceAll('\r\n', '\n').split('\n')) {
-      final line = raw.trim().replaceFirst(RegExp(r'^>\s*'), '');
-      // Rules and code fences are layout markers, not words.
-      if (line.isEmpty ||
-          RegExp(r'^(```|~~~|(?:[-*_]\s*){3,}$)').hasMatch(line)) {
-        continue;
-      }
-      final h = RegExp(r'^#{1,6}\s+(.+)$').firstMatch(line);
-      if (h != null) {
-        blocks.add(Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 6),
-          child: Text(plainFromMarkdown(h.group(1)!),
-              style: AppFont.style(
-                  color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-        ));
-        continue;
-      }
-      final b = RegExp(r'^(?:[-*+]|\d+[.)])\s+(.+)$').firstMatch(line);
-      blocks.add(Padding(
-        padding: const EdgeInsets.only(bottom: 7),
-        child: b == null
-            ? _bodyText(line, accent)
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, right: 10),
-                    child: Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                    ),
-                  ),
-                  Expanded(child: _bodyText(b.group(1)!, accent)),
-                ],
-              ),
-      ));
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
+    final blocks = noteBlocks(text, summary: summary);
+    if (blocks.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final b in blocks)
+            switch (b.kind) {
+              NoteKind.heading => Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 10),
+                  child: Text(plainNote(b.text),
+                      style: AppFont.style(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800)),
+                ),
+              NoteKind.bullet => _Bullet(b.text, color: accent),
+              NoteKind.paragraph => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _bodyText(b.text, accent),
+                ),
+            },
+        ],
+      ),
+    );
   }
 }
 
@@ -394,7 +472,7 @@ class _Gallery extends StatelessWidget {
                   ),
                   if (g.caption != null && g.caption!.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    Text(plainFromMarkdown(g.caption!),
+                    Text(plainNote(g.caption!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppFont.style(
@@ -463,7 +541,7 @@ class _NetworkPicture extends StatelessWidget {
         fit: fit,
         width: double.infinity,
         height: double.infinity,
-        fadeInDuration: const Duration(milliseconds: 320),
+        fadeInDuration: Motion.resolve(context, Motion.emphasized),
         placeholder: (_, __) => Container(color: Colors.white.withValues(alpha: 0.05)),
         errorWidget: (_, __, ___) => const SizedBox.shrink(),
       ),
