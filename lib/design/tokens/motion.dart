@@ -58,6 +58,11 @@ abstract final class Motion {
   /// tests assert it.
   static const Duration ambientFrame = Duration(milliseconds: 25);
 
+  /// How long a page is left alone after it arrives before shelves out of sight
+  /// are built, and the breath between two of them (see `BuildAhead`).
+  static const Duration quietStart = Duration(milliseconds: 900);
+  static const Duration quietStep = Duration(milliseconds: 90);
+
   /// A screen's one-time entrance: the whole short stagger, first item to last.
   static const Duration entrance = Duration(milliseconds: 340);
 

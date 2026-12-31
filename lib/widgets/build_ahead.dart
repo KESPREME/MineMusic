@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../design/tokens/motion.dart';
+
 /// Has a long page build its shelves before they are scrolled to, about one in
 /// each quiet moment, so that neither its first frame nor its first scroll pays
 /// for all of them.
@@ -24,8 +26,8 @@ class BuildAhead extends StatefulWidget {
 
   /// The page's entrance comes first; then a pause between two steps, for the
   /// covers of the last one to arrive in frames of their own.
-  static const settle = Duration(milliseconds: 900);
-  static const pause = Duration(milliseconds: 90);
+  static const settle = Motion.quietStart;
+  static const pause = Motion.quietStep;
 
   @override
   State<BuildAhead> createState() => _BuildAheadState();
