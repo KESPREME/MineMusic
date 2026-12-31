@@ -37,6 +37,7 @@ import '../widgets/section_view_toggle.dart';
 import '../widgets/home_layout_switch.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_sign_in_prompt.dart';
+import '../widgets/build_ahead.dart';
 import '../widgets/home_skeleton.dart';
 import '../widgets/track_list_column.dart';
 import '../widgets/themed_all_genres_screen.dart';
@@ -136,9 +137,7 @@ class _HomeScreenState extends State<HomeScreen>
           },
           child: NotificationListener<Notification>(
             onNotification: _maybeLoadMoreHome,
-            child: CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
+            child: _aheadOfScroll([
               SliverToBoxAdapter(
                   child: SizedBox(height: MediaQuery.viewPaddingOf(context).top)),
               SliverToBoxAdapter(child: _buildHeader(context)),
@@ -172,13 +171,22 @@ class _HomeScreenState extends State<HomeScreen>
                 entryController: _entry,
                 heroBuilder: _buildTopPicks,
               ),
-            ],
-            ),
+            ]),
           ),
         ),
       ),
     );
   }
+
+  /// The page as a scroll view that builds its shelves before they are reached.
+  /// [slivers] are made outside the builder: a longer reach rebuilds none.
+  Widget _aheadOfScroll(List<Widget> slivers) => BuildAhead(
+        builder: (context, reach) => CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          scrollCacheExtent: reach,
+          slivers: slivers,
+        ),
+      );
 
   /// Within a screen and a half of the end, ask for the feed's next page of
   /// shelves. Scroll and metrics notifications both count: a page that lands
@@ -1626,29 +1634,32 @@ const _LowerSections({
       at[key] = keys.length;
       keys.add(key);
     }
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, i) => _KeptSection(
-              key: keys[i],
-              gap: i == 0 ? topGap : t.HomeTokens.sectionGap,
-              child: sections[i],
+    return ShelfCount(
+      count: sections.length,
+      child: SliverMainAxisGroup(
+        slivers: [
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => _KeptSection(
+                key: keys[i],
+                gap: i == 0 ? topGap : t.HomeTokens.sectionGap,
+                child: sections[i],
+              ),
+              childCount: sections.length,
+              findChildIndexCallback: (key) => at[key],
             ),
-            childCount: sections.length,
-            findChildIndexCallback: (key) => at[key],
           ),
-        ),
-        // A sliver of its own, so the page's length counts it before it is
-        // reached; and a Builder, so it alone follows the bottom inset (see
-        // [_homeBottomInset]).
-        SliverToBoxAdapter(
-          child: Builder(
-            builder: (context) =>
-                SizedBox(height: _homeBottomInset(context) - 88 + 28),
+          // A sliver of its own, so the page's length counts it before it is
+          // reached; and a Builder, so it alone follows the bottom inset (see
+          // [_homeBottomInset]).
+          SliverToBoxAdapter(
+            child: Builder(
+              builder: (context) =>
+                  SizedBox(height: _homeBottomInset(context) - 88 + 28),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1683,30 +1694,20 @@ const _LowerSections({
 
 /// One section and the space above it. Once built it stays, so a rail scrolled
 /// sideways is still there after the page is scrolled away and back.
-class _KeptSection extends StatefulWidget {
+class _KeptSection extends StatelessWidget {
   const _KeptSection({super.key, required this.gap, required this.child});
 
   final double gap;
   final Widget child;
 
   @override
-  State<_KeptSection> createState() => _KeptSectionState();
-}
-
-class _KeptSectionState extends State<_KeptSection>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return Padding(
-      padding: EdgeInsets.only(top: widget.gap),
-      // The width a column gives its children: as much as they ask for.
-      child: Align(alignment: AlignmentDirectional.topStart, child: widget.child),
-    );
-  }
+  Widget build(BuildContext context) => KeptShelf(
+        child: Padding(
+          padding: EdgeInsets.only(top: gap),
+          // The width a column gives its children: as much as they ask for.
+          child: Align(alignment: AlignmentDirectional.topStart, child: child),
+        ),
+      );
 }
 
 class _JumpBackInSection extends StatelessWidget {

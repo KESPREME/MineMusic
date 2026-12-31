@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../../widgets/build_ahead.dart';
 import '../components/m3_app_bar.dart';
 import '../components/m3_buttons.dart';
 import '../components/m3_pull_refresh.dart';
@@ -23,6 +25,7 @@ class M3Page extends StatelessWidget {
     this.controller,
     this.onRefresh,
     this.fadeUnderMini = false,
+    this.buildAhead = false,
   });
 
   final String title;
@@ -39,23 +42,33 @@ class M3Page extends StatelessWidget {
   /// system's buttons.
   final bool fadeUnderMini;
 
+  /// The page is long, of [KeptShelf]s in a [ShelfCount]: they are built before
+  /// they are scrolled to.
+  final bool buildAhead;
+
   @override
   Widget build(BuildContext context) {
-    final list = CustomScrollView(
-      controller: controller,
-      // A short page can still be pulled.
-      physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        M3AppBar(
-          title: title,
-          subtitle: subtitle,
-          leading: leading,
-          actions: actions,
-        ),
-        ...slivers,
-        const M3PageEnd(),
-      ],
-    );
+    final all = [
+      M3AppBar(
+        title: title,
+        subtitle: subtitle,
+        leading: leading,
+        actions: actions,
+      ),
+      ...slivers,
+      const M3PageEnd(),
+    ];
+    Widget scroll([ScrollCacheExtent? reach]) => CustomScrollView(
+          controller: controller,
+          // A short page can still be pulled.
+          physics:
+              onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
+          scrollCacheExtent: reach,
+          slivers: all,
+        );
+    final list = buildAhead
+        ? BuildAhead(builder: (context, reach) => scroll(reach))
+        : scroll();
     return M3ClearOfMini(
       child: Scaffold(
         backgroundColor: Theme.of(context).colorScheme.surface,
