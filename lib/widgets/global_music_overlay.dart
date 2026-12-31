@@ -766,7 +766,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
   bool _watching = false;
 
   /// A panel held or parked part way gets no ticks, yet an end can change under
-  /// it: a new song's words, a rotation. After each frame that has one, the ends
+  /// it: a new song's words or cover, a rotation. After each frame that has one, the ends
   /// are read again, and the slide is drawn once more if they moved.
   void _watchEnds() {
     if (_watching || _panelController.isAnimating) return;
@@ -797,6 +797,7 @@ class _GlobalMusicOverlayState extends State<GlobalMusicOverlay>
     return dockNear(a.pill, b.pill) &&
         dockNear(a.mini, b.mini) &&
         dockNear(a.open, b.open) &&
+        identical(a.sleeve, b.sleeve) &&
         same(a.playerWords, b.playerWords) &&
         same(a.miniWords, b.miniWords) &&
         same(a.miniControls, b.miniControls);

@@ -1106,6 +1106,8 @@ ReadSignature _heroRead(MusicProvider p) => ReadSignature([
       List.of(p.trendingTracks),
       p.homeFeed,
       p.quickPicksGeneration,
+      // A song of the listener's own is not filtered.
+      p.likedSongs.length,
     ]);
 
 /// Everything [_LowerSections] reads, each as a copy so a list or set changed in
@@ -1123,6 +1125,7 @@ ReadSignature _lowerRead(MusicProvider p) => ReadSignature([
       p.isLoadingMoreHome,
       p.currentTrack?.id,
       p.homeFeed == null && p.isPlaying,
+      p.likedSongs.length,
     ]);
 
 /// Data-driven lower-Home renderer. Observes only [homeContentVersion], so

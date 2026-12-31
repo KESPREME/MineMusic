@@ -59,6 +59,7 @@ import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/explore/music_quality_filter.dart';
+import '../presentation/home/home_presentation.dart' show homeItemToTrack;
 import '../services/home/home_diagnostics.dart';
 import '../services/home/home_models.dart';
 import '../services/home/ytm_home_source.dart';
@@ -7539,17 +7540,8 @@ for (final track in releases)
       if (feed != null) {
         discoveryTracks = feed.sections
             .expand((s) => s.items)
-            .where((i) => i.videoId != null)
-            .map((i) => Track(
-                  id: i.videoId!,
-                  trackName: i.title,
-                  artistName:
-                      i.artists.isNotEmpty ? i.artists.join(', ') : i.subtitle,
-                  albumName: '',
-                  previewUrl: '',
-                  albumArt: i.artworkUrl,
-                  source: 'youtube',
-                ))
+            .map(homeItemToTrack) // with what tells an upload from a song
+            .nonNulls
             .toList();
       } else {
         discoveryTracks = await _innerTubeService.getHomeTracks(limit: 20);

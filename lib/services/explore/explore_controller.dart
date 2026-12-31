@@ -304,16 +304,20 @@ class ExploreController extends ChangeNotifier {
       var items = draw(replaced);
       if (items.isEmpty && replaced.isNotEmpty) items = draw(const {});
       _session!.appendBatch(items);
+      _isLoading = false;
+      _isRefilling = false;
       if (_session!.items.isEmpty) {
         _exhausted = true;
         _error = 'Nothing new right now';
+      } else if (_dropLoneCard('Nothing new right now')) {
+        return;
       }
-      _isLoading = false;
-      _isRefilling = false;
       notifyListeners();
-      // Autoplay page 0 for a fresh session (page-settle semantics).
+      // Autoplay page 0 for a fresh session (page-settle semantics). Not over
+      // a song the listener started while its songs were on the way.
       if (_session!.items.isNotEmpty && _session!.currentIndex < 0) {
-        await _settle(0, quietly: quietly);
+        await _settle(0,
+            quietly: quietly || (playing == null && _nowPlaying?.call() != null));
       }
       _log('EXPLORE_SESSION session=${_session!.sessionId} '
           'seed=${seed?.trackName ?? 'none'} candidates=${items.length} '
@@ -324,11 +328,7 @@ class ExploreController extends ChangeNotifier {
       if (run != _sessionRun) return;
       _isLoading = false;
       _isRefilling = false;
-      // One card that leads nowhere is not a feed.
-      if (playing != null && _session?.items.length == 1) {
-        _session = null;
-        _place?.session = null;
-      }
+      _dropLoneCard('Could not load Explore');
       _error = 'Could not load Explore';
       _log('EXPLORE_SESSION start failed: $e');
       notifyListeners();
@@ -337,6 +337,25 @@ class ExploreController extends ChangeNotifier {
 
   /// THE hot path. Called when a page settles (never mid-drag).
   Future<void> settle(int index) => _settle(index);
+
+  /// The card of the song that was playing, with nothing to follow it, is not a
+  /// feed and cannot be swiped out of: [why] is shown in its place, with a way
+  /// to try again. False when the feed is more than that.
+  bool _dropLoneCard(String why) {
+    final items = _session?.items;
+    if (items == null ||
+        items.length != 1 ||
+        items.single.reason != CandidateReason.playingNow) {
+      return false;
+    }
+    _session = null;
+    _place?.session = null;
+    _settledAt = null;
+    _exhausted = true;
+    _error = why;
+    notifyListeners();
+    return true;
+  }
 
   Future<void> _settle(int index, {bool quietly = false}) async {
     final s = _session;
@@ -432,6 +451,8 @@ class ExploreController extends ChangeNotifier {
       }
     }
     _lastRefillAttemptAt = now;
+    // A feed closed, or started anew, meanwhile leaves this one no say.
+    final run = _sessionRun;
     _isRefilling = true;
     notifyListeners();
     try {
@@ -457,7 +478,12 @@ class ExploreController extends ChangeNotifier {
       );
 
       // Refreshed meanwhile, or another account: these are not this session's.
-      if (!identical(s, _session) || s.identity != _identity()) return;
+      if (_closed ||
+          run != _sessionRun ||
+          !identical(s, _session) ||
+          s.identity != _identity()) {
+        return;
+      }
       if (items.isEmpty) {
         _emptyStreak++;
         if (_emptyStreak >= 2) {
@@ -474,7 +500,7 @@ class ExploreController extends ChangeNotifier {
           'refill=${items.length} remaining=${s.remaining.length} '
           'exhausted=$_exhausted');
     } catch (e) {
-      if (!identical(s, _session)) return;
+      if (_closed || run != _sessionRun || !identical(s, _session)) return;
       // Network hiccup: back off and don't retry in an unthrottled loop.
       _emptyStreak++;
       if (_emptyStreak >= 3) {
@@ -483,8 +509,9 @@ class ExploreController extends ChangeNotifier {
       }
       _log('EXPLORE_PREFETCH refill failed: $e');
     } finally {
-      _isRefilling = false;
+      if (run == _sessionRun) _isRefilling = false;
     }
+    if (_dropLoneCard('Nothing new right now')) return;
     notifyListeners();
   }
 

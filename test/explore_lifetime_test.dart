@@ -33,6 +33,7 @@ class _App {
   final played = <String>[];
   final feedback = <String>[];
   var fetches = 0;
+  var empty = false, fails = false;
   Completer<void>? hold;
   final place = ExplorePlace();
   final memory = ExploreMemory(enabled: false);
@@ -49,7 +50,9 @@ class _App {
         fetchSources: (anchor) async {
           fetches++;
           await hold?.future;
-          return ExploreSources(account: [..._pool, if (playing != null) playing!]);
+          if (fails) throw StateError('offline');
+          return ExploreSources(
+              account: [if (!empty) ..._pool, if (playing != null) playing!]);
         },
         play: (track, upcoming) async {
           played.add(track.id);
@@ -100,6 +103,58 @@ void main() {
       expect(app.fetches, 1);
       expect(app.played, isEmpty);
       expect(feed.leadsPlayback, isFalse);
+    });
+
+    for (final fails in [false, true]) {
+      test(
+          'with ${fails ? 'an error' : 'no picks'} there is a retry, not one '
+          'card without a way out', () async {
+        final app = _App()
+          ..playing = _mine
+          ..empty = true
+          ..fails = fails;
+        final feed = app.feed();
+        await feed.start(seed: _mine);
+        expect(feed.session, isNull);
+        expect(feed.error, isNotNull);
+        expect(feed.isLoading, isFalse);
+        app
+          ..empty = false
+          ..fails = false;
+        await feed.refresh();
+        expect(feed.session!.items.length, greaterThan(10));
+        expect(feed.error, isNull);
+        expect(app.played, isEmpty);
+      });
+    }
+
+    test('a song started while the feed loads is not cut off', () async {
+      final app = _App()..hold = Completer();
+      final feed = app.feed();
+      final start = feed.start();
+      app.playing = _mine;
+      app.hold!.complete();
+      await start;
+      expect(feed.session!.items.length, greaterThan(10));
+      expect(app.played, isEmpty);
+    });
+
+    test('a page closed during a refill adds nothing to the feed reopened',
+        () async {
+      final app = _App()..playing = _mine;
+      final closed = app.feed();
+      await closed.start(seed: _mine);
+      app.hold = Completer();
+      // Near the end, more are asked for.
+      final refill = closed.settle(closed.session!.items.length - 2);
+      await pumpEventQueue();
+      closed.close();
+      final again = app.feed();
+      final before = again.session!.items.length;
+      app.hold!.complete();
+      await refill;
+      expect(app.fetches, 2);
+      expect(again.session!.items.length, before);
     });
 
     test('a page closed before the picks came gets them the next time',

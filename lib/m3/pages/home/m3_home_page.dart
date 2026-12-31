@@ -59,6 +59,8 @@ ReadSignature _read(MusicProvider p) => ReadSignature([
       p.isOfflineMode,
       p.quickPicksGeneration,
       p.currentTrack?.id,
+      // A song of the listener's own is not filtered.
+      p.likedSongs.length,
     ]);
 
 class _M3HomePageState extends State<M3HomePage> {

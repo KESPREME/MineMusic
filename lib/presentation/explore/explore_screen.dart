@@ -85,7 +85,10 @@ ExploreController bootstrapExploreController(BuildContext context,
     memory: ExploreMemory.instance,
     // A feed asked to start from a song is not come back to.
     place: seed == null ? _place : null,
-    nowPlaying: () => provider.isPlaying ? provider.currentTrack : null,
+    // A song on its way counts, or opening the feed would cut it off.
+    nowPlaying: () => provider.isPlaying || provider.isLoadingTrack
+        ? provider.currentTrack
+        : null,
     identity: () => AuthService().identityKey,
     identityChanges: AuthService(),
     fetchSources: (anchor) async {
@@ -452,6 +455,11 @@ class _ExploreScreenState extends State<ExploreScreen>
       (p) => active != null ? p.isSongLiked(active.track.id) : false,
     );
     final provider = context.read<MusicProvider>();
+    // The card's own song, not whatever is playing: a feed renewed quietly
+    // rests on one that is not. From the landing until the player has it, too.
+    bool isPlaying(ExploreItem item) => currentPlayingTrackId == item.track.id
+        ? isAudioPlaying
+        : active?.id == item.id && controller.startingId == item.track.id;
 
     // Songs that came after the feed opened: the next covers are among them.
     if (items.length != _seen) {
@@ -501,7 +509,8 @@ class _ExploreScreenState extends State<ExploreScreen>
         children: [
           // 1. Full-Screen Vertical Discovery Feed (matches video)
           Positioned.fill(
-            child: controller.isLoading || controller.session == null
+            child: controller.isLoading ||
+                    (controller.session == null && controller.error == null)
                 ? const _ExploreSkeleton()
                 : items.isEmpty
                     ? _EmptyState(controller: controller)
@@ -510,7 +519,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                         controller,
                         items,
                         currentPlayingTrackId,
-                        isAudioPlaying,
+                        isPlaying,
                       ),
           ),
 
@@ -526,7 +535,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                 child: Center(
                   child: ExploreTopPill(
                     track: active?.track,
-                    isPlaying: isAudioPlaying,
+                    isPlaying: active != null && isPlaying(active),
                     isLiked: activeLiked,
                     accent: _palette.accent,
                     onTogglePlay: () {
@@ -597,7 +606,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     ExploreController controller,
     List<ExploreItem> items,
     String? currentPlayingTrackId,
-    bool isAudioPlaying,
+    bool Function(ExploreItem item) isPlaying,
   ) {
     return LayoutBuilder(builder: (context, constraints) {
       _viewportH = constraints.maxHeight;
@@ -660,7 +669,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               item: item,
               palette: _palette,
               isCurrentTrack: isCurrent,
-              isPlaying: isAudioPlaying,
+              isPlaying: isPlaying(item),
               isLiked: isItemLiked,
               embedded: widget.embedded,
               isActive: isVisuallyActive,
