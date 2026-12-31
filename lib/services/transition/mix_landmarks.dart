@@ -111,6 +111,17 @@ class MixLandmarks {
     return contentEnd;
   }
 
+  /// The share of [fromMs, toMs) the vocal curve covers, 0 when not measured.
+  static double vocalCovered(TrackAnalysis a, int fromMs, int toMs) {
+    var covered = 0, all = 0;
+    for (var t = fromMs; t < toMs; t += 1000) {
+      final s = (t - a.vocalFromMs) ~/ 1000;
+      all++;
+      if (t >= a.vocalFromMs && s < a.vocal.length) covered++;
+    }
+    return all == 0 ? 0 : covered / all;
+  }
+
   /// The share of the curve's seconds in [fromMs, toMs) that are vocal, 0 when not measured.
   static double vocalShare(TrackAnalysis a, int fromMs, int toMs) {
     var sung = 0, all = 0;

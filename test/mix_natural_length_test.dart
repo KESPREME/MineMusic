@@ -49,10 +49,10 @@ void main() {
 
   group('the plan', () {
     TrackAnalysis inc(int voice) =>
-        fixtureAnalysis('b', bpm: 120, confidence: 0.9, vocal: _voiceFrom(voice));
+        fixtureAnalysis('b', bpm: 120, confidence: 0.9, vocal: _voiceFrom(voice), key: '8A');
 
     test('a long intro into a long outro mixes for longer than a song that sings at once', () {
-      final out = outgoingSong(mixOutMs: 164000);
+      final out = outgoingSong(mixOutMs: 164000, key: '8A');
       final long = _overlap(_plan(out, inc(32)));
       final short = _overlap(_plan(out, inc(8)));
       expect(long, greaterThanOrEqualTo(24000));

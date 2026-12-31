@@ -200,8 +200,8 @@ void main() {
       // A grid trusted only to 0.4: the filter blend, 8 bars of 120 BPM = 16 s from the cue's
       // bar line (it was 6 s before AM5-B, an 8 s X before AM4-B).
       final r = fixtureRequest(
-        outgoing: outgoingSong(confidence: 0.4, mixOutMs: _mixOut),
-        incoming: incomingSong(confidence: 0.4),
+        outgoing: outgoingSong(confidence: 0.4, mixOutMs: _mixOut, lufs: -14),
+        incoming: incomingSong(confidence: 0.4, lufs: -14),
       );
       // v4: bar 84 as above; mix= includes the echo tail, 8 beats of the incoming 126 BPM.
       expect(_summary(MixPlanner.plan(r)),

@@ -155,7 +155,7 @@ void main() {
   group('F and X share the placement', () {
     test('F at 110 BPM, Balanced: 8 bars = 17.5 s, on a bar line', () {
       final p = _plan(fixtureRequest(
-          outgoing: outgoingSong(bpm: 110, confidence: 0.4), incoming: incomingSong(bpm: 110)));
+          outgoing: outgoingSong(bpm: 110, confidence: 0.4, lufs: -14), incoming: incomingSong(bpm: 110, lufs: -14)));
       expect(p.type, MixType.filter);
       expect(_overlap(p), closeTo(17500, 60));
       final bar = 4 * 60000 / 110;
@@ -164,7 +164,7 @@ void main() {
 
     test('F: the sweeps stretch over the long overlap; the incoming high-pass is open by the middle', () {
       final p = _plan(fixtureRequest(
-          outgoing: outgoingSong(bpm: 110, confidence: 0.4), incoming: incomingSong(bpm: 110)));
+          outgoing: outgoingSong(bpm: 110, confidence: 0.4, lufs: -14), incoming: incomingSong(bpm: 110, lufs: -14)));
       final f = _overlap(p).toDouble();
       final out = p.outHpHz.points;
       expect([for (final q in out) q.value], [20, 20, 400, 2500]);
@@ -186,26 +186,27 @@ void main() {
       expect(_span(p), 'X take=179000 end=197000 mix=18000');
     });
 
-    test('F with no grid: the middle of the rail too (Quick 8 s, Balanced 18 s; no Long)', () {
+    test('no grid is X, the middle of the rail too (Quick 8 s, Balanced 18 s)', () {
       MixPlan f(MixLength l) => _plan(fixtureRequest(
             mixLength: l,
             outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels(-14, 170, -20)),
             incoming: incomingSong(bpm: 0, confidence: 0, lufs: -14, levelsLufs: _introLevels(-14, 20, -20)),
           ));
-      expect(f(MixLength.quick).type, MixType.filter);
+      expect(f(MixLength.quick).type, MixType.crossfade);
       expect(_overlap(f(MixLength.quick)), 8000);
       expect(_overlap(f(MixLength.balanced)), 18000);
-      expect(_overlap(f(MixLength.long)), 18000, reason: 'v4: F is never longer than Balanced');
+      expect(_overlap(f(MixLength.long)), 18000, reason: 'Long is not for songs nothing is known about');
     });
 
-    test('a grid trusted only to 0.2 places on bars; under it the start is the last audible ms minus the length', () {
+    test('a grid under 0.30 is not placed on: the start is the last audible ms minus the length', () {
       MixPlan x(double conf) => _plan(fixtureRequest(
             outgoing: outgoingSong(
                 confidence: conf, lufs: -14, levelsLufs: _levels(-14, 170, -30)),
             incoming: incomingSong(confidence: conf),
           ));
-      expect(x(0.2).takeoverMs % 2000, 0);
-      expect(_overlap(x(0.2)), 16000);
+      expect(x(0.3).takeoverMs % 2000, 0);
+      expect(_overlap(x(0.3)), 16000);
+      expect(_overlap(x(0.2)), 18000);
       expect(_overlap(x(0.1)), 18000);
       expect(x(0.1).takeoverMs, 179000);
     });

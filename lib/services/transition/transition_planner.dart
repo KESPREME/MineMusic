@@ -406,9 +406,10 @@ class TransitionPlanner {
     required bool early,
     required double rate,
     required bool requireSnap,
+    bool noGrid = false,
   }) {
     final d = request.durationMs;
-    final gridded = out.hasBeats && out.bpm > 0 && out.beatConfidence >= placeConfidence;
+    final gridded = !noGrid && out.hasBeats && out.bpm > 0 && out.beatConfidence >= placeConfidence;
     final barMs = gridded ? 240000.0 / out.bpm : 0.0;
 
     // The overlap: whole bars of the outgoing grid inside the length's rails, else the middle of them.
@@ -638,7 +639,18 @@ class MixPlanner {
 
   /// Grid confidence needed to beat-match; a bar-snapped start needs only [alignConfidence].
   static const double beatConfidence = TransitionPlanner.minBeatConfidence;
+
+  /// With a grid under this on either side the pair gets a plain mix: a short X from the end of the
+  /// music to the first sound of the next song, nothing snapped to a bar line, no echo. From here to
+  /// [beatConfidence] the filter blend is used only when music was measured on both sides.
   static const double alignConfidence = 0.3;
+  static const int weakMaxMs = 8000;
+
+  /// The most a pair asks for while either key is unknown.
+  static const int unknownKeyMaxMs = 16000;
+
+  /// How far over a length cap a whole number of bars may land.
+  static const int capSlackMs = 500;
 
   // -- Tempo ----------------------------------------------------------------------
 
@@ -781,6 +793,9 @@ class MixPlanner {
   /// How much of the second half of the overlap each side sings, for the ride.
   static const double rideOutShare = 0.6;
   static const double rideInShare = 0.3;
+
+  /// Both curves must cover this much of the window before a ride is believed.
+  static const double rideCoverage = 0.8;
 
   /// Only in keys this close on the Camelot wheel.
   static const int rideMaxKeyDistance = 1;
@@ -964,6 +979,14 @@ class MixPlanner {
   static bool _leavesEarly(PlanRequest q, TrackAnalysis out, int contentEnd) =>
       q.mixEarly && out.mixOutMs > 0 && out.mixOutMs < contentEnd - TransitionPlanner.smartMinFadeMs;
 
+  // -- How far the analysis is believed -------------------------------------------
+
+  static bool _weak(TrackAnalysis out, TrackAnalysis inc) =>
+      out.beatConfidence < alignConfidence || inc.beatConfidence < alignConfidence;
+
+  /// The incoming song's anchor, or null for a weak pair (it sits on a bar line of the grid).
+  static int? _anchor(TrackAnalysis out, TrackAnalysis inc) => _weak(out, inc) ? null : MixLandmarks.anchorMs(inc);
+
   // -- How long the songs overlap -------------------------------------------------
 
   /// A pinned [PlanRequest.mixLength] for this pair, or null: the pair decides.
@@ -1001,18 +1024,23 @@ class MixPlanner {
     final q = r.request;
     final out = q.outgoing!;
     final inc = q.incoming!;
-    final anchor = MixLandmarks.anchorMs(inc);
+    final anchor = _anchor(out, inc);
     final early = _leavesEarly(q, out, contentEnd);
     final keys = TransitionPlanner.keyDistance(out, inc);
-    final want = naturalMs(
-      outroMs: early ? contentEnd - out.mixOutMs : null,
-      introMs: anchor != null && anchor > floorCue ? anchor - floorCue : null,
-      keyClash: keys != null && keys >= TransitionPlanner.clashKeyDistance,
-    );
+    var cap = keys == null ? unknownKeyMaxMs : naturalCeilingMs;
+    if (_weak(out, inc)) cap = math.min(cap, weakMaxMs);
+    final want = math.min(
+        cap.toDouble(),
+        naturalMs(
+          outroMs: early ? contentEnd - out.mixOutMs : null,
+          introMs: anchor != null && anchor > floorCue ? anchor - floorCue : null,
+          keyClash: keys != null && keys >= TransitionPlanner.clashKeyDistance,
+        ));
+    final maxMs = math.min(naturalCeilingMs, cap + capSlackMs);
     MixPlan? best;
     var bestScore = double.negativeInfinity;
     for (final bars in naturalBars) {
-      final spec = _PlaceSpec(null, bars, naturalFloorMs, naturalCeilingMs, want.round());
+      final spec = _PlaceSpec(null, bars, naturalFloorMs, maxMs, want.round());
       final o = _place(r, type, spec, contentEnd: contentEnd, floorCue: floorCue, anchor: anchor);
       if (o == null) continue;
       final plan = _compose(r, type, o);
@@ -1062,7 +1090,7 @@ class MixPlanner {
     }
     final out = r.request.outgoing!;
     final inc = r.request.incoming!;
-    final anchor = MixLandmarks.anchorMs(inc);
+    final anchor = _anchor(out, inc);
 
     (MixPlan, _Overlap, MixLength?)? from(MixLength? start) {
       for (final spec in <_PlaceSpec>[
@@ -1114,7 +1142,9 @@ class MixPlanner {
     final incBeat = inc.bpm > 0 ? 60000.0 / inc.bpm / fold : 0.0;
     bool fits(int cue, double bMs) => cue + bMs + TransitionPlanner.incomingTailMs <= incMs;
 
-    final gridded = out.hasBeats &&
+    final weak = _weak(out, inc);
+    final gridded = !weak &&
+        out.hasBeats &&
         out.bpm > 0 &&
         out.beatConfidence >= TransitionPlanner.placeConfidence &&
         out.downbeatsMs.isNotEmpty;
@@ -1168,7 +1198,8 @@ class MixPlanner {
         cueMs: floorCue,
         early: early,
         rate: 1.0,
-        requireSnap: false);
+        requireSnap: false,
+        noGrid: weak);
     if (p == null) return null;
     final cue = _cueFor(inc, incMs, anchor, floorCue, p.overlapMs);
     if (cue == null || !fits(cue, p.overlapMs)) return null;
@@ -1247,9 +1278,11 @@ class MixPlanner {
     final out = q.outgoing!;
     final inc = q.incoming!;
     final keys = TransitionPlanner.keyDistance(out, inc);
-    if (keys == null || keys > rideMaxKeyDistance || inc.vocal.isEmpty) return false;
+    if (keys == null || keys > rideMaxKeyDistance) return false;
     final a = o.aMs.round(), b = o.bMs.round();
-    return MixLandmarks.vocalShare(out, o.startMs + a ~/ 2, o.startMs + a) >= rideOutShare &&
+    return MixLandmarks.vocalCovered(out, o.startMs + a ~/ 2, o.startMs + a) >= rideCoverage &&
+        MixLandmarks.vocalCovered(inc, o.cueMs + b ~/ 2, o.cueMs + b) >= rideCoverage &&
+        MixLandmarks.vocalShare(out, o.startMs + a ~/ 2, o.startMs + a) >= rideOutShare &&
         MixLandmarks.vocalShare(inc, o.cueMs + b ~/ 2, o.cueMs + b) < rideInShare;
   }
 
@@ -1346,7 +1379,8 @@ class MixPlanner {
     var outEcho = MixEnvelope.empty;
     final endMs = o.startMs + o.aMs.round();
     final twoBars = (8 * (o.beatA > 0 ? o.beatA : fallbackSwapWidthMs)).round();
-    if (filter || (analysed && MixLandmarks.stillPlaying(out!, endMs - twoBars, endMs))) {
+    final weak = analysed && _weak(out!, inc!);
+    if (!weak && (filter || (analysed && MixLandmarks.stillPlaying(out!, endMs - twoBars, endMs)))) {
       var e = o.beatB > 0 ? o.beatB : fallbackSwapWidthMs.toDouble();
       while (e > MixPlan.maxEchoMs || 2 * e >= d) {
         e /= 2;
@@ -1491,10 +1525,15 @@ class MixPlanner {
     final out = q.outgoing;
     final inc = q.incoming;
     if (!_analysed(q, out, inc)) return null;
-    final contentEnd = _contentEnd(q, out!);
+    if (_weak(out!, inc!)) return null;
+    // A grid not good enough to beat-match may be wrong about the tempo too: the sweeps need music
+    // that was measured, not assumed.
+    final unsure = out.beatConfidence < beatConfidence || inc.beatConfidence < beatConfidence;
+    if (unsure && !(out.hasLoudness && inc.hasLoudness)) return null;
+    final contentEnd = _contentEnd(q, out);
     if (contentEnd == null) return null;
     final end = _musicEnd(q, out, contentEnd);
-    final (enter, haveMixIn) = _enterCue(inc!);
+    final (enter, haveMixIn) = _enterCue(inc);
 
     var length = _pinned(q, out, inc, end, enter);
     if (length == MixLength.long) length = MixLength.balanced;
@@ -1531,8 +1570,14 @@ class MixPlanner {
 
     // The enter point: the incoming song's mix-in cue when the analysis has one.
     final (enter, haveMixIn) = _enterCue(inc!);
+    final weak = _weak(out, inc);
+    var length = _pinned(q, out, inc, end, enter);
+    if (weak && length == MixLength.long) length = MixLength.balanced;
 
-    return _mix(r, MixType.crossfade, length: _pinned(q, out, inc, end, enter), contentEnd: end, floorCue: _snapCue(inc, enter, haveMixIn));
+    return _mix(r, MixType.crossfade,
+        length: length,
+        contentEnd: end,
+        floorCue: weak ? enter : _snapCue(inc, enter, haveMixIn));
   }
 
   /// Where the incoming song enters: its mix-in cue when it has a usable one, else its first

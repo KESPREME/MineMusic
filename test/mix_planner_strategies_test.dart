@@ -58,10 +58,11 @@ void main() {
   });
 
   group('F: the filter blend', () {
+    // A grid between 0.30 and 0.55 is F only with music measured on both sides.
     MixPlan lowConf({MixLength length = MixLength.balanced, double conf = 0.5}) => _plan(fixtureRequest(
         mixLength: length,
-        outgoing: outgoingSong(confidence: conf),
-        incoming: incomingSong()));
+        outgoing: outgoingSong(confidence: conf, lufs: -14),
+        incoming: incomingSong(lufs: -14)));
 
     test('a grid under 0.55 is F: 8 bars of the outgoing grid (16 s at 120 BPM), on its bar line', () {
       final p = lowConf();
@@ -104,10 +105,10 @@ void main() {
       }
     });
 
-    test('no grid at all: 18 s (the middle of the Balanced rails)', () {
+    test('no grid at all: X, 18 s (the middle of the Balanced rails)', () {
       final p = _plan(fixtureRequest(
           outgoing: outgoingSong(bpm: 0, confidence: 0), incoming: incomingSong(bpm: 0, confidence: 0)));
-      expect(p.type, MixType.filter);
+      expect(p.type, MixType.crossfade);
       expect(p.outEndMs! - p.takeoverMs, 18000);
       expect(p.takeoverMs, 179000, reason: 'no bar line to snap to');
     });
@@ -118,39 +119,41 @@ void main() {
       // (nothing measured here): Balanced.
       MixPlan at100(MixLength l) => _plan(fixtureRequest(
           mixLength: l,
-          outgoing: outgoingSong(bpm: 100, confidence: 0.4),
-          incoming: incomingSong(bpm: 100)));
+          outgoing: outgoingSong(bpm: 100, confidence: 0.4, lufs: -14),
+          incoming: incomingSong(bpm: 100, lufs: -14)));
       expect(len(at100(MixLength.balanced)), 19200);
       expect(len(at100(MixLength.quick)), 9600);
       expect(len(at100(MixLength.long)), 19200);
       // 90 BPM: 4 bars = 10.7 s is over Quick's 10 s rail: today's adaptive length, 3 bars = 8 s.
       expect(len(_plan(fixtureRequest(
           mixLength: MixLength.quick,
-          outgoing: outgoingSong(bpm: 90, confidence: 0.4),
-          incoming: incomingSong(bpm: 90)))), 8000);
+          outgoing: outgoingSong(bpm: 90, confidence: 0.4, lufs: -14),
+          incoming: incomingSong(bpm: 90, lufs: -14)))), 8000);
       // 60 BPM: bars of 4 s: Balanced (32 s) and Quick (16 s) are over their rails: 2 bars = 8 s.
       final slow = _plan(fixtureRequest(
-          outgoing: outgoingSong(bpm: 60, confidence: 0.4),
-          incoming: incomingSong(bpm: 60)));
+          outgoing: outgoingSong(bpm: 60, confidence: 0.4, lufs: -14),
+          incoming: incomingSong(bpm: 60, lufs: -14)));
       expect(len(slow), 8000);
       // 200 BPM: 8 bars = 9.6 s is under Balanced's 12 s floor, but F is never over 8 bars (v4).
       final fast = _plan(fixtureRequest(
-          outgoing: outgoingSong(bpm: 200, confidence: 0.4), incoming: incomingSong(bpm: 200)));
+          outgoing: outgoingSong(bpm: 200, confidence: 0.4, lufs: -14), incoming: incomingSong(bpm: 200, lufs: -14)));
       expect(len(fast), 9600);
     });
 
-    test('a grid from 0.2 counts the bars and puts both edges on it; under 0.2 it is the rails\' middle', () {
-      final p = lowConf(conf: 0.25);
+    test('a grid under 0.30 is not snapped to: X, the middle of the rails, from the end of the music', () {
+      final p = lowConf(conf: 0.3);
       expect(p.outEndMs! - p.takeoverMs, 16000);
       expect(p.takeoverMs, 176000);
-      final blind = lowConf(conf: 0.15);
+      final blind = lowConf(conf: 0.25);
+      expect(blind.type, MixType.crossfade);
       expect(blind.outEndMs! - blind.takeoverMs, 18000);
       expect(blind.takeoverMs, 179000, reason: 'no bar line to snap to');
     });
 
     test('with a mix-out cue it leaves at the phrase next to it, on the bar line', () {
       final p = _plan(fixtureRequest(
-          outgoing: outgoingSong(confidence: 0.4, mixOutMs: 170000), incoming: incomingSong(confidence: 0.4)));
+          outgoing: outgoingSong(confidence: 0.4, mixOutMs: 170000, lufs: -14),
+          incoming: incomingSong(confidence: 0.4, lufs: -14)));
       expect(p.type, MixType.filter);
       expect(p.takeoverMs, 168000, reason: 'v4: bar 84, a 4-bar phrase within a bar of the cue');
     });
@@ -159,26 +162,26 @@ void main() {
       final r = fixtureRequest(
         outgoing: outgoingSong(
             confidence: 0.4, lufs: -14, levelsLufs: _levels(-14, 170, LoudnessProfile.silent)),
-        incoming: incomingSong(confidence: 0.4),
+        incoming: incomingSong(confidence: 0.4, lufs: -14),
       );
       expect(_plan(r).type, MixType.filter);
       expect(_plan(r).outEndMs, lessThanOrEqualTo(170000));
     });
 
-    test('no grid: a faded end (15 to 20 dB under the song) is X, 6 dB under is still music, 21 dB is cut off', () {
+    test('no grid: X whatever the end holds; 21 dB under is still cut off', () {
       MixPlanRequest at(double tail) => fixtureRequest(
             outgoing: outgoingSong(bpm: 0, confidence: 0, lufs: -14, levelsLufs: _levels(-14, 170, tail)),
             incoming: incomingSong(bpm: 0, confidence: 0),
           );
       expect(_plan(at(-30)).type, MixType.crossfade);
-      expect(_plan(at(-20)).type, MixType.filter);
+      expect(_plan(at(-20)).type, MixType.crossfade);
       expect(_plan(at(-35)).outEndMs, lessThanOrEqualTo(170000));
     });
 
     test('v4: with a grid the exit moves in front of a faded end, so there is music to filter', () {
       final p = _plan(fixtureRequest(
         outgoing: outgoingSong(confidence: 0.4, lufs: -14, levelsLufs: _levels(-14, 170, -30)),
-        incoming: incomingSong(confidence: 0.4),
+        incoming: incomingSong(confidence: 0.4, lufs: -14),
       ));
       expect(p.type, MixType.filter);
       expect(p.outEndMs, lessThanOrEqualTo(178000));
@@ -204,7 +207,7 @@ void main() {
     });
 
     test('the legacy engine runs an F as an X: same start, end and cue, no tempo change', () {
-      final r = fixtureRequest(outgoing: outgoingSong(confidence: 0.5), incoming: incomingSong());
+      final r = fixtureRequest(outgoing: outgoingSong(confidence: 0.5, lufs: -14), incoming: incomingSong(lufs: -14));
       final mix = _plan(r);
       final legacy = TransitionPlanner.plan(r.request);
       final placed = MixPlanner.fromMix(mix, legacy);
@@ -259,8 +262,8 @@ void main() {
       // The outgoing voice ends at 184 s; the overlap is 176-192 s.
       final out = [for (var s = 0; s < 200; s++) s < 184 ? 80 : 0];
       final p = _plan(fixtureRequest(
-          outgoing: outgoingSong(confidence: 0.5, vocal: out),
-          incoming: incomingSong(vocal: sung)));
+          outgoing: outgoingSong(confidence: 0.5, vocal: out, lufs: -14),
+          incoming: incomingSong(vocal: sung, lufs: -14)));
       expect(p.type, MixType.filter);
       expect(p.takeoverMs, 176000);
       expect(p.inHpHz.points.map((e) => (e.tMs, e.value, e.curve)).toList(), <(double, double, MixCurve)>[
@@ -273,7 +276,7 @@ void main() {
 
     test('F: only one voice -> the normal opening by the middle', () {
       final p = _plan(fixtureRequest(
-          outgoing: outgoingSong(confidence: 0.5, vocal: sung), incoming: incomingSong()));
+          outgoing: outgoingSong(confidence: 0.5, vocal: sung, lufs: -14), incoming: incomingSong(lufs: -14)));
       expect(p.inHpHz.points.map((e) => (e.tMs, e.value)).toList(), [(0.0, 800.0), (8000.0, 20.0)]);
     });
 

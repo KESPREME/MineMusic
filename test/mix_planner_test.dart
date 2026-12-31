@@ -62,14 +62,12 @@ void main() {
         'X take=189750 cue=0 outEnd=199750 mix=10000 swap=4500.0 rate=1.0 glide=- level=0.0 handoff=5000'
       ),
       (
-        // v4: F always has an echo tail, 8 beats of 500 ms (no tempo known) after the overlap.
-        // Changed by AM5-B (was F, 8 s): no grid is the middle of the Balanced rails, 18 s, ending
-        // at the last audible ms: 197000 - 18000 = 179000, incoming at its first sound.
-        'no beats: F, 18 s, incoming at its first sound',
+        // No grid is a confidence of 0: a plain X with no echo, never F.
+        'no beats: X, 18 s, incoming at its first sound',
         fixtureRequest(
             outgoing: outgoingSong(bpm: 0, confidence: 0),
             incoming: incomingSong(bpm: 0, confidence: 0)),
-        'F take=179000 cue=1200 outEnd=197000 mix=22000 swap=8500.0 rate=1.0 glide=- level=0.0 handoff=9000'
+        'X take=179000 cue=1200 outEnd=197000 mix=18000 swap=8500.0 rate=1.0 glide=- level=0.0 handoff=9000'
       ),
       (
         // v4: 32 beats at the mean tempo are 2 * 16000 * 476.19 / 976.19 = 15610 ms; beat 16 (the
@@ -123,12 +121,12 @@ void main() {
       // v4: F's echo tail is 8 beats of the incoming 126 BPM = 3.81 s after the 16 s overlap.
       (
         'outgoing grid confidence 0.5: never beat-matched, F instead',
-        fixtureRequest(outgoing: outgoingSong(confidence: 0.5), incoming: incomingSong()),
+        fixtureRequest(outgoing: outgoingSong(confidence: 0.5, lufs: -14), incoming: incomingSong(lufs: -14)),
         'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7500.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
         'incoming grid confidence 0.54: never beat-matched, F instead',
-        fixtureRequest(outgoing: outgoingSong(), incoming: incomingSong(confidence: 0.54)),
+        fixtureRequest(outgoing: outgoingSong(lufs: -14), incoming: incomingSong(confidence: 0.54, lufs: -14)),
         'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7500.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
@@ -166,7 +164,8 @@ void main() {
       (
         'F starts on a bar line when the grid is only half trusted (0.4)',
         fixtureRequest(
-            outgoing: outgoingSong(confidence: 0.4), incoming: incomingSong(confidence: 0.4)),
+            outgoing: outgoingSong(confidence: 0.4, lufs: -14),
+            incoming: incomingSong(confidence: 0.4, lufs: -14)),
         'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7500.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
