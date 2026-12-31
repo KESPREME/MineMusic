@@ -630,8 +630,22 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     }
   }
 
-  IndexedAudioSource? get _currentItem {
+  /// The song being put in front of the current one, until the player has moved
+  /// its index past it. Its list has the song at once, its index follows with
+  /// the platform's answer: read together meanwhile, they name the song in front.
+  AudioSource? _putInFront;
+
+  /// The player's place in its window (see [_putInFront]).
+  int? get _index {
     final i = _audioPlayer.currentIndex;
+    final front = _putInFront;
+    if (i == null || front == null) return i;
+    final seq = _audioPlayer.sequence;
+    return i >= 0 && i < seq.length && identical(seq[i], front) ? i + 1 : i;
+  }
+
+  IndexedAudioSource? get _currentItem {
+    final i = _index;
     final seq = _audioPlayer.sequence;
     return i == null || i < 0 || i >= seq.length ? null : seq[i];
   }
@@ -705,7 +719,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     beforeTransport?.call();
     final clip = _nativeClip;
     _nativeClip = null; // the original goes back in with the rest
-    final index = _audioPlayer.currentIndex ?? -1;
+    final index = _index ?? -1;
     final sources = <AudioSource>[
       for (final s in _audioPlayer.sequence)
         clip != null && identical(s, clip.clipped) ? clip.original : s,
@@ -768,6 +782,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
       if (index == null || index < 0 || index >= seq.length) {
         _windowIndexController.add(null);
         return;
+      }
+      if (_putInFront case final front?) {
+        if (identical(seq[index], front)) return; // the same song as before
+        if (seq.any((s) => identical(s, front))) _putInFront = null;
       }
       final tag = seq[index].tag;
       _windowIndexController.add(tag is MediaItem ? tag.id : null);
@@ -1142,6 +1160,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     await _audioPlayer.setVolume(_userVolume);
 
     _windowTracks = List<String?>.filled(sources.length, null, growable: true);
+    _putInFront = null;
     _markPlayRequested();
 
     if (kDebugMode) {
@@ -1215,11 +1234,13 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   Future<void> insertWindowAt(int index, AudioSource source) async {
     final at = index.clamp(0, _windowTracks.length);
     _windowTracks.insert(at, null);
+    if (at <= (_index ?? -1)) _putInFront = source;
     try {
       await _audioPlayer.insertAudioSource(at, source);
       _publishQueue();
     } catch (e) {
       _windowTracks.removeAt(at);
+      if (identical(_putInFront, source)) _putInFront = null;
       rethrow;
     }
   }
@@ -1235,7 +1256,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// The windowed track after the current one, or null if the window ends here.
   String? get nextWindowTrackId {
     final seq = _audioPlayer.sequence;
-    final i = _audioPlayer.currentIndex;
+    final i = _index;
     if (i == null || i + 1 >= seq.length) return null;
     final tag = seq[i + 1].tag;
     return tag is MediaItem ? tag.id : null;
@@ -1248,7 +1269,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   ///
   /// Read to tell "the sequence ended" from "ExoPlayer is halfway through
   /// stepping to the next item", which look identical from the outside.
-  int get windowIndex => _audioPlayer.currentIndex ?? -1;
+  int get windowIndex => _index ?? -1;
 
   Future<void> seekToNextInWindow() {
     beforeTransport?.call();
@@ -1677,7 +1698,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
           : (playing ? ProcessingState.buffering : ProcessingState.ready),
       position: held ?? (_nativeMix ? p.position + _clipOffsetOf(p) : p.position),
       buffered: _nativeMix ? p.bufferedPosition + _clipOffsetOf(p) : p.bufferedPosition,      speed: p.speed,
-      queueIndex: p.currentIndex,
+      queueIndex: _index,
     );
   }
 
@@ -1685,7 +1706,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     final handler = MineAudioHandler.shared;
     if (handler == null || _coming != null) return;
     final p = _audioPlayer;
-    final i = p.currentIndex;
+    final i = _index;
     final seq = p.sequence;
     if (i == null || i < 0 || i >= seq.length) {
       handler.publishMedia(null);
@@ -1735,7 +1756,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
   /// The tag id of the session deck's current item, or null.
   String? get currentWindowId {
-    final i = _audioPlayer.currentIndex;
+    final i = _index;
     final seq = _audioPlayer.sequence;
     if (i == null || i < 0 || i >= seq.length) return null;
     final tag = seq[i].tag;

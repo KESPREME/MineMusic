@@ -641,7 +641,7 @@ class _Landing extends PageScrollPhysics {
     final extent = position.viewportDimension;
     final moved = extent <= 0 ? 0.0 : position.pixels / extent - settled();
     if (velocity.abs() > tolerance.velocity ||
-        moved.abs() < _turn ||
+        moved.abs() < _turn - 1e-6 || // (a quotient is not exact)
         moved.abs() >= 0.5 ||
         position.outOfRange) {
       return super.createBallisticSimulation(position, velocity);
