@@ -15,6 +15,7 @@ Track _t(String id) => Track(
       albumName: 'Album $id',
       previewUrl: '',
       source: 'youtube',
+      albumArt: 'https://img/$id.jpg',
     );
 
 ExploreItem _item(String id) => ExploreItem(

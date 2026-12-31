@@ -418,6 +418,27 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    // Why this song is here, when there is something to say.
+                    if (widget.item.reasonText case final reason?) ...[
+                      const SizedBox(height: 4),
+                      BakedShadowText(
+                        reason,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withValues(alpha: 0.64),
+                          shadows: const [
+                            Shadow(
+                              color: Color.fromRGBO(0, 0, 0, 0.55),
+                              blurRadius: 8,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ],
                 ),
               ),

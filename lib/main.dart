@@ -49,6 +49,7 @@ import 'services/equalizer_service.dart'; // Equalizer
 import 'services/image_cache_repair.dart';
 import 'presentation/explore/explore_screen.dart';
 import 'services/explore/explore_controller.dart';
+import 'services/explore/explore_memory.dart';
 import 'widgets/themed_nav_bar.dart';
 import 'widgets/themed_home_screen.dart';
 import 'widgets/themed_search_screen.dart';
@@ -191,6 +192,7 @@ void main() async {
   // preload is a couple of small reads; the heavy part (the queue) is read
   // later, by the provider, off the critical path.
   SessionStore.instance.enable();
+  ExploreMemory.instance.enable();
   await Future.wait<void>([
     shaders,
     mediaSession,

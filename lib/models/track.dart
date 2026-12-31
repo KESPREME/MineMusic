@@ -15,6 +15,13 @@ class Track {
   final String? genre; // Mood/genre tag when the source gave evidence
   final bool isExplicit; // BitChord explicit badge [E]
 
+  /// InnerTube's `musicVideoType` (release audio, official video, user
+  /// upload, ...), when the answer the track came from named one.
+  final String? videoType;
+
+  /// Whether the credit links an artist's channel (true) or a user's (false).
+  final bool? artistChannel;
+
   Track({
     required this.id,
     required this.trackName,
@@ -29,6 +36,8 @@ class Track {
     int? durationMs,
     this.genre,
     this.isExplicit = false,
+    this.videoType,
+    this.artistChannel,
   })  : albumArtUrl = albumArtUrl ?? albumArt ?? '',
         _durationMs = durationMs;
 
@@ -73,6 +82,8 @@ class Track {
           : null, // Added
       genre: json['genre'] as String?,
       isExplicit: json['isExplicit'] as bool? ?? false,
+      videoType: json['videoType'] as String?,
+      artistChannel: json['artistChannel'] as bool?,
     );
   }
 
@@ -89,6 +100,8 @@ class Track {
       'duration': duration?.inMilliseconds, // Added
       'genre': genre,
       'isExplicit': isExplicit,
+      if (videoType != null) 'videoType': videoType,
+      if (artistChannel != null) 'artistChannel': artistChannel,
     };
   }
 
@@ -106,6 +119,8 @@ class Track {
     int? durationMs,
     String? genre,
     bool? isExplicit,
+    String? videoType,
+    bool? artistChannel,
   }) {
     return Track(
       id: id ?? this.id,
@@ -120,6 +135,8 @@ class Track {
       durationMs: durationMs ?? _durationMs,
       genre: genre ?? this.genre,
       isExplicit: isExplicit ?? this.isExplicit,
+      videoType: videoType ?? this.videoType,
+      artistChannel: artistChannel ?? this.artistChannel,
     );
   }
 

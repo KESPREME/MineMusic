@@ -8,6 +8,8 @@ import 'package:music_streaming_app/services/explore/explore_session.dart';
 import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/services/recommendation/taste_profile.dart';
 
+import 'support/no_chance.dart';
+
 Track _t(String id, {String artist = 'A'}) => Track(
       id: id,
       trackName: 'T $id',
@@ -15,6 +17,7 @@ Track _t(String id, {String artist = 'A'}) => Track(
       albumName: '',
       previewUrl: '',
       source: 'youtube',
+      albumArt: 'https://img/$id.jpg',
     );
 
 ExploreItem _item(Track t) => ExploreItem(
@@ -46,7 +49,7 @@ class Harness {
   ExploreController build({ExploreSession? existing, bool autoplay = true}) {
     var call = 0;
     return ExploreController(
-      engine: ExploreEngine(),
+      engine: ExploreEngine(random: NoChance()),
       fetchSources: (anchor) async {
         fetchCount++;
         if (delay != null) await Future.delayed(delay!);
@@ -91,7 +94,7 @@ void main() {
       final asked = <Completer<ExploreSources>>[];
       final played = <String>[];
       final c = ExploreController(
-        engine: ExploreEngine(),
+        engine: ExploreEngine(random: NoChance()),
         fetchSources: (anchor) {
           if (asked.length == 2) return Future.value(const ExploreSources());
           asked.add(Completer());
@@ -118,7 +121,7 @@ void main() {
       final answer = Completer<ExploreSources>();
       final played = <String>[];
       final c = ExploreController(
-        engine: ExploreEngine(),
+        engine: ExploreEngine(random: NoChance()),
         fetchSources: (anchor) => answer.future,
         play: (track, upcoming) async => played.add(track.id),
         profileProvider: () => TasteProfile.build(events: const []),
@@ -158,7 +161,7 @@ void main() {
 
     test('superseded settle failure does not set error or disrupt state', () async {
       final controller = ExploreController(
-        engine: ExploreEngine(),
+        engine: ExploreEngine(random: NoChance()),
         fetchSources: (anchor) async => ExploreSources(regionalChart: [
           _t('tra11111111'),
           _t('trb11111111'),
