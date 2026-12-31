@@ -36,6 +36,7 @@ import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/baked_shadow.dart';
+import '../services/downloads/download_manager.dart';
 
 const String kLikedContextId = 'liked_songs';
 const String kLikedSortPref = 'liked_sort_v1';
@@ -267,6 +268,8 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
     final currentId = context.select<MusicProvider, String?>((p) => p.currentTrack?.id);
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
     final ourContext = context.select<MusicProvider, bool>((p) => p.currentPlaylistId == kLikedContextId);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final provider = context.read<MusicProvider>();
     bool downloaded(String id) => provider.isTrackDownloadedSync(id);
 

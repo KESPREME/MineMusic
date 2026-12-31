@@ -16,9 +16,12 @@ library;
 /// cache key gained that identity as a discriminator. Parser is deliberately
 /// unchanged at v6 - no parsing rule moved - so bumping it would invalidate
 /// good caches for a version that describes identical behaviour.
-const int kHomeFeedSchemaVersion = 5;
-const int kHomeParserVersion = 6;
-const int kHomeRequestContextVersion = 3;
+///
+/// schema v6, parser v7, ctx v4: a song carries its video kind and whether an
+/// artist's page is credited, which a snapshot from before cannot say.
+const int kHomeFeedSchemaVersion = 6;
+const int kHomeParserVersion = 7;
+const int kHomeRequestContextVersion = 4;
 
 enum HomeContentType { song, video, album, artist, playlist, unknown }
 

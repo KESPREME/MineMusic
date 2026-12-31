@@ -31,7 +31,9 @@
 // property of a widget tree.
 
 import '../../models/track.dart';
+import '../../services/explore/music_quality_filter.dart';
 import '../../services/home/home_models.dart';
+import 'home_presentation.dart' show homeItemToTrack;
 
 /// A job a Home shelf does.
 enum HomeShelfRole { quickPicks, history }
@@ -125,6 +127,33 @@ HomeSection mergeHistory(HomeSection native, List<Track> mine) {
   );
 }
 
+/// Whether [track] may be suggested on Home: a song, not an upload of one or a
+/// reworked version (see [MusicQualityFilter]).
+bool isSuggestion(Track track) =>
+    const MusicQualityFilter(requireCover: false).accepts(track);
+
+/// [section] without the songs [isSuggestion] turns down, except those in
+/// [mine]. Albums and playlists stay.
+HomeSection suggestionsOnly(HomeSection section, Set<String> mine) {
+  bool keep(HomeItem item) {
+    final track = homeItemToTrack(item);
+    return track == null || mine.contains(track.id) || isSuggestion(track);
+  }
+
+  final kept = section.items.where(keep).toList();
+  if (kept.length == section.items.length) return section;
+  return HomeSection(
+    id: section.id,
+    title: section.title,
+    items: kept,
+    presentation: section.presentation,
+    sourcePath: section.sourcePath,
+    renderer: section.renderer,
+    sourceSubtitle: section.sourceSubtitle,
+    provenance: section.provenance,
+  );
+}
+
 /// Decides which shelves Home draws.
 ///
 /// [feed] is the composed feed's sections; [hero] is a feed shelf that was
@@ -132,7 +161,8 @@ HomeSection mergeHistory(HomeSection native, List<Track> mine) {
 /// are the tracks the hero shows; [recents] and [quickPicks] are the app's own
 /// shelves' tracks; [renders] says whether a feed shelf will actually draw
 /// anything - a shelf that collapses to nothing does not do its job and must not
-/// suppress the app's shelf that would.
+/// suppress the app's shelf that would. [own] are the songs the listener likes:
+/// with [recents] they stay among the feed's Quick picks whatever they are.
 HomeShelfPlan planHomeShelves({
   required List<HomeSection> feed,
   HomeSection? hero,
@@ -140,6 +170,7 @@ HomeShelfPlan planHomeShelves({
   required List<Track> recents,
   required List<Track> quickPicks,
   required bool Function(HomeSection) renders,
+  Set<String> own = const {},
 }) {
   // Jobs already done: by the hero carousel, then by the feed as it is walked.
   final done = <HomeShelfRole>{};
@@ -150,11 +181,14 @@ HomeShelfPlan planHomeShelves({
   HomeSection? quickShelf;
   HomeSection? historyShelf;
 
-  for (final section in feed) {
-    if (hero != null && section.id == hero.id) continue;
+  final mine = {...own, for (final t in recents) t.id};
+  for (final sent in feed) {
+    if (hero != null && sent.id == hero.id) continue;
+    final role = shelfRoleOf(sent);
+    final section =
+        role == HomeShelfRole.quickPicks ? suggestionsOnly(sent, mine) : sent;
     if (!renders(section)) continue;
 
-    final role = shelfRoleOf(section);
     if (role != null) {
       // A second claim on the same job: the first stays.
       if (!done.add(role)) continue;

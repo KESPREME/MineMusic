@@ -226,6 +226,14 @@ void main() {
       await tester.tap(chip('Downloaded'));
       await settle(tester);
       expect(find.text('Alpha'), findsNothing);
+
+      // And with the filter on all along.
+      onPhoneNow({'id_one'});
+      await announce(tester);
+      expect(find.text('Alpha'), findsOneWidget);
+      onPhoneNow({});
+      await announce(tester);
+      expect(find.text('Alpha'), findsNothing);
     });
   }
 

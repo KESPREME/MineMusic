@@ -38,6 +38,7 @@ import '../widgets/playlist/playlist_cover.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/themed_options_sheet.dart';
 import '../presentation/liked/liked_songs_query.dart' show normalizeForSearch, formatCollectionDuration;
+import '../services/downloads/download_manager.dart';
 
 class UserPlaylistDetailScreen extends StatefulWidget {
   const UserPlaylistDetailScreen({super.key, required this.playlistId, this.usePalette});
@@ -276,6 +277,8 @@ class _UserPlaylistDetailScreenState extends State<UserPlaylistDetailScreen> {
     final currentId = context.select<MusicProvider, String?>((m) => m.currentTrack?.id);
     final playing = context.select<MusicProvider, bool>((m) => m.isPlaying);
     final ourContext = context.select<MusicProvider, bool>((m) => m.currentPlaylistId == widget.playlistId);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final provider = context.read<MusicProvider>();
 
     if (p == null) {

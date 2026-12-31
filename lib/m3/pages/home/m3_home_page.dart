@@ -189,6 +189,7 @@ class _M3HomePageState extends State<M3HomePage> {
           .toList(),
       quickPicks: music.quickPicks,
       renders: m3SectionRenders,
+      own: {for (final t in music.likedSongs) t.id},
     );
 
     final sections = <Widget>[];

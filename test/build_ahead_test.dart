@@ -97,6 +97,40 @@ void main() {
     expect(built.length, 20);
   });
 
+  testWidgets('another page with as many shelves is built as well',
+      (tester) async {
+    Widget over(Key key) => MaterialApp(
+          home: BuildAhead(
+            builder: (context, reach) => CustomScrollView(
+              scrollCacheExtent: reach,
+              slivers: [
+                ShelfCount(
+                  key: key,
+                  count: 20,
+                  child: SliverList.builder(
+                    itemCount: 20,
+                    itemBuilder: (context, i) => KeptShelf(
+                      child: Builder(builder: (context) {
+                        built.add(i);
+                        return const SizedBox(height: 300);
+                      }),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    await tester.pumpWidget(over(const ValueKey('feed')));
+    await quiet(tester, 4000);
+    expect(built.length, 20);
+    built.clear();
+    await tester.pumpWidget(over(const ValueKey('feed again')));
+    expect(built.length, lessThan(7));
+    await quiet(tester, 4000);
+    expect(built.length, 20);
+  });
+
   testWidgets('shelves that arrive later are built the same way',
       (tester) async {
     await tester.pumpWidget(page(12));

@@ -46,8 +46,13 @@ class _BuildAheadState extends State<BuildAhead> {
   bool _visible = true;
   Timer? _next;
 
-  void _shelves(int count) {
-    if (count == _count) return;
+  /// The [ShelfCount] on the page now. Another one, even with as many shelves,
+  /// is another page: none of its shelves are built.
+  Object? _page;
+
+  void _shelves(Object page, int count) {
+    if (page == _page && count == _count) return;
+    _page = page;
     _count = count;
     _built = 0;
     _done = count == 0;
@@ -125,7 +130,7 @@ class ShelfCount extends StatefulWidget {
 
 class _ShelfCountState extends State<ShelfCount> {
   void _tell() =>
-      context.findAncestorStateOfType<_BuildAheadState>()?._shelves(widget.count);
+      context.findAncestorStateOfType<_BuildAheadState>()?._shelves(this, widget.count);
 
   @override
   void initState() {

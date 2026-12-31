@@ -654,7 +654,10 @@ class _ExploreScreenState extends State<ExploreScreen>
                 if (session != null && session.currentIndex != index) {
                   _jumpTo(index);
                 } else {
-                  _toggleFeedPlay(context, provider, controller, item, isCurrent);
+                  // By the song in the player: a card laid out quietly is the
+                  // active one without ever having been played.
+                  _toggleFeedPlay(context, provider, controller, item,
+                      provider.currentTrack?.id == item.track.id);
                 }
               },
               onOpenPlayer: () => provider.setPlayerExpanded(true),

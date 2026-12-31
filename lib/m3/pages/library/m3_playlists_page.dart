@@ -209,6 +209,8 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
     final ytAll =
         context.select<MusicProvider, List<YouTubeLibraryPlaylist>>(
             (p) => p.youtubeLibraryPlaylists);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final music = context.read<MusicProvider>();
     bool downloaded(String id) => music.isTrackDownloadedSync(id);
 

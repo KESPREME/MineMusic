@@ -531,13 +531,12 @@ effect is not in the pipeline, which would hang init forever).
 7. **NO gl override in browse context** — IP-inferred region. Muzo parity.
 8. **Player contexts keep frozen static clientVersion** (BotGuard/PO token
    version-sensitive). ONLY browse uses dynamic version.
-9. **Schema versions**: kHomeFeedSchemaVersion=5, kHomeParserVersion=6,
-   kHomeRequestContextVersion=3. Bump ALL THREE when parser/context changes;
+9. **Schema versions**: kHomeFeedSchemaVersion=6, kHomeParserVersion=7,
+   kHomeRequestContextVersion=4 (v6: songs carry their video kind). Bump ALL THREE when parser/context changes;
    old caches invalidate via fromJson null checks. v5/ctx v3 because the request
    context now carries `context.user` and the cache key gained an identity
    discriminator — a personalized snapshot must not be served to an anonymous
-   app. Parser stays at v6 on purpose: no parsing rule moved, so bumping it
-   would invalidate good caches for a version describing identical behaviour.
+   app.
 10. **Section memory persists** (home_section_memory_v1 key) and is TTL-swept
    on load. clearHomeCache() also clears memory.
 11. **Stagger/hero/mini-player/nav are user-approved** — don't redesign without ask.

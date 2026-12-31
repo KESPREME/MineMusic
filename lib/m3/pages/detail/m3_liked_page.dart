@@ -22,6 +22,7 @@ import 'm3_detail_frame.dart';
 import 'm3_detail_parts.dart';
 import 'm3_playlist_sheets.dart';
 import 'm3_selection.dart';
+import '../../../services/downloads/download_manager.dart';
 
 /// What playing from here is called, and where the sort is kept. The other
 /// theme uses the same two.
@@ -181,6 +182,8 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
   Widget _body(BuildContext context) {
     final liked =
         context.select<MusicProvider, List<Track>>((p) => p.likedSongs);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final music = context.read<MusicProvider>();
     bool downloaded(String id) => music.isTrackDownloadedSync(id);
     final likedIds = _view.idList(liked);

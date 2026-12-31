@@ -28,6 +28,7 @@ import 'm3_detail_frame.dart';
 import 'm3_detail_parts.dart';
 import 'm3_playlist_sheets.dart';
 import 'm3_selection.dart';
+import '../../../services/downloads/download_manager.dart';
 
 /// Orders a playlist can be read in; the first is its own.
 const _sorts = [
@@ -205,6 +206,8 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
   Widget build(BuildContext context) {
     final p = context.select<MusicProvider, Playlist?>(
         (m) => m.playlistById(widget.playlistId));
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     if (p == null) {
       // Deleted elsewhere: close this page only, and only while it is on top.
       if (!_leaving && (ModalRoute.of(context)?.isCurrent ?? false)) {

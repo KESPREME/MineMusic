@@ -362,6 +362,8 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
     final currentPlaylist = context.select<MusicProvider, String?>((p) => p.currentPlaylistId);
     final playing = context.select<MusicProvider, bool>((p) => p.isPlaying);
     final likedCount = context.select<MusicProvider, int>((p) => p.likedSongs.length);
+    // A download finished or removed: filters and marks follow.
+    context.select<MusicProvider, int>((_) => DownloadManager.libraryRevision);
     final provider = context.read<MusicProvider>();
     bool downloaded(String id) => provider.isTrackDownloadedSync(id);
     final playedAt = <String, int>{

@@ -941,7 +941,7 @@ class HomeRepository {
   final YouTubeMusicHomeSource _primary;
   final FallbackHomeSource _fallback;
 
-  static const _cachePrefix = 'home_feed_snapshot_v5';
+  static const _cachePrefix = 'home_feed_snapshot_v6';
   static const _freshTtl = Duration(minutes: 45);
   static const _maxBackoff = Duration(hours: 2);
 
@@ -989,6 +989,8 @@ class HomeRepository {
   /// restored from disk and merged into the new account's feed - Quick picks and
   /// Listen again from somebody else's history, standing in for shelves the new
   /// feed had not sent. The unscoped v1 key is deleted on first load.
+  /// 2: songs carry their video kind (see [kHomeFeedSchemaVersion]).
+  static const _memorySchema = 2;
   static const _memoryPrefix = 'home_section_memory';
   static const _legacyMemoryKey = 'home_section_memory_v1';
 
@@ -999,7 +1001,7 @@ class HomeRepository {
     try {
       final prefs = await SharedPreferences.getInstance();
       final json = <String, dynamic>{
-        'schema': 1,
+        'schema': _memorySchema,
         'entries': _sectionMemory.entries
             .map((e) => {
                   'id': e.key,
@@ -1024,7 +1026,7 @@ class HomeRepository {
       final raw = prefs.getString(memoryKeyFor(_identityTag()));
       if (raw == null) return;
       final json = jsonDecode(raw);
-      if (json is! Map<String, dynamic> || json['schema'] != 1) return;
+      if (json is! Map<String, dynamic> || json['schema'] != _memorySchema) return;
       final entries = json['entries'] as List? ?? [];
       for (final e in entries) {
         if (e is! Map<String, dynamic>) continue;
