@@ -21,10 +21,10 @@ void main() {
     return tester.widget<ColoredBox>(fill).color;
   }
 
-  testWidgets('one letter, and a tone that stays with the name',
+  testWidgets('its initials, and a tone that stays with the name',
       (tester) async {
     final first = await art(tester, '  (the) river');
-    expect(find.text('T'), findsOneWidget);
+    expect(find.text('TR'), findsOneWidget);
     expect(await art(tester, '  (the) river'), first);
 
     final tones = <Color>{};

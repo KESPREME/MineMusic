@@ -373,7 +373,7 @@ void main() {
     });
   });
 
-  testWidgets('downloads: a song with no cover shows its letter',
+  testWidgets('downloads: a song with no cover shows its initials',
       (tester) async {
     final music = _Music()..downloaded = [_t('Golden'), _t('(Intro) zeta')];
     await _page(tester, music, const M3DownloadsPage());
@@ -382,7 +382,7 @@ void main() {
             (w) => w is M3TrackRow && w.title == title),
         matching: find.text(letter));
     expect(inRow('Golden', 'G'), findsOneWidget);
-    expect(inRow('(Intro) zeta', 'I'), findsOneWidget);
+    expect(inRow('(Intro) zeta', 'IZ'), findsOneWidget);
   });
 
   group('library', () {
