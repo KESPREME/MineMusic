@@ -23,6 +23,7 @@ import 'package:collection/collection.dart'; // For firstWhereOrNull
 // Your Project Model Imports
 import '../utils/album_match.dart';
 import '../utils/audio_facts.dart';
+import '../models/next_song.dart';
 import '../models/track.dart';
 import '../models/playlist.dart'; // Ensure this has fromJson, toJson, and copyWith methods
 import 'stored_list.dart';
@@ -1956,6 +1957,7 @@ for (final track in releases)
         _hasPlayedCurrentTrack = true;
       }
     }
+    _syncNextSong();
   }
 
   @visibleForTesting
@@ -2305,10 +2307,55 @@ for (final track in releases)
   /// whose artwork the screen shows before the session moves to it.
   Track? windowedTrack(String id) => _windowedTracks[id];
 
+  // --- Read ahead ---
+
+  /// The song that follows, from when a mix names it or the playing one is
+  /// nearly over; null before then and in the background. Whoever draws its
+  /// cover reads it from here, ahead of the change.
+  ValueListenable<NextSong?> get nextSong => _nextSong;
+  final ValueNotifier<NextSong?> _nextSong = ValueNotifier<NextSong?>(null);
+
+  /// How much of a song is left when the next one is read.
+  static const Duration _readAheadLead = Duration(seconds: 30);
+
+  /// Cheap, and called often: only another song to read does anything.
+  void _syncNextSong() {
+    if (_disposed) return;
+    final next = _trackToReadAhead();
+    if (next?.id == _nextSong.value?.track.id) return;
+    _nextSong.value = next == null ? null : NextSong(next);
+    if (next == null) return;
+    unawaited(_paletteService.prepare(next).then((palette) {
+      final wanted = _nextSong.value?.track.id == next.id;
+      if (!_disposed && wanted && palette != null) {
+        _nextSong.value = NextSong(next, palette);
+      }
+    }));
+  }
+
+  Track? _trackToReadAhead() {
+    final current = _currentTrack;
+    if (current == null || isInBackground || !_windowHasNext) return null;
+    final nextId = _audioService.nextWindowTrackId;
+    if (nextId == null || nextId == current.id) return null;
+    // Once read it stays, wherever the listener seeks to.
+    if (_nextSong.value case final known? when known.track.id == nextId) {
+      return known.track;
+    }
+    final mix = transitions.upcoming.value;
+    final named = mix != null &&
+        !mix.isNone &&
+        mix.currentId == current.id &&
+        mix.nextId == nextId;
+    final near = _duration > Duration.zero && _duration - _position <= _readAheadLead;
+    return named || near ? _windowedTracks[nextId] : null;
+  }
+
   void _bindTransitions() {
     _audioService.beforeTransport = transitions.bail;
     _audioService.engineEvent = transitions.poke;
     transitions.nativeHandoff.addListener(_onNativeHandoff);
+    transitions.upcoming.addListener(_syncNextSong);
     transitionSettings.addListener(_applyTransitionPrefs);
     unawaited(removeDownloadedBeatModel()); // ~15 MB an older version downloaded
     unawaited(() async {
@@ -2557,6 +2604,7 @@ for (final track in releases)
         unawaited(_session.flush());
         break;
     }
+    _syncNextSong();
   }
 
   void _setupAudioListeners() {
@@ -8251,7 +8299,9 @@ for (final track in releases)
     _audioService.onRecoveryStopped = null;
     _audioService.onIncomingDeckError = null;
     transitions.nativeHandoff.removeListener(_onNativeHandoff);
+    transitions.upcoming.removeListener(_syncNextSong);
     _sessionHandover.dispose();
+    _nextSong.dispose();
     transitions.dispose();
     analysisService.dispose();
     _authSessionReset.dispose();
@@ -8317,6 +8367,7 @@ for (final track in releases)
     // One hook rather than a call at each of the dozens of places the queue or
     // track can change; the recorder keeps only what actually differs.
     _session.note(playing: _isPlaying);
+    _syncNextSong();
   }
 
   // --- Preloading Logic ---

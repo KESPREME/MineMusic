@@ -6,6 +6,9 @@ import 'package:palette_generator/palette_generator.dart';
 
 import '../../models/track.dart';
 
+/// What [PaletteService] read from a cover, and whether from the phone.
+typedef _Read = ({PaletteGenerator palette, bool local});
+
 /// Artwork source decision returned by the injected [artSourceResolver].
 class PaletteArtSource {
   final ImageProvider? provider;
@@ -65,6 +68,50 @@ class PaletteService extends ChangeNotifier {
   /// Overridden by the owner when accent feeding must reset to null.
   void Function()? clearAlbumAccentOnEmptyArt;
 
+  /// Colours being read, so that one asked for twice is read once.
+  final Map<String, Future<_Read>> _reading = {};
+
+  /// Reads [track]'s colours into the cache ahead of time and shows nothing:
+  /// the change to that song then has them at once. Null if it has none, or
+  /// they cannot be read.
+  Future<PaletteGenerator?> prepare(Track track) async {
+    if (track.albumArtUrl.isEmpty || isInBackground()) return null;
+    final cached = _cache[track.id];
+    if (cached != null) return cached;
+    try {
+      return (await _read(track)).palette;
+    } catch (e) {
+      if (kDebugMode) debugPrint('PaletteService: Could not read ahead ${track.trackName}: $e');
+      return null;
+    }
+  }
+
+  Future<_Read> _read(Track track) => _reading[track.id] ??= () async {
+        try {
+          final source = await artSourceResolver(track);
+          ImageProvider? imageProvider = source.provider;
+          if (imageProvider != null && source.recoveredArtPath != null) {
+            if (kDebugMode) {
+              debugPrint('PaletteService: Recovered legacy art for ${track.trackName}');
+            }
+          }
+
+          imageProvider ??= NetworkImage(track.albumArtUrl);
+
+          final gen = await PaletteGenerator.fromImageProvider(
+            ResizeImage(imageProvider, width: 100, height: 100),
+            maximumColorCount: 15,
+          );
+          if (_cache.length > _cacheLimit) {
+            _cache.remove(_cache.keys.first);
+          }
+          _cache[track.id] = gen;
+          return (palette: gen, local: source.isLocalFile);
+        } finally {
+          unawaited(_reading.remove(track.id));
+        }
+      }();
+
   Future<void> updateForTrack(Track track) async {
     if (track.albumArtUrl.isEmpty) {
       _trackId = track.id;
@@ -96,20 +143,7 @@ class PaletteService extends ChangeNotifier {
     try {
       if (kDebugMode) debugPrint('PaletteService: Generating palette for ${track.trackName}...');
 
-      final source = await artSourceResolver(track);
-      ImageProvider? imageProvider = source.provider;
-      if (imageProvider != null && source.recoveredArtPath != null) {
-        if (kDebugMode) {
-          debugPrint('PaletteService: Recovered legacy art for ${track.trackName}');
-        }
-      }
-
-      imageProvider ??= NetworkImage(track.albumArtUrl);
-
-      final gen = await PaletteGenerator.fromImageProvider(
-        ResizeImage(imageProvider, width: 100, height: 100),
-        maximumColorCount: 15,
-      );
+      final (palette: gen, :local) = await _read(track);
 
       // Strict check: only apply if the same track is still current.
       if (isCurrentTrack(trackId)) {
@@ -117,18 +151,13 @@ class PaletteService extends ChangeNotifier {
         _paletteGenerator = gen;
         feedAlbumAccent(gen);
 
-        if (_cache.length > _cacheLimit) {
-          _cache.remove(_cache.keys.first);
-        }
-        _cache[trackId] = gen;
-
         notifyListeners();
         if (kDebugMode) {
-          debugPrint('PaletteService: Palette updated for ${track.trackName} (${source.isLocalFile ? "Local" : "Network"})');
+          debugPrint('PaletteService: Palette updated for ${track.trackName} (${local ? "Local" : "Network"})');
         }
 
         // PROACTIVE: backfill local artwork for downloaded tracks.
-        if (!source.isLocalFile) {
+        if (!local) {
           unawaited(backfillArtwork(track));
         }
       }
