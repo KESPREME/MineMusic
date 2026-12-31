@@ -635,13 +635,24 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// the platform's answer: read together meanwhile, they name the song in front.
   AudioSource? _putInFront;
 
+  /// The index of the current song without it.
+  int _indexBefore = -1;
+
+  /// The player's list has [_putInFront] and its index [i] does not count it.
+  bool _lags(int i, List<IndexedAudioSource> seq) =>
+      i == _indexBefore && seq.any((s) => identical(s, _putInFront));
+
+  /// Done when the platform has answered for it, however it went. A step inside
+  /// the window waits for that: it goes by the index.
+  Future<void>? _puttingInFront;
+
   /// The player's place in its window (see [_putInFront]).
-  int? get _index {
-    final i = _audioPlayer.currentIndex;
-    final front = _putInFront;
-    if (i == null || front == null) return i;
-    final seq = _audioPlayer.sequence;
-    return i >= 0 && i < seq.length && identical(seq[i], front) ? i + 1 : i;
+  int? get _index => _indexOf(_audioPlayer);
+
+  int? _indexOf(AudioPlayer p) {
+    final i = p.currentIndex;
+    if (i == null || _putInFront == null) return i;
+    return _lags(i, p.sequence) ? i + 1 : i;
   }
 
   IndexedAudioSource? get _currentItem {
@@ -784,7 +795,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
         return;
       }
       if (_putInFront case final front?) {
-        if (identical(seq[index], front)) return; // the same song as before
+        if (_lags(index, seq)) {
+          _publishQueue(); // before the place in it that goes with it
+          return; // the same song as before
+        }
         if (seq.any((s) => identical(s, front))) _putInFront = null;
       }
       final tag = seq[index].tag;
@@ -1161,6 +1175,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
 
     _windowTracks = List<String?>.filled(sources.length, null, growable: true);
     _putInFront = null;
+    _puttingInFront = null;
     _markPlayRequested();
 
     if (kDebugMode) {
@@ -1232,16 +1247,26 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// rolled back, because a placeholder with no matching source would make
   /// [windowTrackIds] report a track that is not loaded.
   Future<void> insertWindowAt(int index, AudioSource source) async {
-    final at = index.clamp(0, _windowTracks.length);
-    _windowTracks.insert(at, null);
-    if (at <= (_index ?? -1)) _putInFront = source;
+    final tracks = _windowTracks;
+    final at = index.clamp(0, tracks.length);
+    tracks.insert(at, null);
+    Completer<void>? answered;
+    if (at <= (_index ?? -1)) {
+      _indexBefore = _index!;
+      _putInFront = source;
+      _puttingInFront = (answered = Completer<void>()).future;
+    }
     try {
       await _audioPlayer.insertAudioSource(at, source);
       _publishQueue();
     } catch (e) {
-      _windowTracks.removeAt(at);
-      if (identical(_putInFront, source)) _putInFront = null;
+      // [_putInFront] stays: just_audio's list keeps the song all the same, and
+      // the player has not moved.
+      if (identical(tracks, _windowTracks)) tracks.removeAt(at);
       rethrow;
+    } finally {
+      if (identical(_puttingInFront, answered?.future)) _puttingInFront = null;
+      answered?.complete();
     }
   }
 
@@ -1262,8 +1287,10 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     return tag is MediaItem ? tag.id : null;
   }
 
-  bool get hasNextInWindow => _audioPlayer.hasNext;
-  bool get hasPreviousInWindow => _audioPlayer.hasPrevious;
+  bool get hasNextInWindow =>
+      _puttingInFront == null ? _audioPlayer.hasNext : nextWindowTrackId != null;
+  bool get hasPreviousInWindow =>
+      _puttingInFront == null ? _audioPlayer.hasPrevious : windowIndex > 0;
 
   /// Where the player is in its window, or -1 when nothing is loaded.
   ///
@@ -1272,6 +1299,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   int get windowIndex => _index ?? -1;
 
   Future<void> seekToNextInWindow() {
+    final busy = _puttingInFront;
+    if (busy != null) return busy.then((_) => seekToNextInWindow());
     beforeTransport?.call();
     _recovery.cancel();
     // A native mix has put a clipped copy of the next song in the window: it must not be what a
@@ -1281,6 +1310,8 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     return _audioPlayer.seekToNext();
   }
   Future<void> seekToPreviousInWindow() {
+    final busy = _puttingInFront;
+    if (busy != null) return busy.then((_) => seekToPreviousInWindow());
     beforeTransport?.call();
     _recovery.cancel();
     final restore = _clipInWindow ? restoreNextAfterNativeMix() : null;
@@ -1964,7 +1995,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     onInserted?.call();
     // Looked up again: the window may have been edited meanwhile.
     final gone = p.sequence.indexWhere((s) => identical(s, old));
-    if (gone >= 0 && gone != p.currentIndex) await p.removeAudioSourceAt(gone);
+    if (gone >= 0 && gone != _indexOf(p)) await p.removeAudioSourceAt(gone);
   }
 
   /// How far into its song the player's current item starts. Only an item a native mix clipped
@@ -1977,7 +2008,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   }
 
   Duration _clipOffsetOf(AudioPlayer p) =>
-      _nativeMix ? clipOffsetOfSequence(p.sequence, p.currentIndex) : Duration.zero;
+      _nativeMix ? clipOffsetOfSequence(p.sequence, _indexOf(p)) : Duration.zero;
 
   /// Replaces the item after the current one (which must be [nextId]) with [file] clipped to
   /// start at [start]. [useLazyPreparation] keeps the new item unprepared until it is needed.
@@ -1999,7 +2030,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     if (!_nativeMix) return false;
     if (_nativeClip != null) await _restoreNext();
     final p = _audioPlayer;
-    final i = p.currentIndex;
+    final i = _indexOf(p);
     final seq = p.sequence;
     if (i == null || i < 0 || i + 1 >= seq.length) return false;
     final original = seq[i + 1];
@@ -2037,7 +2068,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// the clip edits: a native mix's copy of the next song goes with the rest.
   Future<void> dropWindowAfter(String id) => _editClip(() async {
         final p = _audioPlayer;
-        final current = p.currentIndex;
+        final current = _indexOf(p);
         if (current == null) return;
         // Not before [current]: a mix may have moved the screen on while the
         // player is still on the song before.
@@ -2065,7 +2096,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
     if (clip == null) return;
     final p = _audioPlayer;
     final seq = p.sequence;
-    final cur = p.currentIndex;
+    final cur = _indexOf(p);
     final at = seq.indexWhere((s) => identical(s, clip.clipped));
     if (at < 0) {
       // Someone else changed the window (a queue edit): leave it as they made it. Unless the
@@ -2098,7 +2129,7 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// is in the file the clip was cut from, so play that from [position] instead.
   Future<void> _unclipCurrentAndSeek(Duration position) async {
     final p = _audioPlayer;
-    final i = p.currentIndex;
+    final i = _indexOf(p);
     final seq = p.sequence;
     if (i == null || i < 0 || i >= seq.length || seq[i] is! ClippingAudioSource) {
       await p.seek(position);

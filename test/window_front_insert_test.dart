@@ -22,6 +22,33 @@ Future<void> _wait([int ms = 60]) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('next pressed meanwhile goes to the next song', () async {
+    mockAudioChannels();
+    final platform = FakeJustAudio();
+    JustAudioPlatform.instance = platform;
+    final audio = AudioService();
+    addTearDown(audio.dispose);
+
+    audio.playSources([_source('now')]).ignore();
+    await _wait();
+    platform.deck.editDelay = const Duration(milliseconds: 40);
+    final inserted = audio.insertWindowAt(0, _source('before'));
+    await _wait(10);
+    expect(audio.hasNextInWindow, isFalse, reason: 'nothing follows yet');
+    expect(audio.hasPreviousInWindow, isTrue);
+    await inserted;
+    await audio.appendWindow([_source('next')]);
+    await _wait();
+
+    final again = audio.insertWindowAt(0, _source('first'));
+    await _wait(10);
+    expect(audio.currentWindowId, 'now');
+    await audio.seekToNextInWindow();
+    await again;
+    await _wait();
+    expect(audio.currentWindowId, 'next');
+  });
+
   test('a song put in front of the playing one is never named as playing',
       () async {
     mockAudioChannels();
