@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../design/tokens/motion.dart';
 import '../../services/app_platform.dart';
@@ -45,6 +46,14 @@ Future<void> runUpdateAction(UpdateService service, UpdateAction action) async {
         await service.install();
       } else {
         await service.download();
+      }
+    case UpdateAction.openPage:
+      final page = Uri.tryParse(service.release?.releaseUrl ?? '');
+      if (page == null || page.scheme != 'https') return;
+      try {
+        await launchUrl(page, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        // No browser: the screen still says what to do.
       }
     case UpdateAction.none:
       break;

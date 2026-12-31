@@ -451,6 +451,35 @@ const Object _keep = Object();
 
 /// A snapshot of the updater. The UI renders this and nothing else.
 @immutable
+/// Why something went wrong, for a screen that wants to say more than the
+/// sentence in [UpdateState.error] (an "offline" picture, a different button).
+enum UpdateProblem {
+  /// The phone has no connection.
+  offline,
+
+  /// GitHub gave no usable answer.
+  unreachable,
+
+  /// GitHub asked us to wait.
+  rateLimited,
+
+  /// The transfer broke and did not come back by itself.
+  interrupted,
+
+  /// Not enough free storage.
+  noSpace,
+
+  /// The bytes were not the published ones.
+  corrupt,
+
+  /// The file is fine but Android would refuse it over this install (another
+  /// signature, another app, an older build).
+  incompatible,
+
+  /// The system installer did not open.
+  installer,
+}
+
 class UpdateState {
   const UpdateState({
     this.status = UpdateStatus.idle,
@@ -462,6 +491,8 @@ class UpdateState {
     this.etaSeconds,
     this.error,
     this.failedDuring,
+    this.problem,
+    this.reconnecting = false,
     this.checkedAt,
   });
 
@@ -490,6 +521,13 @@ class UpdateState {
 
   /// Which step broke, when [status] is [UpdateStatus.failed].
   final UpdateStatus? failedDuring;
+
+  /// What kind of trouble [error] describes, when it is known.
+  final UpdateProblem? problem;
+
+  /// While [UpdateStatus.downloading]: the connection dropped and the updater
+  /// is waiting to pick the transfer up again by itself.
+  final bool reconnecting;
   final DateTime? checkedAt;
 
   bool get isBusy =>
@@ -498,8 +536,8 @@ class UpdateState {
       status == UpdateStatus.verifying ||
       status == UpdateStatus.installing;
 
-  /// Pass `null` for [release], [etaSeconds], [error], [failedDuring] or
-  /// [checkedAt] to clear it; omit to keep it.
+  /// Pass `null` for [release], [etaSeconds], [error], [failedDuring],
+  /// [problem] or [checkedAt] to clear it; omit to keep it.
   UpdateState copyWith({
     UpdateStatus? status,
     Object? release = _keep,
@@ -510,6 +548,8 @@ class UpdateState {
     Object? etaSeconds = _keep,
     Object? error = _keep,
     Object? failedDuring = _keep,
+    Object? problem = _keep,
+    bool? reconnecting,
     Object? checkedAt = _keep,
   }) =>
       UpdateState(
@@ -524,6 +564,8 @@ class UpdateState {
         failedDuring: identical(failedDuring, _keep)
             ? this.failedDuring
             : failedDuring as UpdateStatus?,
+        problem: identical(problem, _keep) ? this.problem : problem as UpdateProblem?,
+        reconnecting: reconnecting ?? this.reconnecting,
         checkedAt: identical(checkedAt, _keep) ? this.checkedAt : checkedAt as DateTime?,
       );
 
@@ -539,11 +581,14 @@ class UpdateState {
       other.etaSeconds == etaSeconds &&
       other.error == error &&
       other.failedDuring == failedDuring &&
+      other.problem == problem &&
+      other.reconnecting == reconnecting &&
       other.checkedAt == checkedAt;
 
   @override
   int get hashCode => Object.hash(status, release, progress, receivedBytes,
-      totalBytes, bytesPerSecond, etaSeconds, error, failedDuring, checkedAt);
+      totalBytes, bytesPerSecond, etaSeconds, error, failedDuring,
+      problem, reconnecting, checkedAt);
 
   @override
   String toString() => 'UpdateState($status${release == null ? '' : ' ${release!.tag}'}'

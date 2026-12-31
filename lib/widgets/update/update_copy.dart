@@ -32,6 +32,9 @@ enum UpdateAction {
   /// Retry the step that failed.
   retry,
 
+  /// Open the release's page in the browser.
+  openPage,
+
   /// Nothing to press right now (busy).
   none,
 }
@@ -90,7 +93,8 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         subtitle: installedLabel,
         detail: s.checkedAt == null
             ? 'Not checked yet'
-            : 'Last checked ${formatAgo(s.checkedAt, now)}',
+            // A look that could not be finished says why (GitHub is busy).
+            : s.error ?? 'Last checked ${formatAgo(s.checkedAt, now)}',
         action: UpdateAction.check,
         actionLabel: 'Check for updates',
         tone: s.status == UpdateStatus.upToDate ? UpdateTone.good : UpdateTone.neutral,
@@ -129,7 +133,9 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
         subtitle: total.isEmpty
             ? (got.isEmpty ? 'Starting\u2026' : got)
             : '$pct% \u00b7 ${got.isEmpty ? '0 B' : got} of $total',
-        detail: [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
+        detail: s.reconnecting
+            ? 'Connection lost. It continues by itself when you are back online'
+            : [speed, eta].where((e) => e.isNotEmpty).join(' \u00b7 '),
         action: UpdateAction.cancel,
         actionLabel: 'Cancel',
         tone: UpdateTone.attention,
@@ -170,7 +176,7 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
     case UpdateStatus.needsPermission:
       return const UpdateCopy(
         title: 'One more step',
-        subtitle: 'Allow Mine Music to install updates, then come back and tap Install',
+        subtitle: 'Allow Mine Music to install updates, then come back. The update continues by itself',
         action: UpdateAction.allow,
         actionLabel: 'Open settings',
         tone: UpdateTone.attention,
@@ -178,6 +184,36 @@ UpdateCopy describeUpdate(UpdateState s, AppInfo installed, DateTime now) {
 
     case UpdateStatus.failed:
       final during = s.failedDuring;
+      if (s.problem == UpdateProblem.offline && during == UpdateStatus.checking) {
+        return UpdateCopy(
+          title: 'You\u2019re offline',
+          subtitle: 'Connect to the internet to look for updates.',
+          detail: installedLabel,
+          action: UpdateAction.check,
+          actionLabel: 'Try again',
+          tone: UpdateTone.attention,
+        );
+      }
+      if (s.problem == UpdateProblem.incompatible) {
+        return UpdateCopy(
+          title: 'This update can\u2019t be installed here',
+          subtitle: s.error ?? 'Android would refuse it over this copy of the app.',
+          detail: installedLabel,
+          action: UpdateAction.openPage,
+          actionLabel: 'Open the release page',
+          tone: UpdateTone.bad,
+        );
+      }
+      if (s.problem == UpdateProblem.noSpace) {
+        return UpdateCopy(
+          title: 'Not enough storage',
+          subtitle: s.error ?? 'Free some space, then try again.',
+          detail: installedLabel,
+          action: UpdateAction.retry,
+          actionLabel: 'Try again',
+          tone: UpdateTone.bad,
+        );
+      }
       final (title, label) = switch (during) {
         UpdateStatus.checking => ('Couldn\u2019t check for updates', 'Try again'),
         UpdateStatus.downloading => ('The download stopped', 'Resume download'),
