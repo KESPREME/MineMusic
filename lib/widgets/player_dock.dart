@@ -34,9 +34,10 @@ import 'package:flutter/widgets.dart';
 const double kDockFadeFrom = 0.30, kDockFadeTo = 0.72;
 
 /// With a full-size cover the words stand under it and leave between these, and
-/// the pill's words come in beside it between the next two: never both.
-const double kDockWordsOutFrom = 0.58, kDockWordsOutTo = 0.72;
-const double kDockWordsInFrom = 0.76, kDockWordsInTo = 0.90;
+/// the pill's words come in beside it between the next two: never both, and no
+/// pause between them, in which the sheet would be an empty box.
+const double kDockWordsOutFrom = 0.60, kDockWordsOutTo = 0.745;
+const double kDockWordsInFrom = kDockWordsOutTo, kDockWordsInTo = 0.87;
 
 /// The pill's controls come in with its words.
 const double kDockControlsFrom = kDockWordsInFrom, kDockControlsTo = kDockWordsInTo;

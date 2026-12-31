@@ -534,6 +534,10 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
         liked: active != null && p.isSongLiked(active.id),
       ),
     );
+    // From the landing on a card until the player has its song, too.
+    bool playing(ExploreItem item) => now.id == item.id
+        ? now.playing
+        : active?.id == item.id && _feed.startingId == item.track.id;
     final spring = M3Motion.of(context).spatialDefault;
 
     return LayoutBuilder(
@@ -563,7 +567,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                       item: item,
                       pages: pages,
                       index: i,
-                      playing: now.playing && now.id == item.id,
+                      playing: playing(item),
                       current: now.id == item.id,
                       wide: wide,
                       reserved: band,
@@ -588,7 +592,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
                 child: Center(
                   child: M3DiscoverActions(
                     height: height,
-                    playing: now.playing && now.id == active.id,
+                    playing: playing(active),
                     liked: now.liked,
                     onLike: () => _music.toggleLike(active.track),
                     onTogglePlay: () => _togglePlay(active),

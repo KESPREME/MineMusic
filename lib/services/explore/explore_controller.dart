@@ -132,6 +132,11 @@ class ExploreController extends ChangeNotifier {
   int get playbackGeneration => _playbackGeneration;
   Track? get activeTrack => _session?.active?.track;
 
+  /// The song the feed has just asked the player for, until the player has it
+  /// or could not take it: its button does not offer to play it meanwhile.
+  String? get startingId => _startingId;
+  String? _startingId;
+
   /// Whether the feed moves on by itself when a song ends. Not while it rests
   /// on the song the listener already had going, nor after the player has gone
   /// on to something else: their queue is left alone until they swipe.
@@ -368,9 +373,10 @@ class ExploreController extends ChangeNotifier {
       ?..session = s
       ..settledAt = _settledAt;
     _leads = !opening;
+    final item = s.active!;
+    _startingId = opening || quietly || !autoplayEnabled ? null : item.track.id;
     notifyListeners();
 
-    final item = s.active!;
     final gen = ++_playbackGeneration;
     if (opening) return _maybeRefill();
 
@@ -384,6 +390,7 @@ class ExploreController extends ChangeNotifier {
     final isAlreadyPlaying = _isCurrentTrack(item.track.id) &&
         (_isPlayingTrack?.call(item.track.id) ?? true);
     if (isAlreadyPlaying) {
+      _startingId = null;
       // Same track already actively playing — never restart mid-stride.
       _log('EXPLORE_PREFETCH prepared=[$index] mediaResolved=skip '
           'already-playing');
@@ -407,6 +414,7 @@ class ExploreController extends ChangeNotifier {
       }
     }
     if (gen != _playbackGeneration) return;
+    _startingId = null;
     notifyListeners();
     await _maybeRefill();
   }

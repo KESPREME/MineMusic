@@ -130,6 +130,18 @@ void main() {
       expect(app.played.last, _mine.id);
     });
 
+    test('a song asked for is known as starting until the player has it',
+        () async {
+      final app = _App()..playing = _mine;
+      final feed = app.feed();
+      await feed.start(seed: _mine);
+      expect(feed.startingId, isNull, reason: 'it was playing already');
+      final landed = feed.settle(1);
+      expect(feed.startingId, feed.session!.items[1].track.id);
+      await landed;
+      expect(feed.startingId, isNull);
+    });
+
     test('with nothing playing the feed opens on a pick of its own', () async {
       final app = _App();
       final feed = app.feed();

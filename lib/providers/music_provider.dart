@@ -2021,6 +2021,10 @@ for (final track in releases)
     // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
     // put the outgoing song back on screen, in the history and in the statistics until the splice.
     if (onOutgoing) return;
+    // While a song loads the player still has the window before it, and names an item of it when that
+    // window is taken down. Not a song change either: the song before came back on screen, and went
+    // into the history, until the new one was in.
+    if (_windowIsStale && _loadingCurrent) return;
     unawaited(_onPlayerAdvancedTo(id));
   }
 

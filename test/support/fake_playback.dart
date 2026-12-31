@@ -338,6 +338,9 @@ class FakeAudio extends Fake implements AudioService {
   void reportPosition(Duration d) => _position.add(d);
   void reportDuration(Duration d) => _duration.add(d);
 
+  /// The player names the item it is on.
+  void reportItem(String id) => _window.add(id);
+
   /// The next button of the notification or the lock screen.
   void pressNext() => _next.add(null);
 
