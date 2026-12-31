@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 
 import '../motion/m3_spring.dart';
 import '../motion/m3_spring_builder.dart';
+import '../player/m3_flight.dart';
 import '../tokens/m3_corners.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
@@ -496,11 +497,13 @@ class _RenderStack extends RenderBox
   void attach(PipelineOwner owner) {
     super.attach(owner);
     away.addListener(_moved);
+    M3Flight.instance.sink.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
     away.removeListener(_moved);
+    M3Flight.instance.sink.removeListener(markNeedsPaint);
     super.detach();
   }
 
@@ -528,7 +531,11 @@ class _RenderStack extends RenderBox
         ? math.max(0.0, _nav.size.height - _inset)
         : _nav.size.height;
     return (child.parentData! as BoxParentData).offset +
-        Offset(0, math.max(0.0, away.value) * travel);
+        Offset(
+            0,
+            math.max(0.0, away.value) * travel +
+                // The player that opens over it takes it along.
+                (child == _mini ? 0 : M3Flight.instance.sink.value));
   }
 
   @override

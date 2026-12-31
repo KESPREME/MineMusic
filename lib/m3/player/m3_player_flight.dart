@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import '../components/m3_mini_player.dart';
+import '../pages/m3_foot_fade.dart';
 import '../shapes/m3_shapes.dart';
 import '../tokens/m3_corners.dart';
 import 'm3_flight.dart';
@@ -57,8 +58,9 @@ class M3FlightFrame {
       container: container,
       corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
-      // The strip's words are gone before the page's come.
-      veil: 1 - span(0.13, 0.36),
+      // The strip's words are gone before the page's come, and those wait for
+      // the cover to be below their line.
+      veil: 1 - span(0.24, 0.46),
       strip: 1 - span(0, 0.13),
       aside: aside,
       cover: cover,
@@ -110,8 +112,11 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
   @override
   void dispose() {
     // The mini player's own cover is needed from the next paint on.
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => M3Flight.instance.flying = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      M3Flight.instance
+        ..flying = false
+        ..sink.value = 0;
+    });
     super.dispose();
   }
 
@@ -144,6 +149,8 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
     );
     _drop = frame.container.top;
     flight.flying = t < 1 && !waiting && strip != null;
+    flight.sink.value =
+        waiting || strip == null ? 0 : frame.container.bottom - from.bottom;
 
     final colors = Theme.of(context).colorScheme;
     final ground = Color.lerp(colors.primaryContainer, colors.surface,
@@ -180,7 +187,7 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
                     Positioned.fromRect(
                       rect: Rect.fromCenter(
                         center: frame.container.topCenter +
-                            Offset(frame.aside, strip.height / 2),
+                            Offset(0, strip.height / 2),
                         width: strip.width,
                         height: strip.height,
                       ),
@@ -188,10 +195,19 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
                         child: ExcludeSemantics(
                           child: Opacity(
                             opacity: frame.strip,
-                            child: Builder(builder: stripCopy),
+                            child: M3FlightAside(
+                              by: frame.aside,
+                              child: Builder(builder: stripCopy),
+                            ),
                           ),
                         ),
                       ),
+                    ),
+                  // The page's foot goes under the system's buttons.
+                  if (t < 1)
+                    M3FootShade(
+                      color: ground,
+                      strength: ((1 - t) / .04).clamp(0.0, 1.0),
                     ),
                 ],
               ),

@@ -77,6 +77,20 @@ void main() {
       }
     });
 
+    test('the top bar shows only once the cover is below it', () {
+      // A phone of 360 x 800 with a status bar of 24: the text ends at 67.
+      for (var i = 0; i <= 500; i++) {
+        final now = M3FlightFrame.at(i / 500,
+            from: const Rect.fromLTRB(8, 597, 352, 672),
+            page: const Size(360, 800),
+            miniCover: const Rect.fromLTWH(16, 605, 48, 48),
+            openCover: const Rect.fromLTRB(48, 86, 312, 350));
+        if (now.veil < 1) {
+          expect(now.cover!.top - now.container.top, greaterThan(67));
+        }
+      }
+    });
+
     test('the names keep clear of the growing cover, either way round', () {
       expect(_at(0).aside, 0);
       final edge = _page.width;
@@ -172,6 +186,10 @@ void main() {
       }
       expect(_progress(tester), inExclusiveRange(0, 1));
       expect(M3Flight.instance.flying, isTrue);
+      // The bar goes down with the foot of the growing page.
+      final sink = M3Flight.instance.sink.value;
+      expect(sink, greaterThan(0));
+      expect(tester.getRect(find.byType(M3NavBar)).top, greaterThan(_page.height - 90 + sink));
       for (var i = 0; i < 90; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -183,6 +201,7 @@ void main() {
       }
       expect(find.byType(M3PlayerFlight), findsNothing);
       expect(M3Flight.instance.flying, isFalse);
+      expect(M3Flight.instance.sink.value, 0);
       expect(_strip, findsOneWidget);
     });
 

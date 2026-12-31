@@ -730,7 +730,7 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
   /// What the transport passes over on its way: gone as it leaves its place,
   /// back as it lands.
   Widget _clearOfControls(Widget child) =>
-      _during((travel) => 1 - travel.abs() * 4, child);
+      _during((travel) => 1 - travel.abs() * 8, child);
 
   /// [child], as much of it as [shown] says for where the travel is.
   Widget _during(double Function(double travel) shown, Widget child) =>
@@ -784,7 +784,9 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
 
   /// [child], laid out at its song place, and [by] from there in the header:
   /// it leaves the one with the cover's edge and comes up in the other, so that
-  /// it never passes over the cover or the words. Goes away with the header.
+  /// it never passes over the cover or the words. With a [smallWidth] it is
+  /// text that starts at the cover's edge, and stays clear of that while the
+  /// cover is still larger. Goes away with the header.
   Widget _travelling(
     M3PlayerLayout layout, {
     required Offset by,
@@ -804,9 +806,16 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
               ? 0.0
               : (layout.miniCover.bottom - layout.cover.bottom) * t;
           final offset = small
-              ? Offset((by.dx + 24 * (1 - t)) * (rtl ? -1 : 1), by.dy + away)
+              ? Offset(rtl ? -by.dx : by.dx, by.dy + away)
               : Offset(0, rise);
-          final shown = small ? (t - .55) / .35 : 1 - t / .35;
+          final shown = small ? (t - .6) / .35 : 1 - t / .35;
+          final push = small && t < 1
+              ? math.max(
+                  0.0,
+                  (layout.cover.right - layout.miniCover.right) *
+                      (1 - t) /
+                      scale)
+              : 0.0;
           return Transform.translate(
             offset: offset,
             child: Transform.scale(
@@ -820,7 +829,16 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                     : Align(
                         alignment: AlignmentDirectional.topStart,
                         child: SizedBox(
-                            width: small ? smallWidth : null, child: child),
+                          width: small ? smallWidth : null,
+                          child: ClipRect(
+                            clipBehavior:
+                                push == 0 ? Clip.none : Clip.hardEdge,
+                            child: Transform.translate(
+                              offset: Offset(rtl ? -push : push, 0),
+                              child: child,
+                            ),
+                          ),
+                        ),
                       ),
               ),
             ),
@@ -899,6 +917,9 @@ class _Faded extends StatelessWidget {
   /// The way of what passes over it: it shows only near the end of that.
   final M3Spring? clear;
 
+  /// Where the cover is past the header's lower edge.
+  static const double _landing = .8;
+
   /// It is on its way in or in.
   final bool active;
   final Widget child;
@@ -908,7 +929,7 @@ class _Faded extends StatelessWidget {
         animation: Listenable.merge([opacity, clear]),
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
-          final way = ((clear?.value ?? 1) - .72) / .28;
+          final way = ((clear?.value ?? 1) - _landing) / (1 - _landing);
           final own =
               ((reverse ? 1 - opacity.value : opacity.value) - from) /
                   (1 - from);

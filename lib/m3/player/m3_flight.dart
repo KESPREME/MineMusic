@@ -28,6 +28,10 @@ class M3Flight extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// How far the foot of the growing player has come below the mini player. The
+  /// bar under it is pushed out of the screen by as much, not cut through.
+  final ValueNotifier<double> sink = ValueNotifier(0);
+
   /// Null while that end is not on screen.
   M3FlightAnchor? anchor(M3FlightEnd end, M3FlightPart part) =>
       _anchors[(end, part)]?.widget;
@@ -42,6 +46,20 @@ class M3Flight extends ChangeNotifier {
     return MatrixUtils.transformRect(
         box.getTransformTo(null), Offset.zero & box.size);
   }
+}
+
+/// Around the travelling copy of the strip: how far the cover, which grows
+/// towards them, pushes the names aside.
+class M3FlightAside extends InheritedWidget {
+  const M3FlightAside({super.key, required this.by, required super.child});
+
+  final double by;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<M3FlightAside>()?.by ?? 0;
+
+  @override
+  bool updateShouldNotify(M3FlightAside old) => by != old.by;
 }
 
 /// Marks [child] as one end of a part's trip. The last one built for an end

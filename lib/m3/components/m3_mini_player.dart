@@ -170,6 +170,8 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
     const shape = RoundedRectangleBorder(
         borderRadius:
             BorderRadius.all(Radius.circular(M3Corners.largeIncreased)));
+    // The buttons stay; the names go behind them.
+    final aside = widget.contentOnly ? M3FlightAside.of(context) : 0.0;
     final swipes = widget.onNext != null || widget.onPrevious != null;
 
     final song = Semantics(
@@ -229,7 +231,8 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
                     child: AnimatedBuilder(
                       animation: _offset,
                       builder: (context, child) => Transform.translate(
-                          offset: Offset(_offset.value, 0), child: child),
+                          offset: Offset(_offset.value + aside, 0),
+                          child: child),
                       child: song,
                     ),
                   ),
