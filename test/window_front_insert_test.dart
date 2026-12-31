@@ -22,6 +22,49 @@ Future<void> _wait([int ms = 60]) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('what follows is taken out meanwhile: the playing song stays', () async {
+    mockAudioChannels();
+    final platform = FakeJustAudio();
+    JustAudioPlatform.instance = platform;
+    final audio = AudioService();
+    addTearDown(audio.dispose);
+
+    audio.playSources([_source('now')]).ignore();
+    await _wait();
+    platform.deck.editDelay = const Duration(milliseconds: 40);
+    // The insert waits its turn behind an append still on its way.
+    final edits = [
+      audio.appendWindow([_source('next')]),
+      audio.insertWindowAt(0, _source('before')),
+      audio.dropWindowAfter('now'),
+    ];
+    await Future.wait(edits);
+    await _wait();
+    expect(audio.windowTrackIds, ['before', 'now']);
+    expect(audio.currentWindowId, 'now');
+  });
+
+  test('a new window meanwhile does not get the old one\'s song', () async {
+    mockAudioChannels();
+    final platform = FakeJustAudio();
+    JustAudioPlatform.instance = platform;
+    final audio = AudioService();
+    addTearDown(audio.dispose);
+
+    audio.playSources([_source('now')]).ignore();
+    await _wait();
+    platform.deck.editDelay = const Duration(milliseconds: 40);
+    final first = audio.insertWindowAt(0, _source('before'));
+    final late = audio.insertWindowAt(0, _source('late'));
+    await _wait(10);
+    audio.playSources([_source('other')]).ignore();
+    await first;
+    await late;
+    await _wait(120);
+    expect(audio.windowTrackIds, ['other']);
+    expect(audio.currentWindowId, 'other');
+  });
+
   test('next pressed meanwhile goes to the next song', () async {
     mockAudioChannels();
     final platform = FakeJustAudio();
@@ -64,8 +107,8 @@ void main() {
 
     platform.deck.editDelay = const Duration(milliseconds: 40);
     final inserted = audio.insertWindowAt(0, _source('before'));
-    final appended = audio.appendWindow([_source('next')]);
     await _wait(10);
+    final appended = audio.appendWindow([_source('next')]);
     expect(audio.windowTrackIds.first, 'before');
     expect(audio.currentWindowId, 'now');
     expect(audio.windowIndex, 1);

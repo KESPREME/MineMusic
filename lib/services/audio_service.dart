@@ -1246,7 +1246,18 @@ List<AndroidAudioEffect> _buildAndroidAudioEffects({
   /// is safe to call mid-track. If the player rejects it the tracking list is
   /// rolled back, because a placeholder with no matching source would make
   /// [windowTrackIds] report a track that is not loaded.
-  Future<void> insertWindowAt(int index, AudioSource source) async {
+  ///
+  /// In line with the other edits that go by an index: one worked out before it
+  /// and carried out after it would take out the song before the one meant.
+  Future<void> insertWindowAt(int index, AudioSource source) {
+    final tracks = _windowTracks;
+    return _editClip(() async {
+      // Another window has come meanwhile: the song belongs to the old one.
+      if (identical(tracks, _windowTracks)) await _insertAt(index, source);
+    });
+  }
+
+  Future<void> _insertAt(int index, AudioSource source) async {
     final tracks = _windowTracks;
     final at = index.clamp(0, tracks.length);
     tracks.insert(at, null);
