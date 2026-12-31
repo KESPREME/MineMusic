@@ -28,6 +28,17 @@ abstract final class M3Color {
   /// polarity: half way between them the text would vanish.
   static const double _darkContainerMax = 40, _darkOnMin = 90;
   static const double _lightContainerMin = 80, _lightOnMax = 20;
+
+  /// The other containers of a cover scheme carry this share of the primary
+  /// container's OKLab chroma, and never more than the cap. Red to orange
+  /// looks heavier at the same chroma, so it gets a smaller share: in full
+  /// within [_warmFull] degrees of [_warmHue], none from [_warmNone] on.
+  static const double _quietShare = 0.55, _warmShare = 0.38;
+  static const double _warmHue = 45, _warmFull = 25, _warmNone = 60;
+  static const double _darkQuietMax = 0.064, _lightQuietMax = 0.047;
+
+  /// The most chroma a surface under a cover may have.
+  static const double _darkSurfaceMax = 0.012, _lightSurfaceMax = 0.008;
 }
 
 /// A scheme around [seed].
@@ -42,14 +53,50 @@ ColorScheme schemeFromSeed(
   double contrast = 0,
   bool monochrome = false,
   DynamicSchemeVariant variant = DynamicSchemeVariant.content,
-}) =>
-    _steadyContainers(ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: brightness,
-      contrastLevel: contrast,
-      dynamicSchemeVariant:
-          monochrome ? DynamicSchemeVariant.monochrome : variant,
-    ));
+}) {
+  final used = monochrome ? DynamicSchemeVariant.monochrome : variant;
+  final scheme = _steadyContainers(ColorScheme.fromSeed(
+    seedColor: seed,
+    brightness: brightness,
+    contrastLevel: contrast,
+    dynamicSchemeVariant: used,
+  ));
+  return used == DynamicSchemeVariant.content ? _calmCover(scheme) : scheme;
+}
+
+/// Keeps the cover's colour for what should be seen first, the primary pairs,
+/// and quietens the other containers and the surfaces. Hue and lightness stay,
+/// so text keeps its contrast.
+ColorScheme _calmCover(ColorScheme s) {
+  final dark = s.brightness == Brightness.dark;
+  final primary = _Lch.of(s.primaryContainer);
+  final away =
+      ((primary.h * 180 / math.pi - M3Color._warmHue + 540) % 360 - 180).abs();
+  final warm = ((M3Color._warmNone - away) /
+          (M3Color._warmNone - M3Color._warmFull))
+      .clamp(0.0, 1.0);
+  final share =
+      M3Color._quietShare + (M3Color._warmShare - M3Color._quietShare) * warm;
+  final most = math.min(primary.c * share,
+      dark ? M3Color._darkQuietMax : M3Color._lightQuietMax);
+  Color quiet(Color color) => _Lch.withChroma(color, most);
+
+  Color flat(Color color) => _Lch.withChroma(
+      color, dark ? M3Color._darkSurfaceMax : M3Color._lightSurfaceMax);
+
+  return s.copyWith(
+    secondaryContainer: quiet(s.secondaryContainer),
+    tertiaryContainer: quiet(s.tertiaryContainer),
+    surface: flat(s.surface),
+    surfaceDim: flat(s.surfaceDim),
+    surfaceBright: flat(s.surfaceBright),
+    surfaceContainerLowest: flat(s.surfaceContainerLowest),
+    surfaceContainerLow: flat(s.surfaceContainerLow),
+    surfaceContainer: flat(s.surfaceContainer),
+    surfaceContainerHigh: flat(s.surfaceContainerHigh),
+    surfaceContainerHighest: flat(s.surfaceContainerHighest),
+  );
+}
 
 /// Moves a container and its text back to their side of the middle, keeping hue
 /// and chroma.
@@ -325,6 +372,14 @@ class _Lch {
   /// Relative luminance of a CIE L*.
   static double _luminance(double tone) =>
       math.pow((tone + 16) / 116, 3).toDouble();
+
+  /// [color] with no more than [most] chroma.
+  static Color withChroma(Color color, double most) {
+    final from = of(color);
+    return from.c <= most
+        ? color
+        : _Lch(from.l, most, from.h)._color(color.a);
+  }
 
   static Color atMost(Color color, double tone) =>
       color.computeLuminance() <= _luminance(tone)

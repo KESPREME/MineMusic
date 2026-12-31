@@ -172,6 +172,123 @@ void main() {
     });
   });
 
+  group('cover colours', () {
+    const seeds = {
+      'red': 0xFFD32F2F,
+      'orange': 0xFFEF6C00,
+      'pink': 0xFFE91E63,
+      'brown': 0xFF795548,
+      'yellow': 0xFFF9C80E,
+      'green': 0xFF2E7D32,
+      'teal': 0xFF00897B,
+      'blue': 0xFF1565C0,
+      'violet': 0xFF6A1B9A,
+      'near grey': 0xFF8A8580,
+      'black': 0xFF000000,
+      'white': 0xFFFFFFFF,
+    };
+
+    void each(void Function(String, ColorScheme, bool) check) {
+      for (final MapEntry(key: name, value: argb) in seeds.entries) {
+        for (final brightness in Brightness.values) {
+          check(name, schemeFromSeed(Color(argb), brightness),
+              brightness == Brightness.dark);
+        }
+      }
+    }
+
+    test('the other containers stay well under the primary one', () {
+      each((name, s, dark) {
+        final most = lch(s.primaryContainer).c;
+        final warm = name == 'red' || name == 'orange';
+        for (final c in [s.secondaryContainer, s.tertiaryContainer]) {
+          final why = '$name ${s.brightness.name} $c';
+          expect(lch(c).c, lessThanOrEqualTo(most * (warm ? .42 : .6) + .004),
+              reason: why);
+          expect(lch(c).c, lessThanOrEqualTo(dark ? .065 : .05), reason: why);
+        }
+      });
+    });
+
+    test('surfaces stay close to neutral, softest in light mode', () {
+      each((name, s, dark) {
+        for (final c in [
+          s.surface,
+          s.surfaceDim,
+          s.surfaceBright,
+          s.surfaceContainerLowest,
+          s.surfaceContainerLow,
+          s.surfaceContainer,
+          s.surfaceContainerHigh,
+          s.surfaceContainerHighest,
+        ]) {
+          expect(lch(c).c, lessThanOrEqualTo(dark ? .014 : .01),
+              reason: '$name ${s.brightness.name} $c');
+        }
+      });
+    });
+
+    test('the hue stays the cover\'s and the mini player keeps its colour', () {
+      for (final name in ['red', 'orange', 'pink', 'blue', 'violet']) {
+        for (final brightness in Brightness.values) {
+          final s = schemeFromSeed(Color(seeds[name]!), brightness);
+          final raw = ColorScheme.fromSeed(
+              seedColor: Color(seeds[name]!),
+              brightness: brightness,
+              dynamicSchemeVariant: DynamicSchemeVariant.content);
+          expect(hueGap(s.secondaryContainer, raw.secondaryContainer),
+              lessThan(6));
+          expect(lch(s.primaryContainer).c, greaterThan(.08), reason: name);
+          expect(s.primary, raw.primary);
+        }
+      }
+    });
+
+    test('every pair reads and no container changes sides', () {
+      each((name, s, dark) {
+        for (final (pair, fg, bg) in textPairs(s)) {
+          expect(contrast(fg, bg), greaterThanOrEqualTo(4.5),
+              reason: '$name ${s.brightness.name} $pair');
+        }
+        for (final (fg, bg) in [
+          (s.onPrimaryContainer, s.primaryContainer),
+          (s.onSecondaryContainer, s.secondaryContainer),
+          (s.onTertiaryContainer, s.tertiaryContainer),
+        ]) {
+          expect(fg.computeLuminance() > bg.computeLuminance(), dark,
+              reason: name);
+        }
+      });
+    });
+
+    test('a grey cover is neutral all through', () {
+      for (final brightness in Brightness.values) {
+        final grey = seedFromPalette([swatch(0xFF777777, 1000)]);
+        final s = schemeFromSeed(grey.seed, brightness,
+            monochrome: grey.monochrome);
+        for (final MapEntry(key: role, value: c) in roles(s).entries) {
+          if (role.toLowerCase().contains('error')) continue;
+          expect(lch(c).c, lessThan(.005), reason: role);
+        }
+      }
+    });
+
+    test('wallpaper and accent schemes are left alone', () {
+      for (final brightness in Brightness.values) {
+        final s = schemeFromSeed(const Color(0xFFD32F2F), brightness,
+            variant: DynamicSchemeVariant.tonalSpot);
+        final raw = ColorScheme.fromSeed(
+            seedColor: const Color(0xFFD32F2F),
+            brightness: brightness,
+            dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot);
+        expect(s.surface, raw.surface);
+        expect(s.surfaceContainerHighest, raw.surfaceContainerHighest);
+        expect(s.secondaryContainer, raw.secondaryContainer);
+        expect(s.tertiaryContainer, raw.tertiaryContainer);
+      }
+    });
+  });
+
   group('blackScheme', () {
     test('canvas black, containers stay tonal and stepped', () {
       final dark = schemeFromSeed(const Color(0xFF1565C0), Brightness.dark);
