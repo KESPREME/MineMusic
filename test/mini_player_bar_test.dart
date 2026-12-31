@@ -2,6 +2,7 @@
 // Now playing button that stands in for it, and the gestures that still win.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:music_streaming_app/core/navigation/root_navigator.dart';
@@ -153,6 +154,23 @@ void main() {
         expect(find.text('Mini player hidden'), findsOneWidget);
         expect(music.isPlaying, isTrue);
         expect(pulls, isEmpty);
+
+        // It can be read on what it stands on.
+        double light(Color c) => c.computeLuminance() + .05;
+        final undo = light(tester
+            .renderObject<RenderParagraph>(find.text('Undo'))
+            .text
+            .style!
+            .color!);
+        final under = light(tester
+            .widget<Material>(find
+                .ancestor(
+                    of: find.text('Mini player hidden'),
+                    matching: find.byWidgetPredicate(
+                        (w) => w is Material && w.color != null))
+                .first)
+            .color!);
+        expect(undo > under ? undo / under : under / undo, greaterThan(4.5));
 
         await tester.tap(find.text('Undo'));
         await settle(tester);

@@ -129,6 +129,8 @@ class GlassTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: amoled ? AmoledTheme.surface : const Color(0xFF1C1C1E),
         contentTextStyle: const TextStyle(color: Colors.white),
+        // Without one it falls back to a colour for a light snack bar: black.
+        actionTextColor: accent,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
