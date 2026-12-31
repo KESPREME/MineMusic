@@ -129,9 +129,16 @@ class _SheetLayout extends StatelessWidget {
         }
         return column([
           Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
-              child: column(content),
+            child: Stack(
+              children: [
+                SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 20),
+                  child: column(content),
+                ),
+                SheetFootFade(
+                    color:
+                        AmoledTheme.surfaceOf(context, const Color(0xFF111113))),
+              ],
             ),
           ),
           Padding(

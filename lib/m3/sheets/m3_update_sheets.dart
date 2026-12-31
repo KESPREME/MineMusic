@@ -51,6 +51,7 @@ class _Layout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final grown = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final ground = Theme.of(context).colorScheme.surfaceContainerLow;
     Widget column(List<Widget> children) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -70,9 +71,15 @@ class _Layout extends StatelessWidget {
         }
         return column([
           Flexible(
-            child: SingleChildScrollView(
-              controller: scroll,
-              child: column(content),
+            child: Stack(
+              children: [
+                SingleChildScrollView(
+                  controller: scroll,
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: column(content),
+                ),
+                SheetFootFade(color: ground),
+              ],
             ),
           ),
           foot,

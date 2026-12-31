@@ -389,6 +389,33 @@ UpdateCopy updatePromptCopy(UpdateState s, UpdateCopy c) =>
             tone: c.tone,
           );
 
+/// The end of a sheet's scrolling part melts into the sheet's own [color]
+/// instead of being cut where the buttons begin.
+class SheetFootFade extends StatelessWidget {
+  const SheetFootFade({super.key, required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 20,
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [color.withValues(alpha: 0), color],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 // ── release notes ──────────────────────────────────────────────────────────
 
 /// Changes shown before "Show all".

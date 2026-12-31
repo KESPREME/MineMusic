@@ -4,7 +4,8 @@
 // inside a slim ring that says what is happening without a word.
 //
 //   checking / verifying / installing   two soft lights go round the ring
-//   downloading                         the ring fills with the real progress
+//   downloading                         the ring fills with the real progress,
+//                                       and a light runs along what is filled
 //   connection lost                     the fill holds, the ring dims
 //   available                           a quiet full ring, an arrow on the mark
 //   ready                               a green ring, and a check draws itself
@@ -366,12 +367,18 @@ class _HeroPainter extends CustomPainter {
       const length = math.pi / 3;
       // White over a lit ring, the state's colour over a bare one.
       final light = Color.lerp(color, Colors.white, ring.strength * 0.75)!;
+      // On a ring that is still filling, a light beyond the fill would read as
+      // progress: it is clipped to what is there.
+      final filling = sweep > 0 && sweep < 0.999;
       for (var i = 0; i < 2; i++) {
         final at = hero.ambientLoop.value * 2 * math.pi + i * math.pi;
+        final (double from, double span) =
+            filling ? _within(at, length, sweep) : (at, length);
+        if (span <= 0) continue;
         canvas.drawArc(
           rect,
-          at,
-          length,
+          from,
+          span,
           false,
           Paint()
             ..style = PaintingStyle.stroke
@@ -388,6 +395,15 @@ class _HeroPainter extends CustomPainter {
         );
       }
     }
+  }
+
+  /// The part of the arc [length] long from [at] that lies on a ring filled to
+  /// [sweep] from the top.
+  static (double, double) _within(double at, double length, double sweep) {
+    const turn = 2 * math.pi, top = -math.pi / 2;
+    final start = (at - top) % turn;
+    final end = math.min(start + length, turn * sweep);
+    return (top + start, end - start);
   }
 
   @override
