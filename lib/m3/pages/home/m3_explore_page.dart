@@ -240,7 +240,7 @@ class _Discover extends StatelessWidget {
         corner: M3Corners.largeIncreased,
         builder: (context, open) => M3Press(
           onTap: () => m3OpenOnce(open),
-          semanticLabel: 'Discover. Swipe through songs picked for you',
+          semanticLabel: 'Discover. Swipe through songs for you',
           builder: (context, pressed, states) => DecoratedBox(
             decoration: BoxDecoration(
               color: scheme.tertiaryContainer,
@@ -271,7 +271,7 @@ class _Discover extends StatelessWidget {
                           Text('Discover',
                               style: type.emphasized.titleMedium!.copyWith(
                                   color: scheme.onTertiaryContainer)),
-                          Text('Swipe through songs picked for you',
+                          Text('Swipe through songs for you',
                               style: type.baseline.bodySmall!.copyWith(
                                   color: scheme.onTertiaryContainer)),
                         ],

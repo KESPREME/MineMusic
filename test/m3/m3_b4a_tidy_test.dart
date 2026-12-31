@@ -224,7 +224,7 @@ void main() {
         (tester) async {
       await explore(tester);
       final banner = find.bySemanticsLabel(
-          'Discover. Swipe through songs picked for you');
+          'Discover. Swipe through songs for you');
       expect(tester.getSize(banner).height, lessThanOrEqualTo(80));
       expect(tester.getSize(banner).height, greaterThanOrEqualTo(48));
     });

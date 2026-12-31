@@ -45,7 +45,7 @@ class M3FootShade extends StatelessWidget {
   const M3FootShade(
       {super.key,
       required this.color,
-      this.strength = .9,
+      this.strength = 1,
       this.foot,
       this.cover});
 

@@ -141,6 +141,11 @@ class M3CarouselState extends State<M3Carousel> {
       height: widget.height,
       child: CustomScrollView(
         scrollDirection: Axis.horizontal,
+        // Items that run off do so at the edge of the screen, not of the
+        // page's margin.
+        clipBehavior: widget.layout == M3CarouselLayout.uncontained
+            ? Clip.none
+            : Clip.hardEdge,
         controller: _controller,
         physics: _SnapPhysics(keys: _keys, snap: _spring),
         semanticChildCount: widget.itemCount,

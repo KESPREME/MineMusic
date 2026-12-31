@@ -156,7 +156,7 @@ class M3PlayerNames extends StatelessWidget {
                       child: ValueListenableBuilder<bool>(
                         valueListenable: header,
                         builder: (context, small, _) => Text(
-                          track.trackName,
+                          m3NoOrphan(track.trackName),
                           maxLines: small ? 1 : titleLines,
                           softWrap: !small && titleLines > 1,
                           overflow: soft,

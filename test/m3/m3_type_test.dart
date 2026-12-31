@@ -113,6 +113,15 @@ void main() {
     expect(type.emphasized.titleLarge!.fontWeight, FontWeight.w500);
   });
 
+  test('a short last word stays with the one before it', () {
+    expect(m3NoOrphan('Dark Horse (feat. Juicy J)'),
+        'Dark Horse (feat. Juicy\u00A0J)');
+    expect(m3NoOrphan('The Less I Know the Better'),
+        'The Less I Know the Better');
+    expect(m3NoOrphan('Song A'), 'Song A');
+    expect(m3NoOrphan('Supercalifragilistic'), 'Supercalifragilistic');
+  });
+
   test('the face and its licence ship with the app', () async {
     final font = await rootBundle.load('assets/m3_fonts/GoogleSansFlex.ttf');
     expect(font.lengthInBytes, greaterThan(1 << 20));

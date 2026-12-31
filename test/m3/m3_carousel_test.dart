@@ -222,6 +222,9 @@ void main() {
     await tester.pumpWidget(_app(M3CarouselLayout.uncontained));
     expect(_mask(tester, 0).width, 150);
     expect(_mask(tester, 1).left, 158);
+    // They run off at the screen's edge, not at the page's margin.
+    expect(tester.widget<CustomScrollView>(find.byType(CustomScrollView))
+        .clipBehavior, Clip.none);
     await _fling(tester, -100, 600);
     expect(_scroll.offset % 158, closeTo(0, 0.5));
     expect(_scroll.offset, greaterThan(0));

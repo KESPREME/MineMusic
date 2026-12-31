@@ -119,3 +119,13 @@ class M3Emphasized extends ThemeExtension<M3Emphasized> {
       ? this
       : M3Emphasized(TextTheme.lerp(styles, other.styles, t));
 }
+
+/// [title] with a last word of three letters or less tied to the one before it,
+/// so that a second line never holds "J)" alone. A short title has one line.
+String m3NoOrphan(String title) {
+  final at = title.lastIndexOf(' ');
+  final last = title.length - at - 1;
+  return at <= 0 || last > 3 || title.length < 16
+      ? title
+      : title.replaceRange(at, at + 1, '\u00A0');
+}

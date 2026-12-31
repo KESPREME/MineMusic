@@ -208,7 +208,7 @@ class M3DiscoverCard extends StatelessWidget {
               child: Center(
                 heightFactor: 1,
                 child: Text(
-                  _name,
+                  m3NoOrphan(_name),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
