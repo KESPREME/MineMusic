@@ -162,7 +162,6 @@ class _Transfer {
 }
 
 final RegExp _contentRange = RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+|\*)$', caseSensitive: false);
-final RegExp _safeFileName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+\-]*$');
 
 class UpdateDownloader {
   UpdateDownloader({
@@ -257,7 +256,7 @@ class UpdateDownloader {
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       return DownloadOutcome.failed('The update link is not secure, so it was not downloaded.');
     }
-    if (!_safeFileName.hasMatch(asset.name) || asset.name.contains('..')) {
+    if (!asset.hasSafeName) {
       return DownloadOutcome.failed('The update file has an unusable name.');
     }
 

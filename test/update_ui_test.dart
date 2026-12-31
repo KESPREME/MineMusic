@@ -462,7 +462,7 @@ void main() {
   });
 
   group('UpdateCoordinator', () {
-    Future<void> pumpApp(WidgetTester tester, UpdateService svc) async {
+    Future<void> pumpApp(WidgetTester tester, UpdateService svc, {Widget? home}) async {
       await tester.pumpWidget(MaterialApp(
         navigatorKey: rootNavigatorKey,
         theme: GlassTheme.build(AccentColors.peach),
@@ -472,7 +472,7 @@ void main() {
           retryDelay: const Duration(milliseconds: 50),
           child: child!,
         ),
-        home: const Scaffold(body: Center(child: Text('home'))),
+        home: home ?? const Scaffold(body: Center(child: Text('home'))),
       ));
     }
 
@@ -531,6 +531,24 @@ void main() {
           builder: (_) => const Scaffold(body: Text('another screen'))));
       await letItRun(tester);
       expect(find.text('Update available'), findsNothing);
+    });
+
+    testWidgets('leaves a sheet on the shell navigator alone', (tester) async {
+      final (svc, _, _, _) = await boot(tester, offered: release());
+      await tester.runAsync(svc.check);
+      await pumpApp(tester, svc, home: Navigator(
+        key: mainNavigatorKey,
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('shell'))),
+      ));
+      unawaited(showModalBottomSheet<void>(
+        context: tester.element(find.text('shell')),
+        builder: (_) => const Text('song options'),
+      ));
+      await letItRun(tester);
+      expect(rootNavigatorKey.currentState!.canPop(), isFalse);
+      expect(find.text('song options'), findsOneWidget);
+      expect(svc.shouldPrompt, isTrue);
     });
 
     testWidgets('without an updater in the tree it is invisible', (tester) async {

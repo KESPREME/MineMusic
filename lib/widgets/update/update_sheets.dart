@@ -14,6 +14,8 @@
 // This file holds the glass pair; Material You has its own, and
 // [ThemedUpdateSheets] picks the one in use.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -33,9 +35,11 @@ import 'update_view.dart';
 
 Future<void> showUpdatePromptSheet(
     BuildContext context, UpdateService service) async {
-  await service.markPrompted();
-  if (!context.mounted) return;
-  await ThemedUpdateSheets.prompt(context, service);
+  // Push in the same turn as the coordinator's navigation check. Waiting on
+  // preferences first would let another sheet open between the two.
+  final closed = ThemedUpdateSheets.prompt(context, service);
+  unawaited(service.markPrompted());
+  await closed;
 }
 
 Future<void> showWhatsNewSheet(

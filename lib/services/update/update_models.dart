@@ -94,6 +94,10 @@ class ReleaseAsset {
 
   bool get hasChecksum => sha256.isNotEmpty;
 
+  // Both the downloader and the cache probe use this name directly on disk.
+  static final _safeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+\-]*$');
+  bool get hasSafeName => _safeName.hasMatch(name) && !name.contains('..');
+
   ReleaseAsset copyWith({String? sha256, int? size}) => ReleaseAsset(
         name: name,
         url: url,

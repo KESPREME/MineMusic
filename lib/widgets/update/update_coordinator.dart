@@ -110,7 +110,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
   bool get _somethingElseIsOpen {
     final nav = rootNavigatorKey.currentState;
     if (nav == null) return true;
-    if (nav.canPop()) return true;
+    if (nav.canPop() || (mainNavigatorKey.currentState?.canPop() ?? false)) return true;
     try {
       return context.read<MusicProvider>().isPlayerExpanded;
     } catch (_) {

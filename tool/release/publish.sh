@@ -23,6 +23,12 @@ flags=()
 [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
 
 state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+if [ "$state" = "false" ]; then
+  # Re-running a job keeps its build number. Never replace bytes under a
+  # published manifest, even if the previous job failed its visibility check.
+  echo "::error::$TAG is already published. Use a new build number for changes."
+  exit 1
+fi
 if [ "$state" = "true" ]; then
   # Left by a run that stopped half way; nobody has seen it.
   gh release delete "$TAG" --yes
@@ -32,7 +38,7 @@ if [ "$state" = "none" ]; then
   gh release create "$TAG" --draft --target "$SHA" --title "Mine Music $NAME" \
     --notes-file "$dir/notes.md" ${flags[@]+"${flags[@]}"}
 fi
-gh release upload "$TAG" "${files[@]}" --clobber
+gh release upload "$TAG" "${files[@]}"
 
 # Every file, at its full size, or it stays a draft.
 gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' | sort > uploaded.txt

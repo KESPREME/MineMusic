@@ -29,6 +29,28 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('pipeline'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
+  final bash = Platform.isWindows ? r'C:\Program Files\Git\bin\bash.exe' : 'bash';
+  test('rerunning publication leaves an already public release untouched', () async {
+    File('${tmp.path}/MineMusic-test.apk').writeAsBytesSync([1]);
+    File('${tmp.path}/update.json').writeAsStringSync('{}');
+    File('tool/release/publish.sh').copySync('${tmp.path}/publish.sh');
+    final result = await Process.run(bash, [
+      '-c',
+      r'''
+gh() {
+  echo "$1 $2" >> calls
+  [[ "$1 $2" == "release view" ]] || return 1
+  echo false
+}
+TAG=v1.2.0+105 NAME=1.2.0 BUILD=105 SHA=abc GITHUB_REPOSITORY=o/r
+source publish.sh .
+''',
+    ], workingDirectory: tmp.path);
+    expect(result.exitCode, 1, reason: '${result.stderr}');
+    expect(result.stdout, contains('already published'));
+    expect(File('${tmp.path}/calls').readAsLinesSync(), ['release view']);
+  }, skip: Platform.isWindows && !File(bash).existsSync());
+
   test('what the release tool publishes is exactly what the app understands',
       () async {
     final apk = File('${tmp.path}/app-release.apk')
