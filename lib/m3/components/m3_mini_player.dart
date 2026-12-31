@@ -83,6 +83,15 @@ class M3MiniPlayer extends StatefulWidget {
     );
   }
 
+  /// How far the container's far end has come towards the cover.
+  static double _closed(M3Fold fold) =>
+      math.max(
+          0,
+          fold.miniWidth -
+              margin.horizontal -
+              (_rowPadding.start + _artSize / 2 + M3Badge.size / 2)) *
+      fold.narrow;
+
   static Rect _outlineRect(M3Fold fold, Size size, TextDirection direction) =>
       Rect.lerp(Offset.zero & size, _badgeIn(size, direction), fold.narrow)!;
 
@@ -260,6 +269,15 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
           child: child,
         );
 
+  /// The same, ending where the buttons now begin.
+  Widget _names(M3Fold? fold, TextDirection direction, Widget child) =>
+      fold == null
+          ? child
+          : ClipRect(
+              clipper: _NamesClip(fold, direction),
+              child: _words(fold, child),
+            );
+
   Widget _strip(BuildContext context, M3Fold? fold, bool folded) {
     final colors = Theme.of(context).colorScheme;
     final direction = Directionality.of(context);
@@ -284,8 +302,9 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
           ExcludeSemantics(child: _art(fold, folded)),
           const SizedBox(width: 12),
           Expanded(
-            child: _words(
+            child: _names(
               fold,
+              direction,
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -315,7 +334,21 @@ class _M3MiniPlayerState extends State<M3MiniPlayer>
 
     Widget button(Widget child) => fold == null
         ? child
-        : IgnorePointer(ignoring: folded, child: _words(fold, child));
+        : IgnorePointer(
+            ignoring: folded,
+            // At the far end of the container for as long as they show.
+            child: AnimatedBuilder(
+              animation: fold.t,
+              child: _words(fold, child),
+              builder: (context, child) => Transform.translate(
+                offset: Offset(
+                    M3MiniPlayer._closed(fold) *
+                        (direction == TextDirection.ltr ? -1 : 1),
+                    0),
+                child: child,
+              ),
+            ),
+          );
 
     final column = Column(
       mainAxisSize: MainAxisSize.min,
@@ -611,6 +644,25 @@ class _FoldContainer extends CustomPainter {
       color != old.color ||
       side != old.side ||
       direction != old.direction;
+}
+
+class _NamesClip extends CustomClipper<Rect> {
+  _NamesClip(this.fold, this.direction) : super(reclip: fold.t);
+
+  final M3Fold fold;
+  final TextDirection direction;
+
+  @override
+  Rect getClip(Size size) {
+    final left = math.max(0.0, size.width - M3MiniPlayer._closed(fold));
+    return direction == TextDirection.ltr
+        ? Rect.fromLTWH(0, 0, left, size.height)
+        : Rect.fromLTWH(size.width - left, 0, left, size.height);
+  }
+
+  @override
+  bool shouldReclip(_NamesClip old) =>
+      fold != old.fold || direction != old.direction;
 }
 
 class _FoldClip extends CustomClipper<Path> {

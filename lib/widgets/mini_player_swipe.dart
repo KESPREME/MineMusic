@@ -77,11 +77,16 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
 
   static final ValueNotifier<bool> _on = ValueNotifier(false);
 
+  /// The system took the finger away, which the drag reports as its end.
+  bool _lost = false;
+
   /// A finger on it then is not heard from again.
   void _onOff() {
     if (!(widget.off?.value ?? false)) return;
+    final pulling = _down == false;
     _down = null;
     _y.value = 0;
+    if (pulling) widget.onPullEnd(0);
   }
 
   /// Brought back while this one is still here: back in its place.
@@ -98,10 +103,16 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
     MiniPlayerVisibility.instance.removeListener(_onBar);
     widget.off?.removeListener(_onOff);
     _y.dispose();
+    if (_down == false) {
+      // Taken away under the finger: the player still has to be let go of.
+      final end = widget.onPullEnd;
+      WidgetsBinding.instance.addPostFrameCallback((_) => end(0));
+    }
     super.dispose();
   }
 
   void _start(DragStartDetails _) {
+    _lost = false;
     _y.stop();
     // Caught on its way back: still the same downward business.
     _down = _y.value > 0 ? true : null;
@@ -122,6 +133,7 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
   }
 
   void _end(DragEndDetails details) {
+    if (_lost) return _cancel();
     final velocity = details.primaryVelocity ?? 0;
     final down = _down;
     _down = null;
@@ -178,7 +190,7 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
       onVerticalDragUpdate: off ? null : _update,
       onVerticalDragEnd: off ? null : _end,
       onVerticalDragCancel: off ? null : _cancel,
-      child: child,
+      child: Listener(onPointerCancel: (_) => _lost = true, child: child),
     ),
   );
 }

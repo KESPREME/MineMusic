@@ -229,6 +229,38 @@ void main() {
         semantics.dispose();
       });
 
+      testWidgets('a swipe the system takes away does not put it away',
+          (tester) async {
+        await show(tester);
+        final finger = await tester.startGesture(tester.getCenter(pill()));
+        for (var i = 0; i < 6; i++) {
+          await finger.moveBy(const Offset(0, 12));
+          await tester.pump();
+        }
+        await finger.cancel();
+        await tester.pump(const Duration(seconds: 1));
+        expect(bar.dismissed, isFalse);
+      });
+
+      testWidgets('taken away under a pull up, it lets the player go',
+          (tester) async {
+        await show(tester);
+        final finger = await tester.startGesture(tester.getCenter(pill()));
+        for (var i = 0; i < 6; i++) {
+          await finger.moveBy(const Offset(0, -12));
+          await tester.pump();
+        }
+        expect(pullEnds, isEmpty);
+        bar.dismiss();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(pill(), findsNothing);
+        expect(pullEnds, [0]);
+        await finger.up();
+        await tester.pump();
+        expect(pullEnds, [0]);
+      });
+
       testWidgets('a pull up is still the player\'s', (tester) async {
         await show(tester);
         await tester.drag(pill(), const Offset(0, -120));

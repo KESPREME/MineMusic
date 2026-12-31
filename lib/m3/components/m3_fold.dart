@@ -26,6 +26,7 @@ class M3Fold {
 
   /// The strip's height and how far the compact bar sits lower, as laid out.
   double miniHeight = 0;
+  double miniWidth = 0;
   double drop = 0;
 
   /// What the geometry goes by.
@@ -37,15 +38,16 @@ class M3Fold {
   static double _ease(double x) => x * x * (3 - 2 * x);
 
   /// How much of the strip's words, buttons and line still shows.
-  double get words => 1 - _span(_at, 0, 0.35);
+  double get words => 1 - _span(_at, 0, 0.3);
 
-  /// The container closing round the cover.
-  double get narrow => _ease(_span(_at, 0, 0.5));
+  /// The container closing round the cover, which goes along to stand over the
+  /// badge's place: both of its ends only ever move towards there.
+  double get narrow => _ease(_span(_at, 0, 0.55));
 
-  /// The way to the badge's place. Arrives with speed left, so that the
-  /// spring's overshoot shows.
-  double get travel {
-    final u = math.max(0.0, (_at - 0.25) / 0.75);
+  /// The way down from there. Arrives with speed left, so that the spring's
+  /// overshoot shows.
+  double get down {
+    final u = math.max(0.0, (_at - 0.35) / 0.65);
     return u * u * (2 - u);
   }
 

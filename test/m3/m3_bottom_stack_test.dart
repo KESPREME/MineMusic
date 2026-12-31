@@ -140,10 +140,10 @@ void main() {
 
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
-    expect(_top(tester), closeTo(bar + 16, 0.5));
+    expect(_top(tester), closeTo(bar + 8, 0.5));
     // The mini player has gone to its badge, over the bar.
     final badge = tester.getRect(find.byKey(M3MiniPlayer.ringKey));
-    expect(badge.center.dy, closeTo(_top(tester) + 24, 0.5));
+    expect(badge.center.dy, closeTo(_top(tester) + 28, 0.5));
     // Folding, not resizing: the page does not move.
     expect(_inset, inset);
     expect(_rect(tester, M3MiniPlayer).height, mini.height);

@@ -342,15 +342,22 @@ void main() {
     });
 
     test('from the badge the cover never leaves its container', () {
-      const badge = Rect.fromLTWH(248, 700, 56, 56);
-      for (var i = 0; i <= 100; i++) {
+      for (final (badge, page, open) in const [
+        (Rect.fromLTWH(236, 700, 56, 56), Size(360, 792),
+            Rect.fromLTWH(70, 84, 220, 220)),
+        // A large tablet, whose cover outgrows the container's height.
+        (Rect.fromLTWH(676, 1100, 56, 56), Size(800, 1200),
+            Rect.fromLTWH(50, 90, 700, 700)),
+      ]) {
+        for (var i = 0; i <= 100; i++) {
         final now = M3FlightFrame.at(
           i / 100,
           fromCorner: 28,
+          badge: true,
           from: badge,
-          page: const Size(360, 792),
+          page: page,
           miniCover: badge.deflate(4),
-          openCover: const Rect.fromLTWH(70, 84, 220, 220),
+          openCover: open,
         );
         final cover = now.cover!;
         expect(now.container.left, lessThanOrEqualTo(cover.left + .01));
@@ -358,7 +365,11 @@ void main() {
         expect(now.container.top, lessThanOrEqualTo(cover.top + .01));
         expect(now.container.bottom, greaterThanOrEqualTo(cover.bottom - .01));
         if (i == 0) expect(now.container, badge);
-        if (i == 100) expect(now.container, Offset.zero & const Size(360, 792));
+        if (i == 100) expect(now.container, Offset.zero & page);
+        // No words of the page while its edge would cut them (24 in).
+        if (now.veil < 1) expect(now.container.width, greaterThan(page.width * .85));
+        if (now.veil < .5) expect(now.container.left, lessThan(24));
+        }
       }
     });
 

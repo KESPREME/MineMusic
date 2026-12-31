@@ -31,28 +31,39 @@ class M3FlightFrame {
     Rect? miniCover,
     Rect? openCover,
     double fromCorner = M3Corners.largeIncreased,
+    bool badge = false,
   }) {
     double span(double begin, double end) =>
         ((t - begin) / (end - begin)).clamp(0.0, 1.0);
-    var container = Rect.lerp(from, Offset.zero & page, t)!;
 
     // Flat at the open end: there the cover moves with the page, under the
     // finger, and only later turns off to its place in the strip. Quick at the
     // other, so that it leads and the container never grows round nothing.
     final toCover = 1 - (1 - t) * (1 - t) * (1 - t);
+
+    // From the badge it is wide first and then tall, and the page shows once
+    // it is wide enough for its words.
+    final wide = badge ? 1 - (1 - toCover) * (1 - t) : t;
+    final upright = Rect.lerp(from, Offset.zero & page, t)!;
+    var container = Rect.fromLTRB(
+      lerpDouble(from.left, 0, wide)!,
+      upright.top,
+      lerpDouble(from.right, page.width, wide)!,
+      upright.bottom,
+    );
     var cover = miniCover == null || openCover == null
         ? null
         : Rect.lerp(miniCover, openCover.translate(0, container.top), toCover);
     if (cover != null) {
+      final rim = 4 * (1 - t);
       // Held in while the container is still too low for it.
-      final over = cover.bottom - (container.bottom - 8 * (1 - t));
+      final over = cover.bottom - (container.bottom - (badge ? rim : 2 * rim));
       if (over > 0) cover = cover.translate(0, -over);
       // From the badge the container starts no wider than the cover, which
       // leads: it keeps round it. The strip is wide enough all the way.
-      final rim = 4 * (1 - t);
       container = Rect.fromLTRB(
         math.min(container.left, cover.left - rim),
-        container.top,
+        math.min(container.top, cover.top - rim),
         math.max(container.right, cover.right + rim),
         container.bottom,
       );
@@ -70,7 +81,7 @@ class M3FlightFrame {
           (1 - span(0.92, 1)),
       // The strip's words are gone before the page's come, and those wait for
       // the cover to be below their line.
-      veil: 1 - span(0.24, 0.46),
+      veil: badge ? 1 - span(0.5, 0.72) : 1 - span(0.24, 0.46),
       strip: 1 - span(0, 0.13),
       aside: aside,
       cover: cover,
@@ -157,6 +168,7 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
       t,
       fromCorner: badge ? from.shortestSide / 2 : M3Corners.largeIncreased,
       from: from,
+      badge: badge,
       page: page,
       miniCover: strip == null ? null : miniCover,
       openCover: openCover,

@@ -1,5 +1,7 @@
 // Scrolling down folds the mini player into a badge beside the tabs.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -148,7 +150,7 @@ void main() {
   tearDown(M3Haptics.debugReset);
 
   group('geometry', () {
-    testWidgets('full at 0, narrowed round the cover at .5, a badge at 1',
+    testWidgets('full at 0, narrowed round the cover at .55, a badge at 1',
         (tester) async {
       await pumpHost(tester, _stack(mini: _player()), bottom: 24);
       final strip = tester.getRect(find.byType(M3MiniPlayer));
@@ -158,13 +160,13 @@ void main() {
       expect(_opacityOf(tester, find.text('Song')), 1);
       expect(_opacityOf(tester, find.text('Home')), 1);
 
-      await _at(tester, .5);
-      expect(_container(tester).width, closeTo(56, .5));
-      expect(_container(tester).height, closeTo(56, .5));
+      await _at(tester, .55);
+      expect(_container(tester).width, closeTo(56, 1));
+      expect(_container(tester).height, closeTo(56, 1));
       expect(_opacityOf(tester, find.text('Song')), 0);
       expect(_opacityOf(tester, find.byIcon(Icons.skip_next_rounded)), 0);
-      // Just set out from over the cover (40 from the start).
-      expect(_container(tester).center.dx, inExclusiveRange(48, 180));
+      // Over the badge's place, with only the way down to go.
+      expect(_container(tester).center.dx, closeTo(360 - 96, .5));
 
       await _at(tester, 1);
       final badge = tester.getRect(_ring);
@@ -173,16 +175,18 @@ void main() {
       // The scallop's tips do not all reach its square.
       expect(_container(tester).width, closeTo(56, 2));
       expect(_opacityOf(tester, find.text('Home')), 0);
-      // 16 lower: 48 of content above the system's inset.
-      expect(_bar(tester), closeTo(top + 16, .01));
+      // 8 lower: 56 of content above the system's inset.
+      expect(_bar(tester), closeTo(top + 8, .01));
       final content = Rect.fromLTRB(0, _bar(tester), 360, 640 - 24);
-      expect(content.height, 48);
+      expect(content.height, 56);
       expect(tester.getCenter(find.byIcon(Icons.home)).dy,
           closeTo(content.center.dy, .5));
       expect(tester.getCenter(find.byIcon(Icons.search_rounded)).dy,
           closeTo(content.center.dy, .5));
       expect(badge.center.dy, closeTo(content.center.dy, .5));
-      expect(badge.right, closeTo(360 - 64, .5));
+      // Wholly on the bar, 8 clear of search.
+      expect(badge.top, greaterThanOrEqualTo(content.top - .01));
+      expect(badge.right, closeTo(360 - 68, .5));
       // The pill is still behind the chosen icon.
       final indicator = find.byKey(M3NavBar.indicatorKey);
       final pill = paintedRRects(tester, indicator)
@@ -192,6 +196,30 @@ void main() {
       expect(pill.center,
           offsetMoreOrLessEquals(tester.getCenter(find.byIcon(Icons.home)), epsilon: .5));
     });
+
+    for (final rtl in [false, true]) {
+      testWidgets('both ends close on the badge, the buttons with them, rtl $rtl',
+          (tester) async {
+        await pumpHost(tester, _stack(mini: _player()), bottom: 24, rtl: rtl);
+        final next = find.byIcon(Icons.skip_next_rounded);
+        // From the far end of the container: the left one, right to left.
+        double gap() => rtl
+            ? tester.getCenter(next).dx - _container(tester).left
+            : _container(tester).right - tester.getCenter(next).dx;
+        final still = gap();
+        var last = _container(tester);
+        for (var i = 1; i <= 100; i++) {
+          await _at(tester, i / 100);
+          final now = _container(tester);
+          if (i <= 50) {
+            expect(now.left, greaterThanOrEqualTo(last.left - (rtl ? .5 : .01)));
+            expect(now.right, lessThanOrEqualTo(last.right + (rtl ? .01 : .5)));
+          }
+          if (_opacityOf(tester, next) > 0) expect(gap(), closeTo(still, .5));
+          last = now;
+        }
+      });
+    }
 
     for (final rtl in [false, true]) {
       testWidgets(
@@ -240,10 +268,10 @@ void main() {
       final top = _bar(tester);
       await _scroll(tester, -300);
       await tester.pumpAndSettle();
-      expect(_bar(tester), closeTo(top + 16, .5));
+      expect(_bar(tester), closeTo(top + 8, .5));
       final now = tester.getRect(find.byType(M3Badge));
       expect(now.left, button.left);
-      expect(now.center.dy, closeTo(_bar(tester) + 24, .5));
+      expect(now.center.dy, closeTo(_bar(tester) + 28, .5));
       expect(tester.getCenter(find.byIcon(Icons.explore_outlined)).dx, tab.dx);
     });
 
@@ -254,7 +282,7 @@ void main() {
       final tab = tester.getCenter(find.byIcon(Icons.explore_outlined));
       await _scroll(tester, -300);
       await tester.pumpAndSettle();
-      expect(_bar(tester), closeTo(top + 16, .5));
+      expect(_bar(tester), closeTo(top + 8, .5));
       expect(tester.getCenter(find.byIcon(Icons.explore_outlined)).dx, tab.dx);
       expect(_opacityOf(tester, find.text('Home')), 0);
     });
@@ -306,13 +334,13 @@ void main() {
       while (fold.t.isAnimating) {
         await tester.pump(const Duration(milliseconds: 8));
         ms += 8;
-        furthest = tester.getCenter(_ring).dx > furthest
-            ? tester.getCenter(_ring).dx
-            : furthest;
+        furthest = math.max(furthest, tester.getCenter(_ring).dy);
+        // Never over search, only down into its place.
+        expect(tester.getCenter(_ring).dx, lessThanOrEqualTo(360 - 96 + .01));
       }
       expect(ms, inInclusiveRange(320, 460));
       expect(fold.t.value, 1);
-      expect(furthest - tester.getCenter(_ring).dx, inExclusiveRange(1, 12));
+      expect(furthest - tester.getCenter(_ring).dy, inExclusiveRange(1, 12));
     });
 
     testWidgets('turned round midway it keeps its speed and never jumps',
@@ -395,7 +423,7 @@ void main() {
         fading = fading || (label > 0 && label < 1);
       }
       expect(places.difference({home, dock}), isEmpty);
-      expect(bars.difference({top, top + 16}), isEmpty);
+      expect(bars.difference({top, top + 8}), isEmpty);
       expect(fading, isTrue);
       expect(tester.getCenter(_ring), dock);
     });
@@ -574,8 +602,8 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -300));
       await tester.pumpAndSettle();
       expect(tester.getRect(find.byKey(const Key('fab'))).top - before.top,
-          closeTo(strip + 16, .5));
-      expect(M3BottomStack.lift, 48);
+          closeTo(strip + 8, .5));
+      expect(M3BottomStack.lift, 56);
     });
 
     testWidgets('a page over the shell brings the whole strip back',

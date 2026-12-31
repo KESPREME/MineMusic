@@ -164,7 +164,7 @@ class M3NowPlayingButton extends StatelessWidget {
         context.select<MusicProvider, Track?>((p) => p.currentTrack);
     if (track == null) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 4, top: 4),
+      padding: const EdgeInsets.only(top: 4),
       child: M3AlbumScope(
         child: _SongProgress(
           builder: (context, progress) => M3Press(

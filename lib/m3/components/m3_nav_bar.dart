@@ -41,15 +41,18 @@ const double _pillWidth = 56;
 const double _pillHeight = 32;
 
 /// What is left of the bar's height once the labels are gone.
-const double _compactHeight = 48;
+const double _compactHeight = 56;
 
 /// Search and the space round it.
 const double _searchWidth = 64;
 
+/// Between the badge, or the Now playing button, and search.
+const double _badgeGap = 4;
+
 /// How far what is on the bar moves up (or down) to the middle of the compact
 /// bar, from where it sits under the labels.
-const double _iconsDown = 2;
-const double _buttonsUp = 8;
+const double _iconsDown = 6;
+const double _buttonsUp = 4;
 
 /// The tonal bar at the bottom: destinations under a pill that travels between
 /// them, and search beside them, square against the pill.
@@ -139,12 +142,12 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
     final scope = context.dependOnInheritedWidgetOfExactType<M3FoldScope>();
     final fold = scope?.fold;
     final searched = widget.onSearch != null;
-    final end = searched ? _searchWidth : 12.0;
+    final end = searched ? _searchWidth + _badgeGap : 12.0;
     fold?.badgeFromEnd = end + M3Badge.size / 2;
     // What the tabs give up to the badge as they close up. A button that is
     // there has its room already.
     final gives = (scope?.hasMini ?? false) && widget.nowPlaying == null
-        ? 4 + M3Badge.size + (searched ? 0 : 12)
+        ? M3Badge.size + (searched ? _badgeGap : 12)
         : 0.0;
     final count = widget.destinations.length;
     final rtl = Directionality.of(context) == TextDirection.rtl;
@@ -200,7 +203,8 @@ class _M3NavBarState extends State<M3NavBar> with TickerProviderStateMixin {
               fold,
               () => Offset(0, -_buttonsUp * fold!.room),
               Padding(
-                padding: EdgeInsetsDirectional.only(end: searched ? 0 : 12),
+                padding: EdgeInsetsDirectional.only(
+                    end: searched ? _badgeGap : 12),
                 child: widget.nowPlaying,
               ),
             ),
@@ -610,7 +614,7 @@ class M3RidesBar extends StatelessWidget {
       builder: (context, _, child) => Transform.translate(
           offset: Offset(
               0,
-              fold.miniHeight * fold.travel * fold.travel +
+              fold.miniHeight * fold.down +
                   fold.drop * fold.room),
           child: child),
     );
@@ -715,6 +719,7 @@ class _RenderStack extends RenderBox
     }
     size = constraints.constrain(Size(constraints.maxWidth, height));
     fold.miniHeight = _mini?.size.height ?? 0;
+    fold.miniWidth = _mini?.size.width ?? 0;
     // Down to the compact height over the system's inset; where there is next
     // to none, a little stays for the badge to hang into.
     fold.drop = math.max(
@@ -742,11 +747,10 @@ class _RenderStack extends RenderBox
           : fold.badgeFromEnd,
       fold.miniHeight + fold.drop + _compactHeight / 2,
     );
-    // Across first, then down into its place: it comes in over the tabs, not
-    // through them.
+    // Across as it closes, then down into its place: it comes in over the
+    // tabs, not through them.
     final way = there - rest;
-    return base +
-        Offset(way.dx * fold.travel, way.dy * fold.travel * fold.travel);
+    return base + Offset(way.dx * fold.narrow, way.dy * fold.down);
   }
 
   @override
