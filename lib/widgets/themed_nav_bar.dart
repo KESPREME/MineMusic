@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
-import 'package:provider/provider.dart';
-import '../providers/theme_provider.dart';
 import 'liquid_glass_nav_bar.dart';
-import 'material_you_nav_bar.dart';
 
-/// Theme-aware navigation bar wrapper.
-/// Glass mode = continuous liquid-glass platter with minimizable dock on scroll
-/// and morphing search pill. Material You keeps the classic bar.
+/// The navigation bar of the glass shell: a continuous liquid-glass platter
+/// with a minimizable dock on scroll and a morphing search pill. Material You
+/// has a shell of its own (`lib/m3`).
 class ThemedNavBar extends StatelessWidget {
   final int currentIndex;
   final Function(int) onTap;
@@ -42,32 +39,19 @@ class ThemedNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<ThemeProvider>(
-      builder: (context, themeProvider, child) {
-        if (themeProvider.isGlassmorphism) {
-          return LiquidGlassNavBar(
-            currentIndex: currentIndex,
-            onTap: onTap,
-            items: items,
-            searchMode: searchMode,
-            minimizeController: minimizeController,
-            onMinimizedTabTap: onMinimizedTabTap,
-            onExpandPlayer: onExpandPlayer,
-            onSearchToggle: onSearchToggle,
-            searchController: searchController,
-            searchFocusNode: searchFocusNode,
-            onSearchSubmitted: onSearchSubmitted,
-            onSearchCancel: onSearchCancel,
-          );
-        } else {
-          return MaterialYouNavBar(
-            currentIndex: currentIndex,
-            onTap: onTap,
-            items: items,
-          );
-        }
-      },
+    return LiquidGlassNavBar(
+      currentIndex: currentIndex,
+      onTap: onTap,
+      items: items,
+      searchMode: searchMode,
+      minimizeController: minimizeController,
+      onMinimizedTabTap: onMinimizedTabTap,
+      onExpandPlayer: onExpandPlayer,
+      onSearchToggle: onSearchToggle,
+      searchController: searchController,
+      searchFocusNode: searchFocusNode,
+      onSearchSubmitted: onSearchSubmitted,
+      onSearchCancel: onSearchCancel,
     );
   }
 }
-

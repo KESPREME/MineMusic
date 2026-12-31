@@ -10,8 +10,6 @@ import '../theme/app_font.dart';
 import '../providers/accent_controller.dart';
 import '../providers/music_provider.dart';
 import '../services/lyrics/lyrics_service.dart';
-import '../theme/material_you_tokens.dart';
-import '../theme/material_you_typography.dart';
 import 'liquid_switch.dart';
 
 /// Reports where a drag handle's finger is, without claiming the gesture.
@@ -58,12 +56,10 @@ enum LyricProvidersMode { settings, live }
 class LyricProvidersSheet extends StatelessWidget {
   const LyricProvidersSheet({
     super.key,
-    this.isMaterialYou = false,
     this.mode = LyricProvidersMode.settings,
     this.changed,
   });
 
-  final bool isMaterialYou;
   final LyricProvidersMode mode;
 
   /// Set to true by the settings sheet whenever the enabled set or the order
@@ -87,10 +83,7 @@ class LyricProvidersSheet extends StatelessWidget {
   /// and its last rows sat behind the bar where nothing could reach them. The
   /// mini player is drawn above the root navigator by the global overlay, so it
   /// is hidden for the duration (the same arrangement the options sheets use).
-  static Future<void> show(
-    BuildContext context, {
-    bool isMaterialYou = false,
-  }) async {
+  static Future<void> show(BuildContext context) async {
     HapticFeedback.lightImpact();
     final music = Provider.of<MusicProvider>(context, listen: false);
     final hidMini = !music.isPlayerExpanded && !music.hideMiniPlayer;
@@ -105,10 +98,7 @@ class LyricProvidersSheet extends StatelessWidget {
         backgroundColor: Colors.transparent,
         constraints: BoxConstraints(maxHeight: maxHeight),
         sheetAnimationStyle: _sheetAnimation,
-        builder: (_) => LyricProvidersSheet(
-          isMaterialYou: isMaterialYou,
-          changed: changed,
-        ),
+        builder: (_) => LyricProvidersSheet(changed: changed),
       );
     } finally {
       if (hidMini) music.setHideMiniPlayer(false);
@@ -128,10 +118,7 @@ class LyricProvidersSheet extends StatelessWidget {
   ///
   /// Rows that the automatic lookup already completed are entirely local: a hit
   /// applies immediately and a miss is not requestable twice.
-  static Future<void> showLive(
-    BuildContext context, {
-    bool isMaterialYou = false,
-  }) {
+  static Future<void> showLive(BuildContext context) {
     HapticFeedback.lightImpact();
     return showModalBottomSheet<void>(
       context: context,
@@ -142,20 +129,15 @@ class LyricProvidersSheet extends StatelessWidget {
       enableDrag: false,
       backgroundColor: Colors.transparent,
       sheetAnimationStyle: _sheetAnimation,
-      builder: (_) => LyricProvidersSheet(
-        isMaterialYou: isMaterialYou,
-        mode: LyricProvidersMode.live,
-      ),
+      builder: (_) =>
+          const LyricProvidersSheet(mode: LyricProvidersMode.live),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     if (mode == LyricProvidersMode.live) return const _LiveProvidersSheet();
-    return _SettingsProvidersSheet(
-      isMaterialYou: isMaterialYou,
-      changed: changed,
-    );
+    return _SettingsProvidersSheet(changed: changed);
   }
 }
 
@@ -527,11 +509,9 @@ class _LiveProvidersSheetState extends State<_LiveProvidersSheet> {
 
 class _SettingsProvidersSheet extends StatefulWidget {
   const _SettingsProvidersSheet({
-    required this.isMaterialYou,
     required this.changed,
   });
 
-  final bool isMaterialYou;
   final ValueNotifier<bool>? changed;
 
   @override
@@ -697,9 +677,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
         Provider.of<AccentController>(context, listen: false);
     final accentColor = accentController.accent;
 
-    if (widget.isMaterialYou) {
-      return _buildMaterialYouLayout(context, accentColor);
-    }
     return _buildLiquidGlassLayout(context, accentColor);
   }
 
@@ -969,17 +946,12 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
     );
   }
 
-  /// "Prioritize syllable lyrics", shared by both sheet layouts.
-  ///
-  /// One builder for both, because a control that exists in one theme and not the
-  /// other is a control that is missing for whoever uses that theme.
+  /// "Prioritize syllable lyrics".
   Widget _buildPrioritizeRow(
     BuildContext context,
-    Color accentColor, {
-    bool materialYou = false,
-  }) {
+    Color accentColor,
+  ) {
     final provider = Provider.of<MusicProvider>(context, listen: false);
-    final colorScheme = Theme.of(context).colorScheme;
 
     return InkWell(
       onTap: () {
@@ -997,28 +969,20 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                 children: [
                   Text(
                     'Prioritize syllable lyrics',
-                    style: materialYou
-                        ? MaterialYouTypography.titleMedium(
-                            colorScheme.onSurface,
-                          )
-                        : AppFont.style(
-                            color: Colors.white,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                          ),
+                    style: AppFont.style(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     'Keep searching past a line-synced match for '
                     'word-by-word lyrics',
-                    style: materialYou
-                        ? MaterialYouTypography.bodySmall(
-                            colorScheme.onSurfaceVariant,
-                          )
-                        : AppFont.style(
-                            color: Colors.white.withValues(alpha: 0.5),
-                            fontSize: 12,
-                          ),
+                    style: AppFont.style(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 12,
+                    ),
                   ),
                 ],
               ),
@@ -1033,132 +997,6 @@ class _SettingsProvidersSheetState extends State<_SettingsProvidersSheet> {
                   provider.setPrioritizeSyllableSync(v);
                   _markChanged();
                 },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMaterialYouLayout(BuildContext context, Color accentColor) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      decoration: const BoxDecoration(
-        color: MaterialYouTokens.surfaceContainerDark,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(24, 12, 24, _footPadding(context)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Lyric Providers',
-                        style: MaterialYouTypography.headlineMedium(
-                            colorScheme.onSurface),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Sources are tried in this order. Drag to reorder them. '
-                        'The first source with lyrics wins unless syllable '
-                        'lyrics are prioritized.',
-                        style: MaterialYouTypography.bodySmall(
-                            colorScheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: _onReset,
-                  child: Text('Reset',
-                      style: TextStyle(color: colorScheme.primary)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildPrioritizeRow(
-              context,
-              colorScheme.primary,
-              materialYou: true,
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ReorderableListView.builder(
-                  key: _reorderListKey,
-                  shrinkWrap: true,
-                  physics: const ClampingScrollPhysics(),
-                  itemCount: _providers.length,
-                  onReorderItem: _onReorder,
-                  itemBuilder: (context, index) {
-                    _reorderPosition ??= Scrollable.maybeOf(context)?.position;
-                    final provider = _providers[index];
-                    final isEnabled = _enabled.contains(provider);
-
-                    return ListTile(
-                      key: ValueKey(provider),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 2),
-                      onTap: () => _onToggle(provider, !isEnabled),
-                      leading: ReorderableDragStartListener(
-                        index: index,
-                        child: _DragPositionReporter(
-                          onMove: _updateEdgeScroll,
-                          onEnd: _stopEdgeScroll,
-                          child: Icon(Icons.drag_indicator_rounded,
-                              color: colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                      title: Text(
-                        provider.displayName,
-                        style: TextStyle(
-                          color: isEnabled
-                              ? colorScheme.onSurface
-                              : colorScheme.onSurface.withValues(alpha: 0.38),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        provider.description,
-                        style: TextStyle(
-                          color: isEnabled
-                              ? colorScheme.onSurfaceVariant
-                              : colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.38),
-                          fontSize: 12,
-                        ),
-                      ),
-                      trailing: Switch(
-                        value: isEnabled,
-                        activeThumbColor: MaterialYouTokens.primaryVibrant,
-                        onChanged: (val) => _onToggle(provider, val),
-                      ),
-                    );
-                  },
-                ),
               ),
             ),
           ],

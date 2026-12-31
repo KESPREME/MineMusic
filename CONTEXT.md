@@ -518,9 +518,8 @@ effect is not in the pipeline, which would hang init forever).
 10. **Section memory persists** (home_section_memory_v1 key) and is TTL-swept
    on load. clearHomeCache() also clears memory.
 11. **Stagger/hero/mini-player/nav are user-approved** — don't redesign without ask.
-12. **MY variant (material_you_*) is FROZEN** — 28 files untouched by agreement.
-    Its replacement grows beside it in `lib/m3/` (see 28). The old files go only
-    when the new screens have replaced them and the owner has agreed.
+12. **Material You is `lib/m3/`** (see 28). The old `material_you_*` files were
+    deleted on 2026-12-31 with the owner's agreement; do not bring them back.
 13. **Playlist/mood covers are SQUARE** (user: collages were too small landscape).
 14. **New releases = squareRail** not grid (user: "make slider like others").
 15. **NEVER `dart format` innertube_service.dart / home_screen.dart /
@@ -641,7 +640,7 @@ effect is not in the pipeline, which would hang init forever).
     `BakedShadowText` / `BakedShadowIcon` (`lib/widgets/baked_shadow.dart`).
     `BoxShadow` on rectangles, rounded rectangles and circles is fine.
 28. **`lib/m3/` is the Material 3 Expressive theme, and stands alone.** It takes
-    nothing from glass or `material_you_*`, and only the files named in
+    nothing from glass, and only the files named in
     `test/m3/m3_guard_test.dart` may use it. Colours come from the scheme, never
     `Colors.*` or a literal. Position, size and shape move on `M3SpatialSpring`
     (may overshoot); colour and opacity on `M3EffectsSpring` (never does); both
@@ -1087,7 +1086,6 @@ Rules learned the hard way:
   `isScrollingNotifier` (up to 4 levels) and lets go when the finger leaves the bounds + 24px.
 - Never wrap a package `GlassButton` / `LiquidGlassSegmented` / the Explore top pill: they already
   carry the package's own flex; a second effect compounds.
-- Do not touch `material_you_*` or `lib/theme/material_you_*`: they import none of the shared widgets.
 - A ticker's FIRST frame starts its clock: in a test do `pump()` then `pump(120ms)` or nothing moves.
 - `tester.binding.setSurfaceSize` does not apply here (800x600); use `tester.view.physicalSize` +
   `devicePixelRatio` and `addTearDown(tester.view.reset)`.
