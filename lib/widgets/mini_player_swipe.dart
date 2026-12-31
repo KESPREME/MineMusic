@@ -17,6 +17,7 @@ class MiniPlayerSwipe extends StatefulWidget {
     required this.reduced,
     required this.onPull,
     required this.onPullEnd,
+    this.onPullCancel,
     required this.onDismissed,
     this.off,
     this.sunk,
@@ -44,6 +45,10 @@ class MiniPlayerSwipe extends StatefulWidget {
   /// A drag that began upward: it is the player's, start to end.
   final ValueChanged<double> onPull;
   final ValueChanged<double> onPullEnd;
+
+  /// The system took that finger away: nothing was released. Without it the
+  /// drag ends as one released at rest.
+  final VoidCallback? onPullCancel;
 
   /// Said just before the bar is put away, while its context is still good.
   final VoidCallback onDismissed;
@@ -166,6 +171,8 @@ class _MiniPlayerSwipeState extends State<MiniPlayerSwipe>
     if (down == null) return;
     if (down) {
       _back(0);
+    } else if (widget.onPullCancel != null) {
+      widget.onPullCancel!();
     } else {
       widget.onPullEnd(0);
     }

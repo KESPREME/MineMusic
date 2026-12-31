@@ -279,6 +279,14 @@ class _PillBody extends StatelessWidget {
           _openFullPlayer(context);
         }
       },
+      onPullCancel: () {
+        final cancel = PlayerDock.instance.onPullCancel;
+        if (cancel != null) {
+          cancel();
+        } else {
+          PlayerDock.instance.onPullEnd?.call(0);
+        }
+      },
       onDismissed: () => showCollectionToast(
         context,
         'Mini player hidden',
@@ -299,7 +307,11 @@ class _PillBody extends StatelessWidget {
           }
         }
       },
-      child: SizedBox(
+      // The bounds the open player's sheet lands on (see player_dock.dart).
+      child: DockAnchor(
+        slot: DockSlot.pill,
+        hides: false,
+        child: SizedBox(
         height: 52.0, // Aligns with 52dp tab and search circle height
         child: TweenAnimationBuilder<Color?>(
           tween: ColorTween(
@@ -437,6 +449,7 @@ class _PillBody extends StatelessWidget {
           },
         ),
       ),
+      ),
     ),
     );
   }
@@ -508,18 +521,21 @@ class _PillBody extends StatelessWidget {
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: TrackTextSwap(
-                identity: currentTrack.id,
-                child: Text(
-                  currentTrack.trackName,
-                  style: AppFont.style(
-                    fontSize: 13.0,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                    letterSpacing: -0.2,
+              child: DockAnchor(
+                slot: DockSlot.miniWords,
+                child: TrackTextSwap(
+                  identity: currentTrack.id,
+                  child: Text(
+                    currentTrack.trackName,
+                    style: AppFont.style(
+                      fontSize: 13.0,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      letterSpacing: -0.2,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
@@ -527,7 +543,7 @@ class _PillBody extends StatelessWidget {
           const SizedBox(width: 4),
 
           // Play / Pause button
-          _playPause(musicProvider),
+          DockAnchor(slot: DockSlot.miniControls, child: _playPause(musicProvider)),
         ],
       ),
     );
@@ -554,71 +570,77 @@ class _PillBody extends StatelessWidget {
 
           // Track title & artist in Plus Jakarta Sans
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                TrackTextSwap(
-                  identity: currentTrack.id,
-                  child: Text(
-                    currentTrack.trackName,
-                    style: AppFont.style(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                      letterSpacing: -0.2,
+            child: DockAnchor(
+              slot: DockSlot.miniWords,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TrackTextSwap(
+                    identity: currentTrack.id,
+                    child: Text(
+                      currentTrack.trackName,
+                      style: AppFont.style(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: -0.2,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
-                const SizedBox(height: 1),
-                TrackTextSwap(
-                  identity: currentTrack.id,
-                  lag: 0.18,
-                  child: Text(
-                    currentTrack.artistName,
-                    style: AppFont.style(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white.withValues(alpha: 0.65),
+                  const SizedBox(height: 1),
+                  TrackTextSwap(
+                    identity: currentTrack.id,
+                    lag: 0.18,
+                    child: Text(
+                      currentTrack.artistName,
+                      style: AppFont.style(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white.withValues(alpha: 0.65),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
           // Inline Controls: Previous, Play/Pause, Next
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Semantics(
-                label: 'Previous track',
-                button: true,
-                child: _MiniGlyph(
-                  icon: Icons.skip_previous_rounded,
-                  target: 32,
-                  size: 22,
-                  onTap: musicProvider.skipToPrevious,
+          DockAnchor(
+            slot: DockSlot.miniControls,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Semantics(
+                  label: 'Previous track',
+                  button: true,
+                  child: _MiniGlyph(
+                    icon: Icons.skip_previous_rounded,
+                    target: 32,
+                    size: 22,
+                    onTap: musicProvider.skipToPrevious,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 2),
-              _playPause(musicProvider),
-              const SizedBox(width: 2),
-              Semantics(
-                label: 'Next track',
-                button: true,
-                child: _MiniGlyph(
-                  icon: Icons.skip_next_rounded,
-                  target: 32,
-                  size: 22,
-                  onTap: musicProvider.skipToNext,
+                const SizedBox(width: 2),
+                _playPause(musicProvider),
+                const SizedBox(width: 2),
+                Semantics(
+                  label: 'Next track',
+                  button: true,
+                  child: _MiniGlyph(
+                    icon: Icons.skip_next_rounded,
+                    target: 32,
+                    size: 22,
+                    onTap: musicProvider.skipToNext,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

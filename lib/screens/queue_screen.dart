@@ -58,6 +58,9 @@ class QueueScreen extends StatelessWidget {
   /// when it is closed from the queue.
   final Widget Function(Widget art, WidgetBuilder image)? headerArtWrapper;
 
+  /// The same for the title and artist beside it.
+  final Widget Function(Widget words)? headerTitleWrapper;
+
   const QueueScreen({
     super.key,
     this.onMinimize,
@@ -65,6 +68,7 @@ class QueueScreen extends StatelessWidget {
     this.isEmbedded = false,
     this.showPlayingNow = true,
     this.headerArtWrapper,
+    this.headerTitleWrapper,
     this.showMiniHeader = false,
   });
 
@@ -483,11 +487,13 @@ class QueueScreen extends StatelessWidget {
                 onTap: toArtwork,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: MorphTitleBlock(
-                    t: 1,
-                    identity: track.id,
-                    title: track.trackName,
-                    artist: track.artistName,
+                  child: _wrapHeaderTitle(
+                    MorphTitleBlock(
+                      t: 1,
+                      identity: track.id,
+                      title: track.trackName,
+                      artist: track.artistName,
+                    ),
                   ),
                 ),
               ),
@@ -1103,6 +1109,9 @@ class QueueScreen extends StatelessWidget {
       ),
     );
   }
+
+  Widget _wrapHeaderTitle(Widget words) =>
+      headerTitleWrapper?.call(words) ?? words;
 
   Widget _wrapHeaderArt(Widget art, Track track) {
     final wrap = headerArtWrapper;

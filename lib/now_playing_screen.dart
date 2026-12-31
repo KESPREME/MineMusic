@@ -1240,6 +1240,19 @@ child: Transform.scale(
                                               ),
                                               child: art,
                                             ),
+                                    headerTitleWrapper: widget.onMinimize == null
+                                        ? null
+                                        : (words) => AnimatedBuilder(
+                                              animation: _queueMorphController,
+                                              builder: (context, child) =>
+                                                  DockAnchor(
+                                                slot: DockSlot.playerWords,
+                                                enabled: _queueMorphOpen &&
+                                                    _queueMorphController.value >= 1.0,
+                                                child: child!,
+                                              ),
+                                              child: words,
+                                            ),
                                   ),
                                 ),
                               ],
@@ -1378,6 +1391,14 @@ child: Transform.scale(
       ),
     );
   }
+
+  /// Whether the hero and its title, at morph progress [t], are where the player
+  /// docks into the mini player from.
+  bool _docksFromHero(MusicProvider provider, double t) =>
+      widget.onMinimize != null &&
+      !_queueMorphOpen &&
+      !provider.animatedCanvasEnabled &&
+      (t == 0.0 || (t == 1.0 && _isLyricsOpen));
 
   // ── Page 1: Main Player (BitChord Hero Full Bleed Artwork & Compact Controls) ─
 
@@ -1570,10 +1591,7 @@ child: Transform.scale(
                   // and not over a canvas video (a still would replace the
                   // moving picture).
                   child: DockPlayerArt(
-                    enabled: widget.onMinimize != null &&
-                        !_queueMorphOpen &&
-                        !musicProvider.animatedCanvasEnabled &&
-                        (t == 0.0 || (t == 1.0 && _isLyricsOpen)),
+                    enabled: _docksFromHero(musicProvider, t),
                     corner: t == 0.0 ? _kHeroStartRadius : 8.0,
                     softEdge: t == 0.0,
                     sleeve: (_) => _buildAlbumArtImage(
@@ -1645,11 +1663,16 @@ child: Transform.scale(
                         }
                       }
                     },
-                    child: MorphTitleBlock(
-                      t: t,
-                      identity: currentTrack.id,
-                      title: currentTrack.trackName,
-                      artist: currentTrack.artistName,
+                    // The words fly to the pill's with the artwork.
+                    child: DockAnchor(
+                      slot: DockSlot.playerWords,
+                      enabled: _docksFromHero(musicProvider, t),
+                      child: MorphTitleBlock(
+                        t: t,
+                        identity: currentTrack.id,
+                        title: currentTrack.trackName,
+                        artist: currentTrack.artistName,
+                      ),
                     ),
                   ),
                 ),

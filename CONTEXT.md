@@ -106,6 +106,10 @@ Path: `D:\Projects\music_streaming_app` · Branch: `refactor/liquid-glass` · 81
 - Player dock (`player_dock.dart`): rects read from the previous frame during the overlay build;
   hiding the real artworks is a paint gate (legal mid-build). The overlay's card keeps ONE widget
   structure (Opacity always present) so the player navigator is never remounted mid-flight.
+  The sheet BECOMES the pill (`dockFrame` -> `dock_flight.dart`): one progress drives the clip,
+  cover, words and glyphs; the player is only translated/clipped/painted over, never relaid out.
+  Finger travel is the pill's top. `DockAnchor` reports each end; test/player_dock_slide_test.dart
+  checks the path frame by frame.
 - `BlurredBackdrop` (bake once) now also backs the ambient shell wash and Explore cards: do not
   reintroduce live `ImageFiltered` full-screen blurs.
 - High refresh rate is requested natively in `MainActivity.requestHighRefreshRate()`.
