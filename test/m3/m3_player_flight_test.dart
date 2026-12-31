@@ -70,6 +70,22 @@ void main() {
       }
     });
 
+    test('the names keep clear of the growing cover, either way round', () {
+      expect(_at(0).aside, 0);
+      final edge = _page.width;
+      final mini = Rect.fromLTRB(
+          edge - _mini.right, _mini.top, edge - _mini.left, _mini.bottom);
+      for (var i = 0; i <= 25; i++) {
+        final now = _at(i / 100);
+        expect(_mini.right + now.aside,
+            greaterThanOrEqualTo(now.cover!.right - .01));
+        final other = M3FlightFrame.at(i / 100,
+            from: _from, page: _page, miniCover: mini, openCover: _open);
+        expect(mini.left + other.aside,
+            lessThanOrEqualTo(other.cover!.left + .01));
+      }
+    });
+
     test('near the open end the cover moves with the finger', () {
       final moved = _at(0.97).cover!.top - _open.top;
       expect(moved, closeTo(_at(0.97).container.top, 2));

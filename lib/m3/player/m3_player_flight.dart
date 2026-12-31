@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ class M3FlightFrame {
     required this.corner,
     required this.veil,
     required this.strip,
+    required this.aside,
     required this.cover,
     required this.toCover,
   });
@@ -44,12 +46,20 @@ class M3FlightFrame {
       final over = cover.bottom - (container.bottom - 8 * (1 - t));
       if (over > 0) cover = cover.translate(0, -over);
     }
+    // The names make way for the edge of the cover that grows towards them.
+    var aside = 0.0;
+    if (cover != null && miniCover != null) {
+      aside = miniCover.center.dx <= from.center.dx
+          ? math.max(0, cover.right - miniCover.right)
+          : math.min(0, cover.left - miniCover.left);
+    }
     return M3FlightFrame(
       container: container,
       corner: lerpDouble(M3Corners.largeIncreased, M3Corners.extraLarge, t)! *
           (1 - span(0.92, 1)),
       veil: 1 - span(0.08, 0.36),
       strip: 1 - span(0, 0.22),
+      aside: aside,
       cover: cover,
       toCover: toCover,
     );
@@ -64,6 +74,9 @@ class M3FlightFrame {
 
   /// How much of the strip's own content still shows.
   final double strip;
+
+  /// How far that content is pushed sideways by the growing cover.
+  final double aside;
 
   final Rect? cover;
 
@@ -166,7 +179,7 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
                     Positioned.fromRect(
                       rect: Rect.fromCenter(
                         center: frame.container.topCenter +
-                            Offset(0, strip.height / 2),
+                            Offset(frame.aside, strip.height / 2),
                         width: strip.width,
                         height: strip.height,
                       ),

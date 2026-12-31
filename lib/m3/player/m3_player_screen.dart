@@ -470,8 +470,10 @@ class _M3PlayerScreenState extends State<M3PlayerScreen>
                 bottom: layout.size.height - layout.views.top,
                 child: _Faded(
                   opacity: view == M3PlayerView.lyrics ? _lyricsIn : _queueIn,
-                  // The name and the cover pass over it on their way up.
-                  from: .45,
+                  // The one is gone before the other comes, and neither is
+                  // there while the cover and the seek bar pass over it.
+                  from: .5,
+                  clear: _travel,
                   active: _view == view,
                   child: _viewOf(view, layout),
                 ),
@@ -868,15 +870,19 @@ class _Faded extends StatelessWidget {
     required this.active,
     this.reverse = false,
     this.from = 0,
+    this.clear,
     required this.child,
   });
 
   final M3Spring opacity;
   final bool reverse;
 
-  /// How far [opacity] is before anything shows, for what comes in behind
-  /// something that is still leaving its place.
+  /// How far [opacity] is before anything shows, coming and going, for what
+  /// takes turns with something else in the same place.
   final double from;
+
+  /// The way of what passes over it: it shows only near the end of that.
+  final M3Spring? clear;
 
   /// It is on its way in or in.
   final bool active;
@@ -884,14 +890,14 @@ class _Faded extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: opacity,
+        animation: Listenable.merge([opacity, clear]),
         child: TickerMode(enabled: active, child: child),
         builder: (context, child) {
-          final hold = active ? from : 0;
-          final shown =
-              (((reverse ? 1 - opacity.value : opacity.value) - hold) /
-                      (1 - hold))
-                  .clamp(0.0, 1.0);
+          final way = ((clear?.value ?? 1) - .6) / .4;
+          final own =
+              ((reverse ? 1 - opacity.value : opacity.value) - from) /
+                  (1 - from);
+          final shown = math.min(own, way).clamp(0.0, 1.0);
           return Offstage(
             offstage: !active && shown == 0,
             child: IgnorePointer(

@@ -284,6 +284,45 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('words and queue take turns, clear of the travelling cover',
+      (tester) async {
+    await _open(tester);
+    await frames(tester);
+    double shown(Type view) {
+      final found = find.byType(view, skipOffstage: false);
+      if (found.evaluate().isEmpty) return 0;
+      return tester
+          .widget<Opacity>(find
+              .ancestor(
+                  of: found,
+                  matching: find.byType(Opacity, skipOffstage: false))
+              .first)
+          .opacity;
+    }
+
+    double cover() => M3Flight.instance
+        .rect(M3FlightEnd.player, M3FlightPart.cover)!
+        .width;
+    final big = cover();
+    Future<void> watch(String tab) async {
+      await tester.tap(find.text(tab));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final words = shown(M3LyricsView), queue = shown(M3QueueView);
+        expect(words == 0 || queue == 0, isTrue, reason: '$tab, frame $i');
+        if (cover() > big * .7) expect(words + queue, 0, reason: '$tab $i');
+      }
+    }
+
+    await watch('Lyrics');
+    expect(shown(M3LyricsView), 1);
+    await watch('Up next');
+    expect(shown(M3QueueView), 1);
+    await watch('Lyrics');
+    await watch('Song');
+    expect(shown(M3LyricsView), 0);
+  });
+
   testWidgets('a turn back midway carries on from where it was',
       (tester) async {
     await _open(tester);
