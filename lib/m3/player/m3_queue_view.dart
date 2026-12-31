@@ -67,13 +67,10 @@ class _Tracker {
 
 /// Something removed that can still be put back.
 class _Removal {
-  _Removal(this.track, {this.restore});
+  _Removal(this.track, this.restore);
 
   final Track track;
-
-  /// Null for a station song: it is only hidden until its chance to be taken
-  /// back has passed, since the station takes nothing in.
-  final VoidCallback? restore;
+  final VoidCallback restore;
 }
 
 /// What plays next. Draws no background, header or playback controls: the
@@ -123,26 +120,10 @@ class _M3QueueViewState extends State<M3QueueView> {
   @override
   void dispose() {
     _transitions?.removeListener(_onTransitions);
-    final music = _music;
-    final hidden = _hidden;
-    _removals.removeWhere((r) => r.restore == null);
-    if (hidden.isNotEmpty) {
-      // Not while the tree is being taken down: this notifies listeners.
-      scheduleMicrotask(() {
-        for (final track in hidden) {
-          _dropStation(music, track);
-        }
-      });
-    }
     super.dispose();
   }
 
   // What the provider holds.
-
-  List<Track> get _hidden => [
-        for (final r in _removals)
-          if (r.restore == null) r.track,
-      ];
 
   List<Track> _tracks(_Section section) => switch (section) {
         _Section.queue => _music.queue,
@@ -163,29 +144,11 @@ class _M3QueueViewState extends State<M3QueueView> {
     }
   }
 
-  /// Takes a song off the station. Removing by song takes the listener's own
-  /// picks of it first, so those are set aside and put back.
-  static void _dropStation(MusicProvider music, Track track) {
-    final picks = music.queue;
-    final same = [
-      for (var i = 0; i < picks.length; i++)
-        if (picks[i].id == track.id) i,
-    ];
-    for (final i in same.reversed) {
-      music.removeFromQueue(i);
-    }
-    music.removeFromQueue(track);
-    for (final i in same) {
-      music.addToQueue(picks[i]);
-      music.reorderQueueItem(music.queue.length - 1, i);
-    }
-  }
-
   // What the listener does.
 
   Future<void> _play(Track track) async {
     try {
-      await _music.playTrack(track, setContext: false, clearQueue: false);
+      await _music.playQueued(track);
     } catch (_) {
       if (mounted) _tell('Could not play ${track.trackName}');
     }
@@ -205,8 +168,6 @@ class _M3QueueViewState extends State<M3QueueView> {
 
   /// Puts [entry] at place [to] of its section, as shown.
   void _move(_Section section, _Entry entry, int to) {
-    // Station places are the provider's only with nothing hidden.
-    if (section == _Section.autoplay) _commit();
     final tracker = _trackers[section]!;
     final from = tracker.entries.indexOf(entry);
     final tracks = _tracks(section);
@@ -222,37 +183,13 @@ class _M3QueueViewState extends State<M3QueueView> {
   }
 
   void _remove(_Section section, _Entry entry) {
-    final tracker = _trackers[section]!;
-    final track = entry.track;
-    final music = _music;
-    switch (section) {
-      case _Section.queue:
-        final tracks = music.queue;
-        final i = _indexIn(section, tracks, entry);
-        if (i < 0) return;
-        final before = i > 0 ? tracks[i - 1] : null;
-        final after = i + 1 < tracks.length ? tracks[i + 1] : null;
-        tracker.drop(entry);
-        _head = null;
-        _removals.add(_Removal(track, restore: () {
-          final at = _placeFor(music.queue, i, before, after);
-          music.addToQueue(track);
-          music.reorderQueueItem(music.queue.length - 1, at);
-        }));
-        music.removeFromQueue(i);
-      case _Section.autoplay:
-        tracker.drop(entry);
-        _head = null;
-        _removals.add(_Removal(track));
-      case _Section.collection:
-        final i = _indexIn(section, music.upcomingCollection, entry);
-        if (i < 0) return;
-        tracker.drop(entry);
-        _head = null;
-        final restore = music.removeCollectionItem(i);
-        if (restore == null) return;
-        _removals.add(_Removal(track, restore: restore));
-    }
+    final i = _indexIn(section, _tracks(section), entry);
+    if (i < 0) return;
+    _trackers[section]!.drop(entry);
+    _head = null;
+    final restore = _take(section, i);
+    if (restore == null) return;
+    _removals.add(_Removal(entry.track, restore));
     setState(() {});
     // With nowhere to offer the undo there is nothing to wait for.
     if (Scaffold.maybeOf(context) == null) {
@@ -262,25 +199,12 @@ class _M3QueueViewState extends State<M3QueueView> {
     }
   }
 
-  /// Where a removed song goes back: where it was, going by the songs that
-  /// were around it if the queue has moved on. A song can be there twice, so
-  /// the neighbour nearest the old place counts.
-  static int _placeFor(List<Track> now, int was, Track? before, Track? after) {
-    int? nearest(Track? track, int near) {
-      int? found;
-      for (var i = 0; i < now.length; i++) {
-        if (!identical(now[i], track)) continue;
-        if (found == null || (i - near).abs() < (found - near).abs()) {
-          found = i;
-        }
-      }
-      return found;
-    }
-
-    final p = nearest(before, was - 1);
-    if (p != null) return p + 1;
-    return nearest(after, was) ?? was.clamp(0, now.length);
-  }
+  /// Takes [section]'s song at [i] out; what is returned puts it back.
+  VoidCallback? _take(_Section section, int i) => switch (section) {
+        _Section.queue => _music.removeQueueItem(i),
+        _Section.collection => _music.removeCollectionItem(i),
+        _Section.autoplay => _music.removeStationItem(i),
+      };
 
   void _offerUndo() {
     final turn = ++_snack;
@@ -309,7 +233,7 @@ class _M3QueueViewState extends State<M3QueueView> {
   void _undo() {
     if (_removals.isEmpty) return;
     final removal = _removals.removeLast();
-    removal.restore?.call();
+    removal.restore();
     if (!mounted) return;
     setState(() {});
     // The one before is offered next. After this one has been dismissed, or
@@ -321,15 +245,11 @@ class _M3QueueViewState extends State<M3QueueView> {
     }
   }
 
-  /// The chance to undo is over: hidden station songs leave for good.
+  /// The chance to undo is over.
   void _commit() {
     if (_removals.isEmpty) return;
-    final hidden = _hidden;
     _removals.clear();
     _closeSnack();
-    for (final track in hidden) {
-      _dropStation(_music, track);
-    }
     if (mounted) setState(() {});
   }
 
@@ -340,8 +260,9 @@ class _M3QueueViewState extends State<M3QueueView> {
         _move(section, entry, 0);
         return;
       case _Section.autoplay:
+        final i = _indexIn(section, _tracks(section), entry);
         _trackers[section]!.drop(entry);
-        _dropStation(_music, track);
+        if (i >= 0) _music.removeStationItem(i);
       case _Section.collection:
         break;
     }
@@ -349,27 +270,9 @@ class _M3QueueViewState extends State<M3QueueView> {
   }
 
   void _setAutoplay(bool on) {
-    final music = _music;
-    if (on == music.autoplayEnabled) return;
+    if (on == _music.autoplayEnabled) return;
     M3Haptics.toggle(on);
-    // Station songs on their way out go with the rest.
-    if (!on && _hidden.isNotEmpty) {
-      _removals.removeWhere((r) => r.restore == null);
-      _closeSnack();
-      if (_removals.isNotEmpty && Scaffold.maybeOf(context) != null) {
-        _offerUndo();
-      }
-    }
-    final current = music.currentTrack;
-    if (!on && music.queue.isEmpty && current != null) {
-      // With nothing queued a toggle only looks for more songs, so give it
-      // something queued while it switches off.
-      music.addToQueue(current);
-      music.toggleAutoplay();
-      music.removeFromQueue(music.queue.length - 1);
-    } else {
-      music.toggleAutoplay();
-    }
+    unawaited(_music.setAutoplayEnabled(on));
   }
 
   Future<void> _confirmClear() async {
@@ -409,8 +312,15 @@ class _M3QueueViewState extends State<M3QueueView> {
     }
   }
 
-  void _more(Track track) =>
-      showM3SongSheet(context, track: track, inQueue: true);
+  void _more(_Section section, _Entry entry) => showM3SongSheet(
+        context,
+        track: entry.track,
+        inQueue: true,
+        // This row, and not the same song elsewhere in the queue.
+        onRemoveFromQueue: () {
+          if (mounted) _remove(section, entry);
+        },
+      );
 
   // Building.
 
@@ -430,20 +340,11 @@ class _M3QueueViewState extends State<M3QueueView> {
     final canClear =
         context.select<MusicProvider, bool>((m) => m.canClearQueue);
 
-    // A hidden song the station has dropped by itself has nothing to undo.
-    _removals.removeWhere(
-        (r) => r.restore == null && !station.any((t) => t.id == r.track.id));
-    final hidden = {for (final t in _hidden) t.id};
-
     final entries = {
       _Section.queue: _trackers[_Section.queue]!.follow(queue),
       _Section.collection: _trackers[_Section.collection]!.follow(collection),
-      _Section.autoplay: _trackers[_Section.autoplay]!.follow(autoplay
-          ? [
-              for (final t in station)
-                if (!hidden.contains(t.id)) t,
-            ]
-          : const []),
+      _Section.autoplay:
+          _trackers[_Section.autoplay]!.follow(autoplay ? station : const []),
     };
 
     final sizes = M3QueueSizes.of(context);
@@ -539,7 +440,7 @@ class _M3QueueViewState extends State<M3QueueView> {
         position: position,
         dragHandle: handle,
         onTap: () => _play(entry.track),
-        onMore: () => _more(entry.track),
+        onMore: () => _more(section, entry),
         onRemove: () => _remove(section, entry),
         // Already next.
         onPlayNext: section == _Section.queue && i == 0

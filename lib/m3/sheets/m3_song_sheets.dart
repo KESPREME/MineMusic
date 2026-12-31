@@ -19,6 +19,7 @@ Future<void> showM3SongSheet(
   bool recentlyPlayed = false,
   SongSheetOrigin origin = SongSheetOrigin.auto,
   VoidCallback? onDislike,
+  VoidCallback? onRemoveFromQueue,
 }) =>
     openM3SongMenu(
       context,
@@ -28,6 +29,7 @@ Future<void> showM3SongSheet(
       recentlyPlayed: recentlyPlayed,
       origin: origin,
       onDislike: onDislike,
+      onRemoveFromQueue: onRemoveFromQueue,
     );
 
 /// When to stop playing.

@@ -223,13 +223,11 @@ class MusicProvider
         ];
         if (ordered.length == byId.length) {
           _shuffledPlaylist = ordered;
-          _rebuildTrackIndex();
           _updateCurrentIndex();
         } else {
           _shufflePlaylist();
         }
       } else {
-        _rebuildTrackIndex();
         _updateCurrentIndex();
       }
       final at = snap.resumeAt;
@@ -827,11 +825,12 @@ for (final track in releases)
   Future<void> setAutoplayEnabled(bool enabled) async {
     if (_autoplayEnabled == enabled) return;
     _autoplayEnabled = enabled;
-    notifyListeners();
+    if (!enabled) _clearStation(refused: true);
+    _queueEdited();
     final p = await SharedPreferences.getInstance();
     await p.setBool('autoQueueEnabled', enabled);
     await p.setBool('autoplayEnabled', enabled);
-    if (enabled && _queue.isEmpty && _currentTrack != null) {
+    if (enabled && _currentTrack != null) {
       unawaited(_autoFillQueue(_currentTrack!, generation: _playbackGeneration));
     }
   }
@@ -1677,14 +1676,14 @@ for (final track in releases)
   /// elements between a list that had already been torn down and tripped
   /// `_elements.contains(element): is not true` on the way in.
   List<Track> get upNext {
-    final key = '${_queue.length}:${_autoplayQueue.length}:'
+    final key = '${_queue.length}:${_station.length}:'
         '${_queue.map((t) => t.id).join()}'
-        '|${_autoplayQueue.map((t) => t.id).join()}';
+        '|${_station.map((t) => t.id).join()}';
     if (key == _upNextKey && _upNextCache != null) return _upNextCache!;
 
     final out = <Track>[];
     final seen = <String>{};
-    for (final t in [..._queue, ..._autoplayQueue]) {
+    for (final t in [..._queue, ..._station]) {
       if (seen.add(t.id)) out.add(t);
     }
     _upNextKey = key;
@@ -1723,7 +1722,7 @@ for (final track in releases)
   bool isAutoplayQueued(String trackId) => _autoplayTrackIds.contains(trackId);
 
   /// The radio station in running order, for the sheet's Autoplay section.
-  List<Track> get autoplayQueue => List.unmodifiable(_autoplayQueue);
+  List<Track> get autoplayQueue => List.unmodifiable(_station);
 
   /// Asks for the station of [seed] as the player does when a song starts, for tests.
   @visibleForTesting
@@ -1735,26 +1734,151 @@ for (final track in releases)
   List<Track> get upcomingCollection {
     final list = _getActivePlaylist();
     if (!_isRealCuratedPlaylist || list.isEmpty) return const [];
-    final i = _placeInContext(_currentTrack?.id);
+    final i = _placeInContext();
     if (i < 0 || (i + 1) >= list.length) return const [];
     return List.unmodifiable(list.sublist(i + 1));
   }
 
-  /// The last song of the collection that played, so that one from outside it
-  /// (a song put in between) leaves the collection where it was.
-  String? _lastFromContext;
+  /// Where the collection is: the last song of it that played, and its place.
+  /// A song put in between leaves the collection where it was, also when it is
+  /// one the collection has further on.
+  String? _contextId;
+  int _contextAt = -1;
 
-  /// Where [id] is in the collection, or where the collection was left. -1
-  /// before it has been anywhere.
-  int _placeInContext(String? id) {
+  /// The song playing was picked by hand or came from the station, not from
+  /// the collection.
+  bool _currentIsPick = false;
+
+  /// On the way back: of a song the collection has twice, the one before.
+  bool _steppedBack = false;
+
+  /// The row a pick is played from, until it is on. See [_takePick].
+  Track? _pickRow;
+
+  /// The place of the playing song in the collection, or where the collection
+  /// was left. -1 before it has been anywhere.
+  int _placeInContext() {
     final list = _getActivePlaylist();
-    final i = id == null ? -1 : list.indexWhere((t) => t.id == id);
-    if (i >= 0) {
-      if (id == _currentTrack?.id) _lastFromContext = id;
-      return i;
+    final current = _currentTrack?.id;
+    if (_contextId != null &&
+        (_contextAt < 0 ||
+            _contextAt >= list.length ||
+            list[_contextAt].id != _contextId)) {
+      // The order changed.
+      _contextAt = _nearest(list, _contextAt, (t) => t.id == _contextId);
     }
-    final last = _lastFromContext;
-    return last == null ? -1 : list.indexWhere((t) => t.id == last);
+    if (current == null || _currentIsPick) return _contextAt;
+    if (current == _contextId && _contextAt >= 0) return _contextAt;
+    var at = _steppedBack && _contextAt > 0
+        ? list.lastIndexWhere((t) => t.id == current, _contextAt - 1)
+        : -1;
+    if (at < 0) at = list.indexWhere((t) => t.id == current, _contextAt + 1);
+    if (at < 0) at = list.indexWhere((t) => t.id == current);
+    if (at < 0) return _contextAt;
+    _contextId = current;
+    return _contextAt = at;
+  }
+
+  static int _nearest(List<Track> list, int near, bool Function(Track) test) {
+    var found = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (test(list[i]) &&
+          (found < 0 || (i - near).abs() < (found - near).abs())) {
+        found = i;
+      }
+    }
+    return found;
+  }
+
+  /// The row [track] is being played from, if it is a pick; asked once.
+  Track? _takePick(Track track) {
+    if (!identical(_pickRow, track)) return null;
+    _pickRow = null;
+    return track;
+  }
+
+  /// [row] is on: it is not coming up any more. That row only, for the same
+  /// song may be queued twice.
+  void _usePick(Track? row) {
+    _currentIsPick = row != null;
+    _updateCurrentIndex();
+    _steppedBack = false;
+    if (row == null) return;
+    for (final list in [_queue, _autoplayQueue]) {
+      final i = list.indexWhere((t) => identical(t, row));
+      if (i < 0) continue;
+      list.removeAt(i);
+      return;
+    }
+  }
+
+  /// Plays [track], a row of the queue on screen. The rest of what is coming up
+  /// stays.
+  Future<void> playQueued(Track track) async {
+    if (_queue.any((t) => identical(t, track)) ||
+        _autoplayQueue.any((t) => identical(t, track))) {
+      _pickRow = track;
+    }
+    if (_currentTrack?.id == track.id) {
+      // Playing already, and once more here: from the top, that row used up.
+      _usePick(_takePick(track));
+      await _playAgain();
+      return;
+    }
+    await playTrack(track, setContext: false, clearQueue: false);
+  }
+
+  /// The song that is on, from its start, as the next song.
+  Future<void> _playAgain() async {
+    listeningStats.onTrackChanged(null);
+    listeningStats.onTrackChanged(_currentTrack);
+    _dryRepairFor = null;
+    _queueEdited();
+    await seekTo(Duration.zero);
+    if (!_isPlaying) await resumeTrack();
+  }
+
+  /// The next song is the one that just played: takes it from where it was
+  /// coming from.
+  void _useRepeated(String id) {
+    if (_queue.isNotEmpty) {
+      _usePick(_queue.first);
+      return;
+    }
+    final list = _getActivePlaylist();
+    final at = _placeInContext() + 1;
+    final next = at < list.length ? at : 0;
+    if (_isRealCuratedPlaylist && list.isNotEmpty && list[next].id == id) {
+      _currentIsPick = false;
+      _contextId = id;
+      _contextAt = next;
+      _updateCurrentIndex();
+    } else if (_station.isNotEmpty && _station.first.id == id) {
+      _usePick(_station.first);
+    }
+  }
+
+  /// The radio's songs, when it is what goes on after the queue and the
+  /// collection.
+  List<Track> get _station => !_autoplayEnabled ||
+          (_repeatMode == RepeatMode.all && _isRealCuratedPlaylist)
+      ? const []
+      : _autoplayQueue;
+
+  /// Counts the times the station was emptied: what was taken out of it before
+  /// has no place to go back to.
+  int _stationCleared = 0;
+
+  /// Counts the times the listener did away with it: songs still on their way
+  /// are not wanted any more.
+  int _stationRefused = 0;
+
+  void _clearStation({bool refused = false}) {
+    _stationCleared++;
+    if (refused) _stationRefused++;
+    _autoplayQueue.clear();
+    _autoplayTrackIds.clear();
+    _rearmAutoplay();
   }
   bool get isLoggedIn => AuthService().isLoggedIn;
   int get currentIndex => _currentIndex;
@@ -1853,7 +1977,12 @@ for (final track in releases)
   void debugOnWindowItem(String? id) {
     if (id == null) return;
     final onOutgoing = _nativeView.active(id); // (ends the handoff when the player has left the item)
-    if (_currentTrack?.id == id) return; // our own head, already applied
+    if (_currentTrack?.id == id) {
+      // Our own head, already applied. At the end of a mix the player gets to
+      // it only now: what was changed meanwhile can go in.
+      if (_windowOutOfOrder) unawaited(_extendWindowFrom(_currentTrack!));
+      return;
+    }
     // Between a native mix's handoff and its splice the player IS on the outgoing item, and says so
     // again whenever the window is edited (the top-up the handoff itself starts). Not a song change: it
     // put the outgoing song back on screen, in the history and in the statistics until the splice.
@@ -1938,7 +2067,12 @@ for (final track in releases)
       stopAfter: () => _stopAfterCurrentTrack,
       build: _incomingSourceFor,
       handoff: _onTransitionHandoff,
-      settled: (completed) {},
+      settled: (completed) {
+        final current = _currentTrack;
+        if (_windowOutOfOrder && current != null && !_disposed) {
+          unawaited(_extendWindowFrom(current));
+        }
+      },
       sleepDone: _onSleepFadeDone,
       analysis: (id, durationMs) => analysisService.lookup(id, durationMs),
       requestOf: (id) =>
@@ -2632,9 +2766,7 @@ for (final track in releases)
   /// the skip changes anything: it used to take the song out of the queue, stop
   /// the one playing, and only then find out.
   Future<bool> _nextIsOnPhone() async {
-    final windowed = !_windowIsStale && _audioService.hasNextInWindow
-        ? _audioService.nextWindowTrackId
-        : null;
+    final windowed = _windowHasNext ? _audioService.nextWindowTrackId : null;
     if (windowed != null) {
       final track = _windowedTracks[windowed];
       return (track != null && _isOnPhone(track)) ||
@@ -2772,6 +2904,12 @@ for (final track in releases)
     _shuffleEnabled = !_shuffleEnabled;
     if (_shuffleEnabled && _currentPlayingTracks != null) {
       _shufflePlaylist();
+      // What is before the song playing would never come.
+      final at = _placeInContext();
+      if (at > 0) {
+        _shuffledPlaylist.insert(0, _shuffledPlaylist.removeAt(at));
+        _updateCurrentIndex();
+      }
     } else {
       _updateCurrentIndex();
     }
@@ -2817,7 +2955,7 @@ for (final track in releases)
     unawaited(_audioService.applyRepeatMode(
         repeatOne: mode == RepeatMode.one && !_stopAfterCurrentTrack));
     _saveSettings();
-    notifyListeners();
+    _queueEdited(); // the last song leads to the first, or not
   }
 
   void _shufflePlaylist() {
@@ -2827,24 +2965,11 @@ for (final track in releases)
       return;
     }
     _shuffledPlaylist = List.from(_currentPlayingTracks!)..shuffle(Random());
-    _rebuildTrackIndex();
     _updateCurrentIndex(); /* Preload handled by toggleShuffle or setPlaybackContext */
   }
 
   List<Track> _getActivePlaylist() =>
       _shuffleEnabled ? _shuffledPlaylist : (_currentPlayingTracks ?? []);
-
-  /// id -> position for the active playlist.
-  ///
-  /// Rebuilt only when the active list changes, not per lookup. This used to be
-  /// a linear `indexWhere` on every track advance and every context set, which
-  /// is O(playlist) on the hot path and noticeable on a large library.
-  Map<String, int> _trackIndex = const {};
-
-  void _rebuildTrackIndex() {
-    final list = _getActivePlaylist();
-    _trackIndex = {for (var i = 0; i < list.length; i++) list[i].id: i};
-  }
 
   void _updateCurrentIndex() {
     final id = _currentTrack?.id;
@@ -2852,15 +2977,11 @@ for (final track in releases)
       _currentIndex = -1;
       return;
     }
-    final i = _trackIndex[id];
-    if (i == null) {
-      // The active list changed under us (shuffle toggled, context replaced);
-      // rebuild once rather than scanning on every call.
-      _rebuildTrackIndex();
-      _currentIndex = _trackIndex[id] ?? -1;
-      return;
-    }
-    _currentIndex = i;
+    final at = _placeInContext();
+    _currentIndex =
+        !_currentIsPick && at >= 0 && _getActivePlaylist()[at].id == id
+            ? at
+            : -1;
   }
 
   // --- Advance-race protection ---
@@ -2898,6 +3019,7 @@ for (final track in releases)
     final t = _currentTrack;
     if (t == null) return;
     _currentTrack = null; // force playTrack full path
+    if (_currentIsPick) _pickRow = t;
     // A replay of the same track is a new play, not more of the last one.
     listeningStats.onTrackChanged(null);
     await playTrack(t,
@@ -2915,7 +3037,8 @@ for (final track in releases)
           "Setting playback context. ID: $playlistId, Tracks: ${tracks?.length ?? 0}, ClearQueue: $clearQueue");
       _currentPlayingTracks = tracks != null ? List.from(tracks) : null;
       _currentPlaylistId = playlistId;
-      _lastFromContext = null;
+      _contextId = null;
+      _contextAt = -1;
       if (clearQueue && _queue.isNotEmpty) {
         _queue.clear();
         debugPrint("Playback context changed, queue cleared.");
@@ -2923,17 +3046,14 @@ for (final track in releases)
       // A new collection is a new seed. Keeping the station that was built for
       // the old one would start the listener off in music they did not choose.
       if (clearQueue && _autoplayQueue.isNotEmpty) {
-        _autoplayQueue.clear();
-        _rearmAutoplay();
+        _clearStation();
       }
       if (_shuffleEnabled && _currentPlayingTracks != null) {
         _shufflePlaylist();
       } else {
-        _rebuildTrackIndex();
         _updateCurrentIndex();
       }
     } else {
-      _rebuildTrackIndex();
       _updateCurrentIndex();
     }
   }
@@ -3016,13 +3136,13 @@ for (final track in releases)
       final isFirstAutoplay = _autoplayTrackIds.contains(_queue.first.id);
       final list = _getActivePlaylist();
       final hasUpcomingPlaylistTracks =
-          isRealCuratedPlaylist && (_currentIndex + 1) < list.length;
+          isRealCuratedPlaylist && (_placeInContext() + 1) < list.length;
 
       // Only advance playlist first if the upcoming queue item is an AUTOPLAY track
       // and we are actively inside a curated playlist/album.
       // (User-added queue tracks have priority over the remaining playlist!)
       if (!isFirstAutoplay || !hasUpcomingPlaylistTracks) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         if (kDebugMode) {
           debugPrint("MusicProvider: Playing next from queue: ${next.trackName}");
         }
@@ -3036,7 +3156,7 @@ for (final track in releases)
     final list = _getActivePlaylist();
     if (!isRealCuratedPlaylist || list.isEmpty) {
       if (_queue.isNotEmpty) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         _playTrackInternal(next, setContext: false, clearQueue: false);
         notifyListeners();
         return;
@@ -3049,13 +3169,13 @@ for (final track in releases)
       return;
     }
 
-    int nextIdx = _currentIndex + 1;
+    int nextIdx = _placeInContext() + 1;
     if (nextIdx < list.length) {
       if (kDebugMode) debugPrint('MusicProvider: Advancing to index $nextIdx');
       _playTrackInternal(list[nextIdx], setContext: false, clearQueue: false);
     } else {
       if (_queue.isNotEmpty) {
-        final next = _queue.removeAt(0);
+        final next = _pickRow = _queue.removeAt(0);
         if (kDebugMode) {
           debugPrint(
               'MusicProvider: Playlist finished -> Advancing to autoplay queue: ${next.trackName}');
@@ -3100,7 +3220,7 @@ for (final track in releases)
             setContext: false, clearQueue: false, byListener: false);
       } else if (_autoplayEnabled && !_suppressAutoplayOnce) {
         if (_queue.isNotEmpty) {
-          final next = _queue.removeAt(0);
+          final next = _pickRow = _queue.removeAt(0);
           if (kDebugMode) {
             debugPrint(
                 'MusicProvider: End of Playlist -> Continuing with autoplay queue: ${next.trackName}');
@@ -3368,6 +3488,7 @@ for (final track in releases)
   /// One radio request and insert; true when the station has tracks after it. Split from
   /// [_autoFillQueue] so [AutoplayFillRunner] has an attempt to repeat.
   Future<bool> _fillAutoplayQueue(Track seedTrack) async {
+    final refused = _stationRefused;
     try {
       List<Track> recommendations;
       if (seedTrack.id.length == 11 && seedTrack.source != 'local') {
@@ -3407,6 +3528,8 @@ for (final track in releases)
       }
 
       if (filtered.isEmpty) return false;
+      // Switched off, or cleared, while the radio was asked.
+      if (_disposed || refused != _stationRefused) return false;
 
       // Apply BitChord QueueBuilder: deduplicate recordings and enforce artist diversity caps
       final existingTracks = <Track>[
@@ -3831,12 +3954,20 @@ for (final track in releases)
     // A track that came from the user queue is consumed now that it is
     // actually playing. _peekNextAfter deliberately does not consume it, so
     // this is the one place that does.
-    if (_queue.isNotEmpty && _queue.first.id == next.id) {
-      _queue.removeAt(0);
-    } else if (_autoplayQueue.isNotEmpty && _autoplayQueue.first.id == next.id) {
+    final picked =
+        _steppedBack ? -1 : _queue.indexWhere((t) => t.id == next.id);
+    var isPick = picked >= 0;
+    if (isPick) {
+      // The ones before it could not be played (no file, no connection): the
+      // player went past them, unless it has yet to be told of them.
+      _queue.removeRange(_windowOutOfOrder ? picked : 0, picked + 1);
+    } else if (!_steppedBack &&
+        _station.firstOrNull?.id == next.id &&
+        !upcomingCollection.any((t) => t.id == next.id)) {
       // Same for the station, or it would keep offering a track already playing
       // and the queue would drift one entry behind the audio forever.
       _autoplayQueue.removeAt(0);
+      isPick = true;
     }
 
     // History before the move, so "previously played" records the track that
@@ -3858,6 +3989,7 @@ for (final track in releases)
         mix.incomingId == next.id;
 
     _currentTrack = TrackMetadataEnricher.sanitizeTrack(next);
+    _currentIsPick = isPick;
     _currentChosen = _listenerStepped;
     _listenerStepped = false;
     _windowIsStale = false; // the player moved there itself
@@ -3868,9 +4000,11 @@ for (final track in releases)
     // finishes next gets its own repair rather than being skipped as "already
     // handled".
     _dryRepairFor = null;
-    // -1 when the track is not in the context list, which is the honest index:
-    // prev/next then come from the window rather than from a list position.
-    _currentIndex = idx;
+    // -1 when the track is not from the context list, which is the honest
+    // index: prev/next then come from the window rather than from a list
+    // position.
+    _updateCurrentIndex();
+    _steppedBack = false;
     if (mixedInto) {
       // The two-deck engine has swapped decks: the session's clock is the new
       // deck's already, while the last reading held is the song that left. (A
@@ -3972,7 +4106,10 @@ for (final track in releases)
         autoplayGen != _autoplayGeneration || userGen != _playbackGeneration;
 
     try {
-      if (_autoplayEnabled && !_isOfflineMode) {
+      // Only when there is nothing else: the radio can take its time.
+      if (_autoplayEnabled &&
+          !_isOfflineMode &&
+          _peekNextAfter(finishedId) == null) {
         await _autoFillQueue(_currentTrack!, generation: userGen);
         if (superseded()) return;
       }
@@ -3987,13 +4124,19 @@ for (final track in releases)
         return;
       }
 
+      if (next.id == finishedId) {
+        _useRepeated(finishedId);
+        await _playAgain();
+        return;
+      }
+
       // The window can still hold the next entry when the player reports
       // `completed` - an entry that fails to load leaves the sequence finished
       // with its successor queued behind it. Appending a second copy of a track
       // the window already has is exactly how one song came to play twice: once
       // from its original slot, then again from the duplicate. So check first
       // and move the cursor onto the copy that is already there.
-      if (_audioService.windowTrackIds.contains(next.id)) {
+      if (_aheadInWindow(next.id)) {
         if (!_audioService.activePlaying) return;
         _dryRepairFor = null;
         if (kDebugMode) {
@@ -4020,7 +4163,7 @@ for (final track in releases)
       }
 
       // The window fill may have added it while it was being resolved here.
-      if (!_audioService.windowTrackIds.contains(next.id)) {
+      if (!_aheadInWindow(next.id)) {
         await _audioService.appendWindow([source]);
       }
       if (kDebugMode) {
@@ -4049,6 +4192,9 @@ for (final track in releases)
       _dryRepairFor = null;
     }
   }
+
+  bool _aheadInWindow(String id) =>
+      _audioService.windowTrackIds.skip(_audioService.windowIndex + 1).contains(id);
 
   /// The track whose dry-window repair is already in flight, if any.
   ///
@@ -4120,30 +4266,31 @@ for (final track in releases)
     // runs out, never a reason to step over a track the listener can already
     // see queued. Keeping it in the same list as [_queue] made it outrank the
     // collection, which sounded like the app skipping a track on purpose.
-    if (_queue.isNotEmpty) return _queue.first;
+    return _comingUp().firstOrNull;
+  }
 
-    final list = _getActivePlaylist();
-    if (_isRealCuratedPlaylist && list.isNotEmpty) {
-      final nextId = fromId ?? _currentTrack?.id;
-      final i = _placeInContext(nextId);
-      if (i >= 0 && (i + 1) < list.length) return list[i + 1];
+  /// Everything that comes after the current song, in order, as far as it is
+  /// known. The one place it is decided.
+  Iterable<Track> _comingUp() sync* {
+    yield* _queue;
+    if (_isRealCuratedPlaylist) {
+      final list = _getActivePlaylist();
+      final at = _placeInContext();
+      if (at >= 0) yield* list.skip(at + 1);
+      if (_repeatMode == RepeatMode.all) yield* list.take(at + 1);
     }
-
-    return _autoplayQueue.isEmpty ? null : _autoplayQueue.first;
+    // One of the station is enough: it is still being worked out while its
+    // first song plays.
+    yield* _station.take(1);
   }
 
   /// The tracks to place after [current] in the window, in the order of
-  /// [_peekNextAfter]. One of the station is enough: it is still being worked
-  /// out while its first song plays.
+  /// [_peekNextAfter]. As far as the first one that is there already: the
+  /// player and the mixes tell songs apart by id. It goes in once the other
+  /// has played.
   List<Track> _upcomingTracks(Track current, int count) {
-    final list = _getActivePlaylist();
-    final at = _isRealCuratedPlaylist ? _placeInContext(current.id) : -1;
     final seen = {current.id};
-    return [
-      ..._queue,
-      if (at >= 0) ...list.skip(at + 1),
-      ..._autoplayQueue.take(1),
-    ].where((t) => seen.add(t.id)).take(count).toList();
+    return _comingUp().takeWhile((t) => seen.add(t.id)).take(count).toList();
   }
 
   /// Set when what comes next is no longer what the player was handed.
@@ -4199,6 +4346,14 @@ for (final track in releases)
   /// previous song's (stop() keeps them), so skip and previous must not use them.
   bool _windowIsStale = false;
 
+  /// The player holds the song that comes next.
+  bool get _windowHasNext =>
+      !_windowIsStale &&
+      _audioService.hasNextInWindow &&
+      (!_windowOutOfOrder ||
+          _audioService.nextWindowTrackId ==
+              _peekNextAfter(_currentTrack?.id)?.id);
+
   Future<void> skipToNext({bool byListener = true}) async {
     debugPrint('MusicProvider: SkipNext requested.');
     if (_currentTrack != null && _cutOff && !await _nextIsOnPhone()) {
@@ -4230,7 +4385,9 @@ for (final track in releases)
     // playlist's next, which is almost never what a station-fed window holds,
     // so nearly every skip took the slow, wrong path - and the station had no
     // branch at all, so it was skipped over entirely.
-    if (!_windowIsStale && _audioService.hasNextInWindow) {
+    // Unless the listener has just changed what comes next and the player does
+    // not hold it yet.
+    if (_windowHasNext) {
       if (kDebugMode) debugPrint('MusicProvider: skip inside window');
       _listenerStepped = byListener;
       await _audioService.seekToNextInWindow();
@@ -4248,10 +4405,6 @@ for (final track in releases)
       // skip honors that rather than handing them a station track.
       next = null;
     }
-    if (next == null && _repeatMode == RepeatMode.all) {
-      final list = _getActivePlaylist();
-      if (_isRealCuratedPlaylist && list.isNotEmpty) next = list.first;
-    }
     if (next == null &&
         _autoplayEnabled &&
         !_suppressAutoplayOnce &&
@@ -4268,15 +4421,19 @@ for (final track in releases)
       return;
     }
     final resolved = next;
+    if (resolved.id == _currentTrack?.id && !_windowIsStale) {
+      _useRepeated(resolved.id);
+      await _playAgain();
+      return;
+    }
 
     // Consume from whichever tier supplied it, and only when it is the head.
     // Anything deeper stays queued; the player reaches it in order, and the
     // sheet never disagrees with the audio about what was taken.
-    if (_queue.isNotEmpty && _queue.first.id == resolved.id) {
-      _queue.removeAt(0);
-    } else if (_autoplayQueue.isNotEmpty &&
-        _autoplayQueue.first.id == resolved.id) {
-      _autoplayQueue.removeAt(0);
+    if (_queue.isNotEmpty) {
+      _pickRow = _queue.removeAt(0);
+    } else if (identical(_station.firstOrNull, resolved)) {
+      _pickRow = _autoplayQueue.removeAt(0);
     }
     await _playTrackInternal(resolved,
         setContext: false, clearQueue: false, byListener: byListener);
@@ -4313,6 +4470,9 @@ for (final track in releases)
     if (!_windowIsStale && _audioService.hasPreviousInWindow) {
       if (kDebugMode) debugPrint('MusicProvider: previous inside window');
       _listenerStepped = true;
+      _steppedBack = true;
+      // A pick is up again after the song gone back to.
+      if (_currentIsPick) _queue.insert(0, _currentTrack!);
       await _audioService.seekToPreviousInWindow();
       return;
     }
@@ -4321,6 +4481,7 @@ for (final track in releases)
     if (isRealCuratedPlaylist && _currentIndex > 0) {
       final prevTrack = list[_currentIndex - 1];
       if (_cutOff && await _refusedOffline(prevTrack)) return;
+      _steppedBack = true;
       await _playTrackInternal(prevTrack, setContext: false, byListener: true);
       return;
     }
@@ -4329,6 +4490,7 @@ for (final track in releases)
     if (_playbackHistory.isNotEmpty) {
       if (_cutOff && await _refusedOffline(_playbackHistory.last)) return;
       final prevTrack = _playbackHistory.removeLast();
+      _steppedBack = true;
       // Put current track back into the front of queue so 'next' goes back to it
       if (_currentTrack != null) {
         _queue.insert(0, _currentTrack!);
@@ -4400,6 +4562,7 @@ for (final track in releases)
     bool byListener = true,
   }) async {
     final isQueueRowPlayback = !setContext && !clearQueue;
+    final row = _takePick(track);
 
     if (kDebugMode) {
       debugPrint(
@@ -4480,6 +4643,7 @@ for (final track in releases)
       // Check if should play offline version
       bool playOffline = await _shouldPlayOffline(track);
       if (playOffline) {
+        _pickRow = row;
         await playOfflineTrack(track,
             setContext: false, // set above: a playlist stays that playlist
             clearQueue: clearQueue,
@@ -4515,6 +4679,7 @@ for (final track in releases)
       }
 
       _currentTrack = sanitizedTrack;
+      _usePick(row);
       _currentChosen = byListener;
       _listenerStepped = false;
       _windowIsStale = true;
@@ -4892,6 +5057,7 @@ for (final track in releases)
 
     // Sync current track metadata immediately for UI consistency
     _currentTrack = track;
+    _usePick(_takePick(track));
     _currentChosen = byListener;
     _listenerStepped = false;
     _windowIsStale = true;
@@ -5084,6 +5250,7 @@ for (final track in releases)
         return _waitForNetwork(_awaitingNetwork?.track ?? t);
       }
       _currentTrack = null; // force playTrack full path
+      if (_currentIsPick) _pickRow = t;
       await playTrack(t,
           playlistTracks: _currentPlayingTracks,
           playlistId: _currentPlaylistId);
@@ -5145,9 +5312,7 @@ for (final track in releases)
     if (!next) {
       // Switching the station off means taking back what it queued and has not
       // played yet, not merely stopping new suggestions.
-      _autoplayQueue.clear();
-      _autoplayTrackIds.clear();
-      _rearmAutoplay();
+      _clearStation(refused: true);
       _queueEdited();
     } else if (_currentTrack != null) {
       unawaited(_autoFillQueue(_currentTrack!, generation: _playbackGeneration));
@@ -5288,7 +5453,7 @@ for (final track in releases)
     _currentPlaylistId = null;
     _shuffledPlaylist = [];
     _queue.clear();
-    _autoplayQueue.clear();
+    _clearStation(refused: true);
 
     // FIX: Ensure UI is minimized when track stops
     _isPlayerExpanded = false;
@@ -5445,20 +5610,32 @@ for (final track in releases)
   }
 
   // --- Queue Management ---
+  /// [track] as a row of its own: rows are told apart by their object, and the
+  /// same song may be coming up already.
+  Track _newRow(Track track) => [
+        ..._queue,
+        ..._autoplayQueue,
+        ..._getActivePlaylist(),
+      ].any((t) => identical(t, track))
+          ? track.copyWith()
+          : track;
+
+  void _queueLast(Track track) => _queue.add(_newRow(track));
+
   void addToQueue(Track track) {
-    _queue.add(track);
+    _queue.add(_newRow(track));
     debugPrint("Added to queue: ${track.trackName}. Size: ${_queue.length}");
     _queueEdited();
   }
 
   void addListToQueue(List<Track> tracks) {
-    _queue.addAll(tracks);
+    tracks.forEach(_queueLast);
     debugPrint("Added ${tracks.length} to queue. Size: ${_queue.length}");
     _queueEdited();
   }
 
   void playNext(Track track) {
-    _queue.insert(0, track);
+    _queue.insert(0, _newRow(track));
     debugPrint("Play next: ${track.trackName}. Size: ${_queue.length}");
     _queueEdited();
   }
@@ -5502,7 +5679,7 @@ for (final track in releases)
     if (current == null || list.isEmpty || !_isRealCuratedPlaylist) return;
 
     // Same anchor the getter uses, so row N here is row N there.
-    final base = _placeInContext(current.id);
+    final base = _placeInContext();
     if (base < 0) return;
     final start = base + 1;
     final windowLength = list.length - start;
@@ -5532,8 +5709,7 @@ for (final track in releases)
     }
 
     // _currentIndex still points at the current track: nothing before `start`
-    // moved. Only the id -> position map is now stale.
-    _rebuildTrackIndex();
+    // moved.
     _queueEdited();
   }
 
@@ -5543,7 +5719,7 @@ for (final track in releases)
   VoidCallback? removeCollectionItem(int index) {
     final context = _currentPlayingTracks;
     final active = _getActivePlaylist();
-    final base = _placeInContext(_currentTrack?.id);
+    final base = _placeInContext();
     final i = base + 1 + index;
     if (context == null || !_isRealCuratedPlaylist) return null;
     if (base < 0 || index < 0 || i >= active.length) return null;
@@ -5551,10 +5727,10 @@ for (final track in releases)
     final track = active[i];
     final backs = [_takeOut(active, i)];
     if (!identical(active, context)) {
-      final j = context.indexWhere((t) => t.id == track.id);
+      var j = context.indexWhere((t) => identical(t, track));
+      if (j < 0) j = context.indexWhere((t) => t.id == track.id);
       if (j >= 0) backs.add(_takeOut(context, j));
     }
-    _rebuildTrackIndex();
     _updateCurrentIndex();
     _queueEdited();
     return () {
@@ -5565,8 +5741,7 @@ for (final track in releases)
       }
       // Shuffled in the meantime: its place is as good as any.
       final now = _getActivePlaylist();
-      if (!now.contains(track)) now.add(track);
-      _rebuildTrackIndex();
+      if (!now.any((t) => identical(t, track))) now.add(track);
       _updateCurrentIndex();
       _queueEdited();
     };
@@ -5576,18 +5751,51 @@ for (final track in releases)
   /// it followed, but never among what has been played.
   VoidCallback _takeOut(List<Track> list, int i) {
     final before = i > 0 ? list[i - 1] : null;
+    final next = i + 1 < list.length ? list[i + 1] : null;
     final track = list.removeAt(i);
     return () {
-      final after = before == null ? -1 : list.indexOf(before);
-      var at = after < 0 ? i : after + 1;
+      // The one it followed, not the same song elsewhere in the list.
+      final after = _nearest(list, i - 1, (t) => identical(t, before));
+      final ahead = _nearest(list, i, (t) => identical(t, next));
+      var at = after >= 0
+          ? after + 1
+          : ahead >= 0
+              ? ahead
+              : i;
       if (identical(list, _getActivePlaylist())) {
-        at = max(at, _placeInContext(_currentTrack?.id) + 1);
+        at = max(at, _placeInContext() + 1);
       }
       list.insert(at.clamp(0, list.length), track);
     };
   }
 
-  // Updated to accept Track object or index
+  /// Takes the song at [index] of [queue] out of it. Returns what puts it back.
+  VoidCallback? removeQueueItem(int index) {
+    if (index < 0 || index >= _queue.length) return null;
+    final back = _takeOut(_queue, index);
+    _queueEdited();
+    return () {
+      back();
+      _queueEdited();
+    };
+  }
+
+  /// Takes the song at [index] of [autoplayQueue] off the station at once, so
+  /// that it is not what plays next. Returns what puts it back.
+  VoidCallback? removeStationItem(int index) {
+    if (index < 0 || index >= _station.length) return null;
+    final back = _takeOut(_autoplayQueue, index);
+    final cleared = _stationCleared;
+    _queueEdited();
+    return () {
+      if (cleared != _stationCleared) return;
+      back();
+      _queueEdited();
+    };
+  }
+
+  /// Accepts a row's own [Track], an id, or an index of [queue]. A row is that
+  /// row: the same song may be queued twice, or be in the album too.
   void removeFromQueue(dynamic item) {
     bool removed = false;
     if (item is int && item >= 0 && item < _queue.length) {
@@ -5596,24 +5804,22 @@ for (final track in releases)
           "Removed from queue by index: ${rTr.trackName}. Size: ${_queue.length}");
       removed = true;
     } else if (item is Track) {
-      final initialLength = _queue.length;
-      _queue.removeWhere((t) => t.id == item.id);
-      if (_queue.length < initialLength) {
-        debugPrint(
-            "Removed from queue by track: ${item.trackName}. Size: ${_queue.length}");
-        removed = true;
-      } else {
+      for (final same in <bool Function(Track)>[
+        (t) => identical(t, item),
+        (t) => t.id == item.id,
+      ]) {
+        final picked = _queue.indexWhere(same);
+        if (picked >= 0) {
+          _queue.removeAt(picked);
+          removed = true;
+          break;
+        }
         // Not a manual pick - it may be a station entry, which lives in its
         // own tier. Dismissing it there (rather than silently doing nothing)
         // is what makes the sheet's swipe actually work on radio tracks.
-        final stationLength = _autoplayQueue.length;
-        _autoplayQueue.removeWhere((t) => t.id == item.id);
-        if (_autoplayQueue.length < stationLength) {
-          debugPrint("Removed station track: ${item.trackName}.");
-          removed = true;
-        } else {
-          removeCollectionItem(
-              upcomingCollection.indexWhere((t) => t.id == item.id));
+        if (removeStationItem(_station.indexWhere(same)) != null) return;
+        if (removeCollectionItem(upcomingCollection.indexWhere(same)) != null) {
+          return;
         }
       }
     } else if (item is String) {
@@ -5640,9 +5846,7 @@ for (final track in releases)
   void clearQueue() {
     if (_queue.isEmpty && !_isAutoQueueContext) return;
     _queue.clear();
-    _autoplayQueue.clear();
-    _autoplayTrackIds.clear();
-    _rearmAutoplay();
+    _clearStation(refused: true);
     // v5.2 semantics: clearing during an autoplay (autoqueue) context also
     // empties the upcoming autoqueue — the context shrinks to just the
     // active song, and the player stops after it.
@@ -8099,23 +8303,7 @@ for (final track in releases)
 
   // --- Preloading Logic ---
   Future<void> _prefetchNextTrack() async {
-    Track? nextTrack;
-
-    // Determine Next Track based on Shuffle/Repeat/Queue
-    if (_queue.isNotEmpty) {
-      nextTrack = _queue.first;
-    } else {
-      final list = _getActivePlaylist();
-      if (list.isNotEmpty) {
-        int nextIndex = _currentIndex + 1;
-        if (nextIndex >= list.length) {
-          nextIndex = (_repeatMode == RepeatMode.all) ? 0 : -1;
-        }
-        if (nextIndex >= 0 && nextIndex < list.length) {
-          nextTrack = list[nextIndex];
-        }
-      }
-    }
+    final nextTrack = _peekNextAfter(_currentTrack?.id);
 
     if (nextTrack == null) return;
     if (nextTrack.id == _currentTrack?.id) return;

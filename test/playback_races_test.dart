@@ -530,5 +530,192 @@ void main() {
       await settle(100);
       expect(after(), [for (final t in provider.upcomingCollection) t.id]);
     });
+
+    Future<void> ended(Track into) async {
+      await audio.endSong();
+      await waitUntil(() => provider.currentTrack?.id == into.id, into.id);
+      await settle(60);
+    }
+
+    List<String> coming() =>
+        [for (final t in [...provider.queue, ...provider.upcomingCollection]) t.id];
+
+    test('a queued song that is tapped is not up again', () async {
+      await album();
+      provider
+        ..addToQueue(x)
+        ..addToQueue(e);
+      await provider.playQueued(provider.queue.last);
+      await waitUntil(() => audio.audible == e.id, 'E');
+      expect([for (final t in provider.queue) t.id], [x.id]);
+      await settle(60);
+      expect(after(), [x.id, b.id, c.id, d.id]);
+    });
+
+    test('a queued song that cannot be played now stays queued', () async {
+      await album();
+      provider.addToQueue(Track(
+          id: 'MPREb_album',
+          trackName: 'An album',
+          artistName: '',
+          albumName: '',
+          previewUrl: ''));
+      await expectLater(
+          provider.playQueued(provider.queue.single), throwsStateError);
+      expect(provider.queue, hasLength(1));
+    });
+
+    test('a song of the album played next leaves the album where it was',
+        () async {
+      await album();
+      provider.playNext(c);
+      await waitUntil(() => after().firstOrNull == c.id, 'C first');
+      await ended(c);
+      expect(coming(), [b.id, c.id, d.id]);
+      for (final t in [b, c, d]) {
+        await ended(t);
+      }
+      expect(coming(), isEmpty);
+    });
+
+    test('a skip right after the change goes to the new next song', () async {
+      await start();
+      for (final t in [a, b, c]) {
+        resolver.finish(t.id);
+      }
+      await provider.playTrackList([a, b, c, d], playlistId: 'album');
+      await waitUntil(() => after().length == 2, 'B and C; D is on its way');
+      provider.playNext(x);
+      resolver.finish(x.id);
+      await provider.skipToNext();
+      await waitUntil(() => audio.audible != a.id && audio.playing, 'a song');
+      expect(audio.audible, x.id);
+    });
+
+    test('the same song twice in a row plays twice, then the next', () async {
+      await album();
+      provider.addListToQueue([x, x, e]);
+      await waitUntil(() => after().firstOrNull == x.id, 'X');
+      await ended(x);
+      expect([for (final t in provider.queue) t.id], [x.id, e.id]);
+      await audio.endSong(); // X again
+      await waitUntil(() => provider.queue.length == 1, 'the second X');
+      await settle(60);
+      expect(provider.currentTrack?.id, x.id);
+      expect(after().first, e.id);
+      await ended(e);
+      expect(coming(), [b.id, c.id, d.id]);
+    });
+
+    test('one of two is removed, the other stays', () async {
+      await album();
+      provider.addListToQueue([x, e, x]);
+      provider.removeFromQueue(provider.queue.last);
+      expect([for (final t in provider.queue) t.id], [x.id, e.id]);
+      // A song of the album that is queued too: the row that was meant.
+      provider.addToQueue(c);
+      provider.removeFromQueue(provider.upcomingCollection[1]);
+      expect(coming(), [x.id, e.id, c.id, b.id, d.id]);
+    });
+
+    test('a removed song goes back to its own place among doubles', () async {
+      await album();
+      provider.addListToQueue([x, e, x, b]);
+      provider.removeQueueItem(3)!();
+      expect([for (final t in provider.queue) t.id], [x.id, e.id, x.id, b.id]);
+    });
+
+    test('a queued song that cannot be found does not hold up the queue',
+        () async {
+      await album();
+      final gone = song('GONE');
+      resolver.fail(gone.id);
+      provider.addListToQueue([gone, x]);
+      await waitUntil(() => after().firstOrNull == x.id, 'X');
+      await ended(x);
+      expect(provider.queue, isEmpty);
+    });
+
+    test('an album with a song twice goes on from the right one', () async {
+      await start();
+      for (final t in [a, b, c, d]) {
+        resolver.finish(t.id);
+      }
+      await provider
+          .playTrackList([a, b, c, b.copyWith(), d], playlistId: 'album');
+      await waitUntil(() => audio.window.length == 3, 'the window');
+      await ended(b);
+      expect(coming(), [c.id, b.id, d.id]);
+      await ended(c);
+      await ended(b);
+      expect(coming(), [d.id]);
+      provider.removeCollectionItem(0)!();
+      expect(coming(), [d.id]);
+      await ended(d);
+      expect(coming(), isEmpty);
+    });
+
+    test('repeat all goes round by itself', () async {
+      await start();
+      resolver
+        ..finish(a.id)
+        ..finish(b.id);
+      await provider.setAutoplayEnabled(false);
+      provider.setRepeatMode(RepeatMode.all);
+      await provider.playTrackList([a, b], playlistId: 'album');
+      await waitUntil(() => after().length == 1, 'B');
+      await ended(b);
+      await waitUntil(() => after().firstOrNull == a.id, 'A again');
+      await ended(a);
+      expect(coming(), [b.id]);
+    });
+
+    test('shuffle off counts from the album again', () async {
+      await album();
+      provider.toggleShuffle();
+      expect(provider.upcomingCollection, hasLength(3),
+          reason: 'none is left behind the song playing');
+      await ended(provider.upcomingCollection.first);
+      provider.toggleShuffle();
+      final id = provider.currentTrack!.id;
+      expect(provider.currentPlayingTracks![provider.currentIndex].id, id);
+    });
+  });
+
+  group('the station', () {
+    test('switched off while the radio is asked, it stays empty', () async {
+      final tube = _SlowRadio();
+      await start(tube: tube);
+      resolver
+        ..finish(a.id)
+        ..finish(b.id);
+      await provider.playTrack(a);
+      await settle(60);
+      await provider.setAutoplayEnabled(false);
+      tube.radio.complete([b, c]);
+      await settle(100);
+      expect(provider.autoplayQueue, isEmpty);
+      expect(audio.window, [a.id]);
+    });
+
+    test('a song taken off it is not what plays next, undone it is', () async {
+      final tube = _SlowRadio();
+      await start(tube: tube);
+      for (final t in [a, b, c, e]) {
+        resolver.finish(t.id);
+      }
+      tube.radio.complete([b, c, e]);
+      await provider.playTrack(a);
+      await waitUntil(() => audio.window.length == 2, 'a station song');
+      final first = provider.autoplayQueue.first.id;
+      final second = provider.autoplayQueue[1].id;
+      expect(audio.window.last, first);
+
+      final undo = provider.removeStationItem(0)!;
+      await waitUntil(() => audio.window.last == second, 'the second');
+      undo();
+      await waitUntil(() => audio.window.last == first, 'the first again');
+      expect(provider.autoplayQueue.first.id, first);
+    });
   });
 }

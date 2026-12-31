@@ -96,22 +96,19 @@ class _Fake extends MusicProvider {
     notifyListeners();
   }
 
-  /// As the real one: a song takes the picks first, then the station.
   @override
-  void removeFromQueue(dynamic item) {
-    if (item is Track && !queue.any((t) => t.id == item.id)) {
-      station.removeWhere((t) => t.id == item.id);
+  VoidCallback? removeStationItem(int index) {
+    final track = station.removeAt(index);
+    notifyListeners();
+    return () {
+      station.insert(index, track);
       notifyListeners();
-    } else {
-      super.removeFromQueue(item);
-    }
+    };
   }
 
-  /// As the real one, with nothing queued it only looks for more.
   @override
-  void toggleAutoplay() {
-    if (autoplay && queue.isEmpty && now != null) return;
-    autoplay = !autoplay;
+  Future<void> setAutoplayEnabled(bool enabled) async {
+    autoplay = enabled;
     if (!autoplay) station.clear();
     notifyListeners();
   }
@@ -275,12 +272,14 @@ void main() {
     expect(find.text('Undo'), findsNothing);
   });
 
-  testWidgets('a station song is hidden, undone, or dropped with the snack',
+  testWidgets('a station song is out at once, and undone to where it was',
       (tester) async {
     final music = full();
     await _show(tester, music);
     await _swipeAway(tester, 'A2');
     expect(_row('A2'), findsNothing);
+    expect(_names(music.station), ['A1', 'A3'],
+        reason: 'it must not play while the undo is offered');
     await tester.tap(find.text('Undo'));
     await _settle(tester);
     expect(_shown(tester).sublist(6), ['A1', 'A2', 'A3']);

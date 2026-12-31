@@ -36,6 +36,7 @@ Future<void> openM3SongMenu(
   bool recentlyPlayed = false,
   SongSheetOrigin origin = SongSheetOrigin.auto,
   VoidCallback? onDislike,
+  VoidCallback? onRemoveFromQueue,
 }) async {
   final provider = context.read<MusicProvider>();
   final wasExpanded = provider.isPlayerExpanded;
@@ -51,7 +52,7 @@ Future<void> openM3SongMenu(
         inQueue: inQueue,
         recentlyPlayed: recentlyPlayed,
         origin: origin,
-        onDislike: onDislike,
+        onRemoveFromQueue: onRemoveFromQueue, onDislike: onDislike,
         controller: controller,
       ),
     );
@@ -80,6 +81,7 @@ class M3SongMenu extends StatefulWidget {
     this.recentlyPlayed = false,
     this.origin = SongSheetOrigin.auto,
     this.onDislike,
+    this.onRemoveFromQueue,
     this.controller,
   });
 
@@ -91,6 +93,9 @@ class M3SongMenu extends StatefulWidget {
 
   /// "Not interested"; null hides the row.
   final VoidCallback? onDislike;
+
+  /// Takes out the row the sheet was opened from, and offers the undo.
+  final VoidCallback? onRemoveFromQueue;
   final ScrollController? controller;
 
   /// [origin] with `auto` worked out from the rest.
@@ -220,6 +225,7 @@ class _M3SongMenuState extends State<M3SongMenu> {
 
   void _removeFromQueue() =>
       _instant(SongAction.removeFromQueue, 'Removed', () {
+        if (widget.onRemoveFromQueue case final remove?) return remove();
         final tell = m3Teller(context);
         provider.removeFromQueue(track);
         tell('Removed from the queue');

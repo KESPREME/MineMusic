@@ -634,7 +634,7 @@ class QueueScreen extends StatelessWidget {
               itemBuilder: (context, index) {
                 final track = station[index];
                 return Dismissible(
-                  key: ValueKey('auto_${track.id}'),
+                  key: ValueKey(_rowKey('auto', station, index)),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     margin: const EdgeInsets.symmetric(vertical: 4),
@@ -697,6 +697,13 @@ class QueueScreen extends StatelessWidget {
   /// never leaves the section, but the section is not read-only either. Rows
   /// that cannot move (no context, or only one left) fall back to plain rows
   /// so no handle is offered for a move that cannot happen.
+  /// A row's key. The same song can be coming up twice.
+  static String _rowKey(String section, List<Track> tracks, int index) {
+    final id = tracks[index].id;
+    final before = tracks.take(index).where((t) => t.id == id).length;
+    return before == 0 ? '${section}_$id' : '${section}_$id#$before';
+  }
+
   Widget _buildCollectionSection(
     BuildContext context,
     List<Track> collection,
@@ -708,7 +715,7 @@ class QueueScreen extends StatelessWidget {
 
     Widget row(Track t, int index) {
       return Dismissible(
-        key: ValueKey('ctx_${t.id}'),
+        key: ValueKey(_rowKey('ctx', collection, index)),
         direction: DismissDirection.endToStart,
         background: Container(
           margin: const EdgeInsets.symmetric(vertical: 3),
@@ -784,7 +791,7 @@ class QueueScreen extends StatelessWidget {
         itemBuilder: (context, index) {
           final track = userPicks[index];
           return Dismissible(
-            key: ValueKey('user_${track.id}'),
+            key: ValueKey(_rowKey('user', userPicks, index)),
             direction: DismissDirection.endToStart,
             background: Container(
               margin: const EdgeInsets.symmetric(vertical: 4),
@@ -958,11 +965,7 @@ class QueueScreen extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: () async {
                   try {
-                    await musicProvider.playTrack(
-                      track,
-                      setContext: false,
-                      clearQueue: false,
-                    );
+                    await musicProvider.playQueued(track);
                   } catch (error) {
                     if (context.mounted) {
                       showGlassSnackBar(
