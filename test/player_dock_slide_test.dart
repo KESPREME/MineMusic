@@ -189,7 +189,10 @@ Future<void> _dragAndRelease(WidgetTester tester,
   var top = _top(tester);
   for (var i = 0; i < steps; i++) {
     await finger.move(step);
-    expect(_top(tester) - top, closeTo(step, 0.01), reason: 'the sheet is under the finger');
+    // (Near the end the sheet runs ahead a little, to ease into the pill.)
+    if (_frame(tester)!.c <= kDockEaseInFrom) {
+      expect(_top(tester) - top, closeTo(step, 0.01), reason: 'the sheet is under the finger');
+    }
     top = _top(tester);
     track.sample(closing: true);
   }
@@ -197,7 +200,7 @@ Future<void> _dragAndRelease(WidgetTester tester,
 
   // The spring carries on from here at the finger's speed: the same curve, seeded
   // with it, from the first frame.
-  final from = 1 - top / travel;
+  final from = 1 - _frame(tester)!.c;
   final rate = math.sqrt(Motion.panelSpring.stiffness / Motion.panelSpring.mass);
   // Held to what a critically damped spring can take without crossing an end.
   final velocity = (-(step / (_dt.inMicroseconds / 1e6)) / travel)
@@ -205,7 +208,7 @@ Future<void> _dragAndRelease(WidgetTester tester,
   final spring = SpringSimulation(Motion.panelSpring, from, closes ? 0 : 1, velocity);
   await tester.pump();
   await tester.pump(_dt);
-  expect((1 - _top(tester) / travel), closeTo(spring.x(0.016), 0.004));
+  expect(1 - _frame(tester)!.c, closeTo(spring.x(0.016), 0.004));
   // With room to spare the finger's speed is kept; close to the end it is eased
   // to what lands on it.
   if (closes && step / _dt.inMicroseconds * 1e6 / travel < rate * from) {
@@ -613,5 +616,130 @@ void main() {
     final scene = await mountFlightScene(tester);
     await _open(tester);
     await close(tester, scene);
+  });
+
+  /// Closes the open player by itself until the slide is [c] of the way.
+  Future<void> closeTo_(WidgetTester tester, FlightScene scene, double c) async {
+    scene.provider.setPlayerExpanded(false);
+    await tester.pump();
+    for (var i = 0; i < 120 && (_frame(tester)?.c ?? 0) < c; i++) {
+      await tester.pump(_dt);
+    }
+    expect(_frame(tester)!.c, greaterThanOrEqualTo(c));
+  }
+
+  /// Where the pill's transport buttons are, left to right.
+  List<Offset> buttons() =>
+      [for (final glyph in PlayerDock.instance.texts(DockSlot.miniControls)) glyph.rect.center];
+
+  testWidgets('a transport button that cannot be seen yet does not act: the tap reopens',
+      (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    expect(buttons(), hasLength(3));
+    for (var button = 0; button < 3; button++) {
+      await closeTo_(tester, scene, 0.6);
+      await tester.tapAt(buttons()[button]);
+      expect(scene.asked, isEmpty, reason: 'button $button');
+      expect(scene.provider.isPlayerExpanded, isTrue, reason: 'the pill took the tap');
+      await _settle(tester);
+    }
+  });
+
+  testWidgets('once the buttons are where they are drawn, they act', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    await closeTo_(tester, scene, 0.995);
+    await tester.tapAt(buttons().last);
+    expect(scene.asked, ['next']);
+    expect(scene.provider.isPlayerExpanded, isFalse);
+    await _settle(tester);
+    await tester.tapAt(buttons().first);
+    expect(scene.asked, ['next', 'previous'], reason: 'and at rest');
+  });
+
+  /// A finger that has pulled the open player down and stopped there.
+  Future<_Finger> held(WidgetTester tester) async {
+    final finger = await _Finger.down(tester, const Offset(200, 120));
+    await finger.move(20);
+    for (var i = 0; i < 8; i++) {
+      await finger.move(30);
+    }
+    return finger;
+  }
+
+  testWidgets('a finger holding still through a change of song shows the new one', (tester) async {
+    final scene = await mountFlightScene(tester);
+    await _open(tester);
+    final finger = await held(tester);
+    final at = _title(tester)!.line.anchor;
+    scene.changeTrack('Elephant');
+    await _settle(tester, 60);
+    expect(_title(tester), isNull);
+    expect(_title(tester, 'Elephant'), isNotNull);
+    // In its place, not caught half way up from under it.
+    expect(_title(tester, 'Elephant')!.line.anchor.dy, closeTo(at.dy, 0.5));
+    final artist = _flight(tester)!.drawn
+        .singleWhere((d) => d.painter.text!.toPlainText() == 'Tame Impala');
+    expect(artist.line.anchor.dy - _title(tester, 'Elephant')!.line.anchor.dy, closeTo(23, 6));
+    await finger.up();
+    await _settle(tester);
+  });
+
+  testWidgets('a finger holding still through a rotation has the new shape', (tester) async {
+    await mountFlightScene(tester);
+    await _open(tester);
+    final finger = await held(tester);
+    tester.view.physicalSize = const Size(900, 420);
+    await _settle(tester, 30);
+    final f = _frame(tester)!;
+    final pill = PlayerDock.instance.pillRect()!;
+    expect(pill.right, greaterThan(500), reason: 'the pill took the new width');
+    expect(f.surface.top, closeTo(f.c * pill.top, 0.5));
+    expect(f.surface.right, closeTo(900 + (pill.right - 900) * f.c * f.c, 0.5));
+    await finger.up();
+    await _settle(tester);
+  });
+
+  /// How strongly [finder]'s paint comes through the fades above it.
+  double shownAlpha(WidgetTester tester, Finder finder) {
+    var alpha = 1.0;
+    for (RenderObject? o = tester.renderObject(finder); o != null; o = o.parent) {
+      if (o is RenderAnimatedOpacity) alpha *= o.opacity.value;
+      if (o is RenderOpacity) alpha *= o.opacity;
+    }
+    return alpha;
+  }
+
+  testWidgets('the star and options are gone before the title has moved away from them',
+      (tester) async {
+    await mountFlightScene(tester);
+    await _open(tester);
+    final buttons = [find.byIcon(Icons.star_border_rounded), find.byIcon(Icons.more_horiz_rounded)];
+    for (final button in buttons) {
+      expect(shownAlpha(tester, button), 1);
+    }
+    final finger = await _Finger.down(tester, const Offset(200, 120));
+    await finger.move(20);
+    var seenFaint = false;
+    for (var i = 0; i < 40; i++) {
+      await finger.move(12);
+      final c = _frame(tester)!.c;
+      for (final button in buttons) {
+        final alpha = shownAlpha(tester, button);
+        if (c >= 0.3) expect(alpha, 0, reason: 'c=$c');
+        if (alpha > 0 && alpha < 1) seenFaint = true;
+      }
+    }
+    expect(seenFaint, isTrue, reason: 'faded, not cut');
+    // Up again by the same way: they are back.
+    for (var i = 0; i < 45; i++) {
+      await finger.move(-12);
+    }
+    await finger.up();
+    await _settle(tester);
+    for (final button in buttons) {
+      expect(shownAlpha(tester, button), 1);
+    }
   });
 }

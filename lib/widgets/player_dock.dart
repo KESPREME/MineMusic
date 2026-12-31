@@ -38,13 +38,27 @@ const double kDockFadeFrom = 0.30, kDockFadeTo = 0.72;
 const double kDockWordsOutFrom = 0.58, kDockWordsOutTo = 0.72;
 const double kDockWordsInFrom = 0.76, kDockWordsInTo = 0.90;
 
-/// The pill's controls come in between these.
-const double kDockControlsFrom = 0.86, kDockControlsTo = 0.97;
+/// The pill's controls come in with its words.
+const double kDockControlsFrom = kDockWordsInFrom, kDockControlsTo = kDockWordsInTo;
 
 /// The sheet takes on the pill's tint and hairline between these, and only from
 /// [kDockSettleFrom] gives way to the pill's own glass, whose outline it all but
 /// has by then.
-const double kDockTintFrom = 0.85, kDockSettleFrom = 0.97;
+const double kDockTintFrom = 0.60, kDockSettleFrom = 0.97;
+
+/// The player's small buttons beside its title have faded out by here, while
+/// they are still on the title's row.
+const double kDockDetailsTo = 0.25;
+
+/// The controls in flight take no taps before this.
+const double kDockTapFrom = 0.97;
+
+/// The hero's soft lower edge has narrowed away by here.
+const double kDockHardEdgeAt = 0.70;
+
+/// The sheet and the cover keep pace with progress up to here, then ease into
+/// the pill (see [dockShape]).
+const double kDockEaseInFrom = 0.70;
 
 /// How late the cover gives up its size: closing progress to this power.
 const double kDockCoverEase = 1.8;
@@ -64,6 +78,7 @@ const double kDockPillRadius = 26, kDockRadiusBy = 0.08;
 class DockFrame {
   const DockFrame({
     required this.c,
+    required this.shape,
     required this.surface,
     required this.radius,
     required this.cover,
@@ -77,6 +92,9 @@ class DockFrame {
 
   /// Closing progress: 0 the open player, 1 the pill.
   final double c;
+
+  /// How far the shapes have got ([dockShape] of [c]).
+  final double shape;
 
   /// The sheet, and the painted fill over the player with it.
   final Rect surface;
@@ -107,7 +125,19 @@ class DockFrame {
 
   /// The player is fading away: it takes no touches any more.
   bool get inert => c >= kDockInertFrom;
+
+  /// The controls in flight are all but on the pill's own ([mini] being the
+  /// resting cover they ride level with), so a tap on one means that button.
+  bool controlsInPlace(Rect mini) =>
+      c >= kDockTapFrom && (cover.center.dy - mini.center.dy).abs() <= 8;
 }
+
+/// Whether two measured rects are one, rounding aside.
+bool dockNear(Rect a, Rect b) =>
+    (a.left - b.left).abs() < 0.05 &&
+    (a.top - b.top).abs() < 0.05 &&
+    (a.right - b.right).abs() < 0.05 &&
+    (a.bottom - b.bottom).abs() < 0.05;
 
 /// [x] from [from] to [to] as 0..1, eased at both ends.
 double dockRamp(double x, double from, double to) {
@@ -115,11 +145,23 @@ double dockRamp(double x, double from, double to) {
   return v * v * (3 - 2 * v);
 }
 
+/// How far the shapes are at closing progress [c]: [c] itself up to
+/// [kDockEaseInFrom], then a little ahead of it, arriving at 1 with no speed of
+/// its own. The last stretch of a flight, which a spring spends the longest over,
+/// then has next to nothing left to change.
+double dockShape(double c) {
+  if (c <= kDockEaseInFrom) return c;
+  const rest = 1.0 - kDockEaseInFrom;
+  final u = (c - kDockEaseInFrom) / rest;
+  return c + rest * u * u * (1.0 - u);
+}
+
 /// The slide at panel progress [t] (1 open, 0 on the pill).
 ///
 /// The sheet's top edge is linear in progress, from the top of the screen to the
-/// top of the pill, so with a travel of `pill.top` it stays under the finger.
-/// Its sides and foot close in later (quadratically).
+/// top of the pill, so with a travel of `pill.top` it stays under the finger,
+/// until it eases into place at the end ([dockShape]). Its sides and foot close
+/// in later (quadratically).
 ///
 /// The artwork is held to the sheet: its distance under the top edge grows from
 /// the open player's to the pill's, which makes its top linear too, and it keeps
@@ -136,17 +178,18 @@ DockFrame dockFrame({
   bool softEdge = true,
 }) {
   final c = 1.0 - t.clamp(0.0, 1.0);
-  final k = c * c;
+  final g = dockShape(c);
+  final k = g * g;
   final surface = Rect.fromLTRB(
     lerpDouble(0, pill.left, k)!,
-    lerpDouble(0, pill.top, c)!,
+    lerpDouble(0, pill.top, g)!,
     lerpDouble(screen.width, pill.right, k)!,
     lerpDouble(screen.height, pill.bottom, k)!,
   );
   final radius = kDockPillRadius * math.min(1.0, c / kDockRadiusBy);
 
-  final e = math.pow(c, kDockCoverEase).toDouble();
-  final top = lerpDouble(open.top, mini.top, c)!;
+  final e = math.pow(g, kDockCoverEase).toDouble();
+  final top = lerpDouble(open.top, mini.top, g)!;
   final cover = Rect.fromLTWH(
     lerpDouble(open.left, mini.left, e)!,
     top,
@@ -158,11 +201,12 @@ DockFrame dockFrame({
   final settled = dockRamp(c, kDockSettleFrom, 1.0);
   return DockFrame(
     c: c,
+    shape: g,
     surface: surface,
     radius: radius,
     cover: cover,
-    coverCorner: lerpDouble(openCorner, miniCorner, c)!,
-    edgeFade: softEdge ? (1 - 2 * c).clamp(0.0, 1.0) : 0.0,
+    coverCorner: lerpDouble(openCorner, miniCorner, g)!,
+    edgeFade: softEdge ? 1 - dockRamp(c, 0, kDockHardEdgeAt) : 0.0,
     washAlpha: dockRamp(c, kDockFadeFrom, kDockFadeTo) * (1 - settled),
     pillLook: dockRamp(c, kDockTintFrom, kDockSettleFrom),
     shadow: math.min(1.0, c / 0.1) * (1 - dockRamp(c, kDockFadeTo, 1.0)),
@@ -254,6 +298,9 @@ class DockText {
         minWidth: minWidth,
         maxWidth: maxWidth,
       );
+
+  /// The same paragraph in the same place.
+  bool sameAs(DockText o) => dockNear(rect, o.rect) && sameSetting(o);
 
   /// The same paragraph, wherever it stands.
   bool sameSetting(DockText o) =>
@@ -372,9 +419,11 @@ List<DockLine> dockLines(
           ? miniWords[i].rect
           : (miniWords.isEmpty ? from.rect : miniWords.last.rect.translate(0, miniWords.last.rect.height));
       final gap = lerpDouble(from.rect.left - open.right,
-          miniWords.isEmpty ? from.rect.left - open.right : to.left - mini.right, c)!;
-      final dy = lerpDouble(from.rect.center.dy - open.center.dy,
-          miniWords.isEmpty ? from.rect.center.dy - open.center.dy : to.center.dy - mini.center.dy, c)!;
+          miniWords.isEmpty ? from.rect.left - open.right : to.left - mini.right, f.shape)!;
+      final dy = lerpDouble(
+          from.rect.center.dy - open.center.dy,
+          miniWords.isEmpty ? from.rect.center.dy - open.center.dy : to.center.dy - mini.center.dy,
+          f.shape)!;
       final x = cover.right + gap;
       var form = from;
       var scale = from.scale;
@@ -458,6 +507,21 @@ class PlayerDock extends ChangeNotifier {
 
   /// The flight is drawing its own copies: the real ones stand aside.
   bool get docking => _docking;
+
+  /// While [docking], whether the pill's buttons may act: until then they are
+  /// not to be seen, and a touch on one is a touch on the pill. Read by hit
+  /// tests only.
+  bool controlsInPlace = false;
+
+  /// How much of the player's small buttons shows ([DockDetails]).
+  Animation<double> get details => _details;
+  final ProxyAnimation _details = ProxyAnimation(kAlwaysCompleteAnimation);
+
+  void showDetails(double alpha) {
+    if (alpha == _details.value) return;
+    _details.parent =
+        alpha >= 1 ? kAlwaysCompleteAnimation : AlwaysStoppedAnimation<double>(alpha);
+  }
 
   void setDocking(bool value) {
     if (_docking == value) return;
@@ -548,6 +612,8 @@ class PlayerDock extends ChangeNotifier {
     _sleeve = null;
     _slots.clear();
     _docking = false;
+    controlsInPlace = false;
+    showDetails(1);
     onPull = null;
     onPullEnd = null;
     onPullCancel = null;
@@ -669,6 +735,32 @@ class _DockPlayerArtState extends State<DockPlayerArt> {
   Widget build(BuildContext context) => _DockGate(off: !widget.enabled, child: widget.child);
 }
 
+/// Parts of the player that stay behind when its title leaves: they fade out
+/// early in the slide, by paint (none of them is glass), and take no touch once
+/// they are faint.
+class DockDetails extends StatelessWidget {
+  const DockDetails({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+      opacity: PlayerDock.instance.details, child: _DetailHits(child: child));
+}
+
+class _DetailHits extends SingleChildRenderObjectWidget {
+  const _DetailHits({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderDetailHits();
+}
+
+class _RenderDetailHits extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      PlayerDock.instance.details.value >= 0.5 && super.hitTest(result, position: position);
+}
+
 /// Reports [child] as one part of an end of the slide (while [enabled]). With
 /// [hides], it is not painted while the copies fly; the pill itself is never
 /// hidden, its glass is what the sheet uncovers.
@@ -718,29 +810,37 @@ class _DockAnchorState extends State<DockAnchor> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _DockGate(off: !widget.enabled || !widget.hides, child: widget.child);
+  Widget build(BuildContext context) => _DockGate(
+      off: !widget.enabled || !widget.hides,
+      buttons: widget.slot == DockSlot.miniControls,
+      child: widget.child);
 }
 
 class _DockGate extends SingleChildRenderObjectWidget {
-  const _DockGate({super.child, this.off = false});
+  const _DockGate({super.child, this.off = false, this.buttons = false});
 
   /// Never hide (this one is not taking part).
   final bool off;
 
+  /// Holds buttons, which must not act while they cannot be seen.
+  final bool buttons;
+
   @override
-  RenderObject createRenderObject(BuildContext context) => RenderDockGate(PlayerDock.instance, off);
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderDockGate(PlayerDock.instance, off, buttons);
 
   @override
   void updateRenderObject(BuildContext context, RenderDockGate renderObject) => renderObject.off = off;
 }
 
-/// Skips its child's paint while the copies fly. Layout and hits are untouched.
+/// Skips its child's paint while the copies fly. Layout is untouched, and so
+/// are hits, but for buttons not yet in their place.
 @visibleForTesting
 class RenderDockGate extends RenderProxyBox {
-  RenderDockGate(this._dock, this._off);
+  RenderDockGate(this._dock, this._off, this._buttons);
 
   final PlayerDock _dock;
+  final bool _buttons;
   bool _off;
   set off(bool v) {
     if (v == _off) return;
@@ -766,5 +866,11 @@ class RenderDockGate extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     if (hidden) return;
     super.paint(context, offset);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (_buttons && hidden && !_dock.controlsInPlace) return false;
+    return super.hitTest(result, position: position);
   }
 }

@@ -108,6 +108,21 @@ class _Provider extends MusicProvider {
 
   @override
   bool get isLoadingLyrics => false;
+
+  /// What the transport buttons asked for, by name.
+  final List<String> asked = [];
+
+  @override
+  Future<void> skipToNext({bool byListener = true}) async => asked.add('next');
+
+  @override
+  Future<void> skipToPrevious() async => asked.add('previous');
+
+  @override
+  Future<void> pauseTrack() async => asked.add('pause');
+
+  @override
+  Future<void> resumeTrack() async => asked.add('resume');
 }
 
 class _Shell extends StatelessWidget {
@@ -177,6 +192,8 @@ class FlightScene {
   final _Provider _provider;
 
   MusicProvider get provider => _provider;
+
+  List<String> get asked => _provider.asked;
 
   /// The next song starts, wherever the panel is.
   void changeTrack(String name) {

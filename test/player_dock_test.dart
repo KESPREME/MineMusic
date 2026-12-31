@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/widgets/dock_flight.dart';
 import 'package:music_streaming_app/widgets/player_dock.dart';
 
 /// THE DOCK: the open player becomes the mini player's pill - one sheet, with
@@ -51,11 +53,33 @@ void main() {
       expect(at(0).controls, 1);
     });
 
-    test('the sheet\'s top is linear in progress: it stays under the finger', () {
+    test('the sheet\'s top is under the finger for most of the way, never behind it', () {
       for (var i = 0; i <= 100; i++) {
         final t = i / 100;
-        expect(at(t).surface.top, closeTo((1 - t) * pill.top, 1e-9), reason: 't=$t');
+        if (t >= 0.3) {
+          expect(at(t).surface.top, closeTo((1 - t) * pill.top, 1e-9), reason: 't=$t');
+        }
+        expect(at(t).surface.top, greaterThanOrEqualTo((1 - t) * pill.top - 1e-9), reason: 't=$t');
       }
+    });
+
+    test('it eases into the pill, so the last frames change next to nothing', () {
+      for (var i = 0; i <= 40; i++) {
+        final c = 0.96 + i / 1000;
+        final f = at(1 - c);
+        final why = 'c=$c';
+        for (final (a, b) in [(f.surface, pill), (f.cover, mini)]) {
+          expect((a.top - b.top).abs(), lessThan(9), reason: why);
+          expect((a.bottom - b.bottom).abs(), lessThan(9), reason: why);
+          expect((a.left - b.left).abs(), lessThan(9), reason: why);
+          expect((a.right - b.right).abs(), lessThan(9), reason: why);
+        }
+        expect(f.radius, kDockPillRadius, reason: why);
+        expect(f.pillLook, greaterThan(0.99), reason: 'the hairline is already there: $why');
+      }
+      // Arriving at rest, not at speed.
+      expect((at(0.001).surface.top - pill.top).abs(), lessThan(0.05));
+      expect((at(0.001).cover.height - mini.height).abs(), lessThan(0.05));
     });
 
     test('every edge closes in one direction only, and never past the pill', () {
@@ -217,6 +241,15 @@ void main() {
               if (line.alpha > 0 && line.maxWidth >= 16) line,
           ];
           final glyphs = [for (final line in shown) if (l.glyphs.contains(line.form)) line];
+          // The pill's controls come with its words, not after them.
+          final pills = [for (final line in lines) if (l.mine.contains(line.form)) line];
+          if (l.open.width > 100) {
+            for (final glyph in lines.where((line) => l.glyphs.contains(line.form))) {
+              for (final word in pills) {
+                expect(glyph.alpha, word.alpha, reason: why);
+              }
+            }
+          }
           final said = [for (final line in shown) if (!l.glyphs.contains(line.form)) line];
           for (final line in shown) {
             expect(of(line).deflate(0.5).overlaps(f.cover), isFalse,
@@ -376,6 +409,84 @@ void main() {
     });
   });
 
+  group('the travelling copy', () {
+    const open = Rect.fromLTWH(50, 50, 300, 300);
+    const mini = Rect.fromLTWH(24, 708, 36, 36);
+    const pill = Rect.fromLTWH(16, 700, 368, 52);
+
+    /// The copy alone at closing progress [c], in red: how much of it is at [at]
+    /// of the cover, for each of them.
+    Future<List<int>> redAt(WidgetTester tester, double c, List<Offset Function(Rect)> at,
+        {double corner = 8}) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final frame = dockFrame(
+          t: 1 - c,
+          screen: const Size(400, 800),
+          pill: pill,
+          mini: mini,
+          open: open,
+          miniCorner: corner,
+          openCorner: corner);
+      final boundary = GlobalKey();
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: RepaintBoundary(
+          key: boundary,
+          child: DockFlight(
+            frame: frame,
+            // As a placeholder or a picture on the device: canvas only.
+            sleeve: (_) => const ColoredBox(color: Color(0xFFFF0000)),
+            open: open,
+            mini: mini,
+            pill: pill,
+            playerWords: const [],
+            miniWords: const [],
+            miniControls: const [],
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      final box = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = (await tester.runAsync(() => box.toImage()))!;
+      final data = (await tester.runAsync(() => image.toByteData()))!;
+      int red(Offset p) => data.getUint8((p.dy.floor() * image.width + p.dx.floor()) * 4);
+      final out = [for (final point in at) red(point(frame.cover))];
+      image.dispose();
+      return out;
+    }
+
+    testWidgets('keeps its round corners while the soft edge is on it, with a '
+        'picture that needs no layer of its own', (tester) async {
+      final [centre, corner] = await redAt(tester, 0.2,
+          [(r) => r.center, (r) => r.topLeft + const Offset(2, 2)],
+          corner: 40);
+      expect(centre, 255);
+      expect(corner, 0, reason: 'outside the round corner');
+    });
+
+    testWidgets('its soft lower edge narrows with the way and never turns hard at once',
+        (tester) async {
+      // A pixel row at the foot, one a tenth up, and the middle.
+      final points = [
+        (Rect r) => r.bottomCenter - const Offset(0, 0.5),
+        (Rect r) => r.bottomCenter - Offset(0, r.height * 0.1),
+        (Rect r) => r.center,
+      ];
+      var lastTenth = -1;
+      for (final c in [0.001, 0.05, 0.2, 0.35, 0.5]) {
+        final [foot, tenth, centre] = await redAt(tester, c, points);
+        expect(foot, lessThan(24), reason: 'still soft at the very foot, c=$c');
+        expect(tenth, greaterThanOrEqualTo(lastTenth), reason: 'c=$c');
+        expect(centre, 255, reason: 'c=$c');
+        lastTenth = tenth;
+      }
+      final [foot, _, _] = await redAt(tester, 0.75, points);
+      expect(foot, 255, reason: 'a hard edge once it is a small card');
+    });
+  });
+
   group('edge fade', () {
     const screen = Size(412, 915);
     const pill = Rect.fromLTWH(10, 694, 380, 52);
@@ -391,10 +502,16 @@ void main() {
         openCorner: 8,
         softEdge: softEdge);
 
-    test('a soft-edged hero firms up over the first half of the way', () {
+    test('a soft-edged hero firms up bit by bit, hard by .7 of the way', () {
       expect(at(1).edgeFade, 1);
-      expect(at(0.75).edgeFade, closeTo(0.5, 1e-9));
-      expect(at(0.5).edgeFade, 0);
+      var last = 1.0;
+      for (var i = 1; i <= 100; i++) {
+        final fade = at(1 - i / 100).edgeFade;
+        expect(fade, lessThanOrEqualTo(last));
+        expect(last - fade, lessThan(0.03), reason: 'no step');
+        last = fade;
+      }
+      expect(at(0.3).edgeFade, 0);
       expect(at(0).edgeFade, 0);
     });
     test('a hard-edged header cover never fades', () {
