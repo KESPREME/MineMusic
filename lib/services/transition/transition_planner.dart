@@ -695,6 +695,14 @@ class MixPlanner {
   static const double maxIntroSkipFraction = 0.25;
   static const int maxIntroSkipMs = 30000;
 
+  /// Entering a song that has no anchor ([MixLandmarks.entryMs]).
+  static const int entryWindowMs = 2000;
+  static const double entryQuietDb = 15.0;
+  static const double entryRiseDb = 6.0;
+  static const double entryBodyDb = 10.0;
+  static const int entryBars = 4;
+  static const int entryMaxMs = 8000;
+
   /// The cue, what the mix consumes of the incoming song and what plays on after it must fit the
   /// head fetch (kHeadMs, 65 s) with its slack.
   static const int headBudgetMs = 63000;
@@ -1159,7 +1167,7 @@ class MixPlanner {
       if (ms > spec.maxMs + 0.5 || ms > TransitionPlanner._thirdOfShorter(q)) return null;
       final beats = 4 * bars;
       final bNominal = locked && q.matchTempo ? beats * incBeat : ms;
-      final cue = _cueFor(inc, incMs, anchor, floorCue, bNominal);
+      final cue = _cueFor(inc, incMs, anchor, floorCue, bNominal, weak: weak);
       if (cue == null || !fits(cue, bNominal)) return null;
       final exit = _bestExit(q, out, inc, bars: bars, contentEnd: contentEnd, cueMs: cue, bMs: bNominal, early: early);
       if (exit != null) {
@@ -1201,7 +1209,7 @@ class MixPlanner {
         requireSnap: false,
         noGrid: weak);
     if (p == null) return null;
-    final cue = _cueFor(inc, incMs, anchor, floorCue, p.overlapMs);
+    final cue = _cueFor(inc, incMs, anchor, floorCue, p.overlapMs, weak: weak);
     if (cue == null || !fits(cue, p.overlapMs)) return null;
     return _Overlap(
       startMs: p.startMs,
@@ -1213,11 +1221,13 @@ class MixPlanner {
   }
 
   /// The incoming cue for an overlap that consumes [bMs] of the song: one overlap before the
-  /// [anchor], so its voice or drop lands as the outgoing song leaves; [floor] (today's cue) without
-  /// an anchor, or when that would skip too much of the intro. An anchor closer than one overlap
+  /// [anchor], so its voice or drop lands as the outgoing song leaves; without an anchor [floor],
+  /// or past an opening of next to nothing ([MixLandmarks.entryMs], not for a [weak] pair); [floor]
+  /// too when the anchor would skip too much of the intro. An anchor closer than one overlap
   /// keeps the floor while it falls in the overlap's second half; else null (a shorter length).
-  static int? _cueFor(TrackAnalysis inc, int incMs, int? anchor, int floor, double bMs) {
-    if (anchor == null || anchor <= floor) return floor;
+  static int? _cueFor(TrackAnalysis inc, int incMs, int? anchor, int floor, double bMs, {required bool weak}) {
+    if (anchor == null) return weak ? floor : MixLandmarks.entryMs(inc, incMs, floor);
+    if (anchor <= floor) return floor;
     if (anchor - floor < bMs) return anchor - floor >= bMs / 2 ? floor : null;
     final target = anchor - bMs;
     var cue = floor;
@@ -1571,11 +1581,9 @@ class MixPlanner {
     // The enter point: the incoming song's mix-in cue when the analysis has one.
     final (enter, haveMixIn) = _enterCue(inc!);
     final weak = _weak(out, inc);
-    var length = _pinned(q, out, inc, end, enter);
-    if (weak && length == MixLength.long) length = MixLength.balanced;
 
     return _mix(r, MixType.crossfade,
-        length: length,
+        length: _pinned(q, out, inc, end, enter),
         contentEnd: end,
         floorCue: weak ? enter : _snapCue(inc, enter, haveMixIn));
   }

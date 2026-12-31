@@ -195,7 +195,7 @@ void main() {
       expect(f(MixLength.quick).type, MixType.crossfade);
       expect(_overlap(f(MixLength.quick)), 8000);
       expect(_overlap(f(MixLength.balanced)), 18000);
-      expect(_overlap(f(MixLength.long)), 18000, reason: 'Long is not for songs nothing is known about');
+      expect(_overlap(f(MixLength.long)), 30000, reason: 'bare ends: a pinned Long is X\'s, it was F\'s 18 s');
     });
 
     test('a grid under 0.30 is not placed on: the start is the last audible ms minus the length', () {

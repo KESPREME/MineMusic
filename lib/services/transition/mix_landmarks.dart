@@ -83,6 +83,30 @@ class MixLandmarks {
     return step == null ? vocal : math.min(vocal, step);
   }
 
+  /// Where a song with no anchor is entered: [floorMs], unless it opens on next to nothing (its
+  /// first 2 s more than [MixPlanner.entryQuietDb] under the song). Then the first of the next
+  /// [MixPlanner.entryBars] bar lines, at most [MixPlanner.entryMaxMs] later, whose 2 s are
+  /// [MixPlanner.entryRiseDb] stronger than the opening and within [MixPlanner.entryBodyDb] of the
+  /// song. A detected voice is never skipped, and without a trusted grid and measured loudness
+  /// nothing is.
+  static int entryMs(TrackAnalysis inc, int incMs, int floorMs) {
+    if (!inc.hasLoudness || !inc.hasBeats || inc.beatConfidence < MixPlanner.alignConfidence) return floorMs;
+    const window = MixPlanner.entryWindowMs;
+    final head = inc.lufsBetween(floorMs, floorMs + window);
+    if (head >= inc.integratedLufs - MixPlanner.entryQuietDb) return floorMs;
+    final maxSkip = math.min(MixPlanner.entryMaxMs,
+        math.min((incMs * MixPlanner.maxIntroSkipFraction).floor(), MixPlanner.maxIntroSkipMs));
+    var looked = 0;
+    for (final d in inc.downbeatsMs) {
+      if (d <= floorMs) continue;
+      if (++looked > MixPlanner.entryBars || d - floorMs > maxSkip) break;
+      if (inc.lastVocalMs(floorMs, d) != null) break;
+      final next = inc.lufsBetween(d, d + window);
+      if (next >= head + MixPlanner.entryRiseDb && next >= inc.integratedLufs - MixPlanner.entryBodyDb) return d;
+    }
+    return floorMs;
+  }
+
   /// The index of the first bar line of the music (at or after the dead air).
   static int firstBar(TrackAnalysis a) {
     var i = 0;

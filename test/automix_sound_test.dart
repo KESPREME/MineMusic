@@ -82,4 +82,44 @@ void main() {
       expect(_overlap(_plan(out('8A'), inc(''))), lessThanOrEqualTo(16500));
     });
   });
+
+  group('entry', () {
+    // 120 BPM, -14 LUFS over the song: [quiet] for the first [untilS] seconds, then [rest].
+    TrackAnalysis inc({
+      double quiet = -34,
+      int untilS = 6,
+      double rest = -21,
+      double confidence = 0.9,
+      List<int> vocal = const <int>[],
+    }) =>
+        _in(
+          confidence: confidence,
+          lufs: -14,
+          levels: [for (var s = 0; s < 200; s++) s < untilS ? quiet : rest],
+          vocal: vocal,
+        );
+    int cue(TrackAnalysis i, {double outConfidence = 0.9}) =>
+        _plan(outgoingSong(confidence: outConfidence, lufs: -14), i).cueMs;
+
+    test('an opening of next to nothing is passed over, to the bar line where the song starts', () {
+      expect(cue(inc()), 6000);
+    });
+
+    test('an opening that can be heard is kept', () => expect(cue(inc(quiet: -28)), 0));
+
+    test('what follows must be 6 LU stronger and within 10 LU of the song', () {
+      expect(cue(inc(rest: -26)), 0, reason: '12 LU under the song');
+      expect(cue(inc(quiet: -30, rest: -24.5)), 0, reason: 'only 5.5 LU stronger');
+    });
+
+    test('at most 8 s past the first bar', () => expect(cue(inc(untilS: 10)), 0));
+
+    test('a detected voice is never skipped', () => expect(cue(inc(vocal: _voice(3, 4))), 0));
+
+    test('without a trusted grid or loudness the first bar is kept', () {
+      expect(cue(inc(confidence: 0.2)), 0);
+      expect(cue(inc(), outConfidence: 0.2), 0);
+      expect(cue(_in()), 0);
+    });
+  });
 }
