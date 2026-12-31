@@ -35,21 +35,29 @@ class InnerTubeService {
   InnerTubeService._internal(
       [http.Client? client,
       Duration limit = _requestTimeout,
-      http.Client Function()? playerConnection])
+      http.Client Function()? playerConnection,
+      this._songListLimit = _songListTimeout])
       : _httpClient = _BoundedClient(client ?? http.Client(), limit),
         _connectPlayer = playerConnection ??
             (client == null ? _ownConnection : () => client);
   @visibleForTesting
   InnerTubeService.withClient(http.Client client,
       {Duration timeout = _requestTimeout,
-      http.Client Function()? playerConnection})
-      : this._internal(client, timeout, playerConnection);
+      http.Client Function()? playerConnection,
+      Duration songListTimeout = _songListTimeout})
+      : this._internal(client, timeout, playerConnection, songListTimeout);
   factory InnerTubeService() => instance;
   static final InnerTubeService instance = InnerTubeService._internal();
 
   /// How long a request may wait for an answer, and an answer for its next
   /// piece. Calls that need less set their own, shorter limit.
   static const Duration _requestTimeout = Duration(seconds: 15);
+
+  /// How long an artist page waits for the rest of its top songs before it
+  /// makes do with those it lists itself. Less than the page's own limit, or
+  /// a slow list would cost the whole page, photo and all.
+  static const Duration _songListTimeout = Duration(seconds: 6);
+  final Duration _songListLimit;
   static const String _apiUrl = 'https://music.youtube.com/youtubei/v1';
   static const String _origin = 'https://music.youtube.com';
 
@@ -2035,7 +2043,8 @@ class InnerTubeService {
     var topSongs = page.topSongs;
     var whole = true;
     if (moreSongsBrowseId != null && moreSongsBrowseId.isNotEmpty) {
-      final fullSongs = await getPlaylistDetails(moreSongsBrowseId);
+      final fullSongs = await getPlaylistDetails(moreSongsBrowseId)
+          .timeout(_songListLimit, onTimeout: () => const <Track>[]);
       if (fullSongs.isNotEmpty) {
         topSongs = fullSongs;
       } else {

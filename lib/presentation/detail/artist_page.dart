@@ -104,6 +104,7 @@ Future<ArtistPage> loadArtistPage(
     ];
     return ArtistPage(
       image: _first([
+        data.heroImageUrl,
         image,
         tracks.firstOrNull?.albumArtUrl,
         shelves.firstOrNull?.items.firstOrNull?.imageUrl,

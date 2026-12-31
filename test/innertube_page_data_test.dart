@@ -350,6 +350,19 @@ void main() {
       expect(_describeArtist(data), _expectArtist);
     });
 
+    test('a song list too slow to arrive costs the songs, not the page',
+        () async {
+      final tube = InnerTubeService.withClient(MockClient((request) async {
+        final id = (jsonDecode(request.body) as Map)['browseId'] as String;
+        if (id != 'UCartist') return Completer<http.Response>().future;
+        return _ok(_artistJson);
+      }), songListTimeout: const Duration(milliseconds: 100));
+      final data = await tube
+          .getArtistPageData('UCartist')
+          .timeout(const Duration(seconds: 5));
+      expect(data.heroImageUrl, _expectArtist[1]);
+    });
+
     test('album page', () async {
       final data = await _tube([]).getAlbumPageData('MPREb_self');
       expect(_describeAlbum(data), _expectAlbum);
