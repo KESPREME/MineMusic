@@ -977,6 +977,8 @@ class _LyricsScreenState extends State<LyricsScreen>
         context.select<MusicProvider, List<LyricsEntry>?>((p) => p.currentLyrics);
     final isLoadingLyrics =
         context.select<MusicProvider, bool>((p) => p.isLoadingLyrics);
+    final answered =
+        context.select<MusicProvider, bool>((p) => p.lyricsAnswered);
     final musicProvider = Provider.of<MusicProvider>(context, listen: false);
 
     final Widget mainContent = Column(
@@ -1004,7 +1006,9 @@ class _LyricsScreenState extends State<LyricsScreen>
           )
         else if (widget.isEmbedded)
           SizedBox(height: MediaQuery.of(context).padding.top + 90.0),
-        Expanded(child: _buildLyricsBody(context, lyrics, isLoadingLyrics)),
+        Expanded(
+          child: _buildLyricsBody(context, lyrics, isLoadingLyrics, answered),
+        ),
         if (widget.showBottomScrubber)
           // The scrubber reads these from the provider in its own build; the
           // position comes through its own stream.
@@ -1041,6 +1045,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     BuildContext context,
     List<LyricsEntry>? lyrics,
     bool isLoadingLyrics,
+    bool answered,
   ) {
     _adoptLyrics(lyrics);
 
@@ -1057,6 +1062,8 @@ class _LyricsScreenState extends State<LyricsScreen>
           ),
         ));
       }
+      // Not looked for yet: nothing to say of it.
+      if (!answered) return _handover(const SizedBox.expand());
       return _handover(Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

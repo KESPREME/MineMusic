@@ -25,6 +25,9 @@ enum LyricStripState {
   /// A lookup is in flight. Static and dim.
   loading,
 
+  /// Nobody has looked yet: the row is empty.
+  unasked,
+
   /// The song is playing but nothing has been sung yet.
   intro,
 
@@ -67,6 +70,7 @@ class LyricStrip extends StatefulWidget {
     required this.onTap,
     this.isLoading = false,
     this.hasLyrics = false,
+    this.asked = true,
     this.positionOverrideMs,
     this.displayLines,
   });
@@ -97,6 +101,9 @@ class LyricStrip extends StatefulWidget {
 
   /// Whether the lookup produced anything at all.
   final bool hasLyrics;
+
+  /// Whether a lookup has come back at all.
+  final bool asked;
 
   /// Set while the reader is dragging the scrubber, so the strip shows the line
   /// they are scrubbing TO rather than the one playing.
@@ -214,7 +221,7 @@ class _LyricStripState extends State<LyricStrip> {
   /// miss (`PlayerLyrics.kt:2641-2668`). The fade is an implicit animation: one
   /// timer for the hold, none for the fade.
   void _reconcileAvailability({bool notify = true}) {
-    final unavailable = !widget.isLoading && !widget.hasLyrics;
+    final unavailable = widget.asked && !widget.isLoading && !widget.hasLyrics;
     if (unavailable == _showUnavailable) return;
 
     _unavailableTimer?.cancel();
@@ -248,7 +255,12 @@ class _LyricStripState extends State<LyricStrip> {
 
     final lyrics = widget.lyrics;
     if (lyrics == null || lyrics.isEmpty) {
-      return (state: LyricStripState.loading, entry: null, text: '', timing: null);
+      return (
+        state: widget.asked ? LyricStripState.loading : LyricStripState.unasked,
+        entry: null,
+        text: '',
+        timing: null,
+      );
     }
     // Timed means a line has a stamp OR words with their own. (A lyric whose first
     // line sits at 0ms is still timed if anything after it is.)
@@ -324,6 +336,7 @@ class _LyricStripState extends State<LyricStrip> {
             'Tap to open full lyrics.',
         LyricStripState.unavailable => 'No lyrics found for this song.',
         LyricStripState.loading => 'Looking for lyrics.',
+        LyricStripState.unasked => 'Tap to open full lyrics.',
         LyricStripState.intro => 'No words yet. Tap to open full lyrics.',
       },
       button: true,
@@ -343,6 +356,7 @@ class _LyricStripState extends State<LyricStrip> {
               LyricStripState.loading => 'status:${widget.introPhrase}',
               LyricStripState.intro => 'status:${resolved.text}',
               LyricStripState.unavailable => 'unavailable',
+              LyricStripState.unasked => 'unasked',
               LyricStripState.unsynced => 'unsynced',
               // Keyed on WHAT the line is, not when it starts: a provider
               // switch that hands over the same words at a slightly different
@@ -373,6 +387,13 @@ class _LyricStripState extends State<LyricStrip> {
           text: widget.introPhrase,
           alpha: 0.55,
           glyph: Icons.music_note_rounded,
+        );
+
+      case LyricStripState.unasked:
+        return _status(
+          key: const ValueKey('lyric-strip-unasked'),
+          text: '',
+          alpha: 0,
         );
 
       case LyricStripState.unavailable:

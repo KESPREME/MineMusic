@@ -194,11 +194,36 @@ void main() {
       expect(find.byType(LyricsSkeleton), findsOneWidget);
       expect(find.text('No lyrics for this track'), findsNothing);
 
-      provider.change(() => provider.loading = false);
+      provider.change(() {
+        provider.loading = false;
+        provider.lines = const [];
+      });
       await tester.pump();
 
       expect(find.byType(LyricsSkeleton), findsNothing);
       expect(find.text('No lyrics for this track'), findsOneWidget);
+    });
+
+    testWidgets('a song of unknown length has no time left to tell',
+        (tester) async {
+      provider.total = Duration.zero;
+      await tester.pumpWidget(_tree(provider, standalone: true));
+      await tester.pump();
+      expect(
+          find.ancestor(
+              of: find.text('-0:00'),
+              matching:
+                  find.byWidgetPredicate((w) => w is Visibility && !w.visible)),
+          findsOneWidget);
+    });
+
+    testWidgets('a lyric never looked for is not said to be missing',
+        (tester) async {
+      provider.lines = null;
+      provider.loading = false;
+      await tester.pumpWidget(_tree(provider));
+      await tester.pump();
+      expect(find.text('No lyrics for this track'), findsNothing);
     });
 
     testWidgets('the track, in the header', (tester) async {

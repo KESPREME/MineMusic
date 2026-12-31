@@ -1760,7 +1760,8 @@ child: Transform.scale(
               transform: transform,
               hasLyrics: hasLyrics,
               source: hasLyrics ? musicProv.lyricsSourceName : null,
-              loading: musicProv.isLoadingLyrics,
+              // Not looked for yet is not "none found".
+              loading: musicProv.isLoadingLyrics || !musicProv.lyricsAnswered,
             );
             // While the words are being looked up the panel's skeleton says so;
             // a second notice crammed under it says nothing more. The line
@@ -1809,6 +1810,7 @@ child: Transform.scale(
           introPhrase: _lyricsIntroPhrases[phraseIndex],
           isLoading: musicProv.isLoadingLyrics,
           hasLyrics: musicProv.hasSyncedLyrics,
+          asked: musicProv.lyricsAnswered,
           positionOverrideMs: _draggedPositionSec != null
               ? _draggedPositionSec!.toInt() * 1000
               : null,
@@ -1943,9 +1945,17 @@ child: Transform.scale(
                       ExchangeSwap(
                         identity: handover?.serial,
                         animate: handedOver && !_isScrubbing,
-                        child: Text(
-                          '-${_formatTime(remaining)}',
-                          style: _scrubberTimeStyle,
+                        // No length yet, no time left to tell; its place
+                        // is kept.
+                        child: Visibility(
+                          visible: dur > Duration.zero,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Text(
+                            '-${_formatTime(remaining)}',
+                            style: _scrubberTimeStyle,
+                          ),
                         ),
                       ),
                     ],

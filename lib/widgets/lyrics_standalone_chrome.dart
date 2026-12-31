@@ -291,7 +291,14 @@ class LyricsMiniScrubber extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text('-${_formatTime(remaining)}', style: _timeStyle),
+                  // No length yet, no time left to tell; its place is kept.
+                  Visibility(
+                    visible: dur > Duration.zero,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: Text('-${_formatTime(remaining)}', style: _timeStyle),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

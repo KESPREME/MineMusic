@@ -1164,6 +1164,10 @@ for (final track in releases)
           : null;
   bool get isLoadingLyrics => _isLoadingLyrics;
   String? get lyricsError => _lyricsError;
+
+  /// A lookup for the current song has come back. Without that (a restored
+  /// session, say) there is nothing to say, least of all that there are none.
+  bool get lyricsAnswered => currentLyrics != null || lyricsError != null;
   bool get hasSyncedLyrics =>
       currentLyrics != null && currentLyrics!.isNotEmpty;
   String? get lyricsTrackId => _lyricsTrackId;
