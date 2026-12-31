@@ -11,6 +11,7 @@ import 'design/glass/chrome_glass.dart';
 import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
 import 'services/lock_screen/lock_screen_service.dart';
+import 'services/network_service.dart';
 import 'services/update/update_service.dart';
 import 'widgets/update/update_coordinator.dart';
 import 'services/session/session_store.dart';
@@ -237,7 +238,11 @@ void main() async {
           // Software updates (GitHub releases): the state machine behind
           // Settings > Software update and the update sheets. Loads lazily; the
           // UpdateCoordinator starts it after the first frame.
-          ChangeNotifierProvider(create: (context) => UpdateService()),
+          ChangeNotifierProvider(
+            create: (context) => UpdateService(
+              onlineChanges: () => NetworkService().onConnectivityChanged,
+            ),
+          ),
         ],
         child: const MyApp(),
       ),

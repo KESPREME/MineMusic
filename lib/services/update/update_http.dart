@@ -23,6 +23,18 @@ const String kUnreachableMessage =
 const String kDownloadInterruptedMessage =
     'The download was interrupted. Check your connection and try again.';
 
+/// Shown when the phone ran out of room.
+const String kNoSpaceMessage =
+    'There is not enough free storage for this update. Free some space and try again.';
+
+/// True when [error] is the disk being full (ENOSPC, EDQUOT) rather than the
+/// network.
+bool looksLikeNoSpace(Object error) {
+  if (error is! FileSystemException) return false;
+  final code = error.osError?.errorCode;
+  return code == 28 || code == 122;
+}
+
 /// Shown when a downloaded file fails its checksum or size check.
 const String kDownloadCorruptMessage =
     'The download was damaged and was removed. Try again.';

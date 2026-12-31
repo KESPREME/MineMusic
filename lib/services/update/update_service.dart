@@ -6,7 +6,7 @@
 //   idle -> checking -> upToDate
 //                    -> available -> downloading -> verifying -> ready
 //                                                                  -> installing
-//                                                                  -> needsPermission -> (allow, install again)
+//                                                                  -> needsPermission -> (allowed) -> installing
 //   any step -> failed (with a sentence for a person and the step that broke)
 //
 // Rules this class keeps:
@@ -19,6 +19,10 @@
 //     above this phone is reported as "Needs Android X", not offered.
 //   * A cached release keeps the UI useful offline - and an offline check that
 //     fails keeps the cached update instead of replacing it with an error.
+//   * A dropped connection is ours to deal with: the transfer is picked up
+//     again by itself for a few minutes before anyone is bothered.
+//   * Never open the installer on a file Android is bound to refuse; say why
+//     instead.
 //   * Only a file that passed its checksum is ever handed to the installer.
 
 import 'dart:async';
@@ -83,8 +87,13 @@ class UpdateService extends ChangeNotifier {
     Future<AppInfo> Function()? appInfo,
     Future<InstallResult> Function(String path)? installer,
     Future<bool> Function()? canInstall,
+    Future<ApkVerdict> Function(String path)? checkApk,
+    Future<int?> Function(String path)? freeBytes,
+    Stream<bool> Function()? onlineChanges,
     DateTime Function()? now,
     this.minCheckInterval = const Duration(hours: 6),
+    this.incompleteRetry = const Duration(minutes: 20),
+    this.reconnectDelays = kReconnectDelays,
   })  : _repo = repository ?? UpdateRepository(),
         _ownsRepo = repository == null,
         _downloader = downloader ?? UpdateDownloader(),
@@ -94,10 +103,34 @@ class UpdateService extends ChangeNotifier {
         _appInfoFn = appInfo ?? AppPlatform.info,
         _installer = installer ?? AppPlatform.installApk,
         _canInstallFn = canInstall ?? AppPlatform.canInstall,
+        _checkApkFn = checkApk ?? AppPlatform.checkApk,
+        _freeBytesFn = freeBytes ?? AppPlatform.freeBytes,
+        _onlineFn = onlineChanges,
         _now = now ?? DateTime.now;
 
   /// How long a successful check suppresses the next automatic one.
   final Duration minCheckInterval;
+
+  /// The same after finding a release whose files are still being uploaded.
+  final Duration incompleteRetry;
+
+  /// The waits between attempts to pick up a dropped download, each used once
+  /// per stretch without progress. About four minutes in all.
+  final List<Duration> reconnectDelays;
+
+  static const List<Duration> kReconnectDelays = [
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 6),
+    Duration(seconds: 12),
+    Duration(seconds: 25),
+    Duration(seconds: 45),
+    Duration(seconds: 60),
+    Duration(seconds: 90),
+  ];
+
+  /// Room to leave on the phone beside the file itself.
+  static const int _spareBytes = 48 << 20;
 
   final UpdateRepository _repo;
   final bool _ownsRepo;
@@ -108,6 +141,12 @@ class UpdateService extends ChangeNotifier {
   final Future<AppInfo> Function() _appInfoFn;
   final Future<InstallResult> Function(String path) _installer;
   final Future<bool> Function() _canInstallFn;
+  final Future<ApkVerdict> Function(String path) _checkApkFn;
+  final Future<int?> Function(String path) _freeBytesFn;
+
+  /// Reports the phone going on and offline; listened to only while a dropped
+  /// download waits.
+  final Stream<bool> Function()? _onlineFn;
   final DateTime Function() _now;
 
   /// The host's `cache/updates` - the only folder the installer accepts.
@@ -142,6 +181,9 @@ class UpdateService extends ChangeNotifier {
   /// The verified file for [_verifiedFor], so a re-check does not re-hash it.
   String? _verifiedPath;
   String? _verifiedFor;
+
+  /// Completed to try a dropped download again now instead of waiting.
+  Completer<void>? _reconnectNow;
 
   CancelToken? _token;
 
@@ -223,8 +265,12 @@ class UpdateService extends ChangeNotifier {
 
       if (cached != null && !_isNewer(cached)) {
         // Already installed (or older): the cache has done its job.
+        // Its ETag goes with it, or a 304 would hide it from an older version
+        // put back on this phone.
         _cached = null;
+        _etag = null;
         await _remove(UpdatePrefs.cachedRelease);
+        await _remove(UpdatePrefs.etag);
       }
 
       final offered = _cached;
@@ -263,6 +309,10 @@ class UpdateService extends ChangeNotifier {
             UpdateStatus.verifying ||
             UpdateStatus.installing:
         return;
+      // The person is on their way to or from the system's permission page;
+      // [refreshAfterResume] decides what happens next.
+      case UpdateStatus.needsPermission when !force:
+        return;
       default:
         break;
     }
@@ -279,7 +329,9 @@ class UpdateService extends ChangeNotifier {
         return;
       }
       final last = _lastChecked;
-      if (last != null) {
+      // A promised second look (after a limit, or a release still being
+      // uploaded) is due, whenever the last one was.
+      if (last != null && until == null) {
         final age = now.difference(last);
         if (!age.isNegative && age < minCheckInterval) {
           _notify();
@@ -294,6 +346,7 @@ class UpdateService extends ChangeNotifier {
       status: UpdateStatus.checking,
       error: null,
       failedDuring: null,
+      problem: null,
     );
     _notify();
 
@@ -302,7 +355,8 @@ class UpdateService extends ChangeNotifier {
       result = await _repo.fetchLatest(
         channel: _channel,
         abis: _installed.abis,
-        etag: _etag,
+        // Without the release it belongs to, a 304 would say nothing.
+        etag: _cached == null ? null : _etag,
       );
     } catch (e) {
       logUpdate('repository threw: $e');
@@ -311,6 +365,13 @@ class UpdateService extends ChangeNotifier {
     if (_disposed || epoch != _epoch) return;
 
     switch (result) {
+      case Fetched(incomplete: true):
+        // Look again soon, and keep whatever was on offer until then.
+        _lastChecked = _now();
+        await _writeInt(UpdatePrefs.lastCheckMs, _lastChecked!.millisecondsSinceEpoch);
+        _retryAfter = _lastChecked!.add(incompleteRetry);
+        await _writeInt(UpdatePrefs.retryAfterMs, _retryAfter!.millisecondsSinceEpoch);
+        await _applyRelease(_cached);
       case Fetched(:final release, :final etag):
         await _onFetched(release, etag);
       case NotModified():
@@ -320,8 +381,11 @@ class UpdateService extends ChangeNotifier {
         await _applyRelease(_cached);
       case RateLimited(:final retryAt):
         await _onRateLimited(retryAt, before, force: force);
-      case Failed(:final message):
-        await _onFailed(message);
+      case Failed(:final message, :final offline):
+        await _onFailed(
+          message,
+          offline ? UpdateProblem.offline : UpdateProblem.unreachable,
+        );
     }
     if (_disposed || epoch != _epoch) return;
     await _sweep(keepFor: _state.release);
@@ -357,34 +421,38 @@ class UpdateService extends ChangeNotifier {
     final now = _now();
     _retryAfter = retryAt ?? now.add(const Duration(minutes: 15));
     await _writeInt(UpdatePrefs.retryAfterMs, _retryAfter!.millisecondsSinceEpoch);
+    final busy = 'GitHub is limiting requests right now. '
+        'Try again ${_waitPhrase(_retryAfter!.difference(now))}.';
     if (force && _cached == null) {
       _state = UpdateState(
         status: UpdateStatus.failed,
-        error: 'GitHub is limiting requests right now. '
-            'Try again ${_waitPhrase(_retryAfter!.difference(now))}.',
+        error: busy,
         failedDuring: UpdateStatus.checking,
+        problem: UpdateProblem.rateLimited,
         checkedAt: _lastChecked,
       );
       _notify();
       return;
     }
-    // Keep what we had; nothing the user needs to see.
-    _state = before;
+    // Keep what we had. Someone who pressed the button is told why nothing
+    // changed; an automatic look stays quiet.
+    _state = force ? before.copyWith(error: busy, problem: UpdateProblem.rateLimited) : before;
     _notify();
   }
 
-  Future<void> _onFailed(String message) async {
+  Future<void> _onFailed(String message, UpdateProblem problem) async {
     final cached = _cached;
     if (cached != null && _classify(cached).release != null) {
       // A refresh failed but an update is already known: keep offering it and
       // just note why the refresh did not happen.
-      await _applyRelease(cached, error: message);
+      await _applyRelease(cached, error: message, problem: problem);
       return;
     }
     _state = UpdateState(
       status: UpdateStatus.failed,
       error: message,
       failedDuring: UpdateStatus.checking,
+      problem: problem,
       checkedAt: _lastChecked,
     );
     _notify();
@@ -420,43 +488,61 @@ class UpdateService extends ChangeNotifier {
         status: UpdateStatus.failed,
         error: 'There is no room to save the update on this phone.',
         failedDuring: UpdateStatus.downloading,
+        problem: null,
+      );
+      _notify();
+      return;
+    }
+    final short = await _shortOfSpace(asset, dir);
+    if (_disposed || epoch != _epoch) {
+      if (identical(_token, token)) _token = null;
+      return;
+    }
+    if (short) {
+      _token = null;
+      _state = _state.copyWith(
+        status: UpdateStatus.failed,
+        error: kNoSpaceMessage,
+        failedDuring: UpdateStatus.downloading,
+        problem: UpdateProblem.noSpace,
       );
       _notify();
       return;
     }
 
     _lastProgressNotifyMs = -1000;
+    // Resuming a download that stopped carries on from where it stopped.
+    final resuming = _state.failedDuring == UpdateStatus.downloading;
     _state = _state.copyWith(
       status: UpdateStatus.downloading,
-      progress: 0,
-      receivedBytes: 0,
+      progress: resuming ? null : 0,
+      receivedBytes: resuming ? null : 0,
       totalBytes: asset.size,
       bytesPerSecond: 0,
       etaSeconds: null,
       error: null,
       failedDuring: null,
+      problem: null,
+      reconnecting: false,
     );
     _notify();
 
-    DownloadOutcome outcome;
-    try {
-      outcome = await _downloader.download(
-        asset,
-        dir: dir,
-        onProgress: _onProgress,
-        onVerifying: _onVerifying,
-        cancel: token,
-      );
-    } catch (e) {
-      logUpdate('downloader threw: $e');
-      outcome = DownloadOutcome.failed(kDownloadInterruptedMessage);
+    final outcome = await _downloadThroughDrops(asset, dir, token);
+    // A file that arrived whole is still checked against this install: a
+    // refusal is worth knowing before the installer says "App not installed".
+    var verdict = ApkVerdict.ok;
+    if (outcome is DownloadCompleted && !_disposed && epoch == _epoch) {
+      verdict = await _verdictFor(outcome.file.path);
     }
+    if (!identical(_token, token)) return;
     _token = null;
     // The channel changed meanwhile: this release is no longer on offer. (A
     // cancel is not heard while the file is being verified.)
     if (_disposed || epoch != _epoch) return;
 
     switch (outcome) {
+      case DownloadCompleted() when verdict != ApkVerdict.ok:
+        await _refuse(outcome.file, verdict);
       case DownloadCompleted(:final file):
         _verifiedPath = file.path;
         _verifiedFor = r.id;
@@ -490,8 +576,10 @@ class UpdateService extends ChangeNotifier {
           etaSeconds: null,
           error: kDownloadCorruptMessage,
           failedDuring: UpdateStatus.verifying,
+          problem: UpdateProblem.corrupt,
+          reconnecting: false,
         );
-      case DownloadFailed(:final message):
+      case DownloadFailed(:final message, :final problem):
         if (token.isCancelled) {
           // The user cancelled and the dying transfer reported an error on its
           // way out; that is not a failure.
@@ -503,10 +591,132 @@ class UpdateService extends ChangeNotifier {
             etaSeconds: null,
             error: message,
             failedDuring: UpdateStatus.downloading,
+            problem: problem,
+            reconnecting: false,
           );
         }
     }
-    _notify();
+    if (!_disposed) _notify();
+  }
+
+  /// One download, through as many dropped connections as [reconnectDelays]
+  /// allows. Progress refills the allowance: a slow journey through tunnels
+  /// still arrives.
+  Future<DownloadOutcome> _downloadThroughDrops(
+    ReleaseAsset asset,
+    Directory dir,
+    CancelToken token,
+  ) async {
+    var tries = 0;
+    var furthest = 0;
+    while (true) {
+      DownloadOutcome outcome;
+      try {
+        outcome = await _downloader.download(
+          asset,
+          dir: dir,
+          onProgress: (p) {
+            if (p.received > furthest) {
+              // The first bytes after a reconnect only repeat what we had.
+              if (furthest > 0) tries = 0;
+              furthest = p.received;
+            }
+            if (!token.isCancelled) _onProgress(p);
+          },
+          onVerifying: _onVerifying,
+          cancel: token,
+        );
+      } catch (e) {
+        logUpdate('downloader threw: $e');
+        outcome = DownloadOutcome.failed(kDownloadInterruptedMessage);
+      }
+      if (outcome is! DownloadFailed || !outcome.transient) return outcome;
+      if (token.isCancelled) return DownloadOutcome.cancelled;
+      if (tries >= reconnectDelays.length) return outcome;
+
+      _state = _state.copyWith(
+        reconnecting: true,
+        bytesPerSecond: 0,
+        etaSeconds: null,
+        problem: outcome.problem,
+      );
+      _notify();
+      final waited = Completer<void>();
+      final timer = Timer(reconnectDelays[tries++], () {
+        if (!waited.isCompleted) waited.complete();
+      });
+      _reconnectNow = waited;
+      StreamSubscription<bool>? online;
+      try {
+        online = _onlineFn?.call().listen((on) {
+          if (on) retryNow();
+        }, onError: (Object _) {});
+      } catch (e) {
+        logUpdate('no connectivity reports: $e');
+      }
+      await Future.any([waited.future, token.onCancel]);
+      timer.cancel();
+      unawaited(online?.cancel());
+      _reconnectNow = null;
+      if (token.isCancelled) return DownloadOutcome.cancelled;
+    }
+  }
+
+  /// True when the phone says it cannot hold the rest of [asset].
+  Future<bool> _shortOfSpace(ReleaseAsset asset, Directory dir) async {
+    if (asset.size <= 0) return false;
+    try {
+      final free = await _freeBytesFn(dir.path);
+      if (free == null) return false;
+      var have = 0;
+      for (final name in [asset.name, '${asset.name}.part']) {
+        final f = File(joinPath(dir, name));
+        if (await f.exists()) have += await f.length();
+      }
+      final left = asset.size > have ? asset.size - have : 0;
+      return left > 0 && free < left + _spareBytes;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Anything the host cannot answer is left for the installer to decide.
+  Future<ApkVerdict> _verdictFor(String path) async {
+    try {
+      final v = await _checkApkFn(path);
+      return v == ApkVerdict.unknown ? ApkVerdict.ok : v;
+    } catch (_) {
+      return ApkVerdict.ok;
+    }
+  }
+
+  /// Removes a file Android would not install and says why.
+  Future<void> _refuse(File file, ApkVerdict verdict) async {
+    _verifiedPath = null;
+    _verifiedFor = null;
+    try {
+      await file.delete();
+    } catch (_) {}
+    if (_disposed) return;
+    final damaged = verdict == ApkVerdict.unreadable;
+    _state = _state.copyWith(
+      status: UpdateStatus.failed,
+      progress: 0,
+      receivedBytes: 0,
+      bytesPerSecond: 0,
+      etaSeconds: null,
+      reconnecting: false,
+      failedDuring: damaged ? UpdateStatus.verifying : UpdateStatus.installing,
+      problem: damaged ? UpdateProblem.corrupt : UpdateProblem.incompatible,
+      error: switch (verdict) {
+        ApkVerdict.otherSigner =>
+          'This copy of Mine Music was signed with a different key, so Android '
+              'will not update it. The release page has the new version.',
+        ApkVerdict.older => 'This phone already has a newer build of Mine Music.',
+        ApkVerdict.otherApp => 'The downloaded file is not Mine Music, so it was removed.',
+        _ => kDownloadCorruptMessage,
+      },
+    );
   }
 
   /// Stops a running download and returns to [UpdateStatus.available]. The
@@ -529,11 +739,16 @@ class UpdateService extends ChangeNotifier {
         etaSeconds: null,
         error: null,
         failedDuring: null,
+        problem: null,
+        reconnecting: false,
       );
 
   void _onProgress(DownloadProgress p) {
     if (_disposed || _state.status != UpdateStatus.downloading) return;
+    final back = _state.reconnecting;
     _state = _state.copyWith(
+      reconnecting: false,
+      problem: null,
       progress: p.fraction,
       receivedBytes: p.received,
       totalBytes: p.total,
@@ -542,7 +757,7 @@ class UpdateService extends ChangeNotifier {
     );
     // The state is always current; listeners hear about it ~10 times a second.
     final ms = _clock.elapsedMilliseconds;
-    if (ms - _lastProgressNotifyMs >= 100 || p.fraction >= 1) {
+    if (back || ms - _lastProgressNotifyMs >= 100 || p.fraction >= 1) {
       _lastProgressNotifyMs = ms;
       _notify();
     }
@@ -555,6 +770,8 @@ class UpdateService extends ChangeNotifier {
       progress: 1,
       bytesPerSecond: 0,
       etaSeconds: null,
+      reconnecting: false,
+      problem: null,
     );
     _notify();
   }
@@ -593,8 +810,19 @@ class UpdateService extends ChangeNotifier {
       status: UpdateStatus.installing,
       error: null,
       failedDuring: null,
+      problem: null,
     );
     _notify();
+
+    // Asked again here: the file may be from an earlier run, and this app may
+    // have been replaced since.
+    final verdict = await _verdictFor(path);
+    if (_disposed) return InstallResult.unavailable;
+    if (verdict != ApkVerdict.ok) {
+      await _refuse(File(path), verdict);
+      _notify();
+      return InstallResult.unavailable;
+    }
 
     InstallResult result;
     try {
@@ -616,6 +844,7 @@ class UpdateService extends ChangeNotifier {
           status: UpdateStatus.failed,
           error: 'This phone could not start the installer.',
           failedDuring: UpdateStatus.installing,
+          problem: UpdateProblem.installer,
         );
         _notify();
     }
@@ -625,10 +854,13 @@ class UpdateService extends ChangeNotifier {
   /// Call when the app returns to the foreground. If the installer was shown
   /// but this app is still the old one, go back to [UpdateStatus.ready]; if it
   /// is now the new version, clear the update. While "install unknown apps" is
-  /// still off, stay in [UpdateStatus.needsPermission].
+  /// still off, stay in [UpdateStatus.needsPermission]; once it is on, carry on
+  /// with the install that was asked for. A download waiting for the network
+  /// tries again at once.
   Future<void> refreshAfterResume() async {
     await initialize();
     if (_disposed) return;
+    retryNow();
     final s = _state.status;
     if (s != UpdateStatus.installing && s != UpdateStatus.needsPermission) return;
     final r = _state.release;
@@ -648,9 +880,18 @@ class UpdateService extends ChangeNotifier {
       await _clearUpdate();
       return;
     }
-    if (s == UpdateStatus.needsPermission && !mayInstall) return;
+    if (s == UpdateStatus.needsPermission) {
+      if (mayInstall) await install();
+      return;
+    }
     _state = _state.copyWith(status: UpdateStatus.ready, error: null, failedDuring: null);
     _notify();
+  }
+
+  /// Ends the wait of a dropped download, if there is one.
+  void retryNow() {
+    final wait = _reconnectNow;
+    if (wait != null && !wait.isCompleted) wait.complete();
   }
 
   // -- user choices ---------------------------------------------------------
@@ -787,7 +1028,12 @@ class UpdateService extends ChangeNotifier {
 
   /// Publishes the state that follows from [r]: available, ready (a verified
   /// file is already on disk), or up to date.
-  Future<void> _applyRelease(ReleaseInfo? r, {String? error, bool initial = false}) async {
+  Future<void> _applyRelease(
+    ReleaseInfo? r, {
+    String? error,
+    UpdateProblem? problem,
+    bool initial = false,
+  }) async {
     final c = _classify(r);
     var status = c.status;
     final offered = c.release;
@@ -805,6 +1051,7 @@ class UpdateService extends ChangeNotifier {
       receivedBytes: ready ? size : 0,
       totalBytes: ready ? size : 0,
       error: error ?? c.note,
+      problem: problem,
       checkedAt: _lastChecked,
     );
     _notify();

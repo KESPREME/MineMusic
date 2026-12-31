@@ -264,6 +264,32 @@ void main() {
       expect(p.actionLabel, 'Open settings');
     });
 
+    test('offline, no room and a refused file each get their own words', () {
+      UpdateCopy f(UpdateProblem p, UpdateStatus during) => d(UpdateState(
+          status: UpdateStatus.failed, failedDuring: during, problem: p, release: release(), error: 'Why.'));
+      final off = f(UpdateProblem.offline, UpdateStatus.checking);
+      expect(off.title, 'You\u2019re offline');
+      expect(off.action, UpdateAction.check);
+      expect(f(UpdateProblem.offline, UpdateStatus.downloading).actionLabel, 'Resume download');
+      expect(f(UpdateProblem.noSpace, UpdateStatus.downloading).title, 'Not enough storage');
+      final no = f(UpdateProblem.incompatible, UpdateStatus.installing);
+      expect(no.action, UpdateAction.openPage);
+      expect(no.subtitle, 'Why.');
+    });
+
+    test('a download waiting for the network says it continues by itself', () {
+      final c = d(UpdateState(
+          status: UpdateStatus.downloading, release: release(), reconnecting: true, progress: .4));
+      expect(c.detail, startsWith('Connection lost'));
+      expect(c.action, UpdateAction.cancel);
+    });
+
+    test('an up to date phone that could not look says why', () {
+      final c = d(UpdateState(status: UpdateStatus.upToDate, checkedAt: now, error: 'GitHub is busy.'));
+      expect(c.title, 'Mine Music is up to date');
+      expect(c.detail, 'GitHub is busy.');
+    });
+
     test('each failure names the step that broke and the way to retry it', () {
       UpdateCopy f(UpdateStatus during) => d(UpdateState(
           status: UpdateStatus.failed,

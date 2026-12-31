@@ -5,8 +5,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.provider.Settings;
@@ -18,9 +21,12 @@ import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodCall;
@@ -108,6 +114,9 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                 case "install":
                     result.success(install(call.<String>argument("path")));
                     break;
+                case "checkApk":
+                    checkApk(call.<String>argument("path"), result);
+                    break;
                 case "freeBytes":
                     result.success(new StatFs(call.<String>argument("path")).getAvailableBytes());
                     break;
@@ -124,10 +133,7 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
         PackageInfo info = pm.getPackageInfo(activity.getPackageName(), 0);
         Map<String, Object> m = new HashMap<>();
         m.put("versionName", info.versionName == null ? "0.0.0" : info.versionName);
-        long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ? info.getLongVersionCode()
-                : info.versionCode;
-        m.put("versionCode", code);
+        m.put("versionCode", versionCodeOf(info));
         m.put("packageName", activity.getPackageName());
         m.put("sdkInt", Build.VERSION.SDK_INT);
         m.put("lastUpdateTime", info.lastUpdateTime);
@@ -243,6 +249,80 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
                 Uri.parse("package:" + activity.getPackageName()));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity.startActivity(intent);
+    }
+
+    /**
+     * Answers whether Android would take this APK over the running install:
+     * "ok" | "other_app" | "other_signer" | "older" | "unreadable" | "unknown".
+     * Reading a large APK's certificates is slow, so it happens off the main
+     * thread and the answer is posted back.
+     */
+    private void checkApk(String path, MethodChannel.Result result) {
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String verdict;
+            try {
+                verdict = verdictFor(path);
+            } catch (Throwable t) {
+                verdict = "unknown";
+            }
+            final String answer = verdict;
+            main.post(() -> result.success(answer));
+        }, "update-check-apk").start();
+    }
+
+    private String verdictFor(String path) throws PackageManager.NameNotFoundException {
+        if (path == null || !new File(path).isFile()) return "unknown";
+        PackageManager pm = activity.getPackageManager();
+        PackageInfo apk = pm.getPackageArchiveInfo(path, 0);
+        if (apk == null) return "unreadable";
+        String self = activity.getPackageName();
+        if (!self.equals(apk.packageName)) return "other_app";
+        if (versionCodeOf(apk) < versionCodeOf(pm.getPackageInfo(self, 0))) return "older";
+        Set<Signature> ours = signersOf(pm, null);
+        Set<Signature> theirs = signersOf(pm, path);
+        // Some Android versions cannot read an archive's certificates; the
+        // installer still checks them, so an empty answer is not a refusal.
+        if (!ours.isEmpty() && !theirs.isEmpty() && Collections.disjoint(ours, theirs)) {
+            return "other_signer";
+        }
+        return "ok";
+    }
+
+    private static long versionCodeOf(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : info.versionCode;
+    }
+
+    /** The signing certificates of the APK at {@code path}, or of this install when null. */
+    @SuppressWarnings("deprecation")
+    private Set<Signature> signersOf(PackageManager pm, String path)
+            throws PackageManager.NameNotFoundException {
+        Set<Signature> out = new HashSet<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageInfo info = packageInfo(pm, path, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info != null && info.signingInfo != null) {
+                Signature[] now = info.signingInfo.getApkContentsSigners();
+                if (now != null) Collections.addAll(out, now);
+                if (!info.signingInfo.hasMultipleSigners()) {
+                    Signature[] past = info.signingInfo.getSigningCertificateHistory();
+                    if (past != null) Collections.addAll(out, past);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            PackageInfo info = packageInfo(pm, path, PackageManager.GET_SIGNATURES);
+            if (info != null && info.signatures != null) Collections.addAll(out, info.signatures);
+        }
+        return out;
+    }
+
+    private PackageInfo packageInfo(PackageManager pm, String path, int flags)
+            throws PackageManager.NameNotFoundException {
+        return path == null
+                ? pm.getPackageInfo(activity.getPackageName(), flags)
+                : pm.getPackageArchiveInfo(path, flags);
     }
 
     /** "started" | "needs_permission" | "unavailable". */

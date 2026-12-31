@@ -72,6 +72,27 @@ enum InstallResult {
   unavailable,
 }
 
+/// Whether Android would accept an APK over this install, asked before the
+/// installer opens: its own answer to a mismatch is a bare "App not installed".
+enum ApkVerdict {
+  ok,
+
+  /// A different app.
+  otherApp,
+
+  /// Signed with a different key than this install.
+  otherSigner,
+
+  /// An older build than this install.
+  older,
+
+  /// Not an APK Android can read.
+  unreadable,
+
+  /// The host could not say; let the installer decide.
+  unknown,
+}
+
 class AppPlatform {
   AppPlatform._();
 
@@ -198,6 +219,23 @@ class AppPlatform {
                 });
     } catch (_) {
       // No binding yet (a plain test): there is no host to hear from.
+    }
+  }
+
+  /// Whether the APK at [path] could replace this install.
+  static Future<ApkVerdict> checkApk(String path) async {
+    try {
+      final r = await channel.invokeMethod<String>('checkApk', {'path': path});
+      return switch (r) {
+        'ok' => ApkVerdict.ok,
+        'other_app' => ApkVerdict.otherApp,
+        'other_signer' => ApkVerdict.otherSigner,
+        'older' => ApkVerdict.older,
+        'unreadable' => ApkVerdict.unreadable,
+        _ => ApkVerdict.unknown,
+      };
+    } catch (_) {
+      return ApkVerdict.unknown;
     }
   }
 

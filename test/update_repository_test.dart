@@ -13,7 +13,7 @@ import 'package:music_streaming_app/services/update/update_repository.dart';
 /// [ReleaseInfo] for THIS device, prefers `update.json`, falls back to the
 /// plain release, and reports every failure as a value.
 
-const _repo = 'KESPREME/music_streaming_app';
+const _repo = 'KESPREME/MineMusic';
 const _api = 'https://api.github.com/repos/$_repo/releases';
 final _sha = 'a1b2c3d4' * 8;
 final _sha2 = '0f1e2d3c' * 8;
@@ -386,11 +386,12 @@ A calmer player.
       expect(r.etag, isNull);
     });
 
-    test('a release with no APK has nothing to offer, but keeps its ETag', () async {
+    test('a release with no APK yet is incomplete, and leaves no ETag to freeze that', () async {
       net.respond('$_api/latest', _json(_gh(withApk: false, extra: [_asset(tag, 'banner.png')]), headers: {'etag': '"e"'}));
       final r = await repo.fetchLatest(channel: UpdateChannel.stable, abis: _arm64) as Fetched;
       expect(r.release, isNull);
-      expect(r.etag, '"e"');
+      expect(r.incomplete, isTrue);
+      expect(r.etag, isNull);
     });
 
     test('an APK that is still uploading is ignored', () async {

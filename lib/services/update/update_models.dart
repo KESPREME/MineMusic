@@ -450,7 +450,6 @@ class ReleaseInfo {
 const Object _keep = Object();
 
 /// A snapshot of the updater. The UI renders this and nothing else.
-@immutable
 /// Why something went wrong, for a screen that wants to say more than the
 /// sentence in [UpdateState.error] (an "offline" picture, a different button).
 enum UpdateProblem {
@@ -480,6 +479,7 @@ enum UpdateProblem {
   installer,
 }
 
+@immutable
 class UpdateState {
   const UpdateState({
     this.status = UpdateStatus.idle,
