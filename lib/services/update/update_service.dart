@@ -180,7 +180,7 @@ class UpdateService extends ChangeNotifier {
 
   /// The verified file for [_verifiedFor], so a re-check does not re-hash it.
   String? _verifiedPath;
-  String? _verifiedFor;
+  (String, ReleaseAsset?)? _verifiedFor;
 
   /// Completed to try a dropped download again now instead of waiting.
   Completer<void>? _reconnectNow;
@@ -208,7 +208,7 @@ class UpdateService extends ChangeNotifier {
 
   /// Path of the verified APK once [UpdateStatus.ready]; else null.
   String? get downloadedPath =>
-      _verifiedFor != null && _verifiedFor == _state.release?.id ? _verifiedPath : null;
+      _verifiedFor == (release?.id, release?.asset) ? _verifiedPath : null;
 
   /// A newer, not-skipped release is on offer, or being fetched/installed.
   bool get hasUpdate {
@@ -545,7 +545,7 @@ class UpdateService extends ChangeNotifier {
         await _refuse(outcome.file, verdict);
       case DownloadCompleted(:final file):
         _verifiedPath = file.path;
-        _verifiedFor = r.id;
+        _verifiedFor = (r.id, asset);
         final bytes = asset.size > 0 ? asset.size : await _lengthOf(file);
         if (_disposed) return;
         _state = _state.copyWith(
@@ -793,7 +793,7 @@ class UpdateService extends ChangeNotifier {
     final allowed = s == UpdateStatus.ready ||
         s == UpdateStatus.needsPermission ||
         (s == UpdateStatus.failed && _state.failedDuring == UpdateStatus.installing);
-    final path = r != null && _verifiedFor == r.id ? _verifiedPath : null;
+    final path = downloadedPath;
     if (r == null || !allowed || path == null) return InstallResult.unavailable;
 
     if (!await File(path).exists()) {
@@ -1020,7 +1020,7 @@ class UpdateService extends ChangeNotifier {
         note: 'Needs Android ${androidVersionName(need)}',
       );
     }
-    if (r.asset == null) {
+    if (r.asset?.hasSafeName != true) {
       return (status: UpdateStatus.upToDate, release: null, note: null);
     }
     return (status: UpdateStatus.available, release: r, note: null);
@@ -1089,11 +1089,13 @@ class UpdateService extends ChangeNotifier {
     if (asset == null || dir == null) return false;
     try {
       final known = _verifiedPath;
-      if (_verifiedFor == r.id && known != null && await File(known).exists()) return true;
+      if (_verifiedFor == (r.id, asset) && known != null && await File(known).exists()) return true;
+      _verifiedFor = null;
+      _verifiedPath = null;
       final file = File(joinPath(dir, asset.name));
       if (!await file.exists()) return false;
       if (await _downloader.isVerified(file, asset)) {
-        _verifiedFor = r.id;
+        _verifiedFor = (r.id, asset);
         _verifiedPath = file.path;
         return true;
       }

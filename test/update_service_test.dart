@@ -806,6 +806,31 @@ void main() {
       expect(s.release, isNull);
     });
 
+    test('a manifest name cannot make a cache probe delete a file outside updates', () async {
+      updates.createSync();
+      final other = File(joinPath(root, 'other.apk'))..writeAsBytesSync([42]);
+      const asset = ReleaseAsset(
+        name: '../other.apk',
+        url: 'https://example.com/other.apk',
+        size: 10,
+      );
+      repo.next = Fetched(_rel().copyWith(asset: asset), null);
+      final s = make();
+      await s.check();
+      expect(s.release, isNull);
+      expect(other.readAsBytesSync(), [42]);
+    });
+
+    test('a changed digest on the same build invalidates the verified file', () async {
+      final s = await ready();
+      final changed = _rel().asset!.copyWith(sha256: 'a' * 64);
+      repo.next = Fetched(_rel().copyWith(asset: changed), '"e2"');
+      await s.check(force: true);
+      expect(s.status, UpdateStatus.available);
+      expect(s.downloadedPath, isNull);
+      expect(filesInUpdates(), isEmpty);
+    });
+
     test('when a verified file is already on disk the update is ready at once', () async {
       final s = make();
       await s.initialize();
