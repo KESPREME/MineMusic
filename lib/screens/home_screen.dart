@@ -168,11 +168,9 @@ class _HomeScreenState extends State<HomeScreen>
               // sections, or the retry. Keeping them in one sliver is what lets
               // the placeholder reserve exactly the space the real content will,
               // so the swap does not shift the header or the scroll extent.
-              SliverToBoxAdapter(
-                child: _HomeBody(
-                  entryController: _entry,
-                  heroBuilder: _buildTopPicks,
-                ),
+              _HomeBody(
+                entryController: _entry,
+                heroBuilder: _buildTopPicks,
               ),
             ],
             ),
@@ -1228,10 +1226,12 @@ class _HomeBodyState extends State<_HomeBody> {
     if (showSkeleton) {
       // A Builder, so the skeleton alone follows the bottom inset (see
       // [_homeBottomInset]).
-      return Builder(
-        builder: (context) => HomeSkeleton(
-          bottomInset: _homeBottomInset(context),
-          withHero: hasHero,
+      return SliverToBoxAdapter(
+        child: Builder(
+          builder: (context) => HomeSkeleton(
+            bottomInset: _homeBottomInset(context),
+            withHero: hasHero,
+          ),
         ),
       );
     }
@@ -1240,12 +1240,14 @@ class _HomeBodyState extends State<_HomeBody> {
     // local-signal sections on screen, and covering those with an error takes
     // away content the listener could actually use.
     if (exhausted || _gaveUp) {
-      return _HomeRetry(
-        onRetry: () {
-          setState(() => _gaveUp = false);
-          _armGiveUpTimer();
-          context.read<MusicProvider>().refreshHomeFeed();
-        },
+      return SliverToBoxAdapter(
+        child: _HomeRetry(
+          onRetry: () {
+            setState(() => _gaveUp = false);
+            _armGiveUpTimer();
+            context.read<MusicProvider>().refreshHomeFeed();
+          },
+        ),
       );
     }
 
@@ -1296,16 +1298,23 @@ class _RealHomeBody extends StatelessWidget {
         for (final t in promoted.$2) t.id,
     };
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(height: hasHero ? 12.0 : t.HomeTokens.headerToContent),
-        if (hasHero)
-          StaggerIn(
-            controller: entryController,
-            interval: const Interval(0.0, 0.5, curve: Curves.easeOutCubic),
-            child: heroBuilder(context),
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: hasHero ? 12.0 : t.HomeTokens.headerToContent),
+              if (hasHero)
+                StaggerIn(
+                  controller: entryController,
+                  interval:
+                      const Interval(0.0, 0.5, curve: Curves.easeOutCubic),
+                  child: heroBuilder(context),
+                ),
+            ],
           ),
+        ),
         Selector<MusicProvider, int>(
           selector: (_, p) => p.homeContentVersion,
           child: _LowerSections(
@@ -1602,23 +1611,50 @@ const _LowerSections({
           'profileVersion=${provider.tasteProfileVersion} rankerVersion=$kRankerVersion candidateVersion=$kCandidateVersion');
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (topGap > 0) SizedBox(height: topGap),
-        for (var i = 0; i < sections.length; i++) ...[
-          if (i > 0) const SizedBox(height: t.HomeTokens.sectionGap),
-          sections[i],
-        ],
-        // A Builder, so the space under the last shelf alone follows the bottom
-        // inset (see [_homeBottomInset]).
-        Builder(
-          builder: (context) =>
-              SizedBox(height: _homeBottomInset(context) - 88 + 28),
+    // Built as they come into view. Each is keyed, so that a shelf arriving
+    // above another leaves that one's rail where it was scrolled to.
+    final keys = <Key>[];
+    final at = <Key, int>{};
+    for (final section in sections) {
+      final name = _sectionName(section);
+      var key = ValueKey<String>(name);
+      for (var n = 2; at.containsKey(key); n++) {
+        key = ValueKey<String>('$name#$n');
+      }
+      at[key] = keys.length;
+      keys.add(key);
+    }
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, i) => _KeptSection(
+              key: keys[i],
+              gap: i == 0 ? topGap : t.HomeTokens.sectionGap,
+              child: sections[i],
+            ),
+            childCount: sections.length,
+            findChildIndexCallback: (key) => at[key],
+          ),
+        ),
+        // A sliver of its own, so the page's length counts it before it is
+        // reached; and a Builder, so it alone follows the bottom inset (see
+        // [_homeBottomInset]).
+        SliverToBoxAdapter(
+          child: Builder(
+            builder: (context) =>
+                SizedBox(height: _homeBottomInset(context) - 88 + 28),
+          ),
         ),
       ],
     );
   }
+
+  static String _sectionName(Widget section) => switch (section) {
+        _FeedSection(:final section) => 'feed:${section.id}',
+        _FeedQuickPicks(:final section) => 'feed:${section.id}',
+        _ => '${section.runtimeType}',
+      };
 
   List<Track> _dedupeArtists(MusicProvider provider) {
     final seen = <String>{};
@@ -1642,6 +1678,34 @@ const _LowerSections({
 }
 
 // ── Lower sections ───────────────────────────────────────────────────────────
+
+/// One section and the space above it. Once built it stays, so a rail scrolled
+/// sideways is still there after the page is scrolled away and back.
+class _KeptSection extends StatefulWidget {
+  const _KeptSection({super.key, required this.gap, required this.child});
+
+  final double gap;
+  final Widget child;
+
+  @override
+  State<_KeptSection> createState() => _KeptSectionState();
+}
+
+class _KeptSectionState extends State<_KeptSection>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Padding(
+      padding: EdgeInsets.only(top: widget.gap),
+      // The width a column gives its children: as much as they ask for.
+      child: Align(alignment: AlignmentDirectional.topStart, child: widget.child),
+    );
+  }
+}
 
 class _JumpBackInSection extends StatelessWidget {
   const _JumpBackInSection({

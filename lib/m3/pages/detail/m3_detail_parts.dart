@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../../../models/track.dart';
 import '../../../providers/music_provider.dart';
+import '../../../services/downloads/download_manager.dart';
+import '../../../utils/last_result.dart';
 import '../../../widgets/bitchord_detail/release_header.dart'
     show ReleaseDownloadState, releaseDownloadStateFor;
 import '../../components/m3_buttons.dart';
@@ -62,15 +64,45 @@ bool m3CanDownload(List<Track> tracks) =>
     tracks.any((t) => t.source != 'local');
 
 /// The download button of a header: it says how far the list has got.
-class M3DownloadButton extends StatelessWidget {
+class M3DownloadButton extends StatefulWidget {
   const M3DownloadButton(this.tracks, {super.key});
 
   final List<Track> tracks;
 
   @override
+  State<M3DownloadButton> createState() => _M3DownloadButtonState();
+}
+
+class _M3DownloadButtonState extends State<M3DownloadButton> {
+  // Asked on every provider change, so the songs are walked only when the list
+  // or what is on the phone has changed.
+  final _ids = LastResult<Set<String>>();
+  final _saved = LastResult<ReleaseDownloadState>();
+
+  /// As [releaseDownloadStateFor], from what was worked out last.
+  ReleaseDownloadState _state(MusicProvider p) {
+    final tracks = widget.tracks;
+    final ids = _ids.of([tracks], [tracks.length],
+        () => {for (final t in tracks) if (t.source != 'local') t.id});
+    if (ids.isEmpty) return ReleaseDownloadState.none;
+    if (p.currentlyDownloadingTracks.any((t) => ids.contains(t.id)) ||
+        p.downloadQueue.any((t) => ids.contains(t.id))) {
+      return ReleaseDownloadState.downloading;
+    }
+    return _saved.of(
+        [tracks], [tracks.length, DownloadManager.libraryRevision], () {
+      final done = ids.where(p.isTrackDownloadedSync).length;
+      if (done == ids.length) return ReleaseDownloadState.done;
+      return done > 0
+          ? ReleaseDownloadState.partial
+          : ReleaseDownloadState.none;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final state = context.select<MusicProvider, ReleaseDownloadState>(
-        (p) => releaseDownloadStateFor(p, tracks));
+    final tracks = widget.tracks;
+    final state = context.select<MusicProvider, ReleaseDownloadState>(_state);
     final (icon, label) = switch (state) {
       ReleaseDownloadState.done => (
           Icons.download_done_rounded,
