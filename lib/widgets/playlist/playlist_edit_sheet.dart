@@ -68,7 +68,18 @@ class _EditBody extends StatefulWidget {
 }
 
 class _EditBodyState extends State<_EditBody> {
-  late final TextEditingController _name = TextEditingController(text: widget.existing?.name ?? widget.initialName ?? '');
+  late final TextEditingController _name = TextEditingController.fromValue(_named());
+
+  /// A name offered is chosen, so that typing replaces it.
+  TextEditingValue _named() {
+    final text = widget.existing?.name ?? widget.initialName ?? '';
+    return TextEditingValue(
+      text: text,
+      selection: widget.initialName == null
+          ? const TextSelection.collapsed(offset: -1)
+          : TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+  }
   late final TextEditingController _desc = TextEditingController(text: widget.existing?.description ?? '');
   late String _image = widget.existing?.imageUrl ?? '';
   final List<String> _pickedThisSession = [];

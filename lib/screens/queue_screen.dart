@@ -7,6 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../theme/app_font.dart';
 import '../models/track.dart';
+import '../presentation/playlists/queue_playlist.dart';
 import '../providers/music_provider.dart';
 import '../widgets/blurred_backdrop.dart';
 import '../widgets/queue_transition_connector.dart';
@@ -25,6 +26,11 @@ import '../utils/image_quality_utils.dart';
 import '../theme/amoled_theme.dart';
 import '../widgets/art_placeholder.dart';
 import '../widgets/collapse_away.dart';
+import '../widgets/collection/collection_kit.dart'
+    show CollectionStyle, showCollectionToast;
+import '../widgets/playlist/open_playlist.dart';
+import '../widgets/playlist/playlist_edit_sheet.dart';
+import '../core/navigation/root_navigator.dart';
 
 /// Queue / Playing Next Screen with Apple Music / Muzo liquid glass design (Image 4).
 class QueueScreen extends StatelessWidget {
@@ -287,57 +293,64 @@ class QueueScreen extends StatelessWidget {
         20,
         0,
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Text(
-            'Queue',
-            style: AppFont.style(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TransitionChip(
-                settings: musicProvider.transitionSettings,
-                backdrop: _backdropOf(context, musicProvider),
+      // The buttons take a line of their own where the title has no room
+      // beside them: a small phone with large text.
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Queue',
+              style: AppFont.style(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
               ),
-              if (musicProvider.canClearQueue) ...[
-                const SizedBox(width: 8),
-                JellyPress(
-                  profile: JellyProfile.pill,
-                  haptic: JellyHaptic.light,
-                  onTap: () => _showClearDialog(context, musicProvider),
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(vertical: 10),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.18),
-                        width: 0.5,
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TransitionChip(
+                  settings: musicProvider.transitionSettings,
+                  backdrop: _backdropOf(context, musicProvider),
+                ),
+                const SizedBox(width: 2),
+                _SaveQueueButton(enabled: canSaveQueue(musicProvider)),
+                if (musicProvider.canClearQueue) ...[
+                  const SizedBox(width: 2),
+                  JellyPress(
+                    profile: JellyProfile.pill,
+                    haptic: JellyHaptic.light,
+                    onTap: () => _showClearDialog(context, musicProvider),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          width: 0.5,
+                        ),
                       ),
-                    ),
-                    child: Text(
-                      'Clear',
-                      style: AppFont.style(
-                        color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                      child: Text(
+                        'Clear',
+                        style: AppFont.style(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1206,6 +1219,100 @@ class QueueScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Keeps the queue as a playlist, from the queue's heading.
+class _SaveQueueButton extends StatefulWidget {
+  const _SaveQueueButton({required this.enabled});
+
+  final bool enabled;
+
+  @override
+  State<_SaveQueueButton> createState() => _SaveQueueButtonState();
+}
+
+class _SaveQueueButtonState extends State<_SaveQueueButton> {
+  /// The name is being asked for: a second tap asks nothing.
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    _saving = true;
+    HapticFeedback.selectionClick();
+    final music = context.read<MusicProvider>();
+    try {
+      final made = await showPlaylistEditSheet(
+        context,
+        initialTracks: queuePlaylistTracks(music),
+        initialName: queuePlaylistName(music, DateTime.now()),
+      );
+      if (made == null || !mounted) return;
+      final count = made.tracks.length;
+      showCollectionToast(
+        context,
+        'Playlist saved · $count ${count == 1 ? 'song' : 'songs'}',
+        icon: Icons.playlist_add_check_rounded,
+        action: SnackBarAction(
+          label: 'Open',
+          textColor: CollectionStyle.accent,
+          // Down with the player, and the playlist on the shell's pages.
+          onPressed: () {
+            music.setHideMiniPlayer(false);
+            music.setPlayerExpanded(false);
+            music.playerNavigatorKey.currentState
+                ?.popUntil((r) => r.isFirst);
+            final shell = mainNavigatorKey.currentState;
+            if (shell != null) openUserPlaylist(shell.context, made);
+          },
+        ),
+      );
+    } finally {
+      _saving = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.enabled;
+    final disc = SizedBox.square(
+      dimension: 48,
+      child: Center(
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white.withValues(alpha: enabled ? 0.12 : 0.06),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: enabled ? 0.18 : 0.08),
+              width: 0.5,
+            ),
+          ),
+          child: Icon(
+            Icons.playlist_add_rounded,
+            size: 18,
+            color: Colors.white.withValues(alpha: enabled ? 0.9 : 0.35),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: 'Save as playlist',
+      onTap: enabled ? _save : null,
+      excludeSemantics: true,
+      child: enabled
+          ? JellyPress(
+              profile: JellyProfile.icon,
+              haptic: JellyHaptic.none,
+              onTap: _save,
+              child: disc,
+            )
+          : disc,
     );
   }
 }

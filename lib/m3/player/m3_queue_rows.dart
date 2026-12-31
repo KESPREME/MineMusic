@@ -333,6 +333,7 @@ class M3QueueTransition extends StatelessWidget {
     this.offer,
     this.onDetails,
     this.onDismiss,
+    this.onSave,
   });
 
   final String label;
@@ -349,6 +350,9 @@ class M3QueueTransition extends StatelessWidget {
   /// Set while the line is an offer that can be waved away.
   final VoidCallback? onDismiss;
 
+  /// Keeps the queue as a playlist; the button is off without it.
+  final VoidCallback? onSave;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -361,7 +365,11 @@ class M3QueueTransition extends StatelessWidget {
         children: [
           Row(
             children: [
-              Flexible(
+              // The chip and what belongs to it, then the queue's own action.
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
                 child: M3Press(
                   onTap: onTap,
                   onLongPress: onSettings,
@@ -417,6 +425,14 @@ class M3QueueTransition extends StatelessWidget {
                   semanticLabel: 'Dismiss',
                   onPressed: dismiss,
                 ),
+                  ],
+                ),
+              ),
+              M3IconButton(
+                icon: Icons.playlist_add_rounded,
+                semanticLabel: 'Save as playlist',
+                onPressed: onSave,
+              ),
             ],
           ),
           if (offer case final line?)

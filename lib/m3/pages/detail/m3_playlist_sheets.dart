@@ -30,6 +30,7 @@ Future<Playlist?> showM3PlaylistEditSheet(
   BuildContext context, {
   Playlist? existing,
   List<Track> initialTracks = const [],
+  String? initialName,
   M3CoverPicker picker = pickAndStorePlaylistCover,
 }) =>
     openM3Sheet<Playlist>(
@@ -38,6 +39,7 @@ Future<Playlist?> showM3PlaylistEditSheet(
       builder: (context, controller) => _Edit(
           existing: existing,
           initialTracks: initialTracks,
+          initialName: initialName,
           picker: picker,
           controller: controller),
     );
@@ -46,12 +48,16 @@ class _Edit extends StatefulWidget {
   const _Edit({
     required this.existing,
     required this.initialTracks,
+    required this.initialName,
     required this.picker,
     required this.controller,
   });
 
   final Playlist? existing;
   final List<Track> initialTracks;
+
+  /// Put into the name field, chosen, so that typing replaces it.
+  final String? initialName;
   final M3CoverPicker picker;
   final ScrollController? controller;
 
@@ -60,7 +66,17 @@ class _Edit extends StatefulWidget {
 }
 
 class _EditState extends State<_Edit> {
-  late final _name = TextEditingController(text: widget.existing?.name ?? '');
+  late final _name = TextEditingController.fromValue(_named());
+
+  TextEditingValue _named() {
+    final text = widget.existing?.name ?? widget.initialName ?? '';
+    return TextEditingValue(
+      text: text,
+      selection: widget.initialName == null
+          ? const TextSelection.collapsed(offset: -1)
+          : TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+  }
   late final _about =
       TextEditingController(text: widget.existing?.description ?? '');
   late String _image = widget.existing?.imageUrl ?? '';

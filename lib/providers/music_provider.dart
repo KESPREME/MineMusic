@@ -1706,6 +1706,17 @@ for (final track in releases)
   /// is in the id, so it is still known after a restart.
   static String contextNamed(String name) => '$_from$name';
 
+  /// The name of the list being played; null when it has none of its own.
+  String? get collectionName {
+    final id = _currentPlaylistId;
+    if (_isAutoQueueContext || id == null) return null;
+    if (id.startsWith(_from)) return id.substring(_from.length);
+    for (final p in _userPlaylists) {
+      if (p.id == id) return p.name;
+    }
+    return null;
+  }
+
   /// Where the current queue comes from, for the sheet's provenance line
   /// ("Playing from X"): the collection's own name when it is known, else a
   /// generic but truthful label.

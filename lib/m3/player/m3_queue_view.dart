@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/navigation/root_navigator.dart';
 import '../pages/more/m3_route.dart';
 import '../pages/more/m3_transitions_page.dart';
 import '../../models/track.dart';
+import '../../presentation/playlists/queue_playlist.dart';
 import '../../providers/music_provider.dart';
 import '../../services/transition/transition_settings.dart';
 // Only the words and the order of the choices, so both themes say the same.
@@ -16,6 +18,8 @@ import '../components/m3_dialog.dart';
 import '../components/m3_empty.dart';
 import '../components/m3_snack.dart';
 import '../components/m3_track_row.dart';
+import '../pages/detail/m3_own_playlist_page.dart';
+import '../pages/detail/m3_playlist_sheets.dart';
 import '../sheets/m3_sheet_parts.dart';
 import '../sheets/m3_song_sheets.dart';
 import '../tokens/m3_haptics.dart';
@@ -99,6 +103,9 @@ class _M3QueueViewState extends State<M3QueueView> {
 
   late MusicProvider _music;
   Listenable? _transitions;
+
+  /// The name is being asked for: a second tap asks nothing.
+  bool _saving = false;
 
   String? _currentId;
 
@@ -307,6 +314,40 @@ class _M3QueueViewState extends State<M3QueueView> {
     _tell('Queue cleared');
   }
 
+  Future<void> _saveQueue() async {
+    if (_saving) return;
+    _saving = true;
+    final music = _music;
+    try {
+      final made = await showM3PlaylistEditSheet(
+        context,
+        initialTracks: queuePlaylistTracks(music),
+        initialName: queuePlaylistName(music, DateTime.now()),
+      );
+      if (made == null || !mounted || Scaffold.maybeOf(context) == null) {
+        return;
+      }
+      final count = made.tracks.length;
+      showM3Snack(
+        context,
+        message: 'Playlist saved · $count ${count == 1 ? 'song' : 'songs'}',
+        undoLabel: 'Open',
+        onUndo: () => _openPlaylist(music, made.id),
+      );
+    } finally {
+      _saving = false;
+    }
+  }
+
+  /// Down with the player, and the new playlist on the shell's pages.
+  static void _openPlaylist(MusicProvider music, String id) {
+    music.setHideMiniPlayer(false);
+    music.setPlayerExpanded(false);
+    music.playerNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+    mainNavigatorKey.currentState?.push(MaterialPageRoute<void>(
+        builder: (_) => M3OwnPlaylistPage(playlistId: id)));
+  }
+
   void _tell(String message) {
     if (Scaffold.maybeOf(context) != null) {
       showM3Snack(context, message: message);
@@ -377,7 +418,8 @@ class _M3QueueViewState extends State<M3QueueView> {
 
     final blocks = <M3QueueBlock>[
       // The song itself is in the header over the list.
-      if (current != null) _transitionLine(context, sizes),
+      if (current != null)
+        _transitionLine(context, sizes, save: songs ? _saveQueue : null),
       ...section(_Section.queue, 'Next in queue'),
       ...section(_Section.collection, 'Next from $source'),
       M3QueueBox(
@@ -509,7 +551,8 @@ class _M3QueueViewState extends State<M3QueueView> {
   void _openSettings(TransitionSettings settings) => m3Push<void>(
       context, M3TransitionsPage(settings: settings));
 
-  M3QueueBox _transitionLine(BuildContext context, M3QueueSizes sizes) {
+  M3QueueBox _transitionLine(BuildContext context, M3QueueSizes sizes,
+      {VoidCallback? save}) {
     final music = _music;
     final TransitionSettings settings = music.transitionSettings;
     final upcoming = music.upcomingMix.value;
@@ -537,6 +580,7 @@ class _M3QueueViewState extends State<M3QueueView> {
         },
         onSettings: () => _openSettings(settings),
         onDismiss: offer ? () => settings.setTipSeen(true) : null,
+        onSave: save,
       ),
     );
   }
