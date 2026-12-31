@@ -158,6 +158,9 @@ class _ExploreScreenState extends State<ExploreScreen>
   StreamSubscription<PlayerState>? _playerStateSub;
   StreamSubscription<void>? _skipToNextSub;
   Timer? _snapTimer;
+
+  /// How many cards there were when covers were last read ahead.
+  int _seen = 0;
   int _snappedIndex = -1;
   int _lastTickIndex = -1;
   bool _restored = false;
@@ -449,6 +452,17 @@ class _ExploreScreenState extends State<ExploreScreen>
       (p) => active != null ? p.isSongLiked(active.track.id) : false,
     );
     final provider = context.read<MusicProvider>();
+
+    // Songs that came after the feed opened: the next covers are among them.
+    if (items.length != _seen) {
+      _seen = items.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final s = controller.session;
+        if (mounted && s != null) {
+          _preloadNext(controller, s.items, max(0, s.currentIndex));
+        }
+      });
+    }
 
     // A new session starts at its own card, not where the old one was.
     final sessionId = controller.session?.sessionId;

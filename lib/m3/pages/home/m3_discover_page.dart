@@ -389,6 +389,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     return false;
   }
 
+  /// How many cards there were when covers were last read ahead.
+  int _seen = 0;
+
   PageController _pagesFor(ExploreSession session) {
     if (session.sessionId != _sessionId) {
       final old = _pages;
@@ -515,6 +518,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   Widget _feedView(BuildContext context, ExploreSession session) {
     final items = session.items;
     final pages = _pagesFor(session);
+    // Songs that came after the page opened: the next covers are among them.
+    if (items.length != _seen) {
+      _seen = items.length;
+      _afterFrame(() => _preload(math.max(0, session.currentIndex)));
+    }
     final active = session.active;
     final now =
         context.select<MusicProvider, ({String? id, bool playing, bool liked})>(
