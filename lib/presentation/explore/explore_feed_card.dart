@@ -434,9 +434,9 @@ class _ExploreFeedCardState extends State<ExploreFeedCard>
                       BakedShadowText(
                         reason,
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.white.withValues(alpha: 0.64),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.86),
                           shadows: const [
                             Shadow(
                               color: Color.fromRGBO(0, 0, 0, 0.55),

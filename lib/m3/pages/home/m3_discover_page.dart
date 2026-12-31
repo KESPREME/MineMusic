@@ -237,7 +237,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void _togglePlay(ExploreItem item) {
     final track = item.track;
     if (_music.currentTrack?.id == track.id) {
-      _music.isPlaying ? _music.pauseTrack() : _music.resumeTrack();
+      _music.isPlaying || _music.isLoadingTrack
+          ? _music.pauseTrack()
+          : _music.resumeTrack();
     } else {
       _music.playTrack(
         track,
@@ -349,6 +351,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void _preload(int index) {
     if (!mounted || !_resumed) return;
     final items = _feed.session?.items ?? const <ExploreItem>[];
+    // The page takes its colours from the song that plays: the next one's are
+    // read before it does.
+    if (index + 1 < items.length) {
+      unawaited(_music.paletteService.prepare(items[index + 1].track));
+    }
     for (var i = math.max(0, index);
         i <= index + ExplorePolicy.prefetchAhead && i < items.length;
         i++) {
@@ -513,7 +520,9 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
         context.select<MusicProvider, ({String? id, bool playing, bool liked})>(
       (p) => (
         id: p.currentTrack?.id,
-        playing: p.isPlaying,
+        // A song on its way counts: the button does not turn to "play" and
+        // back while it loads.
+        playing: p.isPlaying || p.isLoadingTrack,
         liked: active != null && p.isSongLiked(active.id),
       ),
     );

@@ -85,6 +85,37 @@ void main() {
       expect(app.memory.recentAges('me'), isEmpty);
     });
 
+    test('its card is there at once, and the picks follow', () async {
+      final app = _App()
+        ..playing = _mine
+        ..hold = Completer();
+      final feed = app.feed();
+      final start = feed.start(seed: _mine);
+      expect(feed.session!.items.single.id, _mine.id);
+      expect(feed.isLoading, isFalse);
+      expect(feed.leadsPlayback, isFalse);
+      app.hold!.complete();
+      await start;
+      expect(feed.session!.items.length, greaterThan(10));
+      expect(app.fetches, 1);
+      expect(app.played, isEmpty);
+      expect(feed.leadsPlayback, isFalse);
+    });
+
+    test('a page closed before the picks came gets them the next time',
+        () async {
+      final app = _App()
+        ..playing = _mine
+        ..hold = Completer();
+      final closed = app.feed();
+      unawaited(closed.start(seed: _mine));
+      closed.close();
+      app.hold = null;
+      final again = app.feed();
+      await again.start(seed: _mine);
+      expect(again.session!.items.length, greaterThan(10));
+    });
+
     test('a swipe plays the picks, and says nothing of the song left',
         () async {
       final app = _App()..playing = _mine;

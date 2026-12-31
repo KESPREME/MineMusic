@@ -5,6 +5,7 @@ import 'package:music_streaming_app/services/explore/explore_engine.dart';
 import 'support/no_chance.dart';
 import 'package:music_streaming_app/services/recommendation/candidate.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/presentation/explore/explore_feed_card.dart';
 import 'package:music_streaming_app/presentation/explore/explore_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/providers/theme_provider.dart';
@@ -270,6 +271,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(controller.session!.currentIndex, 1);
+    });
+
+    testWidgets('a card laid out while another song is paused plays its own',
+        (tester) async {
+      final provider = FakeExploreProvider()..fakeCurrent = _t('zzz11111111');
+      final controller = _controller(batches: [batch5], autoplay: false);
+      await controller.start();
+      await tester.pumpWidget(wrap(controller, provider));
+      await tester.pump();
+      tester
+          .widget<ExploreFeedCard>(find.byType(ExploreFeedCard).first)
+          .onTogglePlay();
+      expect(provider.resumeCalls, 0);
+      expect(provider.playedTracks.map((t) => t.id), ['aaa11111111']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('playing shows equalizer, paused shows play', (tester) async {

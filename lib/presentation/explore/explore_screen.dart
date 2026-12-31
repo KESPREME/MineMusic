@@ -438,8 +438,10 @@ class _ExploreScreenState extends State<ExploreScreen>
     final currentPlayingTrackId = context.select<MusicProvider, String?>(
       (p) => p.currentTrack?.id,
     );
+    // A song on its way counts: the buttons do not turn to "play" and back
+    // while it loads.
     final isAudioPlaying = context.select<MusicProvider, bool>(
-      (p) => p.isPlaying,
+      (p) => p.isPlaying || p.isLoadingTrack,
     );
     final items = controller.session?.items ?? const <ExploreItem>[];
     final active = controller.session?.active;
@@ -707,7 +709,9 @@ class _ExploreScreenState extends State<ExploreScreen>
     _invalidateSnap();
     final track = item.track;
     if (isCurrent) {
-      provider.isPlaying ? provider.pauseTrack() : provider.resumeTrack();
+      provider.isPlaying || provider.isLoadingTrack
+          ? provider.pauseTrack()
+          : provider.resumeTrack();
     } else {
       provider.playTrack(track,
           playlistTracks: [track, ...controller.upcomingTracks()],
@@ -719,6 +723,10 @@ class _ExploreScreenState extends State<ExploreScreen>
   void _preloadNext(ExploreController controller, List<ExploreItem> items,
       int index) {
     if (_isTesting || !widget.isActive || !_isAppResumed) return;
+    // What the nav bar and the player take their colours from.
+    if (index + 1 < items.length) {
+      unawaited(_provider?.paletteService.prepare(items[index + 1].track));
+    }
     // The current card too (a restore lands on it cold), then the next few:
     // the exact image entries the cards read, and their palettes, so a swipe
     // shows a finished card instead of one that fills in.

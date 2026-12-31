@@ -218,6 +218,10 @@ class ExploreController extends ChangeNotifier {
         _session!.identity == who &&
         !_exhausted &&
         !forceNew) {
+      // Left before its songs had come: they are asked for again.
+      if (_session!.items.last.reason == CandidateReason.playingNow) {
+        await _maybeRefill();
+      }
       return;
     }
     // Another account's session is not added to.
@@ -237,7 +241,30 @@ class ExploreController extends ChangeNotifier {
     final gen = ++_playbackGeneration;
     final run = ++_sessionRun;
     _isLoading = true;
+    _isRefilling = false;
     _error = null;
+    _leads = true;
+    // What is playing opens the feed, so that opening it changes nothing; and
+    // at once, for it needs no waiting for.
+    final playing = _session == null ? _nowPlaying?.call() : null;
+    if (playing != null) {
+      _session = ExploreSession(
+        sessionId: _nextSessionId(),
+        startedAt: _now(),
+        seed: seed,
+        identity: who,
+      )..appendBatch([
+          ExploreItem(
+            track: playing,
+            reason: CandidateReason.playingNow,
+            score: 0,
+            source: 'playing',
+          ),
+        ]);
+      _isLoading = false;
+      _isRefilling = true;
+      unawaited(_settle(0));
+    }
     notifyListeners();
     try {
       final sources = await _fetchSources(seed);
@@ -253,9 +280,6 @@ class ExploreController extends ChangeNotifier {
         seed: seed,
         identity: who,
       );
-      _leads = true;
-      // What is playing opens the feed, so that opening it changes nothing.
-      final playing = _session!.items.isEmpty ? _nowPlaying?.call() : null;
       List<ExploreItem> draw(Set<String> exclude) => _engine.generate(
             profile: _profileProvider(),
             sources: sources,
@@ -274,21 +298,13 @@ class ExploreController extends ChangeNotifier {
           );
       var items = draw(replaced);
       if (items.isEmpty && replaced.isNotEmpty) items = draw(const {});
-      _session!.appendBatch([
-        if (playing != null)
-          ExploreItem(
-            track: playing,
-            reason: CandidateReason.playingNow,
-            score: 0,
-            source: 'playing',
-          ),
-        ...items,
-      ]);
+      _session!.appendBatch(items);
       if (_session!.items.isEmpty) {
         _exhausted = true;
         _error = 'Nothing new right now';
       }
       _isLoading = false;
+      _isRefilling = false;
       notifyListeners();
       // Autoplay page 0 for a fresh session (page-settle semantics).
       if (_session!.items.isNotEmpty && _session!.currentIndex < 0) {
@@ -302,6 +318,12 @@ class ExploreController extends ChangeNotifier {
     } catch (e) {
       if (run != _sessionRun) return;
       _isLoading = false;
+      _isRefilling = false;
+      // One card that leads nowhere is not a feed.
+      if (playing != null && _session?.items.length == 1) {
+        _session = null;
+        _place?.session = null;
+      }
       _error = 'Could not load Explore';
       _log('EXPLORE_SESSION start failed: $e');
       notifyListeners();
