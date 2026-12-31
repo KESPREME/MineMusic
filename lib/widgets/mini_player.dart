@@ -464,17 +464,17 @@ class _PillBody extends StatelessWidget {
   }
 
   /// The cover, changing with the title when a transition moves the session on.
-  /// Otherwise the cover before stays until this one can be drawn.
+  /// The cover before stays until this one can be drawn.
   Widget _cover(Track track, MusicProvider musicProvider, double size) {
     final handover = musicProvider.sessionHandover.value;
     final handedOver = handover?.toId == track.id;
     return ArtHold<Track>(
       value: track,
       identity: track.albumArtUrl,
-      hold: !handedOver,
       providers: (track) => _pillArtProviders(track.albumArtUrl),
       builder: (context, shown, _) => CoverDissolve(
-        identity: handover?.serial,
+        // The song too, so that a picture that comes late dissolves in as well.
+        identity: (handover?.serial, shown.id),
         animate: handedOver,
         child: _pillArt(shown.albumArtUrl, size),
       ),

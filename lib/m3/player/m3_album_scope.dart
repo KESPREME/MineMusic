@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/next_song.dart';
 import '../../providers/music_provider.dart';
 import '../theme/m3_theme.dart';
 import '../tokens/m3_color.dart';
@@ -13,36 +14,55 @@ class M3AlbumScope extends StatefulWidget {
 
   final Widget child;
 
+  /// Whether the colours of [palette] are worked out. For tests.
+  @visibleForTesting
+  static bool debugKnows(PaletteGenerator palette) => _M3AlbumScopeState._known
+      .any((known) => identical(known.palette, palette));
+
   @override
   State<M3AlbumScope> createState() => _M3AlbumScopeState();
 }
 
 class _M3AlbumScopeState extends State<M3AlbumScope> {
-  static PaletteGenerator? _palette;
-  static Brightness? _brightness;
-  static ColorScheme? _scheme;
+  /// The last few worked out, for every scope on screen: the playing cover's,
+  /// the one before and the one read ahead. Newest last.
+  static final List<
+          ({PaletteGenerator palette, Brightness brightness, ColorScheme scheme})>
+      _known = [];
+  static const int _kept = 4;
 
-  /// Worked out once per cover, for every scope on screen.
   static ColorScheme _of(PaletteGenerator palette, Brightness brightness) {
-    if (_scheme == null ||
-        !identical(palette, _palette) ||
-        brightness != _brightness) {
-      final (:seed, :monochrome) = seedFromPalette(palette.paletteColors);
-      _scheme = schemeFromSeed(seed, brightness, monochrome: monochrome);
-      _palette = palette;
-      _brightness = brightness;
+    final at = _known.indexWhere((known) =>
+        identical(known.palette, palette) && known.brightness == brightness);
+    if (at >= 0) {
+      final known = _known.removeAt(at);
+      _known.add(known);
+      return known.scheme;
     }
-    return _scheme!;
+    final (:seed, :monochrome) = seedFromPalette(palette.paletteColors);
+    final scheme = schemeFromSeed(seed, brightness, monochrome: monochrome);
+    _known.add((palette: palette, brightness: brightness, scheme: scheme));
+    if (_known.length > _kept) _known.removeAt(0);
+    return scheme;
   }
 
   @override
   Widget build(BuildContext context) {
+    final music = context.read<MusicProvider>();
     final palette = context
         .select<MusicProvider, PaletteGenerator?>((p) => p.paletteGenerator);
     final colors = Theme.of(context).colorScheme;
-    return M3AlbumTheme(
-      scheme: palette == null ? colors : _of(palette, colors.brightness),
+    return ValueListenableBuilder<NextSong?>(
+      valueListenable: music.nextSong,
       child: widget.child,
+      builder: (context, next, child) {
+        // Worked out ahead, so that the frame of the change does not have to.
+        if (next?.palette case final ahead?) _of(ahead, colors.brightness);
+        return M3AlbumTheme(
+          scheme: palette == null ? colors : _of(palette, colors.brightness),
+          child: child!,
+        );
+      },
     );
   }
 }

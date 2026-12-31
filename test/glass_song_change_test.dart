@@ -2,12 +2,18 @@
 // no time left without a length, and no "No lyrics found" for words nobody has
 // looked for.
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/lyrics_entry.dart';
+import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/now_playing_screen.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
+import 'package:music_streaming_app/widgets/art_hold.dart';
+import 'package:music_streaming_app/widgets/mini_player.dart';
 import 'package:provider/provider.dart';
 
 import 'handoff_stage.dart';
@@ -33,7 +39,8 @@ class _Restored extends StageProvider {
   void change() => notifyListeners();
 }
 
-Future<void> _pump(WidgetTester tester, StageProvider stage) async {
+Future<void> _pump(WidgetTester tester, StageProvider stage,
+    [Widget? home]) async {
   tester.view.physicalSize = const Size(400, 900);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -42,20 +49,71 @@ Future<void> _pump(WidgetTester tester, StageProvider stage) async {
     child: MaterialApp(
       theme: GlassTheme.build(AccentColors.peach)
           .copyWith(splashFactory: NoSplash.splashFactory),
-      home: NowPlayingScreen(track: stage.track),
+      home: home ?? NowPlayingScreen(track: stage.track),
     ),
   ));
   await tester.pump(const Duration(milliseconds: 600));
 }
 
-/// Takes the screen down, so that its timers go with it.
-Future<void> _leave(WidgetTester tester) async {
+/// Takes the screen and the provider down, so that their timers go with them.
+Future<void> _leave(WidgetTester tester, StageProvider stage) async {
   await tester.pumpWidget(const SizedBox());
+  stage.dispose();
   await tester.pump(const Duration(seconds: 10));
 }
 
 void main() {
   setUpAll(mockStagePlugins);
+
+  const pill = Scaffold(
+      body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()));
+  for (final (name, home) in [
+    ('the player', null as Widget?),
+    ('the mini player', pill),
+  ]) {
+    testWidgets('$name: a mix hands over to a cover not yet decoded, never empty',
+        (tester) async {
+      final folder = Directory.systemTemp.createTempSync('glass_handoff');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      String art(String file) => (File('${folder.path}/$file.png')
+            ..writeAsBytesSync(base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==')))
+          .path
+          .replaceAll('\\', '/');
+      final stage = StageProvider(
+        outgoing: stageTrack('a', 'One', 'Someone', art: art('one')),
+        incoming: stageTrack('b', 'Two', 'Someone else', art: art('two')),
+      );
+      addTearDown(stage.close);
+      await _pump(tester, stage, home);
+
+      Future<void> decode() async {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      for (var i = 0; i < 20; i++) {
+        await decode();
+      }
+      bool drawn() => find
+          .descendant(
+              of: find.byWidgetPredicate((w) => w is ArtHold<Track>),
+              matching: find.byType(RawImage))
+          .evaluate()
+          .any((e) => (e.widget as RawImage).image != null);
+      expect(drawn(), isTrue);
+
+      stage.handOff();
+      await tester.pump();
+      expect(drawn(), isTrue, reason: 'the frame of the handoff');
+      for (var i = 0; i < 20; i++) {
+        await decode();
+        expect(drawn(), isTrue, reason: 'frame $i');
+      }
+      await _leave(tester, stage);
+    });
+  }
 
   testWidgets('words nobody looked for are not said to be missing',
       (tester) async {
@@ -70,7 +128,7 @@ void main() {
       ..change();
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('No lyrics found'), findsWidgets);
-    await _leave(tester);
+    await _leave(tester, stage);
   });
 
   testWidgets('an unknown length shows no end time, and keeps its place',
@@ -84,6 +142,6 @@ void main() {
             matching:
                 find.byWidgetPredicate((w) => w is Visibility && !w.visible)),
         findsOneWidget);
-    await _leave(tester);
+    await _leave(tester, stage);
   });
 }

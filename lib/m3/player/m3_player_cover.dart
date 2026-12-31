@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../models/next_song.dart';
 import '../../models/track.dart';
 import '../../providers/music_provider.dart';
 import '../../utils/app_image_cache.dart';
@@ -91,6 +92,9 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
 
   late Track _shown = widget.track;
 
+  /// The song whose picture was waited for, under the one before it.
+  String? _waited;
+
   @override
   void dispose() {
     _drag.dispose();
@@ -170,6 +174,9 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
     return null;
   }
 
+  static String _identity(Track track) =>
+      track.albumArtUrl.isEmpty ? track.id : track.albumArtUrl;
+
   /// What [_image] draws [track] through, best first: the same providers as the
   /// glass player's, so one decode serves both and the flight.
   List<ImageProvider> _providers(Track track) {
@@ -233,18 +240,20 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
     final provider = widget.provider;
     final handedOver = provider.sessionHandover.value?.toId == track.id;
 
-    final art = ArtHold<Track>(
+    final hold = ArtHold<Track>(
       value: track,
-      identity: track.albumArtUrl.isEmpty ? track.id : track.albumArtUrl,
-      // After a mix's handoff the old cover is MixOutgoingArt's to show.
-      hold: !handedOver,
+      identity: _identity(track),
       providers: _providers,
       builder: (context, shown, skip) {
         _shown = shown;
+        if (shown.id != track.id) _waited = track.id;
+        // After a handoff the old cover is MixOutgoingArt's to take away: a
+        // picture already there is simply under it, one that came late crosses.
+        final late = _waited == shown.id;
         return M3Swap(
           identity: shown.id,
-          from: Offset(widget.from, 0),
-          animate: !handedOver && !widget.compact,
+          from: handedOver ? Offset.zero : Offset(widget.from, 0),
+          animate: handedOver ? late : !widget.compact,
           child: _cut(Stack(
             fit: StackFit.expand,
             children: [
@@ -263,6 +272,13 @@ class _M3PlayerCoverState extends State<M3PlayerCover>
           )),
         );
       },
+    );
+
+    final art = ArtAhead<NextSong>(
+      next: provider.nextSong,
+      identity: (next) => _identity(next.track),
+      providers: (next) => _providers(next.track),
+      child: hold,
     );
 
     final swipes = !widget.compact;

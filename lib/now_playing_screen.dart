@@ -1403,13 +1403,11 @@ child: Transform.scale(
           fit: StackFit.expand,
           children: [
             SizedBox.expand(
-              // The cover before stays until this one can be drawn. After a
-              // mix's handoff the old cover is MixOutgoingArt's to show.
+              // The cover before stays until this one can be drawn, under the
+              // one MixOutgoingArt fades away after a mix's handoff.
               child: ArtHold<Track>(
                 value: currentTrack,
                 identity: currentTrack.albumArtUrl,
-                hold: musicProvider.sessionHandover.value?.toId !=
-                    currentTrack.id,
                 providers: _artProviders,
                 builder: (context, shown, skip) => _buildAlbumArtImage(
                   shown,

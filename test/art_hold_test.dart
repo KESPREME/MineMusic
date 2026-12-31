@@ -48,12 +48,11 @@ void main() {
   List<_Picture> of(String song) => pictures.putIfAbsent(
       song, () => [_Picture('$song-large'), _Picture('$song-plain')]);
 
-  Widget cover(String song, {bool hold = true}) => Directionality(
+  Widget cover(String song) => Directionality(
         textDirection: TextDirection.ltr,
         child: ArtHold<String>(
           value: song,
           identity: song,
-          hold: hold,
           providers: of,
           builder: (_, shown, skip) => Text('$shown $skip'),
         ),
@@ -106,13 +105,6 @@ void main() {
     await tester.pump();
     expect(find.text('b 1'), findsOneWidget);
     tester.takeException();
-  });
-
-  testWidgets('where the old cover is shown another way, nothing waits',
-      (tester) async {
-    await tester.pumpWidget(cover('a'));
-    await tester.pumpWidget(cover('b', hold: false));
-    expect(find.text('b 0'), findsOneWidget);
   });
 
   test('the colours are not dropped between one song and the next', () async {

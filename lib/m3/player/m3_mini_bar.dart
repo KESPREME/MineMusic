@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/next_song.dart';
 import '../../models/track.dart';
 import '../../providers/mini_player_visibility.dart';
 import '../../providers/music_provider.dart';
@@ -46,7 +47,7 @@ class M3MiniBar extends StatelessWidget {
       Widget cover() => M3CoverPicture(
           track: track, width: AppImageCache.thumbnailMemCache);
       // Made once, so that folding does not build the picture again.
-      final art = cover();
+      final art = _ahead(music, cover());
       Widget strip({required bool copy}) => M3MiniPlayer(
             title: track.trackName,
             artist: track.artistName,
@@ -177,8 +178,10 @@ class M3NowPlayingButton extends StatelessWidget {
               scale: 1 - 0.06 * pressed,
               child: M3Badge(
                 progress: progress,
-                cover: M3CoverPicture(
-                    track: track, width: AppImageCache.thumbnailMemCache),
+                cover: _ahead(
+                    context.read<MusicProvider>(),
+                    M3CoverPicture(
+                        track: track, width: AppImageCache.thumbnailMemCache)),
               ),
             ),
           ),
@@ -187,6 +190,15 @@ class M3NowPlayingButton extends StatelessWidget {
     );
   }
 }
+
+/// [cover], with the small picture of the song that follows read in good time.
+Widget _ahead(MusicProvider music, Widget cover) => ArtAhead<NextSong>(
+      next: music.nextSong,
+      identity: (next) => M3CoverPicture._identity(next.track),
+      providers: (next) => M3CoverPicture._providers(
+          next.track, AppImageCache.thumbnailMemCache),
+      child: cover,
+    );
 
 /// The cover of [track] filling the space it is given. The last picture stays
 /// until the next one can be shown.
@@ -198,19 +210,24 @@ class M3CoverPicture extends StatelessWidget {
   /// How wide the picture is decoded; part of its key in the image cache.
   final int width;
 
+  static String _identity(Track track) => '${track.id}|${track.albumArtUrl}';
+
+  /// What [build] draws [track] through.
+  static List<ImageProvider> _providers(Track track, int width) {
+    final url = track.albumArtUrl;
+    if (url.isEmpty) return const [];
+    if (!url.contains('://')) {
+      return [ResizeImage.resizeIfNeeded(width, null, FileImage(File(url)))];
+    }
+    return [FallbackNetworkImage.providerFor(url, memCacheWidth: width)];
+  }
+
   @override
   Widget build(BuildContext context) {
     return ArtHold<Track>(
       value: track,
-      identity: '${track.id}|${track.albumArtUrl}',
-      providers: (t) {
-        final url = t.albumArtUrl;
-        if (url.isEmpty) return const [];
-        if (!url.contains('://')) {
-          return [ResizeImage.resizeIfNeeded(width, null, FileImage(File(url)))];
-        }
-        return [FallbackNetworkImage.providerFor(url, memCacheWidth: width)];
-      },
+      identity: _identity(track),
+      providers: (t) => _providers(t, width),
       builder: (context, shown, skip) {
         final url = shown.albumArtUrl;
         final empty = _NoCover();

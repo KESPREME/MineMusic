@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../design/tokens/motion.dart';
@@ -17,7 +18,6 @@ class ArtHold<T> extends StatefulWidget {
     required this.identity,
     required this.providers,
     required this.builder,
-    this.hold = true,
   });
 
   /// What the cover belongs to.
@@ -33,9 +33,6 @@ class ArtHold<T> extends StatefulWidget {
   /// Draws [shown]. [skip] is how many of its providers failed on the way.
   final Widget Function(BuildContext context, T shown, int skip) builder;
 
-  /// False where the change has its own picture of the old cover (a mix).
-  final bool hold;
-
   @override
   State<ArtHold<T>> createState() => _ArtHoldState<T>();
 }
@@ -46,8 +43,7 @@ class _ArtHoldState<T> extends State<ArtHold<T>> {
   int _skip = 0;
 
   String? _awaited;
-  ImageStream? _stream;
-  ImageStreamListener? _listener;
+  _ArtRead? _reading;
   Timer? _patience;
 
   /// Inside [didUpdateWidget], where a picture already in memory answers: the
@@ -64,9 +60,8 @@ class _ArtHoldState<T> extends State<ArtHold<T>> {
   @override
   void didUpdateWidget(ArtHold<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.hold || widget.identity == _shownId) {
-      // The same picture, or nothing to wait for.
-      if (widget.identity != _shownId) _skip = 0;
+    if (widget.identity == _shownId) {
+      // The same picture: nothing to wait for.
       _stop();
       _shown = widget.value;
       _shownId = widget.identity;
@@ -74,30 +69,15 @@ class _ArtHoldState<T> extends State<ArtHold<T>> {
       _stop();
       _awaited = widget.identity;
       _updating = true;
-      _read(widget.providers(widget.value), 0);
+      // Kept before it starts: one in memory answers, and is let go of, at once.
+      final reading = _reading = _ArtRead(createLocalImageConfiguration(context),
+          widget.identity, widget.providers(widget.value), _arrive);
+      reading.start();
       _updating = false;
       if (_awaited != null) {
         _patience = Timer(Motion.artPatience, () => _arrive(0));
       }
     }
-  }
-
-  void _read(List<ImageProvider> providers, int at) {
-    if (at >= providers.length) return _arrive(0);
-    final stream = providers[at].resolve(createLocalImageConfiguration(context));
-    final listener = ImageStreamListener(
-      (info, _) {
-        info.dispose();
-        _arrive(at);
-      },
-      onError: (_, __) {
-        _detach();
-        _read(providers, at + 1);
-      },
-    );
-    _stream = stream;
-    _listener = listener;
-    stream.addListener(listener);
   }
 
   void _arrive(int skip) {
@@ -117,15 +97,9 @@ class _ArtHoldState<T> extends State<ArtHold<T>> {
     }
   }
 
-  void _detach() {
-    final listener = _listener;
-    if (listener != null) _stream?.removeListener(listener);
-    _stream = null;
-    _listener = null;
-  }
-
   void _stop() {
-    _detach();
+    _reading?.drop();
+    _reading = null;
     _patience?.cancel();
     _patience = null;
     _awaited = null;
@@ -140,4 +114,139 @@ class _ArtHoldState<T> extends State<ArtHold<T>> {
   @override
   Widget build(BuildContext context) =>
       widget.builder(context, _shown, _skip);
+}
+
+/// Has the picture of what comes next read before it is wanted, through the
+/// providers it will be drawn with, so that the change to it has nothing to
+/// wait for. It draws [child] and nothing of its own, and holds one picture.
+class ArtAhead<T> extends StatefulWidget {
+  const ArtAhead({
+    super.key,
+    required this.next,
+    required this.identity,
+    required this.providers,
+    required this.child,
+  });
+
+  /// What comes next, while that is known.
+  final ValueListenable<T?> next;
+
+  /// As [ArtHold.identity] and [ArtHold.providers], of what comes next.
+  final String Function(T next) identity;
+  final List<ImageProvider> Function(T next) providers;
+
+  final Widget child;
+
+  @override
+  State<ArtAhead<T>> createState() => _ArtAheadState<T>();
+}
+
+class _ArtAheadState<T> extends State<ArtAhead<T>> {
+  String? _identity;
+  _ArtRead? _reading;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.next.addListener(_read);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(ArtAhead<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.next, widget.next)) {
+      oldWidget.next.removeListener(_read);
+      widget.next.addListener(_read);
+    }
+    // A picture not to be had before may be now.
+    _read();
+  }
+
+  void _read() {
+    final next = widget.next.value;
+    // Nothing named: what was read is still the last word.
+    if (next == null) return;
+    final identity = widget.identity(next);
+    if (identity == _identity) return;
+    final providers = widget.providers(next);
+    if (providers.isEmpty) return;
+    _identity = identity;
+    _reading?.drop();
+    _reading = _ArtRead(
+        createLocalImageConfiguration(context), identity, providers, (_) {})
+      ..start();
+  }
+
+  @override
+  void dispose() {
+    widget.next.removeListener(_read);
+    _reading?.drop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// One reading of a picture, through [_providers], best first.
+class _ArtRead {
+  _ArtRead(this._configuration, this._identity, this._providers, this._onRead);
+
+  final ImageConfiguration _configuration;
+  final String _identity;
+  final List<ImageProvider> _providers;
+
+  /// How many providers failed on the way; 0 too when all of them did.
+  final void Function(int skip) _onRead;
+
+  /// Where the answer was found for a picture whose first links fail, so that
+  /// the next reading of it does not wait for them to fail again.
+  static final Map<String, int> _answered = {};
+  static const int _remembered = 50;
+
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  void start() {
+    final known = _answered[_identity] ?? 0;
+    _read(known < _providers.length ? known : 0);
+  }
+
+  void _read(int at) {
+    if (at >= _providers.length) return _onRead(0);
+    final stream = _providers[at].resolve(_configuration);
+    final listener = ImageStreamListener(
+      (info, _) {
+        info.dispose();
+        if (at > 0) {
+          _answered[_identity] = at;
+          if (_answered.length > _remembered) {
+            _answered.remove(_answered.keys.first);
+          }
+        }
+        _onRead(at);
+      },
+      onError: (_, __) {
+        drop();
+        _read(at + 1);
+      },
+    );
+    _stream = stream;
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  /// Lets go of the picture and of anything still to come.
+  void drop() {
+    final listener = _listener;
+    if (listener != null) _stream?.removeListener(listener);
+    _stream = null;
+    _listener = null;
+  }
 }
