@@ -58,16 +58,21 @@ fi
 url_tag="${TAG//+/%2B}"
 base="https://github.com/$GITHUB_REPOSITORY/releases/download/$url_tag"
 for try in 1 2 3 4 5 6 7 8 9 10; do
-  latest="$TAG"
-  if [ "$PRERELEASE" != "true" ]; then
+  if [ "$PRERELEASE" = "true" ]; then
+    latest="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" \
+      --jq 'map(select(.draft | not))[0].tag_name' || true)"
+  else
     latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)"
   fi
-  build="$(curl -fsSL "$base/update.json" | jq -r .build || true)"
+  # What phones download, not the copy on this machine.
+  curl -fsSL "$base/update.json" > public.json || echo '{}' > public.json
+  build="$(jq -r .build public.json || true)"
   bad=0
   while read -r url size; do
     got="$(curl -fsSIL "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n}' || true)"
     [ "$got" = "$size" ] || bad=1
-  done < <(jq -r '.assets[] | "\(.url) \(.size)"' "$dir/update.json")
+  done < <(jq -r '.assets[]? | "\(.url) \(.size)"' public.json)
+  cmp -s public.json "$dir/update.json" || bad=1
   if [ "$latest" = "$TAG" ] && [ "$build" = "$BUILD" ] && [ "$bad" = 0 ]; then
     echo "the app will find $TAG"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -77,7 +82,7 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
     exit 0
   fi
   echo "not visible yet (latest=$latest build=$build bad=$bad), try $try"
-  sleep 6
+  sleep "${PUBLISH_WAIT:-6}"
 done
 echo "::error::the release was published but phones cannot see it"
 exit 1

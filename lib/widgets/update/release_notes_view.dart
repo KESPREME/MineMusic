@@ -333,7 +333,7 @@ List<InlineSpan> inlineSpans(
   List<TapGestureRecognizer> taps,
 ) {
   // A pathological line is shown as it is rather than scanned.
-  if (text.length > 2000) return [TextSpan(text: text)];
+  if (text.length > 2000) return [TextSpan(text: stripStrayStars(text))];
   final source = text.replaceFirst(_headingMarks, '');
   final spans = <InlineSpan>[];
   void plain(String s) {
@@ -353,7 +353,7 @@ List<InlineSpan> inlineSpans(
         text: m[1],
         style: TextStyle(
           fontFamily: 'monospace',
-          backgroundColor: Colors.white.withValues(alpha: 0.1),
+          backgroundColor: accent.withValues(alpha: 0.14),
         ),
       ));
     } else if (m[2] != null) {

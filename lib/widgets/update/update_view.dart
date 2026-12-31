@@ -453,7 +453,7 @@ typedef FoldedSection = ({
 }
 
 /// What is revealed by [t], from the top down. Nothing is built while it is
-/// shut.
+/// shut, and the text is laid out once: only the clip's height follows [t].
 class RevealBelow extends StatelessWidget {
   const RevealBelow({super.key, required this.t, required this.child});
 

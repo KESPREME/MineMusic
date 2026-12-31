@@ -36,6 +36,9 @@ final class M3Morph {
     _write(_from, _to, _progress(t), reuse, dst, rotation);
   }
 
+  /// The shape as it stands at [t], for a morph interrupted on its way.
+  M3Polygon at(double t) => _at(t);
+
   // Used only when a border tween is interrupted by an unrelated pair.
   M3Polygon _at(double t) {
     t = _progress(t);

@@ -126,6 +126,9 @@ class M3UpdateHeroState extends State<M3UpdateHero>
   late final M3Spring _swap = M3Spring(vsync: this, value: 1);
 
   late UpdateLook _from = widget.look;
+
+  /// The colours the current tint left from, when it was cut short.
+  _Dress? _fromDress;
   double _sweepFrom = 0;
   M3Morph? _shape;
   late M3Motion _motion;
@@ -167,8 +170,21 @@ class M3UpdateHeroState extends State<M3UpdateHero>
     if (look == oldWidget.look) return;
 
     _sweepFrom = _sweep(oldWidget.look);
+    // Whatever is still on its way carries on from where it stands.
+    final scheme = Theme.of(context).colorScheme;
+    final left = _fromDress ?? _dressOf(_from, scheme);
+    final bound = _dressOf(oldWidget.look, scheme);
+    final t = _tint.value.clamp(0.0, 1.0);
+    _fromDress = (
+      fill: Color.lerp(left.fill, bound.fill, t)!,
+      ink: Color.lerp(left.ink, bound.ink, t)!,
+      ring: Color.lerp(left.ring, bound.ring, t)!,
+    );
+    final from = _morph.isAnimating && _shape != null
+        ? _shape!.at(_morph.value)
+        : _shapeOf(oldWidget.look);
     _from = oldWidget.look;
-    final from = _shapeOf(oldWidget.look), to = _shapeOf(look);
+    final to = _shapeOf(look);
     _shape = identical(from, to) ? null : M3Morph(from, to);
 
     final wave = look == UpdateLook.downloading && !_motion.reduced ? 1.0 : 0.0;
@@ -192,11 +208,9 @@ class M3UpdateHeroState extends State<M3UpdateHero>
       ..jumpTo(0)
       ..animateTo(1, _motion.spatialFast);
     _amp.animateTo(wave, _motion.effectsSlow);
-    // A small pop as it becomes ready.
+    // A small pop as it becomes ready: a push, so nothing jumps.
     if (look == UpdateLook.ready) {
-      _pop
-        ..jumpTo(0.86)
-        ..animateTo(1, _motion.spatialFast);
+      _pop.animateTo(1, _motion.spatialFast, velocity: -5);
     }
   }
 
@@ -234,7 +248,7 @@ class M3UpdateHeroState extends State<M3UpdateHero>
           child: CustomPaint(
             painter: _Painter(
               this,
-              from: _dressOf(_from, scheme),
+              from: _fromDress ?? _dressOf(_from, scheme),
               to: dress,
               track: scheme.secondaryContainer,
             ),
