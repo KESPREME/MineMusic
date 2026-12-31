@@ -62,6 +62,13 @@ class DetailPalette extends ChangeNotifier {
     });
   }
 
+  /// [color] for the page, if no picture has given it colours.
+  void seed(Color color) {
+    if (identical(_value, neutral)) {
+      _set(ArtworkPaletteResolver.fromColors(color));
+    }
+  }
+
   void _set(ArtworkPalette palette) {
     if (palette == _value) return;
     _value = palette;

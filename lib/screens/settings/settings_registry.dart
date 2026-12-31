@@ -350,6 +350,13 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     keywords: ['Animated Cover Art', 'bleed artwork', 'full bleed'],
     builder: () => const FullBleedItem(),
   ),
+  SettingItem(
+    'artwork.artistPhotos',
+    page: SettingsPageId.artwork,
+    title: 'Artist photos from Apple Music',
+    keywords: ['artist picture', 'name logo', 'Apple'],
+    builder: () => const ArtistPhotosItem(),
+  ),
 
   // ── Lock screen ───────────────────────────────────────────────────────
   SettingItem(

@@ -37,3 +37,18 @@ class FullBleedItem extends StatelessWidget {
     );
   }
 }
+
+class ArtistPhotosItem extends StatelessWidget {
+  const ArtistPhotosItem({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSwitchRow(
+      title: 'Artist photos from Apple Music',
+      subtitle: "Looks up the artist's name on Apple's public pages",
+      value: context
+          .select<MusicProvider, bool>((p) => p.artistPhotosFromApple),
+      onChanged: context.read<MusicProvider>().setArtistPhotosFromApple,
+    );
+  }
+}

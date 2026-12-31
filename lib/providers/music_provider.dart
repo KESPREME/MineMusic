@@ -2871,6 +2871,7 @@ for (final track in releases)
       _animatedCanvasEnabled = p.getBool('animated_canvas') ?? false;
       _canvasOverCellular = p.getBool('canvas_over_cellular') ?? false;
       _fullBleedArtwork = p.getBool('full_bleed_artwork') ?? true;
+      _artistPhotosFromApple = p.getBool('apple_artist_photos') ?? true;
       _syncedLyricsEnabled = p.getBool('synced_lyrics') ?? true;
       // The same constant the service defaults to, so the value is identical
       // before and after this line - a field that started `true` while the pref
@@ -5418,6 +5419,16 @@ for (final track in releases)
     notifyListeners();
     final p = await SharedPreferences.getInstance();
     await p.setBool('full_bleed_artwork', value);
+  }
+
+  /// Whether an artist page may look the artist up on Apple's public pages.
+  bool _artistPhotosFromApple = true;
+  bool get artistPhotosFromApple => _artistPhotosFromApple;
+  Future<void> setArtistPhotosFromApple(bool value) async {
+    _artistPhotosFromApple = value;
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('apple_artist_photos', value);
   }
 
   bool _syncedLyricsEnabled = true;

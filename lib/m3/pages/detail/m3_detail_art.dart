@@ -87,10 +87,26 @@ class M3Mosaic extends StatelessWidget {
 /// Colours [child] by the cover at [url]. Until it has been read the app's
 /// colours stay, then they cross over once.
 class M3CoverScope extends StatefulWidget {
-  const M3CoverScope({super.key, required this.url, required this.child});
+  const M3CoverScope(
+      {super.key, required this.url, this.hint, required this.child});
 
   final String url;
+
+  /// The picture's colour as its source tells it, for while the picture
+  /// itself has not been read.
+  final Color? hint;
   final Widget child;
+
+  /// Reads the colours of [url], drawn by [image], ahead of the scope that
+  /// will show it, so that picture and colours change together.
+  static Future<void> prepare(String url, ImageProvider image) async {
+    if (_M3CoverScopeState._seeds.containsKey(url)) return;
+    try {
+      await _M3CoverScopeState._readSeed(url, ResizeImage(image, width: 100));
+    } catch (_) {
+      // The scope reads it itself, or keeps the colours it has.
+    }
+  }
 
   @override
   State<M3CoverScope> createState() => _M3CoverScopeState();
@@ -127,21 +143,27 @@ class _M3CoverScopeState extends State<M3CoverScope> {
     final image = m3CardImage(url, width: 100);
     if (image == null) return;
     try {
-      final palette = await PaletteGenerator.fromImageProvider(image,
-          maximumColorCount: 15);
-      final seed = seedFromPalette(palette.paletteColors);
-      if (_seeds.length >= _kept) _seeds.remove(_seeds.keys.first);
-      _seeds[url] = seed;
+      final seed = await _readSeed(url, image);
       if (mounted && widget.url == url) setState(() => _seed = seed);
     } catch (_) {
       // No colours of its own: the app's stay.
     }
   }
 
+  static Future<_Seed> _readSeed(String url, ImageProvider image) async {
+    final palette = await PaletteGenerator.fromImageProvider(image,
+        maximumColorCount: 15);
+    final seed = seedFromPalette(palette.paletteColors);
+    if (_seeds.length >= _kept) _seeds.remove(_seeds.keys.first);
+    return _seeds[url] = seed;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final seed = _seed;
+    final hint = widget.hint;
+    final seed = _seed ??
+        (hint == null ? null : (seed: hint, monochrome: false));
     if (seed == null) return M3AlbumTheme(scheme: colors, child: widget.child);
     if (_schemed != (seed, colors.brightness)) {
       _schemed = (seed, colors.brightness);

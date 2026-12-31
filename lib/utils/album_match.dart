@@ -47,7 +47,7 @@ const Set<String> _editionWords = {
 };
 
 /// The title without "(Deluxe Edition)", "[2011 Remaster]", " - Single".
-String _release(String title) {
+String releaseTitle(String title) {
   var t = title.trim();
   while (true) {
     final part = _editionPart.firstMatch(t);
@@ -64,7 +64,7 @@ String _release(String title) {
 /// edition of it. "The Slow Rush B-Sides & Remixes" is not "The Slow Rush": it
 /// has a cover of its own.
 bool isSameRelease(String title, String artist, String wanted, String wantedArtist) {
-  final a = _release(title);
-  if (a.isEmpty || a != _release(wanted)) return false;
+  final a = releaseTitle(title);
+  if (a.isEmpty || a != releaseTitle(wanted)) return false;
   return _plain(wantedArtist).isEmpty || _sameArtist(artist, wantedArtist);
 }

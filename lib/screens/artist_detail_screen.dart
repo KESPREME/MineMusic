@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import '../theme/app_font.dart';
@@ -6,12 +8,14 @@ import 'package:share_plus/share_plus.dart';
 
 import '../models/bitchord_page_models.dart';
 import '../models/track.dart';
+import '../presentation/detail/artist_art_view.dart';
 import '../presentation/detail/artist_page.dart';
 import '../presentation/detail/detail_hero_photo.dart';
 import '../presentation/detail/detail_load_error.dart';
 import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
 import '../presentation/detail/detail_palette.dart';
+import '../presentation/detail/fitted_name.dart';
 import '../presentation/detail/pending_play.dart';
 import '../providers/music_provider.dart';
 import '../design/tokens/motion.dart';
@@ -70,6 +74,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
 
   /// The YouTube channel behind the page, for Share.
   String? _channelId;
+
+  /// Apple's photo and name logo, once they are ready to draw.
+  ArtistHeaderArt? _art;
+  int _artAsk = 0;
 
   /// Top songs shown: BitChord's page lists 20 at most.
   static const int _topSongsCap = 20;
@@ -199,7 +207,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
       _failure = page.failure;
       _isLoading = false;
     });
-    _palette.show(_resolvedArtistImage);
+    // Apple's colours are on screen already: YouTube's picture is under them.
+    if (_art?.photoUrl == null) _palette.show(_resolvedArtistImage);
+    _loadArt(page);
     if (handOver) {
       // The clock starts once the rows have been laid out: building them can be
       // a slow frame, and that must not eat their arrival.
@@ -210,6 +220,35 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null && _topSongs.isNotEmpty) _play(asked);
   }
+
+  /// Asked for once the page is up, which never waits for it.
+  Future<void> _loadArt(ArtistPage page) async {
+    final ask = ++_artAsk;
+    final media = MediaQuery.of(context);
+    final pixels = (math.max(media.size.width, _heroHeight(media)) *
+            media.devicePixelRatio)
+        .round();
+    final art = await loadArtistHeaderArt(
+      context.read<MusicProvider>(),
+      page,
+      _resolvedArtistName,
+      photoPixels: pixels,
+      darkPage: true,
+    );
+    if (art == null || !mounted || ask != _artAsk) return;
+    // The colours first, so that picture and colours change together.
+    final url = art.photoUrl;
+    if (url != null) await ArtworkPaletteResolver.resolve(url);
+    await _entrance.done;
+    if (!mounted || ask != _artAsk) return;
+    setState(() => _art = art);
+    _palette.show(url);
+    if (art.background case final color?) _palette.seed(color);
+  }
+
+  static double _heroHeight(MediaQueryData media) =>
+      (media.size.width / _kArtistPhotoRatio)
+          .clamp(media.padding.top + 56 + 290, 620.0);
 
   /// Play and Shuffle: at once when the songs are here, else when they land.
   void _play(DetailPlay play) {
@@ -227,7 +266,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
   void _fail(Object error) => _apply(const ArtistPage(failure: ArtistFailure.failed));
 
   void _retry() {
+    _artAsk++;
     setState(() {
+      _art = null;
       _failure = null;
       _isLoading = true;
     });
@@ -343,17 +384,111 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
   Widget _skeleton() =>
       BitchordTracklistSkeleton(key: _skeletonKey, itemCount: 8, hasLeadingThumb: true);
 
-  Widget _photo(Size box) => DetailHeroPhoto(
-        box: box,
-        crop: true,
-        tapped: widget.artistImage,
-        url: _resolvedArtistImage,
-        // The upgraded link, then the one the source gave, then - only if the
-        // page has nothing else - the song's cover, then the plain colour.
-        fallbackUrl: widget.fallbackImage,
-        // Faces sit in the upper third of a portrait: crop the foot, not the head.
-        alignment: const Alignment(0, -0.6),
-      );
+  // Faces sit in the upper third of a portrait: crop the foot, not the head.
+  static const Alignment _crop = Alignment(0, -0.6);
+
+  Widget _photo(Size box) {
+    final apple = _art?.photo;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        DetailHeroPhoto(
+          box: box,
+          crop: true,
+          tapped: widget.artistImage,
+          url: _resolvedArtistImage,
+          // The upgraded link, then the one the source gave, then - only if the
+          // page has nothing else - the song's cover, then the plain colour.
+          fallbackUrl: widget.fallbackImage,
+          alignment: _crop,
+        ),
+        // Apple's, coming in over it.
+        if (apple != null)
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: Motion.resolve(context, Motion.emphasized),
+            builder: (context, t, _) => Image(
+              key: const ValueKey('artist_art_photo'),
+              image: apple,
+              fit: BoxFit.cover,
+              alignment: _crop,
+              opacity: AlwaysStoppedAnimation(t),
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+            ),
+          ),
+      ],
+    );
+  }
+
+  static const double _logoHeight = 96;
+
+  /// The artist's own logo where there is one, else large lettering.
+  Widget _nameBlock() {
+    final logo = _art?.logo;
+    final aspect = _art?.logoAspect ?? 1;
+    return Semantics(
+      container: true,
+      header: true,
+      label: _resolvedArtistName,
+      child: ExcludeSemantics(
+        child: LayoutBuilder(builder: (context, box) {
+          final styles = [
+            for (final size in const [48.0, 44.0, 38.0, 32.0])
+              AppFont.style(
+                color: Colors.white,
+                fontSize: size,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -1.0,
+                height: 1.05,
+                shadows: const [
+                  Shadow(color: Color(0x66000000), blurRadius: 16)
+                ],
+              ),
+          ];
+          // One line while one will do at today's size or more: a second
+          // line climbs up the face. Two after that.
+          final name = _resolvedArtistName;
+          final style = fittedNameStyle(
+                  context, name, box.maxWidth, styles.sublist(0, 3),
+                  lines: 1) ??
+              fittedNameStyle(
+                  context, name, box.maxWidth, styles.sublist(2)) ??
+              styles.last;
+          final lettering = BakedShadowText(
+            _resolvedArtistName,
+            key: const ValueKey('artist_name'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+          if (logo == null) return lettering;
+          final height = math.min(_logoHeight, box.maxWidth / aspect);
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: Motion.resolve(context, Motion.emphasized),
+            builder: (context, t, _) => Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                if (t < 1) Opacity(opacity: 1 - t, child: lettering),
+                Image(
+                  key: const ValueKey('artist_logo'),
+                  image: logo,
+                  width: height * aspect,
+                  height: height,
+                  fit: BoxFit.contain,
+                  opacity: AlwaysStoppedAnimation(t),
+                  gaplessPlayback: true,
+                  excludeFromSemantics: true,
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+  }
 
   /// "239M monthly listeners" from YouTube's "239M monthly audience".
   String? get _listenersCaption {
@@ -375,24 +510,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Semantics(
-              header: true,
-              child: BakedShadowText(
-                _resolvedArtistName,
-                key: const ValueKey('artist_name'),
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: AppFont.style(
-                  color: Colors.white,
-                  fontSize: 38,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1.0,
-                  height: 1.05,
-                  shadows: const [Shadow(color: Color(0x66000000), blurRadius: 16)],
-                ),
-              ),
-            ),
+            child: _nameBlock(),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
@@ -517,7 +635,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     // FULL BLEED, ONE SURFACE: the portrait is the page's header and dissolves
     // into the page colour (ImmersiveHeader). Tall enough that name, caption
     // and the action row always sit over the fade.
-    final heroH = (media.size.width / _kArtistPhotoRatio).clamp(media.padding.top + 56 + 290, 620.0);
+    final heroH = _heroHeight(media);
     final dl = releaseDownloadStateFor(musicProvider, _shownSongs);
 
     return Scaffold(
@@ -547,6 +665,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                   palette: _colours,
                   scrollController: _scrollController,
                   photo: _photo(Size(media.size.width, heroH)),
+                  // A logo gets as much more shade as its picture asks for.
+                  titleScrim: _art?.logo == null
+                      ? 0.2
+                      : math.max(0.2, _art!.logoShade * .7),
                   child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
                 ),
               ),

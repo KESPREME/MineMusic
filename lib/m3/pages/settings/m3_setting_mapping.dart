@@ -175,6 +175,12 @@ final Map<String, Widget Function()> kM3SettingRows = {
         (p) => p.animatedCanvasEnabled,
         (p, v) => p.setAnimatedCanvasEnabled(v),
       ),
+  'artwork.artistPhotos': () => _switch(
+        'Artist photos from Apple Music',
+        "Looks up the artist's name on Apple's public pages",
+        (p) => p.artistPhotosFromApple,
+        (p, v) => p.setArtistPhotosFromApple(v),
+      ),
   'lock.player': () => const _LockScreen(paused: false),
   'lock.paused': () => const _LockScreen(paused: true),
   'quick.downloads': () => const _Downloads(),

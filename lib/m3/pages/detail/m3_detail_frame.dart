@@ -39,6 +39,7 @@ class M3DetailFrame extends StatefulWidget {
     required this.title,
     required this.cover,
     this.wideCover = false,
+    this.coverFoot,
     this.byline,
     this.onByline,
     this.facts,
@@ -58,6 +59,10 @@ class M3DetailFrame extends StatefulWidget {
 
   /// A portrait from edge to edge, instead of a square.
   final bool wideCover;
+
+  /// Stands on the foot of a wide cover, and says the title itself: no line
+  /// of it follows below.
+  final Widget? coverFoot;
   final String? byline;
   final VoidCallback? onByline;
   final String? facts;
@@ -157,8 +162,10 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
             ),
           );
         }
+        final foot = widget.wideCover ? widget.coverFoot : null;
         // The title has gone under the bar.
-        _threshold = coverEnd - top - kM3DetailBar + 48;
+        _threshold =
+            coverEnd - top - kM3DetailBar + (foot == null ? 48 : -40);
 
         return Stack(
           children: [
@@ -167,7 +174,26 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               keyboardDismissBehavior:
                   ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
-                SliverToBoxAdapter(child: ExcludeSemantics(child: cover)),
+                SliverToBoxAdapter(
+                  child: foot == null
+                      ? ExcludeSemantics(child: cover)
+                      : Stack(
+                          children: [
+                            ExcludeSemantics(child: cover),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: ClipRRect(
+                                borderRadius: const BorderRadius.vertical(
+                                    bottom: Radius.circular(
+                                        M3Corners.extraLarge)),
+                                child: foot,
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(
@@ -175,18 +201,19 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            widget.title,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: (widget.wideCover
-                                    ? type.emphasized.headlineLarge!
-                                    : type.emphasized.headlineMedium!)
-                                .copyWith(color: scheme.onSurface),
+                        if (foot == null)
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              widget.title,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: (widget.wideCover
+                                      ? type.emphasized.headlineLarge!
+                                      : type.emphasized.headlineMedium!)
+                                  .copyWith(color: scheme.onSurface),
+                            ),
                           ),
-                        ),
                         if (widget.byline case final line?)
                           _Byline(line, onTap: widget.onByline),
                         if (widget.facts case final line?)

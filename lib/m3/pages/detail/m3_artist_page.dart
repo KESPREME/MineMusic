@@ -1,18 +1,24 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../models/bitchord_page_models.dart';
 import '../../../models/track.dart';
+import '../../../presentation/detail/artist_art_view.dart';
 import '../../../presentation/detail/artist_page.dart';
 import '../../../presentation/detail/detail_page_loader.dart';
+import '../../../presentation/detail/fitted_name.dart';
 import '../../../presentation/detail/pending_play.dart';
 import '../../../providers/music_provider.dart';
+import '../../../providers/theme_provider.dart';
 import '../../../services/auth_service.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_press.dart';
 import '../../components/m3_snack.dart';
+import '../../motion/m3_spring_builder.dart';
 import '../../sheets/m3_song_sheets.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
@@ -57,6 +63,10 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   bool _loading = true;
   ArtistPage _page = const ArtistPage();
   bool _allSongs = false;
+
+  /// Apple's photo and name logo, once they are ready to draw.
+  ArtistHeaderArt? _art;
+  int _artAsk = 0;
 
   final RouteEntrance _entrance = RouteEntrance();
   late final DetailPageLoader<ArtistPage> _loader =
@@ -117,12 +127,38 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
       _page = page;
       _loading = false;
     });
+    _loadArt(page);
     final asked = _pending.take(context.read<MusicProvider>());
     if (asked != null && _songs.isNotEmpty) _play(asked);
   }
 
+  /// Asked for once the page is up, which never waits for it.
+  Future<void> _loadArt(ArtistPage page) async {
+    final ask = ++_artAsk;
+    final media = MediaQuery.of(context);
+    final pixels = (math.max(media.size.width, media.size.height * .55) *
+            media.devicePixelRatio)
+        .round();
+    final art = await loadArtistHeaderArt(
+      context.read<MusicProvider>(),
+      page,
+      page.name ?? widget.artistName,
+      photoPixels: pixels,
+      darkPage: false,
+    );
+    if (art == null || !mounted || ask != _artAsk) return;
+    if (art.photoUrl case final url?) {
+      await M3CoverScope.prepare(url, art.photo!);
+    }
+    await _entrance.done;
+    if (!mounted || ask != _artAsk) return;
+    setState(() => _art = art);
+  }
+
   void _retry() {
+    _artAsk++;
     setState(() {
+      _art = null;
       _page = const ArtistPage();
       _loading = true;
     });
@@ -206,8 +242,21 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      M3CoverScope(url: _photo, child: Builder(builder: _body));
+  Widget build(BuildContext context) {
+    // With dynamic colour off the app's colours are wanted, as today.
+    bool dynamicColour;
+    try {
+      dynamicColour = context
+          .select<ThemeProvider, bool>((t) => t.isDynamicColorEnabled);
+    } on ProviderNotFoundException {
+      dynamicColour = true;
+    }
+    return M3CoverScope(
+      url: _art?.photoUrl ?? _photo,
+      hint: dynamicColour ? _art?.background : null,
+      child: Builder(builder: _body),
+    );
+  }
 
   Widget _body(BuildContext context) {
     final music = context.read<MusicProvider>();
@@ -233,7 +282,18 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
     return M3DetailFrame(
       title: _name,
       wideCover: true,
-      cover: M3CoverImage(_photo, large: true, icon: Icons.person_rounded),
+      cover: Stack(
+        fit: StackFit.expand,
+        children: [
+          M3CoverImage(_photo, large: true, icon: Icons.person_rounded),
+          _ApplePhoto(_art?.photo),
+        ],
+      ),
+      coverFoot: _ArtistName(
+        _name,
+        art: _art,
+        onPhoto: _photo.isNotEmpty || _art?.photo != null,
+      ),
       facts: facts.isEmpty ? null : facts,
       playing: now.playing,
       onPlay: _songs.isEmpty ? null : play,
@@ -358,6 +418,137 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
         SliverToBoxAdapter(
             child: M3About(title: 'About the artist', text: about)),
     ];
+  }
+}
+
+/// Apple's photo, coming in over the one that was there.
+class _ApplePhoto extends StatelessWidget {
+  const _ApplePhoto(this.photo);
+
+  final ImageProvider? photo;
+
+  @override
+  Widget build(BuildContext context) => M3SpringBuilder(
+        target: photo == null ? 0 : 1,
+        spring: (m) => m.effectsDefault,
+        builder: (context, t, _) => photo == null || t <= 0
+            ? const SizedBox.shrink()
+            : Image(
+                key: const ValueKey('artist_art_photo'),
+                image: photo!,
+                fit: BoxFit.cover,
+                opacity: AlwaysStoppedAnimation(t.clamp(0.0, 1.0)),
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+              ),
+      );
+}
+
+/// The name on the foot of the photo: the artist's own logo where there is
+/// one, else large lettering.
+class _ArtistName extends StatelessWidget {
+  const _ArtistName(this.name, {required this.art, required this.onPhoto});
+
+  final String name;
+  final ArtistHeaderArt? art;
+
+  /// There is a picture to stand on, and to be kept readable against.
+  final bool onPhoto;
+
+  static const double _logoHeight = 96;
+  static const double _shade = .65;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final type = M3Type.of(context).emphasized;
+    // Light ink over a shaded picture, in either brightness.
+    final ink = !onPhoto || scheme.brightness == Brightness.dark
+        ? scheme.onSurface
+        : scheme.onInverseSurface;
+    final logo = art?.logo;
+    final shade = logo != null ? art!.logoShade : (onPhoto ? _shade : 0.0);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.scrim.withValues(alpha: 0),
+            scheme.scrim.withValues(alpha: shade * .7),
+            scheme.scrim.withValues(alpha: shade),
+          ],
+          stops: const [0, .45, 1],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(kM3PageSide, 48, kM3PageSide, 16),
+        child: Semantics(
+          container: true,
+          header: true,
+          label: name,
+          child: ExcludeSemantics(
+            child: LayoutBuilder(builder: (context, box) {
+              // A short screen has a short cover: the largest sizes would
+              // climb to the back button.
+              final tall = MediaQuery.sizeOf(context).height >= 600;
+              final styles = [
+                for (final s in [
+                  if (tall) type.displayLarge!,
+                  if (tall) type.displayMedium!,
+                  type.displaySmall!,
+                  type.headlineLarge!,
+                ])
+                  s.copyWith(color: ink),
+              ];
+              final style =
+                  fittedNameStyle(context, name, box.maxWidth, styles) ??
+                      styles.last;
+              final aspect = art?.logoAspect ?? 1;
+              final height = math.min(_logoHeight, box.maxWidth / aspect);
+              return M3SpringBuilder(
+                target: logo == null ? 0 : 1,
+                spring: (m) => m.effectsDefault,
+                builder: (context, t, _) {
+                  final shown = t.clamp(0.0, 1.0);
+                  return SizedBox(
+                    width: box.maxWidth,
+                    child: Stack(
+                      alignment: AlignmentDirectional.bottomStart,
+                      children: [
+                        if (logo == null || shown < 1)
+                          Opacity(
+                            opacity: 1 - shown,
+                            child: Text(
+                              name,
+                              key: const ValueKey('artist_name'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: style,
+                            ),
+                          ),
+                        if (logo != null)
+                          Image(
+                            key: const ValueKey('artist_logo'),
+                            image: logo,
+                            width: height * aspect,
+                            height: height,
+                            fit: BoxFit.contain,
+                            opacity: AlwaysStoppedAnimation(shown),
+                            gaplessPlayback: true,
+                            excludeFromSemantics: true,
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }),
+          ),
+        ),
+      ),
+    );
   }
 }
 
