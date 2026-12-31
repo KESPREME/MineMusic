@@ -587,6 +587,7 @@ class _ArtistName extends StatelessWidget {
                               width: height * aspect,
                               height: height,
                               fit: BoxFit.contain,
+                              color: art!.logoInLight ? ink : null,
                               gaplessPlayback: true,
                               excludeFromSemantics: true,
                             ),

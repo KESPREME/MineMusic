@@ -481,6 +481,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                     width: height * aspect,
                     height: height,
                     fit: BoxFit.contain,
+                    color: _art!.logoInLight ? Colors.white : null,
                     gaplessPlayback: true,
                     excludeFromSemantics: true,
                   ),
