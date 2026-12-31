@@ -198,7 +198,8 @@ class GlassPageFlight extends PictureFlight {
       case kStageBar:
         return (1, -_drop * (1 - Motion.enter.transform(_between(.5, .85))));
       case kStageGround:
-        return (_between(.3, .75), 0);
+        // With the ground, so that the page is one colour from the start.
+        return (_between(.15, .45), 0);
       case kStageOverPicture:
         // The shade is there before the words that need it.
         return (_between(.5, .78), 0);
