@@ -32,6 +32,15 @@ class _Music extends MusicProvider {
   bool sounding = false;
   PaletteGenerator? cover;
 
+  /// Who is signed in.
+  String who = 'me';
+  final accountChanges = ValueNotifier(0);
+
+  void sign(String other) {
+    who = other;
+    accountChanges.value++;
+  }
+
   @override
   Track? get currentTrack => now;
   @override
@@ -92,6 +101,9 @@ ExploreController _feed(_Music music, List<List<Track>> batches) {
     recordSwipeOutcome: (artist, {required wasAccepted}) {},
     isCurrentTrack: (id) => music.now?.id == id,
     isPlayingTrack: (id) => music.now?.id == id && music.sounding,
+    nowPlaying: () => music.sounding ? music.now : null,
+    identity: () => music.who,
+    identityChanges: music.accountChanges,
     onAutoplayChanged: (_) {},
   );
 }
@@ -209,6 +221,55 @@ void main() {
     await frames(tester);
     expect(at(feed), 3);
     expect(page(tester), 3);
+  });
+
+  testWidgets('over a playing song: that card first, its queue left alone',
+      (tester) async {
+    final music = _Music(FakeAudio())
+      ..now = song(20)
+      ..sounding = true;
+    final feed = await open(tester, music);
+    expect(at(feed), 0);
+    expect(title(feed, 0), song(20).trackName);
+    expect(find.text('Playing now'), findsOneWidget);
+    expect(music.log, isEmpty);
+
+    music.audio.reportCompleted();
+    await frames(tester);
+    music.audio.pressNext();
+    await frames(tester);
+    expect(at(feed), 0);
+    expect(music.log, isEmpty);
+
+    await tester.fling(find.byType(PageView), const Offset(0, -300), 1200);
+    await frames(tester);
+    expect(music.log, ['play ${title(feed, 1)}']);
+    music.audio.pressNext();
+    await frames(tester);
+    expect(at(feed), 2);
+  });
+
+  testWidgets('another account: anew, once nothing is over the feed',
+      (tester) async {
+    final music = _Music(FakeAudio());
+    final feed = await open(tester, music);
+    final first = feed.session!.sessionId;
+    music.sign('you');
+    await frames(tester);
+    final second = feed.session!.sessionId;
+    expect(second, isNot(first));
+
+    final navigator = Navigator.of(tester.element(find.byType(PageView)));
+    navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+    await frames(tester);
+    music.sign('them');
+    await frames(tester);
+    expect(feed.session!.sessionId, second);
+    navigator.pop();
+    await frames(tester);
+    expect(feed.session!.sessionId, isNot(second));
+    expect(feed.session!.identity, 'them');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('under another page it leaves the player alone', (tester) async {

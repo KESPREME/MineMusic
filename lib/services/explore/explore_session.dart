@@ -13,7 +13,11 @@ class ExploreSession {
     required this.sessionId,
     required this.startedAt,
     this.seed,
+    this.identity = 'anon',
   });
+
+  /// The account and channel it was drawn for.
+  final String identity;
 
   final int sessionId;
   final DateTime startedAt;

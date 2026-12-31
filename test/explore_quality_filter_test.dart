@@ -83,7 +83,55 @@ void main() {
     'id that starts like a channel': _t('Song', id: 'UCq8_Xy-12A'),
   };
 
+  // Real releases whose names look like something else.
+  final awkward = <String, Track>{
+    '100 gecs, ringtone': _t('ringtone',
+        artist: '100 gecs', type: _atv, album: '1000 gecs and The Tree of Clues'),
+    'Topic, release audio':
+        _t('Breaking Me', artist: 'Topic, A7S', type: _atv, album: 'Breaking Me'),
+    'Topic, their own video':
+        _t('Breaking Me', artist: 'Topic, A7S', type: _omv, channel: true),
+    'AFI, The Interview': _t('The Interview', artist: 'AFI'),
+    'Springsteen, Cover Me': _t('Cover Me', artist: 'Bruce Springsteen'),
+    'Smallpools, Karaoke': _t('Karaoke', artist: 'Smallpools'),
+    'Tommy Bolin, Teaser': _t('Teaser', artist: 'Tommy Bolin'),
+    'Undercover Martyn':
+        _t('Undercover Martyn', artist: 'Two Door Cinema Club'),
+    'Teach Me How to Dougie':
+        _t('Teach Me How to Dougie', artist: 'Cali Swag District'),
+    'How to Save a Life': _t('How to Save a Life', artist: 'The Fray'),
+    '30 Seconds to Mars': _t('The Kill', artist: '30 Seconds to Mars'),
+    '5 Seconds of Summer': _t('Youngblood', artist: '5 Seconds of Summer'),
+    '10cc': _t("I'm Not in Love", artist: '10cc'),
+    '311': _t('Amber', artist: '311'),
+    'the band !!!': _t('Heart of Hearts', artist: '!!!'),
+    'Unknown Mortal Orchestra':
+        _t('Multi-Love', artist: 'Unknown Mortal Orchestra'),
+    'Various Cruelties': _t('Chemicals', artist: 'Various Cruelties'),
+    'Speechless': _t('Speechless', artist: 'Lady Gaga'),
+    'The Sermon': _t('The Sermon', artist: 'Jimmy Smith'),
+    'Speech Debelle': _t("Spinnin'", artist: 'Speech Debelle'),
+    'an album called Recitation':
+        _t('Last Hours of Eternity', artist: 'Envy', type: _atv, album: 'Recitation'),
+  };
+  kept.addAll(awkward);
+
   final rejected = <String, (Track, String)>{
+    'release channel as artist': (
+      _t('Song', artist: 'Release - Topic', channel: true),
+      'junk-artist'
+    ),
+    'recitation upload': (
+      _t('(Official Audio) هدوء وسكينة تلاوة خاشعة',
+          artist: 'Geza AlRoh', type: _omv, channel: true),
+      'spoken-word'
+    ),
+    'a surah': (_t('Surah Al-Mulk Beautiful Voice'), 'spoken-word'),
+    'quran': (_t("Heart Soothing Qur'an"), 'spoken-word'),
+    'sermon': (_t('Sunday Morning | Sermon | Pastor John'), 'spoken-word'),
+    'speech': (_t('Best Motivational Speech 2026'), 'spoken-word'),
+    'pravachan': (_t('प्रवचन भाग 3'), 'spoken-word'),
+    'audiobook': (_t('Atomic Habits Audiobook'), 'spoken-word'),
     'user upload': (_t('Tu Hain Toh | Film | Cast', type: _ugc), 'ugc'),
     'teaser filed as upload': (
       _t('SPIRIT Pre-Teaser (Telugu): Rendu Hrudayalu | Prabhas', type: _ugc),
@@ -198,6 +246,16 @@ void main() {
     const shelf = MusicQualityFilter(requireCover: false);
     expect(shelf.accepts(_t('Song', art: '')), isTrue);
     expect(shelf.rejection(_t('Jawan | Official Trailer', art: '')), 'not-music');
+  });
+
+  test('a card names a song without its bracketed extras', () {
+    expect(
+        MusicQualityFilter.shortTitle(
+            'Young And Beautiful (DH Orchestral Version)'),
+        'Young And Beautiful');
+    expect(MusicQualityFilter.shortTitle('a thousand years [Official Video]'),
+        'a thousand years');
+    expect(MusicQualityFilter.shortTitle('(Intro)'), '(Intro)');
   });
 
   group('one song, several uploads', () {

@@ -272,6 +272,23 @@ void main() {
           ['FA FA FA', 'Trailer Trash']);
     });
 
+    test('a teaser near the top does not cost a song', () async {
+      final service = InnerTubeService.withClient(MockClient((_) async =>
+          http.Response.bytes(
+              utf8.encode(jsonEncode(chart([
+                _row('teaser00001', 'SPIRIT Pre-Teaser', 'UGC'),
+                for (var i = 0; i < 5; i++) _row('song000000$i', 'Song $i', 'OMV'),
+              ]))),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'})));
+      expect(
+          [
+            for (final t in await service.getTrendingTracks(limit: 3))
+              t.trackName
+          ],
+          ['Song 0', 'Song 1', 'Song 2']);
+    });
+
     test('a chart of real songs is left whole', () async {
       final titles = [
         'FA FA FA',

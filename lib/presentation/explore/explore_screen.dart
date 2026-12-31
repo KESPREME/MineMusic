@@ -71,6 +71,9 @@ class ExploreScreen extends StatefulWidget {
 /// One for the app: its cache and its spent seeds outlast a feed.
 final ExploreSourceLoader _sourceLoader = ExploreSourceLoader();
 
+/// Where a closed feed was left; both themes' feeds take it up.
+final ExplorePlace _place = ExplorePlace();
+
 /// Wires the controller to the app's existing services. Kept here (not
 /// in MusicProvider) so the god-object stays untouched; session
 /// persistence lives for the lifetime of the route stack.
@@ -80,6 +83,11 @@ ExploreController bootstrapExploreController(BuildContext context,
   final controller = ExploreController(
     engine: ExploreEngine(),
     memory: ExploreMemory.instance,
+    // A feed asked to start from a song is not come back to.
+    place: seed == null ? _place : null,
+    nowPlaying: () => provider.isPlaying ? provider.currentTrack : null,
+    identity: () => AuthService().identityKey,
+    identityChanges: AuthService(),
     fetchSources: (anchor) async {
       var quickPicks = provider.quickPicks;
       if (quickPicks.isEmpty) {
@@ -101,9 +109,7 @@ ExploreController bootstrapExploreController(BuildContext context,
               e.trackId: e.playCount,
           },
         ),
-        account: auth.isLoggedIn
-            ? '${auth.activeAccountId}/${auth.activeProfileId}'
-            : null,
+        account: auth.isLoggedIn ? auth.identityKey : null,
         lowData: provider.isLowDataMode,
         offline: provider.isOfflineMode,
       );
@@ -159,6 +165,11 @@ class _ExploreScreenState extends State<ExploreScreen>
   bool _isAppResumed = true;
   double _viewportH = 600;
 
+  /// The app was out of sight, not merely under a shade or a dialog.
+  bool _wentAway = false;
+  Listenable? _identityChanges;
+  int? _sessionId;
+
   /// The card whose palette has been asked for (see build).
   String? _paletteRequestedFor;
 
@@ -167,6 +178,8 @@ class _ExploreScreenState extends State<ExploreScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final controller = context.read<ExploreController>();
+    _identityChanges = controller.identityChanges
+      ?..addListener(_onIdentityChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _provider = context.read<MusicProvider>();
@@ -178,11 +191,11 @@ class _ExploreScreenState extends State<ExploreScreen>
       _playerStateSub =
           _provider!.audioService.playerStateStream.listen((state) {
         if (state.processingState == ProcessingState.completed) {
-          _onTrackCompleted();
+          _onTrackEnded();
         }
       });
       _skipToNextSub = _provider!.audioService.onSkipToNext.listen((_) {
-        _onTrackCompleted();
+        _onTrackEnded();
       });
       _provider!.addListener(_onProviderNotification);
     });
@@ -191,11 +204,32 @@ class _ExploreScreenState extends State<ExploreScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final resumed = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wentAway = true;
+    }
     if (_isAppResumed != resumed) {
       setState(() {
         _isAppResumed = resumed;
       });
     }
+    if (resumed && widget.isActive) {
+      _renew(returning: _wentAway);
+      _wentAway = false;
+    }
+  }
+
+  /// A new session if this one is another account's or, [returning], too old.
+  /// Never under a finger.
+  void _renew({bool returning = false}) {
+    if (!mounted || !widget.isActive || _isUserDragging) return;
+    unawaited(context.read<ExploreController>().renew(
+        seed: context.read<MusicProvider>().currentTrack,
+        returning: returning));
+  }
+
+  void _onIdentityChanged() {
+    if (_isAppResumed) _renew();
   }
 
   void _onProviderNotification() {
@@ -208,7 +242,7 @@ class _ExploreScreenState extends State<ExploreScreen>
       final nextTrack = session.items[nextIdx].track;
       if (_provider?.currentTrack?.id == nextTrack.id &&
           _snappedIndex != nextIdx) {
-        _onTrackCompleted();
+        _advance();
       }
     }
   }
@@ -232,6 +266,9 @@ class _ExploreScreenState extends State<ExploreScreen>
     if (widget.isActive != oldWidget.isActive) {
       if (widget.isActive) {
         _handleActivation();
+        // After the frame: the feed may not tell of a change while it builds.
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _renew(returning: true));
       } else {
         _handleDeactivation();
       }
@@ -241,7 +278,13 @@ class _ExploreScreenState extends State<ExploreScreen>
     }
   }
 
-  void _onTrackCompleted() {
+  /// The song ended or was skipped: the feed moves on, if the song was its.
+  void _onTrackEnded() {
+    if (!mounted || !context.read<ExploreController>().leadsPlayback) return;
+    _advance();
+  }
+
+  void _advance() {
     if (!mounted || !widget.isActive || _isUserDragging) return;
     final controller = context.read<ExploreController>();
     final session = controller.session;
@@ -277,6 +320,7 @@ class _ExploreScreenState extends State<ExploreScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _identityChanges?.removeListener(_onIdentityChanged);
     _playerStateSub?.cancel();
     _skipToNextSub?.cancel();
     _provider?.removeListener(_onProviderNotification);
@@ -402,6 +446,18 @@ class _ExploreScreenState extends State<ExploreScreen>
       (p) => active != null ? p.isSongLiked(active.track.id) : false,
     );
     final provider = context.read<MusicProvider>();
+
+    // A new session starts at its own card, not where the old one was.
+    final sessionId = controller.session?.sessionId;
+    if (sessionId != _sessionId) {
+      if (_sessionId != null) {
+        _restored = false;
+        _invalidateSnap();
+        _paletteRequestedFor = null;
+        _lastTickIndex = -1;
+      }
+      _sessionId = sessionId;
+    }
 
     // Hysteresis: palette only re-resolves on settle (spec #33). A card that
     // became active without a settle here (the controller's own first settle,
@@ -555,7 +611,14 @@ class _ExploreScreenState extends State<ExploreScreen>
             }
           } else if (n is ScrollEndNotification) {
             _isUserDragging = false;
-            _snapToCurrent();
+            if (controller.outdated) {
+              // The account changed under the finger.
+              WidgetsBinding.instance
+                ..addPostFrameCallback((_) => _renew())
+                ..ensureVisualUpdate();
+            } else {
+              _snapToCurrent();
+            }
           }
           return false;
         },

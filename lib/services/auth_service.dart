@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_models.dart';
+import 'explore/explore_memory.dart';
 import 'google_cookie_cleaner.dart';
 
 /// Persistent YouTube session: the accounts, their cookies, and which channel
@@ -630,6 +631,7 @@ class AuthService extends ChangeNotifier {
     if (remaining.length == _accounts.length) return;
 
     _accounts = remaining;
+    unawaited(ExploreMemory.instance.forget(accountId));
     final removedActive = _activeAccountId == accountId;
     if (removedActive) {
       _activeAccountId = remaining.isEmpty ? null : remaining.first.accountId;
@@ -649,6 +651,9 @@ class AuthService extends ChangeNotifier {
 
   /// Clear everything (sign out).
   Future<void> logout() async {
+    for (final account in _accounts) {
+      unawaited(ExploreMemory.instance.forget(account.accountId));
+    }
     _accounts = const [];
     _activeAccountId = null;
     _activeProfileId = null;

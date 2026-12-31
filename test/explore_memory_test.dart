@@ -83,7 +83,7 @@ void main() {
     await memory.flush();
     final read = _memory();
     await read.load();
-    expect(read.length, ExploreMemory.capacity);
+    expect(read.lengthOf(), ExploreMemory.capacity);
     expect(read.recentAges().containsKey('id49'), isFalse);
     expect(read.recentAges().containsKey('id50'), isTrue);
   });
@@ -106,14 +106,14 @@ void main() {
       ..record('a', 'a|a')
       ..record('b', 'b|b');
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(ExploreMemory.storageKey), isNull);
+    expect(prefs.getString(ExploreMemory.keyFor('anon')), isNull);
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    expect(prefs.getString(ExploreMemory.storageKey), contains('"b"'));
+    expect(prefs.getString(ExploreMemory.keyFor('anon')), contains('"b"'));
   });
 
   test('garbage in the store is an empty memory', () async {
     SharedPreferences.setMockInitialValues(
-        {ExploreMemory.storageKey: '{not json'});
+        {ExploreMemory.keyFor('anon'): '{not json'});
     final memory = _memory();
     await memory.load();
     expect(memory.recentAges(), isEmpty);
@@ -123,7 +123,35 @@ void main() {
     final memory = ExploreMemory(enabled: false)..record('a', 'a|a');
     await memory.flush();
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(ExploreMemory.storageKey), isNull);
+    expect(prefs.getString(ExploreMemory.keyFor('anon')), isNull);
+  });
+
+  test('each account has its own list', () async {
+    final memory = _memory()
+      ..record('one11111111', 'one|a', 'acct_1')
+      ..record('two11111111', 'two|a', 'acct_2_ch');
+    await memory.flush();
+    final read = _memory();
+    await read.load('acct_1');
+    await read.load('acct_2_ch');
+    await read.load();
+    expect(read.recentAges('acct_1').keys, {'one11111111', 'one|a'});
+    expect(read.recentAges('acct_2_ch').keys, {'two11111111', 'two|a'});
+    expect(read.recentAges(), isEmpty);
+  });
+
+  test('a removed account is forgotten, each of its channels', () async {
+    final memory = _memory()
+      ..record('one11111111', 'one|a', 'gone')
+      ..record('two11111111', 'two|a', 'gone_channel')
+      ..record('tre11111111', 'tre|a', 'gonefishing');
+    await memory.flush();
+    memory.record('for11111111', 'for|a', 'gone');
+    await memory.forget('gone');
+    await memory.flush();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), {ExploreMemory.keyFor('gonefishing')});
+    expect(memory.recentAges('gone'), isEmpty);
   });
 
   test('a refresh brings other songs', () async {

@@ -100,6 +100,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   bool _dragging = false;
   bool _resumed = true;
 
+  /// The app was out of sight, and a page of ours was over this one.
+  bool _wentAway = false;
+  bool _covered = false;
+  Listenable? _identityChanges;
+
   /// No page or screen of ours above this one. Sheets and the player are not
   /// routes of the shell, so the feed goes on under them.
   bool get _onTop => _route?.isCurrent ?? true;
@@ -110,13 +115,14 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     _music = context.read<MusicProvider>();
     _feed = widget.controller ?? bootstrapExploreController(context);
     _playingId = _music.currentTrack?.id;
+    _identityChanges = _feed.identityChanges?..addListener(_onIdentityChanged);
     WidgetsBinding.instance.addObserver(this);
     _completed = _music.audioService.playerStateStream
         .map((s) => s.processingState)
         .distinct()
         .where((s) => s == ProcessingState.completed)
-        .listen((_) => _advance());
-    _skips = _music.audioService.onSkipToNext.listen((_) => _advance());
+        .listen((_) => _ended());
+    _skips = _music.audioService.onSkipToNext.listen((_) => _ended());
     _music.addListener(_onMusic);
   }
 
@@ -124,20 +130,45 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    final back = _covered && _onTop;
+    _covered = !_onTop;
     _afterFrame(() {
       if (!mounted) return;
       M3ClearForDiscover._covering.value = _onTop;
       if (_onTop) _music.setHideMiniPlayer(true);
+      if (back) _renew(returning: true);
     });
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _resumed = state == AppLifecycleState.resumed;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wentAway = true;
+    }
+    if (_resumed) {
+      _renew(returning: _wentAway);
+      _wentAway = false;
+    }
+  }
+
+  /// A new session if this one is another account's or, [returning], too old.
+  /// Never under a finger, or behind another page.
+  void _renew({bool returning = false}) {
+    if (!mounted || !_onTop || _dragging) return;
+    unawaited(
+        _feed.renew(seed: _music.currentTrack, returning: returning));
+  }
+
+  void _onIdentityChanged() {
+    if (_resumed) _renew();
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _identityChanges?.removeListener(_onIdentityChanged);
     _completed?.cancel();
     _skips?.cancel();
     _music.removeListener(_onMusic);
@@ -145,7 +176,7 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     // A load still on its way must not start a song once the page has gone.
     // The controller is left to the collector for the same reason: it may
     // still tell its (no) listeners.
-    _feed.autoplayEnabled = false;
+    _feed.close();
     final music = _music;
     // After the frame: telling listeners while the tree is locked throws.
     _afterFrame(() {
@@ -182,7 +213,11 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
     if (next < session.items.length && session.items[next].id == id) _advance();
   }
 
-  /// The song ended, or was skipped: the feed moves on with it.
+  /// The song ended, or was skipped: the feed moves on, if the song was its.
+  void _ended() {
+    if (mounted && _feed.leadsPlayback) _advance();
+  }
+
   void _advance() {
     if (!mounted || !_onTop || _dragging) return;
     final session = _feed.session;
@@ -273,7 +308,10 @@ class _M3DiscoverPageState extends State<M3DiscoverPage>
         if (index != _landed) M3Haptics.tap();
         _landed = index;
         // A relayout can end a scroll, and nothing may be told of it then.
-        if (SchedulerBinding.instance.schedulerPhase ==
+        if (_feed.outdated) {
+          // The account changed under the finger.
+          _afterFrame(_renew);
+        } else if (SchedulerBinding.instance.schedulerPhase ==
             SchedulerPhase.persistentCallbacks) {
           _afterFrame(() => _settle(index));
         } else {

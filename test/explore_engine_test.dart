@@ -231,7 +231,30 @@ void main() {
       );
       expect(items.map((i) => i.id), ['othertrack1']);
       expect(items.single.reason, CandidateReason.relatedToListening);
-      expect(items.single.reasonText, 'From your Blinding Lights radio');
+      expect(items.single.reasonText, 'Because you played Blinding Lights');
+    });
+
+    test('a radio is named by what the listener did with its seed', () {
+      String said(RadioSeed kind, String name) => ExplorePolicy.reasonLabel(
+          CandidateReason.relatedToListening,
+          radioName: name,
+          radioSeed: kind);
+      expect(said(RadioSeed.played, 'Tides'), 'Because you played Tides');
+      expect(said(RadioSeed.liked, 'Tides'), 'Because you like Tides');
+      expect(said(RadioSeed.artist, 'Ann'), 'More like Ann');
+      final items = _inOrder().generate(
+        profile: TasteProfile.build(events: const []),
+        sources: ExploreSources(radios: [
+          ExploreRadio(
+              seedId: 'seedtrack11',
+              name: 'Ann',
+              kind: RadioSeed.artist,
+              tracks: [_t('othertrack1')]),
+        ]),
+        limit: 5,
+        generation: 0,
+      );
+      expect(items.single.reasonText, 'More like Ann');
     });
 
     test('warm profile leans to the artist it knows', () {
@@ -408,12 +431,139 @@ void main() {
     });
   });
 
+  group('ExploreEngine taste first', () {
+    // A listener of two English-language acts, in a region whose chart is not.
+    final liked = [
+      _t('likedone111', artist: 'Lana Del Rey'),
+      _t('likedtwo222', artist: 'Taylor Swift'),
+    ];
+    final viral = [
+      for (var i = 0; i < 20; i++)
+        _t('viral$i'.padRight(11, 'x'),
+            artist: 'Regional $i', name: 'ढोढ़ी पे दिया $i'),
+    ];
+    ExploreSources pools() => ExploreSources(
+          radios: [
+            ExploreRadio(
+                seedId: 'likedone111', name: 'One', tracks: _many('ra', 20)),
+          ],
+          account: _many('ac', 10),
+          favorites: liked,
+          quickPicks: _many('qp', 10),
+          regionalChart: [...viral, ..._many('ch', 20)],
+          newReleases: _many('nr', 20),
+        );
+    bool outside(ExploreItem i) =>
+        i.source == 'chart_regional' || i.source == 'new_release';
+    List<ExploreItem> draw(int seed, ExploreSources sources,
+            {int limit = 14, TasteProfile? profile}) =>
+        _seeded(seed).generate(
+          profile: profile ?? TasteProfile.build(events: const []),
+          sources: sources,
+          limit: limit,
+          generation: 0,
+        );
+
+    test('the first three are radios or the account, charts one in eight', () {
+      for (var seed = 0; seed < 100; seed++) {
+        for (final limit in [12, 14]) {
+          final items = draw(seed, pools(), limit: limit);
+          expect(items, hasLength(limit));
+          for (final i in items.take(3)) {
+            expect(i.source, anyOf('radio', 'account'), reason: 'seed $seed');
+          }
+          expect(items.where(outside).length, lessThanOrEqualTo(limit ~/ 8),
+              reason: 'seed $seed');
+        }
+      }
+    });
+
+    test('a chart song by an artist they play is not counted against it', () {
+      final theirs = [
+        _t('chartlana11', artist: 'Lana Del Rey'),
+        _t('chartswift2', artist: 'Taylor Swift'),
+      ];
+      final items = draw(
+          1,
+          ExploreSources(
+              favorites: liked,
+              account: _many('ac', 4),
+              regionalChart: [...theirs, ..._many('ch', 20)]),
+          limit: 8);
+      expect(items.map((i) => i.id),
+          containsAll(['chartlana11', 'chartswift2']));
+      expect(items.take(3).where(outside), isEmpty);
+    });
+
+    test('a script they play is theirs, chart or not', () {
+      final hindi = [_t('hindiliked1', artist: 'अलका', name: 'कितना प्यारा')];
+      final items = draw(
+          1, ExploreSources(favorites: hindi, regionalChart: viral),
+          limit: 10);
+      expect(items.where(outside).length, greaterThan(5));
+    });
+
+    test('an account alone is taste enough', () {
+      final items = draw(
+          1,
+          ExploreSources(
+              signedIn: true,
+              quickPicks: _many('qp', 20),
+              regionalChart: _many('ch', 20)));
+      expect(items.where(outside).length, lessThanOrEqualTo(1));
+    });
+
+    test('with no signal at all, charts lead', () {
+      var charted = 0;
+      for (var seed = 0; seed < 20; seed++) {
+        final items = draw(
+            seed,
+            ExploreSources(
+                regionalChart: _many('ch', 20), curated: _many('cu', 20)));
+        if (items.first.source == 'chart_regional') charted++;
+        expect(items.where(outside).length, greaterThan(5));
+      }
+      expect(charted, greaterThan(8));
+    });
+
+    test('with nothing else to give, the charts keep the feed going', () {
+      final items = draw(
+          1,
+          ExploreSources(
+              favorites: liked, regionalChart: _many('ch', 20)),
+          limit: 12);
+      expect(items.length, greaterThanOrEqualTo(6));
+    });
+
+    test('a release by a stranger has little weight', () {
+      var strangers = 0;
+      var heard = 0;
+      final profile = TasteProfile.build(
+          events: const [], favoriteArtists: const ['nr artist 0']);
+      for (var seed = 0; seed < 100; seed++) {
+        final sources = ExploreSources(
+            regionalChart: _many('ch', 30), newReleases: _many('nr', 10));
+        strangers += draw(seed, sources, limit: 8)
+            .where((i) => i.source == 'new_release')
+            .length;
+        heard += draw(seed, sources, limit: 8, profile: profile)
+            .where((i) => i.id == 'nr0xxxxxxxx')
+            .length;
+      }
+      // About one place in eight for ten unknown releases against the chart,
+      // where an equal share would give them one in three.
+      expect(strangers, lessThanOrEqualTo(120));
+      // The one release by an artist they play is nearly always there.
+      expect(heard, greaterThan(80));
+    });
+  });
+
   group('ExplorePolicy', () {
-    test('a long radio name is cut, the word radio kept', () {
+    test('a long radio name is cut at its end', () {
       expect(
           ExplorePolicy.reasonLabel(CandidateReason.relatedToListening,
               radioName: 'A Very Long Song Title That Goes On And On'),
-          'From your A Very Long Song Title That\u2026 radio');
+          'Because you played A Very Long Song Title That\u2026');
       expect(ExplorePolicy.reasonLabel(CandidateReason.curatedPlaylist),
           'From a curated playlist');
     });

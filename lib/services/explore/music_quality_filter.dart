@@ -36,7 +36,9 @@ class MusicQualityFilter {
     final title = track.trackName.trim();
     if (title.isEmpty || title == 'Unknown') return 'no-title';
     final artist = track.artistName.trim();
-    if (_junkArtist(artist)) return 'junk-artist';
+    if (_junkArtist(artist) || (_topicOnly(artist) && !_isArtist(track))) {
+      return 'junk-artist';
+    }
     if (requireCover && track.albumArtUrl.isEmpty) return 'no-cover';
     final length = track.length;
     final known = length != null && length > Duration.zero;
@@ -60,8 +62,15 @@ class MusicQualityFilter {
     if (_variants.hasMatch(title) || _variantArtists.hasMatch(artist)) {
       return 'variant';
     }
+    // Words a release may carry as a real name are only held against an
+    // upload.
     if (!_isRelease(track)) {
+      if (_ambiguousVariants.hasMatch(title) ||
+          _ambiguousVariantArtists.hasMatch(artist)) {
+        return 'variant';
+      }
       if (_videoWords.hasMatch(title)) return 'not-music';
+      if (_spokenWords.hasMatch(title)) return 'spoken-word';
       // A lyric video is the artist's own only when it says so: "Official",
       // or a label's plain "(Lyric Video)" note.
       if (_lyricVideo.hasMatch(title) &&
@@ -88,8 +97,15 @@ class MusicQualityFilter {
     return primary.isEmpty || _junkArtists.hasMatch(primary);
   }
 
+  /// "Topic" alone is what an auto channel leaves behind, and also a DJ.
+  static bool _topicOnly(String artist) =>
+      artist.split(',').first.trim().toLowerCase() == 'topic';
+
+  bool _isArtist(Track track) =>
+      _isRelease(track) || track.artistChannel == true;
+
   static final _junkArtists = RegExp(
-    r'^(unknown( artist)?|various uploads?|(release\s*-\s*)?topic|-\s*topic'
+    r'^(unknown( artist)?|various uploads?|release\s*-\s*topic|-\s*topic'
     r'|[\d.,]+\s*[kmb]?\s*(views?|plays?|likes?|subscribers?)'
     r'|\d{1,3}(:\d{2}){1,2}|\d+ (min|sec)\b.*)$',
     caseSensitive: false,
@@ -102,14 +118,15 @@ class MusicQualityFilter {
       r'karaoke\s+(version|track|instrumental|video|song|with)',
       r'[(\[|\-–]\s*(\w+\s+)?karaoke\b',
       r'\bkaraoke\s*[)\]|]',
-      r'\b8d\b',
+      r'\b8d\s+(audio|songs?|music|version)\b',
+      r'[(\[|\-–]\s*8d\b',
       r'\bslowed\s*(\+|&|and|n|x)\s*reverb',
       r'[(\[|\-–~]\s*(slowed|sped[\s-]*up|reverb(ed)?)\b',
       r'\b(slowed|sped[\s-]*up)\s+(version|edit|audio|songs?|reverb)',
       r'\bslowed\s+reverb',
-      r'\bnightcore\b',
+      r'[(\[|\-–]\s*nightcore\b',
+      r'\bnightcore\s*([)\]|]|(version|mix|edit|remix)\b)',
       r'\bbass[\s-]*boost(ed)?\b',
-      r'\bring[\s-]*tone\b',
       r'\b(whatsapp|insta(gram)?|video|love|sad)\s+status\b',
       r'\bstatus\s+video\b',
       r'#(shorts?|status|viral|reels?)\b',
@@ -117,7 +134,6 @@ class MusicQualityFilter {
       r'\bjuke[\s-]*box\s*[)\]|]',
       r'[(\[|\-–]\s*juke[\s-]*box\b',
       r'\bfull\s+album\b',
-      r'\ball\s+songs\b',
       r'\b(top|best)\s+\d+\s+(\w+\s+)?(songs|hits)\b',
       r'\bnon[\s-]*stop\s+(\w+\s+)?(mashup|songs|mix|remix|party|hits)\b',
       r'\b\d+\s*hours?\s+(loop|version|of)\b',
@@ -126,8 +142,37 @@ class MusicQualityFilter {
     caseSensitive: false,
   );
 
-  static final _variantArtists = RegExp(
-    r'karaoke|nightcore|ringtone|\b8d\b',
+  static final _variantArtists = RegExp(r'karaoke', caseSensitive: false);
+
+  /// Also the names of real songs and acts (100 gecs' "ringtone").
+  static final _ambiguousVariants = RegExp(
+    r'\b8d\b|\bnightcore\b|\bring[\s-]*tone\b|\ball\s+songs\b',
+    caseSensitive: false,
+  );
+  static final _ambiguousVariantArtists = RegExp(
+    r'nightcore|ringtone|\b8d\b',
+    caseSensitive: false,
+  );
+
+  /// Recitations, sermons and speeches filed as music, in the words and shapes
+  /// their uploaders use; a song may be called "Sermon" or "Speechless".
+  static final _spokenWords = RegExp(
+    [
+      r'\brecitation\b',
+      r'\btilaa?wat\b',
+      r'\btilawah\b',
+      r'\bsurah\s+\S',
+      r"\bqur['’]?an\b",
+      r'\bkhutbah?\b',
+      r'\bpravachan\b',
+      r'\baudio[\s-]*book\b',
+      r'\b(full|motivational)\s+(sermon|speech)\b',
+      r'\b(sermon|speech)\s*\|',
+      r'\|\s*(sermon|speech)\b',
+      'تلاو[ةت]',
+      'سورة',
+      'प्रवचन',
+    ].join('|'),
     caseSensitive: false,
   );
 
@@ -217,6 +262,16 @@ class MusicQualityFilter {
         .trim();
     return clean.isEmpty ? title.trim() : clean;
   }
+
+  /// [cleanTitle] without any bracketed extra, for a line with little room.
+  static String shortTitle(String title) {
+    final clean = cleanTitle(title);
+    final short = clean.replaceAll(_brackets, ' ').replaceAll(_spaces, ' ');
+    return short.trim().isEmpty ? clean : short.trim();
+  }
+
+  static final _brackets = RegExp(r'[(\[{][^)\]}]*([)\]}]|$)');
+  static final _spaces = RegExp(r'\s+');
 
   static String primaryArtist(String artist) => artist
       .split(RegExp(r',|\s&\s'))

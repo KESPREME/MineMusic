@@ -402,6 +402,7 @@ static bool _hasHero(MusicProvider provider) =>
         CandidateReason.genreAffinity => 'Your kind of music',
         CandidateReason.exploration => 'Something new',
         CandidateReason.curatedPlaylist => 'From a playlist',
+        CandidateReason.playingNow => 'Playing now',
       };
     }
     return null;
