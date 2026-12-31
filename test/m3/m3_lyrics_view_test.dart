@@ -342,6 +342,27 @@ void main() {
     expect(_top(tester, 6), moreOrLessEquals(_anchor, epsilon: 1));
   });
 
+  testWidgets('a screen reader turned on mid-glide stops the words there',
+      (tester) async {
+    ScreenReader.instance.debugSet(false);
+    addTearDown(() => ScreenReader.instance.debugSet(null));
+    final provider = _Provider(_lines(40));
+    await _start(tester, provider, clock);
+    await _sing(tester, clock, 4);
+    final before = _top(tester, 5);
+    clock.jump(_lines(40)[5].timeMs + 10);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final held = _top(tester, 5);
+    expect(held, lessThan(before - 1), reason: 'it is on its way');
+    expect(held, greaterThan(_anchor + 5), reason: 'and not there yet');
+
+    ScreenReader.instance.debugSet(true);
+    await tester.pumpAndSettle();
+    expect(_top(tester, 5), moreOrLessEquals(held, epsilon: 1));
+  });
+
   testWidgets('another song starts over', (tester) async {
     final provider = _Provider(_lines(40));
     await _start(tester, provider, clock);

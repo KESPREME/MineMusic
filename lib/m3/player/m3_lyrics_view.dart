@@ -174,6 +174,9 @@ class _M3LyricsViewState extends State<M3LyricsView>
     setState(() => _reader = reader);
     if (reader) {
       _resumeTimer?.cancel();
+      // Where the words are, they stay.
+      _travel.jumpTo(_travel.value);
+      _trail.value = 0;
     } else if (_followsSong) {
       _travelSoon();
     } else {
