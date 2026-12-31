@@ -366,14 +366,16 @@ void main() {
     });
 
     test('a song still playing at its exit leaves a tail in the echo', () {
-      final p = _plan(fixtureRequest(outgoing: outgoingSong(lufs: -14), incoming: _in(120)));
+      final p = _plan(fixtureRequest(
+          outgoing: outgoingSong(lufs: -14, vocal: _voice(200)), incoming: _in(120, vocal: _voice(200))));
       expect(p.echoMs, 500);
-      expect(p.echoFeedback, 0.45);
+      expect(p.echoFeedback, 0.28);
       final d = _d(p);
-      expect(_points(p.outEcho), [(0.0, 0.0), (d - 1000, 0.0), (d - 250, 0.35), (d, 0.0), (d + 4000, 0.0)]);
-      // Quiet (13 dB under) and no voice: no echo.
+      expect(_points(p.outEcho), [(0.0, 0.0), (d - 1000, 0.0), (d - 250, 0.18), (d, 0.0), (d + 2000, 0.0)]);
+      // Quiet (13 dB under): no echo.
       final faded = _plan(fixtureRequest(
-          outgoing: outgoingSong(lufs: -14, levelsLufs: _levels([(0, -14), (100, -27)])), incoming: _in(120)));
+          outgoing: outgoingSong(lufs: -14, levelsLufs: _levels([(0, -14), (100, -27)]), vocal: _voice(200)),
+          incoming: _in(120, vocal: _voice(200))));
       expect(faded.outEcho.isEmpty, isTrue);
     });
 
@@ -414,7 +416,7 @@ void main() {
       expect(p.type, MixType.filter);
       final d = _d(p);
       final cross = 0.5 * d - 80;
-      expect(_points(p.outHpHz), [(0.0, 20.0), (cross, 20.0), (cross + 0.18 * d, 400.0), (d, 2500.0)]);
+      expect(_points(p.outHpHz), [(0.0, 20.0), (cross, 20.0), (cross + 0.18 * d, 400.0), (d, 1200.0)]);
       expect(p.outHpHz.points.skip(2).every((e) => e.curve == MixCurve.exp), isTrue);
       expect(_points(p.inHpHz), [(0.0, 800.0), (cross, 20.0)]);
       expect(p.outLpHz.isEmpty, isTrue);
@@ -424,7 +426,7 @@ void main() {
       expect(p.inLowDb.points.first.value, -30);
       expect(_points(p.outHighDb), [(0.0, 0.0), (d, 0.0)]);
       expect(p.outMidDb.isEmpty && p.inMidDb.isEmpty && p.inHighDb.isEmpty, isTrue);
-      expect(p.outEcho.isNotEmpty, isTrue, reason: 'F always has the tail');
+      expect(p.outEcho.isEmpty, isTrue, reason: 'nothing was measured about the exit');
     });
 
     test('at most 8 bars', () {

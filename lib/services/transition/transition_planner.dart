@@ -810,12 +810,12 @@ class MixPlanner {
   static const double highOutFrom = 0.5;
   static const double highOutTo = 0.85;
 
-  /// The exit tail: one beat of the incoming song, a modest send and feedback, eight beats to die.
-  static const double echoFeedback = MixPlan.defaultEchoFeedback;
-  static const double echoSend = 0.35;
-  static const int echoTailBeats = 8;
+  /// The exit tail: one beat of the incoming song, a small send and feedback, four beats to die.
+  static const double echoFeedback = 0.28;
+  static const double echoSend = 0.18;
+  static const int echoTailBeats = 4;
 
-  /// Within this of its own level (or singing) the outgoing song is still playing at its exit.
+  /// Within this of its own level the outgoing song is still playing at its exit.
   static const double echoPlayingDb = 12.0;
 
   // Vocal ride: the outgoing voice carries on over the incoming groove.
@@ -843,7 +843,7 @@ class MixPlanner {
   static const int filterMaxBars = 8;
   static const double filterHpOutStartHz = 20;
   static const double filterHpOutMidHz = 400;
-  static const double filterHpOutEndHz = 2500;
+  static const double filterHpOutEndHz = 1200;
   static const double filterHpInStartHz = 800;
   static const double filterHpOpenHz = 20;
   static const double filterSwapFraction = 0.5;
@@ -1344,6 +1344,20 @@ class MixPlanner {
         MixLandmarks.vocalShare(inc, o.cueMs + b ~/ 2, o.cueMs + b) < rideInShare;
   }
 
+  /// Whether an echo may follow [o]: the outgoing song was measured playing to its exit, the
+  /// incoming tempo (the delay is one of its beats) is trusted, and neither the outgoing song's last
+  /// two beats nor the incoming one's first two after the exit have a voice. A second no curve
+  /// covers is unknown, so no echo.
+  static bool _echoFits(TrackAnalysis out, TrackAnalysis inc, _Overlap o) {
+    if (_weak(out, inc) || !inc.hasBeats || inc.beatConfidence < beatConfidence) return false;
+    final beatA = o.beatA > 0 ? o.beatA : fallbackSwapWidthMs.toDouble();
+    final beatB = o.beatB > 0 ? o.beatB : fallbackSwapWidthMs.toDouble();
+    final end = o.startMs + o.aMs.round(), after = o.cueMs + o.bMs.round();
+    return MixLandmarks.stillPlaying(out, end - (8 * beatA).round(), end) &&
+        MixLandmarks.silentOfVoice(out, end - (2 * beatA).round(), end) &&
+        MixLandmarks.silentOfVoice(inc, after, after + (2 * beatB).round());
+  }
+
   // -- The curves of B, F and X --------------------------------------------------
 
   static double _smooth(double x) {
@@ -1437,13 +1451,11 @@ class MixPlanner {
         MixPoint(d + levelReleaseMs, _round(math.pow(10, -levelDb / 20).toDouble(), 100000), MixCurve.exp),
     ];
 
-    // The exit tail: A's last beats ring on in an echo while it still plays there (F always).
+    // The exit tail: A's last beats ring on in an echo, only where it can do no harm ([_echoFits]).
     var echoMs = 0.0;
     var outEcho = MixEnvelope.empty;
     final endMs = o.startMs + o.aMs.round();
-    final twoBars = (8 * (o.beatA > 0 ? o.beatA : fallbackSwapWidthMs)).round();
-    final weak = analysed && _weak(out!, inc!);
-    if (!weak && !clash && (filter || (analysed && MixLandmarks.stillPlaying(out!, endMs - twoBars, endMs)))) {
+    if (analysed && !clash && _echoFits(out!, inc!, o)) {
       var e = o.beatB > 0 ? o.beatB : fallbackSwapWidthMs.toDouble();
       while (e > MixPlan.maxEchoMs || 2 * e >= d) {
         e /= 2;
@@ -1534,7 +1546,7 @@ class MixPlanner {
       inRate: o.stretch ? _env([(0, inStartRate), (t1, inStartRate), (t2, 1), (d, 1)]) : MixEnvelope.empty,
       outEcho: outEcho,
       echoMs: echoMs,
-      echoFeedback: echoFeedback,
+      echoFeedback: echoMs > 0 ? echoFeedback : MixPlan.defaultEchoFeedback,
       outWidth: outWidth,
     );
   }

@@ -158,10 +158,15 @@ class MixLandmarks {
     return all == 0 ? 0 : sung / all;
   }
 
+  /// Whether the curve covers all of [fromMs, toMs) and has no voice there. Unmeasured is unknown.
+  static bool silentOfVoice(TrackAnalysis a, int fromMs, int toMs) =>
+      fromMs >= a.vocalFromMs &&
+      (toMs - a.vocalFromMs + 999) ~/ 1000 <= a.vocal.length &&
+      a.lastVocalMs(fromMs, toMs) == null;
+
   /// Whether [a] is still playing in [fromMs, toMs): within [MixPlanner.echoPlayingDb] of its own
-  /// level, or singing. Unmeasured is not playing.
+  /// level. Unmeasured is not playing.
   static bool stillPlaying(TrackAnalysis a, int fromMs, int toMs) {
-    if (a.vocalDense(fromMs, toMs)) return true;
     if (!a.hasLoudness) return false;
     final level = a.lufsBetween(fromMs, toMs);
     return level > LoudnessProfile.silent && level >= a.integratedLufs - MixPlanner.echoPlayingDb;

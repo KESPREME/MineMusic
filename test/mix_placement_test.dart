@@ -139,7 +139,7 @@ void main() {
       // 160 s is the 8-bar boundary under the latest start (165 s); the cue (170 s) is later, so
       // it does not shorten the mix. The 8 s level release (-2.2 dB) follows the overlap.
       expect(_summary(MixPlanner.plan(r)),
-          'B take=160000 cue=3000 outEnd=192000 mix=36000 swap=15920.0 level=0.0 handoff=16000');
+          'B take=160000 cue=3000 outEnd=192000 mix=32000 swap=15920.0 level=0.0 handoff=16000');
     });
 
     test('Long falls back to Balanced when the incoming song opens at full voice', () {
@@ -205,7 +205,7 @@ void main() {
       );
       // v4: bar 84 as above; mix= includes the echo tail, 8 beats of the incoming 126 BPM.
       expect(_summary(MixPlanner.plan(r)),
-          'F take=168000 cue=2905 outEnd=184000 mix=19810 swap=7920.0 level=0.0 handoff=8000');
+          'F take=168000 cue=2905 outEnd=184000 mix=16000 swap=7920.0 level=0.0 handoff=8000');
     });
 
     test('Long: 30 s when the outro and the intro are both quiet', () {

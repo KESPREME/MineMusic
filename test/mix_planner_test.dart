@@ -105,7 +105,7 @@ void main() {
         // 8-bar boundary 182400; the echo tail is 8 beats of the incoming 166.7 BPM = 2.88 s.
         'r = 1.2 at 200 BPM is outside the window: F, 8 bars = 9.6 s',
         fixtureRequest(outgoing: outgoingSong(bpm: 200), incoming: incomingSong(bpm: 200 / 1.2)),
-        'F take=182400 cue=2440 outEnd=192000 mix=12480 swap=4720.0 rate=1.0 glide=- level=0.0 handoff=4800'
+        'F take=182400 cue=2440 outEnd=192000 mix=9600 swap=4720.0 rate=1.0 glide=- level=0.0 handoff=4800'
       ),
       (
         'tempo gap 120 -> 132 (r = 1.1): B since v4 (it was F)',
@@ -122,17 +122,17 @@ void main() {
       (
         'outgoing grid confidence 0.5: never beat-matched, F instead',
         fixtureRequest(outgoing: outgoingSong(confidence: 0.5, lufs: -14), incoming: incomingSong(lufs: -14)),
-        'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
+        'F take=176000 cue=2905 outEnd=192000 mix=16000 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
         'incoming grid confidence 0.54: never beat-matched, F instead',
         fixtureRequest(outgoing: outgoingSong(lufs: -14), incoming: incomingSong(confidence: 0.54, lufs: -14)),
-        'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
+        'F take=176000 cue=2905 outEnd=192000 mix=16000 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
         'matching tempo is off and the songs are 5 % apart: F (both at their own tempo)',
         fixtureRequest(matchTempo: false, outgoing: outgoingSong(), incoming: incomingSong()),
-        'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
+        'F take=176000 cue=2905 outEnd=192000 mix=16000 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
         // v4: the exit is scored: the 8-bar phrase (+1.0, 14.1 s skipped: -0.31) beats the 4-bar one
@@ -166,7 +166,7 @@ void main() {
         fixtureRequest(
             outgoing: outgoingSong(confidence: 0.4, lufs: -14),
             incoming: incomingSong(confidence: 0.4, lufs: -14)),
-        'F take=176000 cue=2905 outEnd=192000 mix=19810 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
+        'F take=176000 cue=2905 outEnd=192000 mix=16000 swap=7920.0 rate=1.0 glide=- level=0.0 handoff=8000'
       ),
       (
         // -14 LUFS into -20 LUFS: the incoming is boosted 3 dB (6 before v4) and released over 8 s.

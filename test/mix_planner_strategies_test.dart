@@ -67,7 +67,7 @@ void main() {
     test('a grid under 0.55 is F: 8 bars of the outgoing grid (16 s at 120 BPM), on its bar line', () {
       final p = lowConf();
       // v4: mix= includes the echo tail, 8 beats of the incoming 126 BPM.
-      expect(_summary(p), 'F take=176000 cue=2905 outEnd=192000 mix=19810');
+      expect(_summary(p), 'F take=176000 cue=2905 outEnd=192000 mix=16000');
       expect(p.takeoverMs % 2000, 0, reason: 'a bar line of the 120 BPM grid');
       expect(p.validate(), isEmpty);
     });
@@ -75,13 +75,13 @@ void main() {
     List<(double, double, MixCurve)> points(MixEnvelope e) =>
         [for (final q in e.points) (q.tMs, q.value, q.curve)];
 
-    test('the outgoing high-pass rises 20 -> 400 -> 2500 Hz once the bass changes hands, exponential, no low-pass', () {
+    test('the outgoing high-pass rises 20 -> 400 -> 1200 Hz once the bass changes hands, exponential, no low-pass', () {
       final p = lowConf();
       expect(points(p.outHpHz), <(double, double, MixCurve)>[
         (0, 20, MixCurve.linear),
         (7920, 20, MixCurve.linear),
         (10800, 400, MixCurve.exp),
-        (16000, 2500, MixCurve.exp),
+        (16000, 1200, MixCurve.exp),
       ]);
       expect(p.outLpHz.isEmpty, isTrue);
     });

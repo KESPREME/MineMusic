@@ -167,7 +167,7 @@ void main() {
           outgoing: outgoingSong(bpm: 110, confidence: 0.4, lufs: -14), incoming: incomingSong(bpm: 110, lufs: -14)));
       final f = _overlap(p).toDouble();
       final out = p.outHpHz.points;
-      expect([for (final q in out) q.value], [20, 20, 400, 2500]);
+      expect([for (final q in out) q.value], [20, 20, 400, 1200]);
       expect(out[1].tMs, closeTo(0.5 * f - MixPlanner.bassCrossMs, 1));
       expect(out[2].tMs, closeTo(0.5 * f - MixPlanner.bassCrossMs + MixPlanner.filterHpOutRamp * f, 1));
       expect(out.last.tMs, closeTo(f, 1));

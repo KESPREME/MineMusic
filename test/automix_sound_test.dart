@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/services/transition/mix_plan.dart';
 import 'package:music_streaming_app/services/transition/track_analysis.dart';
@@ -188,6 +190,58 @@ void main() {
       final p = _plan(outgoingSong(bpm: 75, key: '8A'), _in(bpm: 75, key: '8A'));
       expect(p.type, MixType.beat);
       expect(_overlap(p), 6400);
+    });
+  });
+
+  group('echo', () {
+    final silent = _voice(0, 0);
+    MixPlan p({
+      List<int>? outVocal,
+      List<int>? inVocal,
+      double inConfidence = 0.9,
+      List<double>? outLevels,
+      double? outLufs = -14,
+      double bpm = 120,
+    }) =>
+        _plan(
+          outgoingSong(key: '8A', lufs: outLufs, levelsLufs: outLevels, vocal: outVocal ?? silent),
+          _in(bpm: bpm, key: '8A', confidence: inConfidence, lufs: -14, vocal: inVocal ?? silent),
+          length: MixLength.balanced,
+        );
+
+    test('an exit that may ring peaks at 0.18, feeds back 0.28 and dies over four beats', () {
+      final q = p();
+      expect(q.outEcho.points.map((e) => e.value).reduce(math.max), 0.18);
+      expect(q.echoFeedback, 0.28);
+      expect(q.echoMs, 500);
+      expect(q.outEcho.endMs, q.outGain.endMs + 4 * 500);
+      expect(q.validate(), isEmpty);
+    });
+
+    test('none over a sung exit, or into a voice', () {
+      final end = p().outEndMs! ~/ 1000;
+      expect(p(outVocal: _voice(end - 1, end)).echoMs, 0);
+      // B is cued at 0 and gives 16 s to the mix: its first two beats after the exit are second 16.
+      expect(p(inVocal: _voice(16, 17)).echoMs, 0);
+    });
+
+    test('none where the exit or the singing was not measured, or the tempo is not trusted', () {
+      expect(p(outLufs: null).echoMs, 0);
+      expect(p(outVocal: const <int>[]).echoMs, 0);
+      expect(p(inVocal: const <int>[]).echoMs, 0);
+      expect(p(inConfidence: 0.4).echoMs, 0);
+      expect(p(inConfidence: 0).echoMs, 0);
+    });
+
+    test('none over an exit that has sunk', () {
+      final q = p(outLevels: [for (var s = 0; s < 200; s++) s < 100 ? -14.0 : -27.0]);
+      expect(q.echoMs, 0);
+    });
+
+    test('the filter blend stops its high-pass at 1200 Hz', () {
+      final q = p(bpm: 145);
+      expect(q.type, MixType.filter);
+      expect(q.outHpHz.points.last.value, 1200);
     });
   });
 }
