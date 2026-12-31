@@ -829,6 +829,32 @@ void main() {
       expect(other.readAsBytesSync(), [42]);
     });
 
+    test('an APK without a checksum cannot be installed, even from cache', () async {
+      final r = _rel();
+      final asset = r.asset!.copyWith(sha256: '');
+      repo.next = Fetched(r.copyWith(asset: asset), '"missing"');
+      final s = make();
+      await s.initialize();
+      seedFile(asset.name, _apk);
+      await s.check();
+      expect(s.status, UpdateStatus.failed);
+      expect(s.state.failedDuring, UpdateStatus.checking);
+      expect(s.state.error, contains('checksum'));
+      await s.download();
+      expect(dl.downloads, 0);
+      expect(await s.install(), InstallResult.unavailable);
+
+      seedFile(asset.name, _apk);
+      final again = make();
+      await again.initialize();
+      expect(again.status, UpdateStatus.failed);
+      expect(again.downloadedPath, isNull);
+      repo.next = Fetched(r, '"complete"');
+      await again.check(force: true);
+      expect(repo.requests.last.etag, isNull);
+      expect(again.status, UpdateStatus.ready);
+    });
+
     test('a changed digest on the same build invalidates the verified file', () async {
       final s = await ready();
       final changed = _rel().asset!.copyWith(sha256: 'a' * 64);

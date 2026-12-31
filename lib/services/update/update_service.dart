@@ -356,8 +356,8 @@ class UpdateService extends ChangeNotifier {
       result = await _repo.fetchLatest(
         channel: _channel,
         abis: _installed.abis,
-        // Without the release it belongs to, a 304 would say nothing.
-        etag: _cached == null ? null : _etag,
+        // A 304 cannot supply a missing checksum, even on an explicit retry.
+        etag: _cached?.asset?.hasChecksum == true ? _etag : null,
       );
     } catch (e) {
       logUpdate('repository threw: $e');
@@ -1047,6 +1047,15 @@ class UpdateService extends ChangeNotifier {
     if (r.asset?.hasSafeName != true) {
       return (status: UpdateStatus.upToDate, release: null, note: null);
     }
+    // The repository also reads old releases for What's new. Their notes are
+    // usable without a digest, but neither a cached nor a new APK is.
+    if (!r.asset!.hasChecksum) {
+      return (
+        status: UpdateStatus.failed,
+        release: null,
+        note: 'The update checksum is missing. Try checking again later.',
+      );
+    }
     return (status: UpdateStatus.available, release: r, note: null);
   }
 
@@ -1076,6 +1085,7 @@ class UpdateService extends ChangeNotifier {
       receivedBytes: ready ? size : 0,
       totalBytes: ready ? size : 0,
       error: error ?? c.note,
+      failedDuring: status == UpdateStatus.failed ? UpdateStatus.checking : null,
       problem: problem,
       checkedAt: _lastChecked,
     );
