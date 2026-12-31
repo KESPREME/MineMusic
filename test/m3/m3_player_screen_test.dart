@@ -258,6 +258,20 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('the press layer is painted with the container it lies on',
+        (tester) async {
+      await _open(tester);
+      await frames(tester);
+      final button = find.byType(M3PlayPause);
+      final group = tester.renderObject(groupOf(button));
+      RenderObject? at = tester.renderObject(
+          find.descendant(of: button, matching: find.byType(M3PlayFace)));
+      for (at = at!.parent; at != group; at = at!.parent) {
+        expect(at!.isRepaintBoundary, isFalse,
+            reason: '$at would keep an old outline while the group moves');
+      }
+    });
+
     testWidgets('so is the row of small round ones', (tester) async {
       final semantics = tester.ensureSemantics();
       await _open(tester);

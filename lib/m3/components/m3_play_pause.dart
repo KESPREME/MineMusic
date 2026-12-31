@@ -55,44 +55,45 @@ class M3PlayPause extends StatelessWidget {
     final container =
         enabled ? tone.container(scheme) : m3DisabledContainer(scheme);
     final content = enabled ? tone.content(scheme) : m3DisabledContent(scheme);
-    return RepaintBoundary(
-      child: M3SpringValue(
-        target: playing ? 1 : 0,
-        spring: (m) => m.spatialFast,
-        builder: (context, play) => M3LoadingDelay(
-          loading: loading,
-          builder: (context, waiting) {
-            final face = Center(
-              child: M3PlayFace(
-                playing: playing,
-                waiting: waiting,
-                color: content,
-                size: size,
-              ),
-            );
-            return M3Press(
-              controller: press,
-              onTap: onPressed,
-              semanticLabel: waiting ? 'Loading' : (playing ? 'Pause' : 'Play'),
-              haptic: playing ? M3Haptic.toggleOff : M3Haptic.toggleOn,
-              stateLayerColor: content,
-              stateLayerShape: (pressed) => (outline ??
-                      (M3GroupOutline()..rrect = _shape(play.value, pressed)))
-                  .border,
-              builder: (context, pressed, states) => SizedBox.square(
-                dimension: size,
-                child: outline != null
-                    ? face
-                    : CustomPaint(
-                        painter: _Container(this, play, pressed, container),
-                        child: face,
-                      ),
-              ),
-            );
-          },
-        ),
+    final button = M3SpringValue(
+      target: playing ? 1 : 0,
+      spring: (m) => m.spatialFast,
+      builder: (context, play) => M3LoadingDelay(
+        loading: loading,
+        builder: (context, waiting) {
+          final face = Center(
+            child: M3PlayFace(
+              playing: playing,
+              waiting: waiting,
+              color: content,
+              size: size,
+            ),
+          );
+          return M3Press(
+            controller: press,
+            onTap: onPressed,
+            semanticLabel: waiting ? 'Loading' : (playing ? 'Pause' : 'Play'),
+            haptic: playing ? M3Haptic.toggleOff : M3Haptic.toggleOn,
+            stateLayerColor: content,
+            stateLayerShape: (pressed) => (outline ??
+                    (M3GroupOutline()..rrect = _shape(play.value, pressed)))
+                .border,
+            builder: (context, pressed, states) => SizedBox.square(
+              dimension: size,
+              child: outline != null
+                  ? face
+                  : CustomPaint(
+                      painter: _Container(this, play, pressed, container),
+                      child: face,
+                    ),
+            ),
+          );
+        },
       ),
     );
+    // In a group it is painted with the group: its state layer follows the
+    // container the group paints, whenever that moves.
+    return outline != null ? button : RepaintBoundary(child: button);
   }
 }
 

@@ -13,8 +13,9 @@ abstract final class M3Color {
   static const Color sampleTeal = Color(0xFF0B6A73);
   static const Color sampleRose = Color(0xFFB3355A);
 
-  /// OKLab chroma under this reads as grey.
-  static const double greyChroma = 0.04;
+  /// OKLab chroma under this is grey: black and white covers stay below 0.005.
+  /// A soft colour counts, and gives a scheme as soft as it is.
+  static const double greyChroma = 0.015;
 
   /// A cover with less coloured area than this is a grey cover.
   static const double colourShare = 0.05;

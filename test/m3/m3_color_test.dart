@@ -344,6 +344,29 @@ void main() {
       expect(seed.seed, const Color(0xFFD32F2F));
     });
 
+    test('a soft colour is a colour, and stays soft', () {
+      // A pale blue wall and dark hair.
+      final seed = seedFromPalette([
+        swatch(0xFF8C9AA4, 600),
+        swatch(0xFF382724, 200),
+        swatch(0xFF040404, 500),
+      ]);
+      expect(seed.monochrome, isFalse);
+      expect(seed.seed, const Color(0xFF8C9AA4));
+      for (final brightness in Brightness.values) {
+        final s = schemeFromSeed(seed.seed, brightness);
+        expect(lch(s.primary).c, inExclusiveRange(.012, .06));
+      }
+    });
+
+    test('a black and white photograph with a slight cast is not', () {
+      final seed = seedFromPalette([
+        swatch(0xFF7A7877, 600),
+        swatch(0xFF2C2C2D, 400),
+      ]);
+      expect(seed.monochrome, isTrue);
+    });
+
     test('no swatches at all is monochrome', () {
       expect(seedFromPalette(const []).monochrome, isTrue);
     });
