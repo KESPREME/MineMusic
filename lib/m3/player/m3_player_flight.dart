@@ -149,8 +149,14 @@ class _M3PlayerFlightState extends State<M3PlayerFlight> {
     );
     _drop = frame.container.top;
     flight.flying = t < 1 && !waiting && strip != null;
-    flight.sink.value =
-        waiting || strip == null ? 0 : frame.container.bottom - from.bottom;
+    // Across the gap between them first, then it pushes.
+    flight.sink.value = waiting || strip == null
+        ? 0
+        : math.max(
+            0,
+            frame.container.bottom -
+                from.bottom -
+                M3MiniPlayer.margin.bottom);
 
     final colors = Theme.of(context).colorScheme;
     final ground = Color.lerp(colors.primaryContainer, colors.surface,

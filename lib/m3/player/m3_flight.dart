@@ -28,8 +28,8 @@ class M3Flight extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// How far the foot of the growing player has come below the mini player. The
-  /// bar under it is pushed out of the screen by as much, not cut through.
+  /// How far the foot of the growing player has pushed the bar under it out of
+  /// the screen: it is moved, not cut through.
   final ValueNotifier<double> sink = ValueNotifier(0);
 
   /// Null while that end is not on screen.
