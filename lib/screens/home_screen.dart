@@ -49,6 +49,8 @@ import '../widgets/themed_playlist_detail_screen.dart';
 import '../widgets/themed_settings_screen.dart';
 import '../widgets/themed_trending_now_screen.dart';
 import '../core/navigation/root_navigator.dart';
+import '../core/navigation/glass_picture_flight.dart';
+import '../widgets/picture_flight.dart';
 import '../theme/amoled_theme.dart';
 import '../utils/read_signature.dart';
 import '../widgets/art_placeholder.dart';
@@ -411,7 +413,28 @@ static bool _hasHero(MusicProvider provider) =>
   }
 }
 
-void _openArtist(BuildContext context, Track artistTrack) {
+/// A card whose picture opens its album's or artist's page by flying there.
+/// Mark the picture inside with [PictureTile].
+Widget _pictureSource(
+  String url,
+  Widget Function(PictureSourceState source) builder, {
+  int? width,
+}) =>
+    PictureSource(
+      // The card's own cache entry: nothing is fetched to fly.
+      picture: url.isEmpty
+          ? null
+          : (_) => CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                memCacheWidth: width,
+                fadeInDuration: Duration.zero,
+              ),
+      builder: (context, source) => builder(source),
+    );
+
+void _openArtist(BuildContext context, Track artistTrack,
+    {PictureSourceState? source}) {
   HapticFeedback.selectionClick();
   final provider = context.read<MusicProvider>();
   provider.navigateToArtistObject(artistTrack);
@@ -422,6 +445,7 @@ void _openArtist(BuildContext context, Track artistTrack) {
       artistName: artistTrack.artistName,
       artistImage: artistTrack.albumArtUrl,
     ),
+    source: source,
   );
 }
 
@@ -446,6 +470,7 @@ void _pushGuarded(
   BuildContext context,
   Widget Function(BuildContext) builder, {
   bool aboveShell = false,
+  PictureSourceState? source,
 }) {
   final now = DateTime.now();
   final sinceLast = now.difference(_lastHomePushAt);
@@ -463,7 +488,16 @@ void _pushGuarded(
       return;
     }
     final navigator = mainNavigatorKey.currentState ?? Navigator.of(context);
-    final pushed = navigator.push(MaterialPageRoute(builder: builder));
+    // With its tile's picture the page opens by it, once.
+    if (source?.flight != null) return;
+    final pushed = navigator.push(source?.picture == null
+        ? MaterialPageRoute(builder: builder)
+        : GlassPictureRoute(
+            builder: builder,
+            source: source!,
+            themes: InheritedTheme.capture(
+                from: source.context, to: navigator.context),
+          ));
     if (kDebugMode) {
       debugPrint('HOME_NAV pushed route');
       pushed.whenComplete(() {
@@ -509,6 +543,7 @@ void _activateHomeItem(
   HomeItem item, {
   required String sectionTitle,
   List<Track>? contextPlaylist,
+  PictureSourceState? source,
 }) {
   final action = HomePlaybackController.activate(
     context,
@@ -522,7 +557,12 @@ void _activateHomeItem(
       return;
     case HomePlayAction.navigateCollection:
       HapticFeedback.selectionClick();
-      _pushGuarded(context, (_) => _homeCollectionPage(item));
+      // An album's page has the card's picture at its head; a playlist's page
+      // opens as it did.
+      _pushGuarded(context, (_) => _homeCollectionPage(item),
+          source: homeCollectionIdIsAlbum(homeCollectionId(item))
+              ? source
+              : null);
     case HomePlayAction.navigateArtist:
       HapticFeedback.selectionClick();
       final browse = item.browseId;
@@ -534,6 +574,7 @@ void _activateHomeItem(
           artistImage: item.artworkUrl,
           searchByName: browse == null || !browse.startsWith('UC'),
         ),
+        source: source,
       );
     case HomePlayAction.none:
       showGlassSnackBar(context, "Can't open \"${item.title}\" from here");
@@ -699,11 +740,12 @@ class _SquareRailSection extends StatelessWidget {
               return Padding(
                 key: ValueKey('rail_${item.id}'),
                 padding: const EdgeInsets.only(right: 14),
-                child: PressableScale(
+                child: _pictureSource(item.artworkUrl, width: 240, (source) => PressableScale(
                   onTap: () => _activateHomeItem(
                     context,
                     item,
                     sectionTitle: section.title,
+                    source: source,
                     contextPlaylist: section.items
                         .map(homeItemToTrack)
                         .whereType<Track>()
@@ -718,7 +760,7 @@ class _SquareRailSection extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _ArtWithDisc(item: item, child: ClipRRect(
+                        PictureTile(corner: t.HomeTokens.cardRadius, child: _ArtWithDisc(item: item, child: ClipRRect(
                           borderRadius:
                               BorderRadius.circular(t.HomeTokens.cardRadius),
                           child: AspectRatio(
@@ -736,7 +778,7 @@ class _SquareRailSection extends StatelessWidget {
                                 // item retained — never a dead card.
                                 : const ArtPlaceholder(),
                           ),
-                        )),
+                        ))),
                         const SizedBox(height: 8),
                         Text(
                           item.title,
@@ -754,7 +796,7 @@ class _SquareRailSection extends StatelessWidget {
                       ],
                     ),
                   ),
-                ),
+                )),
               );
             },
           ),
@@ -823,24 +865,28 @@ class _ArtistShelf extends StatelessWidget {
               return Padding(
                 key: ValueKey('rail_${item.id}'),
                 padding: const EdgeInsets.only(right: 28),
-                child: ArtistPortrait(
-                  name: item.title,
-                  imageUrl: item.artworkUrl,
-                  onTap: () {
-                    final browseId = item.browseId;
-                    if (browseId == null || !browseId.startsWith('UC')) {
-                      return;
-                    }
-                    HapticFeedback.selectionClick();
-                    _pushGuarded(
-                      context,
-                      (_) => ThemedArtistDetailScreen(
-                        artistId: browseId,
-                        artistName: item.title,
-                        artistImage: item.artworkUrl,
-                      ),
-                    );
-                  },
+                child: _pictureSource(
+                  item.artworkUrl,
+                  (source) => ArtistPortrait(
+                    name: item.title,
+                    imageUrl: item.artworkUrl,
+                    onTap: () {
+                      final browseId = item.browseId;
+                      if (browseId == null || !browseId.startsWith('UC')) {
+                        return;
+                      }
+                      HapticFeedback.selectionClick();
+                      _pushGuarded(
+                        context,
+                        (_) => ThemedArtistDetailScreen(
+                          artistId: browseId,
+                          artistName: item.title,
+                          artistImage: item.artworkUrl,
+                        ),
+                        source: source,
+                      );
+                    },
+                  ),
                 ),
               );
             },
@@ -1505,7 +1551,8 @@ const _LowerSections({
       if (artists.isNotEmpty) {
         sections.add(_ArtistsSection(
           artists: artists,
-          onTap: (artist) => _openArtist(context, artist),
+          onTap: (artist, source) =>
+              _openArtist(context, artist, source: source),
         ));
       }
     }
@@ -1972,17 +2019,18 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
             for (final item in section.items)
               SizedBox(
                 width: tileW,
-                child: PressableScale(
+                child: _pictureSource(item.artworkUrl, width: 340, (source) => PressableScale(
                   onTap: () => _activateHomeItem(
                     context,
                     item,
                     sectionTitle: section.title,
+                    source: source,
                   ),
                   onLongPress: () => _holdHomeItem(context, item),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _ArtWithDisc(item: item, child: ClipRRect(
+                      PictureTile(corner: 16, child: _ArtWithDisc(item: item, child: ClipRRect(
                         borderRadius: BorderRadius.circular(16),
                         child: AspectRatio(
                           aspectRatio: 1,
@@ -2003,7 +2051,7 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
                                   child: const Icon(Icons.album_rounded,
                                       color: Colors.white24)),
                         ),
-                      )),
+                      ))),
                       const SizedBox(height: 9),
                       Text(
                         item.title,
@@ -2020,7 +2068,7 @@ Widget _albumGridBody(BuildContext context, HomeSection section) {
                       ),
                     ],
                   ),
-                ),
+                )),
               ),
           ],
         );
@@ -2178,7 +2226,7 @@ class _ArtistsSection extends StatelessWidget {
   const _ArtistsSection({required this.artists, required this.onTap});
 
   final List<Track> artists;
-  final void Function(Track) onTap;
+  final void Function(Track, PictureSourceState) onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2198,10 +2246,13 @@ class _ArtistsSection extends StatelessWidget {
               final artist = artists[index];
               return Padding(
                 padding: const EdgeInsets.only(right: 28),
-                child: ArtistPortrait(
-                  name: artist.artistName,
-                  imageUrl: artist.albumArtUrl,
-                  onTap: () => onTap(artist),
+                child: _pictureSource(
+                  artist.albumArtUrl,
+                  (source) => ArtistPortrait(
+                    name: artist.artistName,
+                    imageUrl: artist.albumArtUrl,
+                    onTap: () => onTap(artist, source),
+                  ),
                 ),
               );
             },

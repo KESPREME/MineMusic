@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../models/bitchord_page_models.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../../widgets/themed_album_detail_screen.dart';
 import '../../../widgets/themed_artist_detail_screen.dart';
 import '../../../widgets/themed_playlist_detail_screen.dart';
@@ -72,7 +73,9 @@ class M3ShelfCard extends StatelessWidget {
           M3Open(
             corner: corner,
             page: (_) => m3ShelfTarget(item, artistName),
-            picture: (_) => M3CoverImage(item.imageUrl),
+            picture: item.imageUrl.isEmpty
+                ? null
+                : (_) => M3CoverImage(item.imageUrl),
             builder: (context, open) => M3Press(
               onTap: open,
               semanticLabel: [item.title, item.subtitle]
@@ -80,12 +83,15 @@ class M3ShelfCard extends StatelessWidget {
                   .join(', '),
               builder: (context, pressed, states) => Transform.scale(
                 scale: 1 - .04 * pressed,
-                child: SizedBox.square(
-                  dimension: width,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(corner),
-                    child: ExcludeSemantics(
-                        child: M3CoverImage(item.imageUrl)),
+                child: PictureTile(
+                  corner: corner,
+                  child: SizedBox.square(
+                    dimension: width,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(corner),
+                      child: ExcludeSemantics(
+                          child: M3CoverImage(item.imageUrl)),
+                    ),
                   ),
                 ),
               ),

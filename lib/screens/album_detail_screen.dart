@@ -13,6 +13,7 @@ import '../models/track.dart';
 import '../presentation/detail/album_page.dart';
 import '../presentation/detail/detail_canvas.dart';
 import '../presentation/detail/detail_hero_photo.dart';
+import '../widgets/picture_flight.dart';
 import '../presentation/detail/detail_load_error.dart';
 import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
@@ -863,6 +864,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
     );
 
     final dl = _downloadState(musicProvider);
+    final flight = PictureFlightScope.maybeOf(context);
 
     return PopScope<Object?>(
       canPop: !_isSearching,
@@ -873,17 +875,29 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
+          // A tile's picture flying here: the list behind dims to the page's
+          // ground, the ground takes the colour, then the rest follows.
+          if (flight != null)
+            Positioned.fill(
+                child: FlightGround(
+                    () => flight.ground(_colours.value.background))),
+
           Positioned.fill(
-            child: RepaintBoundary(
-              child: ArtworkWash.following(
-                palette: _colours,
-                tint: () => _colours.tint,
-                washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
-                seamOverhang: 160,
-                meshInset: 120,
+            child: PictureStage(
+              index: kStageGround,
+              child: RepaintBoundary(
+                child: ArtworkWash.following(
+                  palette: _colours,
+                  tint: () => _colours.tint,
+                  washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
+                  seamOverhang: 160,
+                  meshInset: 120,
+                ),
               ),
             ),
           ),
+
+          if (flight != null) Positioned.fill(child: FlyingPicture(flight)),
 
           CustomScrollView(
             controller: _scrollController,
@@ -896,16 +910,24 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                   washColor: pal.wash,
                   palette: _colours,
                   scrollController: _scrollController,
-                  photo: _cover(Size(media.size.width, heroH)),
+                  photo: PictureTarget(
+                    alignment: Alignment.topCenter,
+                    child: _cover(Size(media.size.width, heroH)),
+                  ),
                   overlay: DetailCanvasLayer(canvas: _canvas),
-                  child: _titleBlock(
-                    title: title,
-                    metadataLine: metadataLine,
-                    pal: pal,
-                    musicProvider: musicProvider,
+                  child: PictureStage(
+                    index: kStageTitle,
+                    child: _titleBlock(
+                      title: title,
+                      metadataLine: metadataLine,
+                      pal: pal,
+                      musicProvider: musicProvider,
+                    ),
                   ),
                 ),
               ),
+
+              ...PictureStage.slivers(context, [
 
               if (_isSearching)
                 SliverToBoxAdapter(
@@ -1031,6 +1053,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> with TickerProvid
                   return SliverToBoxAdapter(child: SizedBox(height: math.max(clearance, hold)));
                 },
               ),
+              ]),
             ],
           ),
 

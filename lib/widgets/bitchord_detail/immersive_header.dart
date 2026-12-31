@@ -29,6 +29,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../utils/artwork_palette_resolver.dart';
+import '../picture_flight.dart';
 
 /// Smootherstep: zero slope at both ends, so the photo leaves the screen without
 /// a visible start and the fade lands on the wash without a kink.
@@ -246,7 +247,12 @@ class ImmersiveHeader extends StatelessWidget {
             left: 0,
             right: 0,
             bottom: -kImmersiveFootBleed,
-            child: Transform.scale(scale: stretch, alignment: Alignment.bottomCenter, child: fadeStack),
+            child: Transform.scale(
+              scale: stretch,
+              alignment: Alignment.bottomCenter,
+              // Comes once a picture flying in has landed.
+              child: PictureStage(index: kStageOverPicture, child: fadeStack),
+            ),
           ),
         ],
       );

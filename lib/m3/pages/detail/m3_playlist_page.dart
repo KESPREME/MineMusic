@@ -260,8 +260,12 @@ class _M3PlaylistPageState extends State<M3PlaylistPage> {
     return M3DetailFrame(
       title: widget.playlistName,
       cover: mosaic.isEmpty
-          ? M3CoverImage(_cover, large: true, icon: Icons.queue_music_rounded)
-          : M3Mosaic(mosaic, large: true),
+          ? M3CoverImage(_cover,
+              large: true,
+              icon: Icons.queue_music_rounded,
+              under: m3Tapped(context))
+          : M3Mosaic(mosaic, large: true, under: m3Tapped(context)),
+      coverSharp: mosaic.isEmpty ? m3SharpImage(_cover) : null,
       byline:
           views == null || views.isEmpty ? curator : '$curator, $views',
       facts: _loading

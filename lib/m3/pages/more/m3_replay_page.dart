@@ -23,6 +23,7 @@ import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
+import '../../../widgets/picture_flight.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
 import 'm3_replay_story_page.dart';
@@ -428,10 +429,13 @@ class _Ranked extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(width: 24, child: Text('$rank')),
-              M3ShapedArt(
-                image: m3CoverProvider(entry.artUrl),
-                shape: circle ? M3Shapes.circle : M3Shapes.square,
-                size: 48,
+              PictureTile(
+                corner: circle ? 24 : 14,
+                child: M3ShapedArt(
+                  image: m3CoverProvider(entry.artUrl),
+                  shape: circle ? M3Shapes.circle : M3Shapes.square,
+                  size: 48,
+                ),
               ),
             ],
           ),
@@ -441,6 +445,9 @@ class _Ranked extends StatelessWidget {
         );
     final to = page;
     if (to == null) return row(null);
-    return M3Open(page: to, builder: (context, open) => row(open));
+    return M3Open(
+        page: to,
+        picture: m3ShapedPicture(m3CoverProvider(entry.artUrl), 48),
+        builder: (context, open) => row(open));
   }
 }

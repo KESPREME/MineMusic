@@ -11,6 +11,7 @@ import '../models/track.dart';
 import '../presentation/detail/artist_art_view.dart';
 import '../presentation/detail/artist_page.dart';
 import '../presentation/detail/detail_hero_photo.dart';
+import '../widgets/picture_flight.dart';
 import '../presentation/detail/detail_load_error.dart';
 import '../presentation/detail/detail_motion.dart';
 import '../presentation/detail/detail_page_loader.dart';
@@ -639,22 +640,35 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
     // and the action row always sit over the fade.
     final heroH = _heroHeight(media);
     final dl = releaseDownloadStateFor(musicProvider, _shownSongs);
+    final flight = PictureFlightScope.maybeOf(context);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
+          // A tile's picture flying here: the list behind dims to the page's
+          // ground, the ground takes the colour, then the rest follows.
+          if (flight != null)
+            Positioned.fill(
+                child: FlightGround(
+                    () => flight.ground(_colours.value.background))),
+
           Positioned.fill(
-            child: RepaintBoundary(
-              child: ArtworkWash.following(
-                palette: _colours,
-                tint: () => _colours.tint,
-                washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
-                seamOverhang: 160,
-                meshInset: 120,
+            child: PictureStage(
+              index: kStageGround,
+              child: RepaintBoundary(
+                child: ArtworkWash.following(
+                  palette: _colours,
+                  tint: () => _colours.tint,
+                  washFraction: (heroH / media.size.height).clamp(0.30, 0.80),
+                  seamOverhang: 160,
+                  meshInset: 120,
+                ),
               ),
             ),
           ),
+
+          if (flight != null) Positioned.fill(child: FlyingPicture(flight)),
 
           CustomScrollView(
             controller: _scrollController,
@@ -666,14 +680,22 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                   washColor: artPalette.wash,
                   palette: _colours,
                   scrollController: _scrollController,
-                  photo: _photo(Size(media.size.width, heroH)),
+                  photo: PictureTarget(
+                    alignment: _crop,
+                    child: _photo(Size(media.size.width, heroH)),
+                  ),
                   // A logo gets as much more shade as its picture asks for.
                   titleScrim: _art?.logo == null
                       ? 0.2
                       : _art!.logoShade,
-                  child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
+                  child: PictureStage(
+                    index: kStageTitle,
+                    child: _titleBlock(pal: artPalette, musicProvider: musicProvider),
+                  ),
                 ),
               ),
+
+              ...PictureStage.slivers(context, [
 
               if (_isLoading)
                 SliverToBoxAdapter(child: _skeleton())
@@ -779,6 +801,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> with TickerProv
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 120)), // mini player + nav bar
               ],
+              ]),
             ],
           ),
 

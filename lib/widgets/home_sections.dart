@@ -1,12 +1,14 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+
 import '../design/tokens/motion.dart';
 import 'package:flutter/physics.dart' show SpringSimulation;
 import '../presentation/home/home_tokens.dart' as t;
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 import 'art_placeholder.dart';
+import 'picture_flight.dart';
 
 /// Shared Home section pieces (spec #67). Geometry comes from
 /// [t.HomeTokens]; typography from the token scale; no magic numbers.
@@ -384,16 +386,21 @@ class ArtistPortrait extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 36,
-              backgroundColor: t.HomeTokens.placeholderColor(context),
-              backgroundImage: imageUrl.isNotEmpty
-                  ? CachedNetworkImageProvider(imageUrl)
-                  : null,
-              child: imageUrl.isEmpty
-                  ? const Icon(Icons.person_rounded,
-                      size: 30, color: Colors.white24)
-                  : null,
+            // Where the artist's page opens with this picture, it is the
+            // part that flies.
+            PictureTile(
+              corner: 36,
+              child: CircleAvatar(
+                radius: 36,
+                backgroundColor: t.HomeTokens.placeholderColor(context),
+                backgroundImage: imageUrl.isNotEmpty
+                    ? CachedNetworkImageProvider(imageUrl)
+                    : null,
+                child: imageUrl.isEmpty
+                    ? const Icon(Icons.person_rounded,
+                        size: 30, color: Colors.white24)
+                    : null,
+              ),
             ),
             const SizedBox(height: 8),
             Text(

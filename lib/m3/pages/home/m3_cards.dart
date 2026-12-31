@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../providers/music_provider.dart';
 import '../../../widgets/artist_picker_sheet.dart' show ArtistPickerSheet;
+import '../../../widgets/picture_flight.dart';
 import '../../components/m3_press.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../shapes/m3_shapes.dart';
@@ -82,12 +83,15 @@ class M3Card extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(corner),
-              child: SizedBox(
-                width: width,
-                height: width / aspectRatio,
-                child: _picture(context),
+            PictureTile(
+              corner: corner,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(corner),
+                child: SizedBox(
+                  width: width,
+                  height: width / aspectRatio,
+                  child: _picture(context),
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -114,7 +118,8 @@ class M3Card extends StatelessWidget {
         ? _body(context, onTap)
         : M3Open(
             page: page,
-            picture: _picture,
+            // Without a picture nothing flies.
+            picture: cover == null && url.isEmpty ? null : _picture,
             corner: corner,
             builder: (context, open) =>
                 _body(context, () => m3OpenOnce(open)),
@@ -221,12 +226,16 @@ class M3ArtistPortrait extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                M3ShapedArt(
-                  image: image,
-                  size: size,
-                  shape: M3Shapes.circle,
-                  activeShape: M3Shapes.cookie9Sided,
-                  active: playing,
+                PictureTile(
+                  corner: playing ? 0 : size / 2,
+                  shape: playing ? m3FromCookie : null,
+                  child: M3ShapedArt(
+                    image: image,
+                    size: size,
+                    shape: M3Shapes.circle,
+                    activeShape: M3Shapes.cookie9Sided,
+                    active: playing,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(name,
@@ -251,7 +260,7 @@ class M3ArtistPortrait extends StatelessWidget {
           : M3Open(
               page: page,
               corner: size / 2,
-              picture: (_) => M3Art(imageUrl, icon: Icons.person_rounded),
+              picture: m3ShapedPicture(image, size),
               builder: (context, open) => body(() => m3OpenOnce(() {
                     onOpen?.call();
                     open();

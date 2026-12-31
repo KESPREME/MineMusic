@@ -343,7 +343,7 @@ class _M3OwnPlaylistPageState extends State<M3OwnPlaylistPage> {
 
     return M3DetailFrame(
       title: p.name,
-      cover: M3Mosaic(mosaic, large: true),
+      cover: M3Mosaic(mosaic, large: true, under: m3Tapped(context)),
       byline: p.description.isEmpty ? null : p.description,
       facts: facts,
       playing: now.playing,

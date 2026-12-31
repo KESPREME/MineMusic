@@ -31,6 +31,7 @@ import '../../design/glass/glass_materials.dart' show GlassPlacement;
 import '../../design/glass/painted_glass.dart';
 import '../../theme/app_font.dart';
 import '../jelly_press.dart';
+import '../picture_flight.dart';
 
 abstract final class DetailGlass {
   /// A bar button / one slot of the top-right capsule.
@@ -631,7 +632,10 @@ class _DetailTopBarState extends State<DetailTopBar> {
       top: 0,
       left: 0,
       right: 0,
-      child: Stack(
+      // Slides into place where a picture flies to the page: never faded.
+      child: PictureStage(
+        index: kStageBar,
+        child: Stack(
         children: [
           // Gradient-only: content scrolling under the bar is dimmed, not
           // blurred, and there is no edge to see.
@@ -707,6 +711,7 @@ class _DetailTopBarState extends State<DetailTopBar> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

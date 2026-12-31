@@ -6,6 +6,7 @@ import 'package:palette_generator/palette_generator.dart';
 import '../../../utils/app_image_cache.dart';
 import '../../../utils/image_quality_utils.dart';
 import '../../../widgets/fallback_network_image.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../../widgets/playlist/playlist_cover.dart' show isLocalImagePath;
 import '../../player/m3_album_scope.dart' show m3PictureColours;
 import '../../theme/m3_theme.dart';
@@ -27,6 +28,24 @@ ImageProvider? m3CardImage(String url,
   return FallbackNetworkImage.providerFor(url, memCacheWidth: width);
 }
 
+/// The sharper picture of a header, where the link can be asked for one.
+ImageProvider? m3SharpImage(String url) =>
+    url.isEmpty || isLocalImagePath(url)
+        ? null
+        : FallbackNetworkImage.providerFor(
+            ImageQualityUtils.getHighResArtwork(url),
+            memCacheWidth: 1080);
+
+/// The picture of the tile that opened this page, if one did: a header lies
+/// it under its own, so that it has a picture from the moment of landing.
+Widget? m3Tapped(BuildContext context) {
+  final flight = PictureFlightScope.maybeOf(context);
+  final picture = flight?.source.picture;
+  if (picture == null) return null;
+  final child = Builder(builder: picture);
+  return flight!.themes?.wrap(child) ?? child;
+}
+
 /// A cover filling its box. The card's picture shows at once; a sharper one
 /// lands on top of it.
 class M3CoverImage extends StatelessWidget {
@@ -34,31 +53,51 @@ class M3CoverImage extends StatelessWidget {
       {super.key,
       this.large = false,
       this.icon = Icons.album_rounded,
-      this.alignment = Alignment.center});
+      this.alignment = Alignment.center,
+      this.under});
 
   final String url;
   final bool large;
   final IconData icon;
   final Alignment alignment;
 
+  /// Shows until the picture of [url] is there.
+  final Widget? under;
+
+  /// The tile's picture is a square: it is cropped as the header's own is.
+  Widget _placed(Widget under) => alignment == Alignment.center
+      ? under
+      : FittedBox(
+          fit: BoxFit.cover,
+          alignment: alignment,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox.square(dimension: 240, child: under),
+        );
+
   @override
   Widget build(BuildContext context) {
+    final under = this.under;
     // As every card shows it, so that a page opens with its picture there.
-    final card = M3Art(url, icon: icon, alignment: alignment);
-    if (!large || url.isEmpty || isLocalImagePath(url)) return card;
-    final sharp = ImageQualityUtils.getHighResArtwork(url);
+    final card = M3Art(url,
+        icon: icon,
+        alignment: alignment,
+        bare: under != null && url.isNotEmpty);
+    final sharp = large ? m3SharpImage(url) : null;
+    if (under == null && sharp == null) return card;
     return Stack(
       fit: StackFit.expand,
       children: [
-        card,
-        Image(
-          image: FallbackNetworkImage.providerFor(sharp, memCacheWidth: 1080),
-          fit: BoxFit.cover,
-          alignment: alignment,
-          gaplessPlayback: true,
-          excludeFromSemantics: true,
-          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-        ),
+        if (under != null) _placed(under),
+        if (under == null || url.isNotEmpty) card,
+        if (sharp != null)
+          Image(
+            image: sharp,
+            fit: BoxFit.cover,
+            alignment: alignment,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
       ],
     );
   }
@@ -66,27 +105,34 @@ class M3CoverImage extends StatelessWidget {
 
 /// Four covers as one.
 class M3Mosaic extends StatelessWidget {
-  const M3Mosaic(this.urls, {super.key, this.large = false});
+  const M3Mosaic(this.urls, {super.key, this.large = false, this.under});
 
   final List<String> urls;
   final bool large;
 
+  /// Shows until the pictures are there.
+  final Widget? under;
+
   @override
   Widget build(BuildContext context) {
+    final under = this.under;
     if (urls.length < 4) {
       return M3CoverImage(urls.isEmpty ? '' : urls.first,
-          large: large, icon: Icons.queue_music_rounded);
+          large: large, icon: Icons.queue_music_rounded, under: under);
     }
+    final bare = under == null ? null : const SizedBox.shrink();
+    Widget cell(int i) =>
+        Expanded(child: M3CoverImage(urls[i], large: large, under: bare));
     Widget row(int a, int b) => Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: M3CoverImage(urls[a], large: large)),
-              Expanded(child: M3CoverImage(urls[b], large: large)),
-            ],
+            children: [cell(a), cell(b)],
           ),
         );
-    return Column(children: [row(0, 1), row(2, 3)]);
+    final grid = Column(children: [row(0, 1), row(2, 3)]);
+    return under == null
+        ? grid
+        : Stack(fit: StackFit.expand, children: [under, grid]);
   }
 }
 

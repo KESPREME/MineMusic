@@ -578,7 +578,13 @@ effect is not in the pipeline, which would hang init forever).
     it). The Android back swipe (predictive back) previews by driving this same
     slide: the builder registers the `WidgetsBindingObserver` that receives the
     system gesture, which the framework's own predictive builder used to do and
-    which no longer runs for these pages. While the gesture is in progress the
+    which no longer runs for these pages. The one exception to the slide:
+    `GlassPictureRoute` (`glass_picture_flight.dart`, an album or artist opened
+    from a Home card). Its page stands still while the card's picture flies to
+    the header (`lib/widgets/picture_flight.dart`, shared with Material You);
+    the builder is given a slide only when the picture cannot go back (header
+    scrolled away, card gone). Only painted glass and gradients fade there; the
+    top bar's lenses slide. While the gesture is in progress the
     page and the page below track the finger linearly (1:1, no curve), and the
     route runs out the pop or the snap-back from where the finger left it. A
     commit does not call the route's `handleCommitBackGesture`: that restarts the

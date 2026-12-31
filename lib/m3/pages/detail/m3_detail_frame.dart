@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
 
 import '../../../providers/music_provider.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_press.dart';
 import '../../motion/m3_spring_builder.dart';
@@ -39,6 +40,8 @@ class M3DetailFrame extends StatefulWidget {
     super.key,
     required this.title,
     required this.cover,
+    this.coverSharp,
+    this.coverAlignment = Alignment.center,
     this.wideCover = false,
     this.coverFoot,
     this.byline,
@@ -55,8 +58,15 @@ class M3DetailFrame extends StatefulWidget {
 
   final String title;
 
-  /// Fills the box it is given.
+  /// Fills the box it is given. Where a tile's picture flies here, this is
+  /// where it lands.
   final Widget cover;
+
+  /// The sharper picture [cover] ends up showing.
+  final ImageProvider? coverSharp;
+
+  /// Where [cover] crops a picture that does not fit its box.
+  final Alignment coverAlignment;
 
   /// A portrait from edge to edge, instead of a square.
   final bool wideCover;
@@ -140,9 +150,12 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
     final type = M3Type.of(context);
     final media = MediaQuery.of(context);
     final top = media.padding.top;
+    // A page a tile opened arrives in turn: its ground, the picture, the rest.
+    final flight = PictureFlightScope.maybeOf(context);
 
     return Scaffold(
-      backgroundColor: scheme.surface,
+      backgroundColor:
+          flight == null ? scheme.surface : Colors.transparent,
       body: M3FootFade(child: LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth;
         final Widget cover;
@@ -150,13 +163,16 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
         if (widget.wideCover) {
           final height = math.min(wide / .95, box.maxHeight * .55);
           coverEnd = height;
+          const corners = BorderRadius.vertical(
+              bottom: Radius.circular(M3Corners.extraLarge));
           cover = SizedBox(
             width: wide,
             height: height,
-            child: ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(M3Corners.extraLarge)),
-              child: widget.cover,
+            child: PictureTarget(
+              corners: corners,
+              alignment: widget.coverAlignment,
+              sharp: widget.coverSharp,
+              child: ClipRRect(borderRadius: corners, child: widget.cover),
             ),
           );
         } else {
@@ -174,9 +190,15 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
             child: Center(
               child: SizedBox.square(
                 dimension: side,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(M3Corners.extraLarge),
-                  child: widget.cover,
+                child: PictureTarget(
+                  corners: BorderRadius.circular(M3Corners.extraLarge),
+                  alignment: widget.coverAlignment,
+                  sharp: widget.coverSharp,
+                  child: ClipRRect(
+                    borderRadius:
+                        BorderRadius.circular(M3Corners.extraLarge),
+                    child: widget.cover,
+                  ),
                 ),
               ),
             ),
@@ -189,6 +211,11 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
 
         return Stack(
           children: [
+            if (flight != null) ...[
+              Positioned.fill(
+                  child: FlightGround(() => flight.ground(scheme.surface))),
+              Positioned.fill(child: FlyingPicture(flight)),
+            ],
             CustomScrollView(
               controller: _scroll,
               keyboardDismissBehavior:
@@ -204,11 +231,14 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                               left: 0,
                               right: 0,
                               bottom: 0,
-                              child: ClipRRect(
-                                borderRadius: const BorderRadius.vertical(
-                                    bottom: Radius.circular(
-                                        M3Corners.extraLarge)),
-                                child: foot,
+                              child: PictureStage(
+                                index: kStageOverPicture,
+                                child: ClipRRect(
+                                  borderRadius: const BorderRadius.vertical(
+                                      bottom: Radius.circular(
+                                          M3Corners.extraLarge)),
+                                  child: foot,
+                                ),
                               ),
                             ),
                           ],
@@ -219,8 +249,13 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                     padding: const EdgeInsets.fromLTRB(
                         kM3PageSide, 12, kM3PageSide, 4),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        PictureStage(
+                          index: kStageTitle,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                         if (foot == null)
                           Semantics(
                             header: true,
@@ -245,22 +280,28 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                                   color: scheme.onSurfaceVariant),
                             ),
                           ),
+                            ],
+                          ),
+                        ),
                         if (widget.buttons.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Wrap(
-                              key: _buttons,
-                              spacing: 4,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: widget.buttons,
+                          PictureStage(
+                            index: kStageButtons,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Wrap(
+                                key: _buttons,
+                                spacing: 4,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: widget.buttons,
+                              ),
                             ),
                           ),
                       ],
                     ),
                   ),
                 ),
-                ...widget.slivers,
+                ...PictureStage.slivers(context, widget.slivers),
                 if (widget.floating != null)
                   const SliverToBoxAdapter(child: SizedBox(height: 96)),
                 const M3PageEnd(),
@@ -274,7 +315,9 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               right: 0,
               height: widget.wideCover ? top + 32 : top + 8,
               child: IgnorePointer(
-                child: DecoratedBox(
+                child: PictureStage(
+                  index: kStageOverPicture,
+                  child: DecoratedBox(
                   key: const ValueKey('detail_scrim'),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -290,6 +333,7 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
                       stops: const [0, .5, 1],
                     ),
                   ),
+                  ),
                 ),
               ),
             ),
@@ -298,7 +342,10 @@ class _M3DetailFrameState extends State<M3DetailFrame> {
               left: 0,
               right: 0,
               height: top + kM3DetailBar,
-              child: widget.bar ?? _bar(context, top),
+              child: PictureStage(
+                index: kStageOverPicture,
+                child: widget.bar ?? _bar(context, top),
+              ),
             ),
             if (widget.floating case final floating?)
               Positioned(

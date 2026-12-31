@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../components/m3_buttons.dart';
 import '../../components/m3_press.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../components/m3_track_row.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
@@ -118,9 +119,18 @@ class _Row extends StatelessWidget {
         builder: (context, open) => M3TrackRow(
           title: item.title,
           subtitle: item.subtitle,
-          cover: item.round
-              ? ClipOval(child: item.art(context))
-              : item.art(context),
+          // The row cuts its cover to a soft square, a cookie while it plays.
+          cover: PictureTile(
+            corner: item.round
+                ? 24
+                : item.current
+                    ? 0
+                    : 14,
+            shape: !item.round && item.current ? m3FromCookie : null,
+            child: item.round
+                ? ClipOval(child: item.art(context))
+                : item.art(context),
+          ),
           current: item.current,
           playing: item.playing,
           position: position,
@@ -173,10 +183,13 @@ class M3CollectionCard extends StatelessWidget {
             children: [
               Transform.scale(
                 scale: 1 - .04 * pressed,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(corner),
-                  child:
-                      SizedBox.square(dimension: side, child: item.art(context)),
+                child: PictureTile(
+                  corner: corner,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(corner),
+                    child: SizedBox.square(
+                        dimension: side, child: item.art(context)),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),

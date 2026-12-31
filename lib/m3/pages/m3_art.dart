@@ -13,10 +13,14 @@ class M3Art extends StatelessWidget {
       this.icon = Icons.music_note_rounded,
       this.initial,
       this.alignment = Alignment.center,
-      this.width = AppImageCache.cardMemCache});
+      this.width = AppImageCache.cardMemCache,
+      this.bare = false});
 
   final String url;
   final IconData icon;
+
+  /// Draws nothing until the picture is there: something lies under it.
+  final bool bare;
 
   /// Stands in with its first letter instead of [icon].
   final String? initial;
@@ -31,7 +35,9 @@ class M3Art extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final blank = initial != null
+    final blank = bare
+        ? const SizedBox.expand()
+        : initial != null
         ? M3InitialArt(text: initial!)
         : ColoredBox(
             color: scheme.surfaceContainerHighest,

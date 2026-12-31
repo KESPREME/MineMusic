@@ -14,6 +14,9 @@ import '../../../presentation/detail/fitted_name.dart';
 import '../../../presentation/detail/pending_play.dart';
 import '../../../providers/music_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../utils/image_quality_utils.dart';
+import '../../../widgets/fallback_network_image.dart';
+import '../../../widgets/picture_flight.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_press.dart';
@@ -64,6 +67,10 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
   ArtistPage _page = const ArtistPage();
   bool _allSongs = false;
 
+  /// The page has arrived: a better photo of YouTube's may take the place of
+  /// the tapped one.
+  bool _arrived = false;
+
   /// Apple's photo and name logo, once they are ready to draw.
   ArtistHeaderArt? _art;
   int _artAsk = 0;
@@ -94,6 +101,18 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
     return _loading ? '' : widget.fallbackImage ?? '';
   }
 
+  /// The photo the page opens with: the tapped one, which flies here.
+  String get _opening {
+    final tapped = widget.artistImage ?? '';
+    return tapped.isNotEmpty ? tapped : _photo;
+  }
+
+  /// YouTube's own photo of the artist, where it is another one.
+  String? get _later {
+    final own = _page.image ?? '';
+    return _arrived && own.isNotEmpty && own != _opening ? own : null;
+  }
+
   List<Track> get _songs => _page.topSongs.length > _cap
       ? _page.topSongs.sublist(0, _cap)
       : _page.topSongs;
@@ -105,6 +124,9 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
       if (mounted && _page.failure != null) _retry();
     });
     _loader.load();
+    _entrance.done.then((_) {
+      if (mounted) setState(() => _arrived = true);
+    });
   }
 
   @override
@@ -253,7 +275,7 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
 
   @override
   Widget build(BuildContext context) => M3CoverScope(
-        url: _art?.photoUrl ?? _photo,
+        url: _art?.photoUrl ?? _later ?? _opening,
         hint: _art?.background,
         child: Builder(builder: _body),
       );
@@ -285,11 +307,24 @@ class _M3ArtistPageState extends State<M3ArtistPage> {
       cover: Stack(
         fit: StackFit.expand,
         children: [
-          M3CoverImage(_photo,
-              large: true, icon: Icons.person_rounded, alignment: _crop),
+          M3CoverImage(_opening,
+              large: true,
+              icon: Icons.person_rounded,
+              alignment: _crop,
+              under: m3Tapped(context)),
+          if (_later case final url?)
+            FallbackNetworkImage.forUrl(
+              ImageQualityUtils.getHighResArtwork(url),
+              key: ValueKey(url),
+              alignment: _crop,
+              placeholder: const SizedBox.expand(),
+              memCacheWidth: 1080,
+            ),
           _ApplePhoto(_art?.photo),
         ],
       ),
+      coverSharp: m3SharpImage(_opening),
+      coverAlignment: _crop,
       coverFoot: _ArtistName(
         _name,
         art: _art,
@@ -587,6 +622,9 @@ class _Latest extends StatelessWidget {
       child: M3Open(
         corner: M3Corners.extraLarge,
         page: (_) => m3ShelfTarget(item, artistName),
+        picture: item.imageUrl.isEmpty
+            ? null
+            : (_) => M3CoverImage(item.imageUrl),
         builder: (context, open) => M3Press(
           onTap: open,
           semanticLabel: 'Latest release: ${item.title}',
@@ -601,11 +639,15 @@ class _Latest extends StatelessWidget {
               child: ExcludeSemantics(
                 child: Row(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(M3Corners.medium),
-                      child: SizedBox.square(
-                          dimension: 80,
-                          child: M3CoverImage(item.imageUrl)),
+                    PictureTile(
+                      corner: M3Corners.medium,
+                      child: ClipRRect(
+                        borderRadius:
+                            BorderRadius.circular(M3Corners.medium),
+                        child: SizedBox.square(
+                            dimension: 80,
+                            child: M3CoverImage(item.imageUrl)),
+                      ),
                     ),
                     const SizedBox(width: 16),
                     Expanded(

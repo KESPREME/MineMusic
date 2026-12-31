@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../widgets/picture_flight.dart';
+
 /// [child] with its foot melting into the page's colour under the system's
 /// buttons, so that what scrolls there does not run through them.
 class M3FootFade extends StatelessWidget {
@@ -74,7 +76,10 @@ class M3FootShade extends StatelessWidget {
       bottom: foot ?? 0,
       height: foot == null && inset == 0 ? 0 : solid + _ramp,
       child: IgnorePointer(
-        child: DecoratedBox(
+        // On a page a tile is opening, it comes with the page's ground.
+        child: PictureStage(
+          index: kStageGround,
+          child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -82,6 +87,7 @@ class M3FootShade extends StatelessWidget {
               colors: [color.withValues(alpha: 0), full, full],
               stops: [0, _ramp / (solid + _ramp), 1],
             ),
+          ),
           ),
         ),
       ),

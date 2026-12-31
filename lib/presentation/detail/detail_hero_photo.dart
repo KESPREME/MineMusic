@@ -7,6 +7,7 @@ import '../../design/tokens/motion.dart';
 import '../../utils/app_image_cache.dart';
 import '../../utils/image_quality_utils.dart';
 import '../../widgets/fallback_network_image.dart';
+import '../../widgets/picture_flight.dart';
 import 'cached_picture.dart';
 
 /// Header pictures are asked for in steps of this many pixels, so that headers
@@ -30,6 +31,8 @@ String? croppedLink(String url, int width, int height) {
 ///
 /// The picture the listener tapped is already decoded: it is there from the
 /// first frame, and the large one fades in over it.
+/// Where that picture flies in from its tile, the large one waits for it to
+/// land: the flight ends on what the header shows.
 /// A later, different picture fades in over the one before. With no picture at
 /// all nothing is drawn, and the page's own wash shows.
 class DetailHeroPhoto extends StatefulWidget {
@@ -80,6 +83,21 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
   ImageStreamListener? _listener;
   Timer? _covered;
 
+  /// The flight that brings the tapped picture here.
+  PictureFlight? _flight;
+
+  /// The large picture waits for the flight to land.
+  bool _waiting = false;
+
+  /// It did wait, so it fades in even when it is already decoded.
+  bool _waited = false;
+
+  void _landing() {
+    if (!(_flight?.landed ?? true)) return;
+    _flight?.removeListener(_landing);
+    if (mounted) setState(() => _waiting = false);
+  }
+
   /// What to ask for, best first, and the width to decode it at.
   ({List<String> urls, int width}) _wanted() {
     final url = widget.url ?? '';
@@ -119,6 +137,13 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
       // Failing a decoded copy, a small decode of the one on the phone's disk.
       _under = decodedPicture(tapped, pixelRatio: dpr) ??
           ResizeImage(CachedNetworkImageProvider(tapped), width: AppImageCache.cardMemCache);
+    }
+    if (first && _under != null) {
+      final flight = PictureFlightScope.maybeOf(context);
+      if (flight != null && !flight.landed) {
+        _flight = flight..addListener(_landing);
+        _waiting = _waited = true;
+      }
     }
     _watch(0);
   }
@@ -164,6 +189,11 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
   void _onDecoded(ImageProvider provider) {
     if (!mounted) return;
     _decoded = provider;
+    // A square cover is framed as the small one is, so the copy in flight can
+    // take it on the way. A cropped portrait is not.
+    if (!widget.crop) {
+      PictureFlightScope.maybeOf(context)?.sharp = provider;
+    }
     // Once the fade is over, nothing under it can be seen: stop drawing it.
     _covered?.cancel();
     _covered = Timer(Motion.emphasized * 2, () {
@@ -173,9 +203,28 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
 
   @override
   void dispose() {
+    _flight?.removeListener(_landing);
     _covered?.cancel();
     _unwatch();
     super.dispose();
+  }
+
+  Widget _large(BuildContext context) {
+    final picture = FallbackNetworkImage(
+      urls: _urls,
+      fit: BoxFit.cover,
+      alignment: widget.alignment,
+      memCacheWidth: _width,
+      fadeInDuration: Motion.resolve(context, Motion.emphasized),
+      placeholder: const SizedBox.expand(),
+    );
+    if (!_waited) return picture;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Motion.resolve(context, Motion.emphasized),
+      child: picture,
+      builder: (context, t, child) => Opacity(opacity: t, child: child),
+    );
   }
 
   @override
@@ -192,15 +241,8 @@ class _DetailHeroPhotoState extends State<DetailHeroPhoto> {
             gaplessPlayback: true,
             errorBuilder: (_, __, ___) => const SizedBox.shrink(),
           ),
-        if (_urls.isNotEmpty)
-          FallbackNetworkImage(
-            urls: _urls,
-            fit: BoxFit.cover,
-            alignment: widget.alignment,
-            memCacheWidth: _width,
-            fadeInDuration: Motion.resolve(context, Motion.emphasized),
-            placeholder: const SizedBox.expand(),
-          ),
+        if (_urls.isNotEmpty && !_waiting)
+          _large(context),
       ],
     );
   }

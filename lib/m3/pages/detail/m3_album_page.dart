@@ -372,10 +372,11 @@ class _M3AlbumPageState extends State<M3AlbumPage> {
       cover: Stack(
         fit: StackFit.expand,
         children: [
-          M3CoverImage(_cover, large: true),
+          M3CoverImage(_cover, large: true, under: m3Tapped(context)),
           DetailCanvasLayer(canvas: _canvas),
         ],
       ),
+      coverSharp: m3SharpImage(_cover),
       playing: now.playing,
       onPlay: _tracks.isEmpty ? null : play,
       buttons: m3HeaderButtons(
