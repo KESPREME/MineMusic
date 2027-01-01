@@ -98,6 +98,54 @@ void main() {
         }
       };
 
+  test('chart picker prefers an official list over raw videos and matches language', () async {
+    final asked = <String>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final body = jsonDecode(request.body);
+      final id = body['browseId'];
+      if (id == 'FEmusic_charts') {
+        expect(body['context']['client'].containsKey('gl'), isFalse);
+        asked.add(body['formData']['selectedValues'].single);
+        return http.Response.bytes(utf8.encode(jsonEncode(page([
+          {'musicCarouselShelfRenderer': {'contents': [
+            card('VLraw', 'Trending 20'),
+            card('VLworld', 'Top 100 Songs Global'),
+            card('VLlanguage', 'Top 100 Songs Hindi'),
+          ]}},
+        ]))), 200);
+      }
+      asked.add(id);
+      return http.Response.bytes(utf8.encode(jsonEncode(page([
+        {'musicPlaylistShelfRenderer': {'contents': [
+          {'musicResponsiveListItemRenderer': {
+            'playlistItemData': {'videoId': 'song0000001'},
+            'flexColumns': [
+              for (final text in ['One', 'The Band'])
+                {'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {'runs': [{'text': text}]}
+                }}
+            ],
+          }}
+        ]}}
+      ]))), 200);
+    }));
+    final global = await tube.getHomeChart(country: 'ZZ');
+    final regional = await tube.getHomeChart(country: 'IN', languages: ['Hindi']);
+    expect(asked, ['ZZ', 'VLworld', 'IN', 'VLlanguage']);
+    expect(global.languageMatch, isFalse);
+    expect(regional.languageMatch, isTrue);
+  });
+
+  test('a server ignoring the world picker cannot return a local playlist', () async {
+    final tube = InnerTubeService.withClient(MockClient((_) async =>
+        http.Response.bytes(utf8.encode(jsonEncode(page([
+          {'musicCarouselShelfRenderer': {'contents': [
+            card('VLlocal', 'Top 100 Songs Local')
+          ]}},
+        ]))), 200)));
+    expect((await tube.getHomeChart(country: 'ZZ')).tracks, isEmpty);
+  });
+
   test('charts that list only playlists open the first one', () async {
     final asked = <String>[];
     final tube = InnerTubeService.withClient(MockClient((request) async {

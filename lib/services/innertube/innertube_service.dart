@@ -761,6 +761,7 @@ class InnerTubeService {
                     ?['musicResponsiveListItemFlexColumnRenderer']?['text']
                 ?['runs']?[0]?['navigationEndpoint']) ??
             videoTypeOf(renderer['navigationEndpoint']),
+        albumId: rowReleaseLink(flexColumns),
         artistChannel: flexColumns.length > 1
             ? artistChannelOf(flexColumns[1]
                     ?['musicResponsiveListItemFlexColumnRenderer']?['text']
@@ -2803,7 +2804,7 @@ class InnerTubeService {
   }
 
   /// [allowBrowseIds] - when true, allows UC/VL/PL IDs (for artist/playlist search)
-  Track? _parseTrackFromTwoRowRenderer(Map<String, dynamic> renderer,
+  static Track? _parseTrackFromTwoRowRenderer(Map<String, dynamic> renderer,
       {bool allowBrowseIds = false}) {
     try {
       // Get video ID or Browse ID
@@ -2867,6 +2868,8 @@ class InnerTubeService {
                         ?['musicItemThumbnailOverlayRenderer']?['content']
                     ?['musicPlayButtonRenderer']?['playNavigationEndpoint']),
         artistChannel: artistChannelOf(subtitleRuns),
+        durationMs: songLengthMs(renderer['subtitle']),
+        albumId: releaseLink(subtitleRuns),
       );
 
       return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -3010,8 +3013,7 @@ class InnerTubeService {
         throw Exception('Next failed: ${response.statusCode}');
       }
 
-      final data = jsonDecode(response.body);
-      return _parseNextResults(data, limit);
+      return await compute(_parseMix, (response.bodyBytes, limit));
     } catch (e) {
       if (kDebugMode) {
         debugPrint('InnerTubeService: Suggestions error: $e');
@@ -3070,7 +3072,11 @@ class InnerTubeService {
     if (response.statusCode != 200) {
       throw Exception('Mix failed: ${response.statusCode}');
     }
-    return _parseNextResults(jsonDecode(response.body), limit);
+    return compute(_parseMix, (response.bodyBytes, limit));
+  }
+
+  static List<Track> _parseMix((Uint8List, int) answer) {
+    return _parseNextResults(jsonDecode(utf8.decode(answer.$1)), answer.$2);
   }
 
   /// The signed-in home feed: the songs on its shelves and the account's own
@@ -3157,7 +3163,7 @@ class InnerTubeService {
       _parseTrackFromTwoRowRenderer(renderer);
 
   /// Parses watch queue entries from [data] using recursive renderer scanning.
-  List<Track> _parseNextResults(Map<String, dynamic> data, int limit) {
+  static List<Track> _parseNextResults(Map<String, dynamic> data, int limit) {
     final tracks = <Track>[];
     final seenIds = <String>{};
 
@@ -3180,7 +3186,7 @@ class InnerTubeService {
   }
 
   /// Parses a single `playlistPanelVideoRenderer` into a clean [Track].
-  Track? _parsePlaylistPanelVideoRenderer(Map<String, dynamic> renderer) {
+  static Track? _parsePlaylistPanelVideoRenderer(Map<String, dynamic> renderer) {
     final videoId = renderer['videoId']?.toString();
     if (videoId == null || videoId.isEmpty) return null;
 
@@ -3228,6 +3234,7 @@ class InnerTubeService {
       durationMs: durationMs,
       videoType: videoTypeOf(renderer['navigationEndpoint']),
       artistChannel: artistChannelOf(bylineRuns),
+      albumId: releaseLink(bylineRuns),
     );
 
     return TrackMetadataEnricher.sanitizeTrack(rawTrack);
@@ -3384,63 +3391,103 @@ class InnerTubeService {
     return (artist: sanitized.artist, album: sanitized.album);
   }
 
-  /// Trusted trending/charts browse (FEmusic_charts).
-  ///
-  /// NO search-keyword fallback: hardcoded searches ('top hits 2024') were
-  /// returning stale arbitrary uploads under the "Trending" name. Empty or
-  /// failed chart browse now propagates — the Home pipeline falls back to
-  /// new releases, and callers decide, instead of silently getting random
-  /// search results dressed as trending.
   Future<List<Track>> getTrendingTracks({int limit = 20}) async {
-    try {
-      final body = jsonEncode({
-        'context': _buildContext(),
+    final country = PlatformDispatcher.instance.locale.countryCode;
+    return (await getHomeChart(country: country, limit: limit)).tracks;
+  }
+
+  /// The country picker on Charts is independent of the browse client.
+  /// ZZ is the worldwide chart. With no country, let the service choose.
+  Future<({List<Track> tracks, bool languageMatch})> getHomeChart({
+    required String? country,
+    List<String> languages = const [],
+    int limit = 40,
+  }) async {
+    final context = _buildBrowseContext();
+    // Match chart labels in one language, including the names in the
+    // language picker. This only changes labels on the charts request.
+    context['client']['hl'] = 'en';
+    final response = await _httpClient.post(
+      Uri.parse('$_apiUrl/browse?prettyPrint=false'),
+      headers: _buildHeaders(),
+      body: jsonEncode({
+        'context': context,
         'browseId': 'FEmusic_charts',
         'params': 'ggMGCgQIgAQ%3D',
-      });
-
-      final response = await _httpClient.post(
-        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
-        headers: _buildHeaders(),
-        body: body,
-      );
-
-      if (response.statusCode != 200) {
-        throw Exception('Charts browse failed: ${response.statusCode}');
-      }
-
-      // The charts carry film teasers, user uploads and hour-long videos
-      // among the songs: what Home and Explore would not pick is left out.
-      List<Track> songs(Iterable<Track> found) =>
-          found.where(const MusicQualityFilter(requireCover: false).accepts).toList();
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      // Every row is read and filtered before counting, or a teaser near the
-      // top would cost a song.
-      const all = 1000;
-      final tracks =
-          songs(_parseHomeResults(data, all)).take(limit).toList();
-      if (tracks.isNotEmpty) return tracks;
-      // Charts sometimes serve music-video/playlist shelves first (all
-      // VL/UC ids → skipped by _parseHomeResults). Walk every shelf and
-      // keep real songs (11-char videoId) from anywhere in the payload
-      // before giving up — "Trending" must not silently be empty.
-      final loose =
-          songs(_songsFromAllShelves(data, all)).take(limit).toList();
-      if (loose.isNotEmpty) return loose;
-      // Or it lists no song at all, only its charts as playlists. The first
-      // is the country's own.
-      final chart = _parseHomeResults(data, 1, allowBrowseIds: true)
-          .where((t) => t.id.startsWith('VL'))
-          .firstOrNull;
-      if (chart == null) return const [];
-      return songs(await getPlaylistDetails(chart.id)).take(limit).toList();
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('InnerTubeService: Trending error: $e');
-      }
-      rethrow;
+        if (country != null)
+          'formData': {'selectedValues': [country]},
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Charts browse failed: ${response.statusCode}');
     }
+    final page = await compute(
+        _readChart, (response.bodyBytes, languages, country == 'ZZ'));
+    if (page.playlist != null) {
+      final rows = await getPlaylistDetails(page.playlist!);
+      final songs = await compute(_chartSongs, (rows, limit));
+      if (songs.isNotEmpty) {
+        return (tracks: songs, languageMatch: page.languageMatch);
+      }
+    }
+    return (tracks: page.rows.take(limit).toList(), languageMatch: false);
+  }
+
+  static List<Track> _chartSongs((List<Track>, int) input) => input.$1
+      .where(const MusicQualityFilter(requireCover: false).accepts)
+      .take(input.$2).toList();
+
+  /// A raw carousel of videos may precede the actual ranked playlist.
+  /// Never walk into unrelated shelves, menus or recommendations for filler.
+  static ({String? playlist, bool languageMatch, List<Track> rows}) _readChart(
+      (Uint8List, List<String>, bool) input) {
+    final data = jsonDecode(utf8.decode(input.$1));
+    final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'];
+    final sections = (tabs as List?)?.firstOrNull?['tabRenderer']?['content']
+        ?['sectionListRenderer']?['contents'] as List? ?? const [];
+    final songs = <Track>[];
+    // Some responses ignore the picker and send the local page anyway.
+    // Require worldwide evidence before granting the global fallback.
+    final worldwide = RegExp(r'\b(global|worldwide)\b', caseSensitive: false);
+    final selectedGlobal = _collectRenderers(data, 'musicMultiSelectMenuItemRenderer')
+        .any((option) => option['selected'] == true &&
+            (option['formItemEntityKey'] == 'ZZ' ||
+             worldwide.hasMatch(option['title']?.toString() ?? '')));
+    String? playlist;
+    var best = 0;
+    final labels = input.$2.map((name) =>
+        RegExp('\\b${RegExp.escape(name)}\\b', caseSensitive: false)).toList();
+    for (final section in sections) {
+      final shelf = section['musicCarouselShelfRenderer'] ?? section['musicShelfRenderer'];
+      final items = shelf?['contents'];
+      if (items is! List) continue;
+      final globalShelf = selectedGlobal ||
+          worldwide.hasMatch((shelf['header'] ?? shelf['title'] ?? '').toString());
+      for (final item in items) {
+        final card = item['musicTwoRowItemRenderer'];
+        final row = item['musicResponsiveListItemRenderer'];
+        final track = card != null
+            ? _parseTrackFromTwoRowRenderer(card, allowBrowseIds: true)
+            : row != null ? _parseTrackFromRenderer(row, allowBrowseIds: true) : null;
+        if (track == null) continue;
+        if (track.id.startsWith('VL')) {
+          final title = track.trackName.toLowerCase();
+          if (input.$3 && !globalShelf && !worldwide.hasMatch(title)) continue;
+          final priority = labels.any((label) => label.hasMatch(title)) ? 4
+              : title.contains('top') && title.contains('song') ? 3
+              : title.contains('top') && title.contains('music video') ? 2
+              : title.contains('trending') ? 1 : 0;
+          if (priority > best) {
+            best = priority;
+            playlist = track.id;
+          }
+        } else if ((!input.$3 || globalShelf) &&
+            const MusicQualityFilter(requireCover: false).accepts(track)) {
+          songs.add(track);
+        }
+      }
+    }
+    return (playlist: playlist, languageMatch: best == 4, rows: songs);
   }
 
   void dispose() {
