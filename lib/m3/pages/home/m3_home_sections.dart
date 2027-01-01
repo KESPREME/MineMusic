@@ -77,15 +77,12 @@ void m3PlayInList(BuildContext context, Track track, List<Track> list,
   return shelves[offset];
 }
 
-List<Track> m3TopPicks(MusicProvider provider) {
-  if (provider.recommendedTracks.isNotEmpty) {
-    return provider.recommendedTracks.take(8).toList();
-  }
-  if (provider.quickPicks.isNotEmpty) {
-    return provider.quickPicks.take(8).toList();
-  }
-  return provider.trendingTracks.take(8).toList();
-}
+List<Track> m3TopPicks(MusicProvider provider) =>
+    homeHeroTracks(
+      recommendations: provider.recommendedTracks,
+      quick: provider.quickPicks,
+      trending: provider.trendingTracks,
+    );
 
 /// Whether a feed shelf draws anything.
 bool m3SectionRenders(HomeSection section) {

@@ -291,18 +291,12 @@ class _HomeScreenState extends State<HomeScreen>
     return shelves[offset];
   }
 
-  static List<Track> _topPicksList(MusicProvider provider) {
-    if (provider.recommendedTracks.isNotEmpty) {
-      return provider.recommendedTracks.take(8).toList();
-    }
-    if (provider.quickPicks.isNotEmpty) {
-      return provider.quickPicks.take(8).toList();
-    }
-    if (provider.trendingTracks.isNotEmpty) {
-      return provider.trendingTracks.take(8).toList();
-    }
-    return const [];
-  }
+  static List<Track> _topPicksList(MusicProvider provider) =>
+    homeHeroTracks(
+      recommendations: provider.recommendedTracks,
+      quick: provider.quickPicks,
+      trending: provider.trendingTracks,
+    );
 
 /// Whether the hero carousel will render rather than collapse.
 ///
