@@ -8,7 +8,12 @@ import 'glass_surface.dart';
 class GlassSnackBar extends StatelessWidget {
   final String message;
 
-  const GlassSnackBar({super.key, required this.message});
+  /// A word at its end to press, such as Undo.
+  final String? action;
+  final VoidCallback? onAction;
+
+  const GlassSnackBar(
+      {super.key, required this.message, this.action, this.onAction});
 
   static void show(
     BuildContext context, {
@@ -21,6 +26,8 @@ class GlassSnackBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
+    final action = this.action;
+    if (action != null) return _withAction(context, screenW, action);
     return GlassSurface(
       tier: GlassTier.floating,
       borderRadius: GlassTokens.radiusButton,
@@ -43,12 +50,58 @@ class GlassSnackBar extends StatelessWidget {
       ),
     );
   }
+
+  Widget _withAction(BuildContext context, double screenW, String action) {
+    final scheme = Theme.of(context).colorScheme;
+    return GlassSurface(
+      tier: GlassTier.floating,
+      borderRadius: GlassTokens.radiusButton,
+      padding: const EdgeInsets.only(left: 20, right: 6),
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxWidth: screenW > 120 ? screenW - 96 : 280),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                message,
+                style: AppFont.style(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: scheme.primary,
+                minimumSize: const Size(64, 48),
+              ),
+              child: Text(
+                action,
+                style: AppFont.style(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 void showGlassSnackBar(
   BuildContext context,
   String message, {
   Duration duration = const Duration(milliseconds: 2000),
+  String? action,
+  VoidCallback? onAction,
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
@@ -65,7 +118,17 @@ void showGlassSnackBar(
       padding: EdgeInsets.zero,
       content: Center(
         // Center content to make it look like a pill rather than full width
-        child: GlassSnackBar(message: message),
+        child: GlassSnackBar(
+          message: message,
+          action: action,
+          onAction: action == null
+              ? null
+              : () {
+                  messenger.hideCurrentSnackBar(
+                      reason: SnackBarClosedReason.action);
+                  onAction?.call();
+                },
+        ),
       ),
       duration: duration,
     ),

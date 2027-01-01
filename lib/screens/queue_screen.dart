@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/track.dart';
 import '../presentation/playlists/queue_playlist.dart';
@@ -667,9 +668,7 @@ class QueueScreen extends StatelessWidget {
                     child: const Icon(Icons.delete_outline,
                         color: Colors.white),
                   ),
-                  onDismissed: (_) {
-                    musicProvider.removeFromQueue(track);
-                  },
+                  onDismissed: (_) => _remove(context, musicProvider, track),
                   child: _buildTrackRowContent(
                     context,
                     track,
@@ -689,6 +688,26 @@ class QueueScreen extends StatelessWidget {
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 80)),
       ],
+    );
+  }
+
+  /// Takes [track]'s row out of the queue and offers it back.
+  void _remove(BuildContext context, MusicProvider music, Track track) {
+    bool same(Track t) => identical(t, track);
+    final restore = music.removeQueueItem(music.queue.indexWhere(same)) ??
+        music.removeCollectionItem(music.upcomingCollection.indexWhere(same)) ??
+        music.removeStationItem(music.autoplayQueue.indexWhere(same));
+    if (restore == null) {
+      music.removeFromQueue(track);
+      return;
+    }
+    if (!context.mounted) return;
+    showGlassSnackBar(
+      context,
+      'Removed ${track.trackName}',
+      duration: Motion.undo,
+      action: 'Undo',
+      onAction: restore,
     );
   }
 
@@ -754,9 +773,7 @@ class QueueScreen extends StatelessWidget {
           padding: const EdgeInsets.only(right: 20),
           child: const Icon(Icons.delete_outline, color: Colors.white),
         ),
-        onDismissed: (_) {
-          musicProvider.removeFromQueue(t);
-        },
+        onDismissed: (_) => _remove(context, musicProvider, t),
         child: _buildTrackRowContent(
           context,
           t,
@@ -831,9 +848,7 @@ class QueueScreen extends StatelessWidget {
               padding: const EdgeInsets.only(right: 20),
               child: const Icon(Icons.delete_outline, color: Colors.white),
             ),
-            onDismissed: (_) {
-              musicProvider.removeFromQueue(track);
-            },
+            onDismissed: (_) => _remove(context, musicProvider, track),
             child: _buildTrackRowContent(
               context,
               track,
@@ -1101,7 +1116,7 @@ class QueueScreen extends StatelessWidget {
                     profile: JellyProfile.icon,
                     haptic: JellyHaptic.light,
                     onTap: () => CollapseAway.remove(
-                        row, () => musicProvider.removeFromQueue(track)),
+                        row, () => _remove(context, musicProvider, track)),
                     child: const Padding(
                       padding: EdgeInsets.all(14.0),
                       child: Icon(

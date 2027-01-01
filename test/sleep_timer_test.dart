@@ -59,6 +59,22 @@ void main() {
     expect(audio.window, [a.id, c.id]);
   }
 
+  test('ten minutes more: counted from what is left, and only while it runs',
+      () async {
+    await start();
+    provider.extendSleepTimer(10);
+    expect(provider.sleepTimerChoice, isNull);
+    provider.setSleepTimer(15);
+    provider.extendSleepTimer(10);
+    expect(provider.sleepTimerChoice, 25);
+    expect(provider.sleepLeft!.inMinutes, 24);
+    provider.setSleepTimer(0);
+    expect(provider.sleepLeft, isNull);
+    provider.extendSleepTimer(10);
+    expect(provider.sleepTimerChoice, 0);
+    provider.setSleepTimer(-1);
+  });
+
   test('a song that ends on End of Track stops there; the next is never started', () async {
     await start();
     await playingA();

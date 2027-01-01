@@ -8251,24 +8251,52 @@ for (final track in releases)
   /// The sleep setting in force: minutes, 0 for "End of Track", null when off.
   int? get sleepTimerChoice => _sleepChoice;
 
+  DateTime? _sleepEnds;
+
+  /// What is left of a timer in minutes; null without one.
+  Duration? get sleepLeft {
+    final ends = _sleepEnds;
+    if (ends == null) return null;
+    final left = ends.difference(DateTime.now());
+    return left > Duration.zero ? left : null;
+  }
+
+  /// Gives a running timer [minutes] more.
+  void extendSleepTimer(int minutes) {
+    final left = sleepLeft;
+    if (left == null) return;
+    final total = left + Duration(minutes: minutes);
+    _sleepChoice = (total.inSeconds / 60).ceil();
+    _armSleep(total);
+    notifyListeners();
+  }
+
+  void _armSleep(Duration length) {
+    _sleepTimer?.cancel();
+    _sleepEnds = DateTime.now().add(length);
+    _sleepTimer = Timer(length, () {
+      _sleepChoice = null;
+      _sleepEnds = null;
+      // Fade out instead of cutting, when the listener allows it.
+      if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
+        transitions.fadeOutNow();
+      } else {
+        stopTrack();
+        notifyListeners();
+      }
+    });
+  }
+
   void setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
+    _sleepEnds = null;
     transitions.cancelSleepFade();
     // The newest choice is the only one in force.
     final held = _stopAfterCurrentTrack;
     _stopAfterCurrentTrack = minutes == 0;
     _sleepChoice = minutes >= 0 ? minutes : null;
     if (minutes > 0) {
-      _sleepTimer = Timer(Duration(minutes: minutes), () {
-        _sleepChoice = null;
-        // Fade out instead of cutting, when the listener allows it.
-        if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
-          transitions.fadeOutNow();
-        } else {
-          stopTrack();
-          notifyListeners();
-        }
-      });
+      _armSleep(Duration(minutes: minutes));
       _errorMessage = "Sleep timer set for $minutes minutes.";
     } else if (minutes == 0) {
       _errorMessage = "Playback will stop after this track.";
@@ -8310,6 +8338,7 @@ for (final track in releases)
     final held = _stopAfterCurrentTrack;
     _sleepTimer?.cancel();
     _sleepChoice = null;
+    _sleepEnds = null;
     _stopAfterCurrentTrack = false;
     await stopTrack();
     // After the stop: a loop set on a finished player could start it again.

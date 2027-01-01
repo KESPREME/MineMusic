@@ -84,6 +84,9 @@ abstract final class Motion {
   static const Duration welcomeBreath = Duration(seconds: 9);
   static const Duration welcomeAwake = Duration(seconds: 18);
 
+  /// How long something taken away can be had back.
+  static const Duration undo = Duration(seconds: 5);
+
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.
   static const Curve enter = Curves.easeOutCubic;
