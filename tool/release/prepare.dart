@@ -206,7 +206,7 @@ Future<void> _notes(Map<String, String> o) async {
   stdout
     ..writeln('apk=${target.path}${manifest.containsKey('successor') ? '.bin' : ''}')
     ..writeln('sha256=$sha')
-    ..writeln('arm64=${extra.isEmpty ? 'none' : extra.first.name}')
+    ..writeln('arm64=${extra.isEmpty ? 'none' : extra.first.name}${manifest.containsKey('successor') ? '.bin' : ''}')
     ..writeln('images=${[if (bannerName != null) bannerName, ...gallery.map((g) => g.$1)].length}');
 }
 
@@ -304,11 +304,15 @@ Future<void> _split(Map<String,String> o, Directory out,
     final frozen = jsonDecode(File(_req(o,'bridge-manifest')).readAsStringSync()) as Map<String,dynamic>;
     if ((manifest['build'] as int)<=110 || frozen['tag']!=pinned || frozen['version']!='1.5.0' ||
         frozen['package']!=old || frozen['build']!=110 || frozen['certificate']!=certificate ||
-        (frozen['assets'] as List).length!=2) throw const FormatException('Wrong bridge');
+        (frozen['assets'] as List).length!=2) {
+      throw const FormatException('Wrong bridge');
+    }
     for (final asset in frozen['assets']) {
       if (asset['url']!=assetUrl(repo,pinned,asset['name']) ||
           !asset['name'].endsWith('.apk') || asset['size']<=0 ||
-          !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset['sha256'])) throw const FormatException('Wrong bridge asset');
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset['sha256'])) {
+        throw const FormatException('Wrong bridge asset');
+      }
     }
     manifest..clear()..addAll(frozen);
   }

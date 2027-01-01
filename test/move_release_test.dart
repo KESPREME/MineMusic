@@ -75,8 +75,9 @@ void main() {
         expect(result.release!.build, id == AppPlatform.bridge ? 110 : build);
         expect(result.release!.asset!.url,
             endsWith(id == AppPlatform.bridge ? '.apk' : '.apk.bin'));
-        if (id == AppPlatform.bridge)
+        if (id == AppPlatform.bridge) {
           expect((await repo.successor(abis)).release.build, build);
+        }
       }
       final m = jsonDecode(File('$out/update-app.json').readAsStringSync())
           as Map<String, dynamic>;

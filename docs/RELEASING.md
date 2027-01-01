@@ -145,7 +145,7 @@ sibling `.sha256` asset.
 | App says up to date after a push | Checks are throttled to 6 h; *Software update > Check for updates* forces one. GitHub's unauthenticated API allows 60 requests/hour per IP. |
 | Wrong notes | Add `release/notes/<version>.md`, or reword commits. |
 | Banner missing | CI uses ImageMagick; commit `release/images/banner.png` to control it. |
-| Roll back | Delete the release on GitHub; `releases/latest` falls back to the previous one. Installed phones keep what they have (Android never downgrades). To supersede a bad build, push a fix: it gets a higher build number. |
+| Roll back | Keep v1.5.0+110 and its assets available permanently. Ship a fix with a higher build number. Android refuses downgrades. |
 
 ## Local release build
 

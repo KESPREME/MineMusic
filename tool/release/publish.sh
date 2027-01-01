@@ -20,7 +20,18 @@ while IFS= read -r f; do files+=("$f"); done \
 if [ "$BUILD" -ge 110 ]; then
   test -f "$dir/update-app.json"
   ls "$dir"/MineMusic-*.apk.bin >/dev/null
-  if [ "$BUILD" = 110 ]; then ls "$dir"/MineMusic-Bridge-*.apk >/dev/null; fi
+  # The old REST fallback recognises every .apk. Never upload a stale
+  # ordinary APK next to a later manifest.
+  shopt -s nullglob
+  visible=("$dir"/MineMusic-*.apk)
+  shopt -u nullglob
+  if [ "$BUILD" = 110 ]; then
+    [ "$TAG" = v1.5.0+110 ] && [ "${#visible[@]}" = 2 ] || exit 1
+    for file in "${visible[@]}"; do [[ "$file" == "$dir"/MineMusic-Bridge-*.apk ]] || exit 1; done
+  elif [ "${#visible[@]}" != 0 ]; then
+    echo "::error::unexpected legacy APK in successor release"
+    exit 1
+  fi
 else
   ls "$dir"/MineMusic-*.apk >/dev/null
 fi
@@ -83,7 +94,7 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
   while read -r url size; do
     got="$(curl -fsSIL "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n}' || true)"
     [ "$got" = "$size" ] || bad=1
-  done < <(jq -r '.assets[]?, .successor.assets[]? | "\(.url) \(.size)"' public.json)
+  done < <(jq -r '(.assets[]?, .successor.assets[]?) | "\(.url) \(.size)"' public.json)
   cmp -s public.json "$dir/update.json" || bad=1
   if [ "$latest" = "$TAG" ] && [ "$build" = "$BUILD" ] && [ "$bad" = 0 ]; then
     echo "the app will find $TAG"
