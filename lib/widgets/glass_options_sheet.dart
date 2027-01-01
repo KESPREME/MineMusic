@@ -897,6 +897,26 @@ class _SongOptionsContentState extends State<SongOptionsContent> with SingleTick
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                    if (provider.sleepLeft case final left?)
+                      ListTile(
+                        leading: const Icon(Icons.more_time_rounded,
+                            color: Colors.white),
+                        title: Text(
+                          'Add 10 Minutes',
+                          style: AppFont.style(color: Colors.white),
+                        ),
+                        subtitle: Text(
+                          'Stops in ${(left.inSeconds / 60).ceil()} min',
+                          style: AppFont.style(
+                              color: Colors.white70, fontSize: 13),
+                        ),
+                        onTap: () {
+                          provider.extendSleepTimer(10);
+                          Navigator.pop(ctx);
+                          showGlassSnackBar(host,
+                              'Stops in ${provider.sleepTimerChoice} minutes');
+                        },
+                      ),
                     ...[15, 30, 45, 60].map(
                       (mins) => ListTile(
                         title: Text(

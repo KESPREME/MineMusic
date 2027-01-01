@@ -10,6 +10,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'design/glass/chrome_glass.dart';
 import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
+import 'services/backup/backup_service.dart';
 import 'services/lock_screen/lock_screen_service.dart';
 import 'services/network_service.dart';
 import 'services/update/update_service.dart';
@@ -24,6 +25,7 @@ import 'core/navigation/tab_scroll.dart';
 import 'core/perf_trace.dart';
 import 'providers/lyrics_hiding.dart';
 import 'providers/mini_player_visibility.dart';
+import 'services/moments/moments_controller.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
@@ -36,6 +38,8 @@ import 'm3/theme/m3_theme.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'theme/amoled_theme.dart';
 import 'presentation/home/home_view_mode.dart';
+import 'presentation/welcome/welcome_gate.dart';
+import 'services/welcome/welcome_store.dart';
 import 'services/audio_output_service.dart';
 import 'providers/accent_controller.dart';
 import 'services/deep_link_service.dart';
@@ -92,6 +96,11 @@ void main() async {
   // Opt-in only (--dart-define=PERF_TRACE=true). No-op in every normal build.
   PerfTrace.install();
 
+  // Who sees the welcome is read off preferences as they were at launch, so this
+  // is asked first and answered before anything below may write to them.
+  final welcomeStore = WelcomeStore();
+  final preferencesAtLaunch = welcomeStore.readLaunch();
+
   // Warm the glass shader programs to disk-backed RAM before the first frame.
   //
   // This was never called, so the nav bar and mini player compiled their
@@ -127,6 +136,11 @@ void main() async {
   // 120 Hz: requested natively in MainActivity.requestHighRefreshRate().
   unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]));
   
+  final atLaunch = await preferencesAtLaunch;
+  // A restore from a backup that was cut short is finished before anything
+  // else reads preferences.
+  await BackupService().recover();
+
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,
   // and a failing JustAudioBackground.init - no media session, so the player
@@ -193,6 +207,11 @@ void main() async {
   // later, by the provider, off the critical path.
   SessionStore.instance.enable();
   ExploreMemory.instance.enable();
+  final welcomeDecided = WelcomeController.forLaunch(
+    welcomeStore,
+    atLaunch,
+    openedByLink: () => DeepLinkService().openedByLink(),
+  );
   await Future.wait<void>([
     shaders,
     mediaSession,
@@ -201,7 +220,13 @@ void main() async {
     SessionStore.instance.preload(),
     LyricsHiding.instance.load(),
     MiniPlayerVisibility.instance.load(),
+    // Home's seasonal card is decided before Home is first drawn.
+    MomentsController.instance.load(askYear: false),
+    welcomeDecided,
   ]);
+  MomentsController.instance.start();
+  // Made before runApp, which is what lets it take back first.
+  final welcome = await welcomeDecided;
 
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context
@@ -246,7 +271,7 @@ void main() async {
             ),
           ),
         ],
-        child: const MyApp(),
+        child: MyApp(welcome: welcome),
       ),
     ),
   );
@@ -274,7 +299,10 @@ ThemeData materialYouTheme(
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.welcome});
+
+  /// Null: never a welcome.
+  final WelcomeController? welcome;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -284,9 +312,25 @@ class _MyAppState extends State<MyApp> {
   final DeepLinkService _deepLinks = DeepLinkService();
   StreamSubscription<DeepLink>? _deepLinkSub;
 
+  /// A link that arrives during the welcome waits for the app.
+  late final DeepLinkHold _links = DeepLinkHold(
+    ready: () =>
+        rootNavigatorKey.currentState != null &&
+        !(widget.welcome?.firstRun ?? false),
+    open: _openDeepLink,
+  );
+
+  void _welcomeChanged() {
+    // The app's navigator is there from the next frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _links.flush();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.welcome?.addListener(_welcomeChanged);
     // Initialize theme + accent providers
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<ThemeProvider>(context, listen: false).initialize();
@@ -300,6 +344,12 @@ class _MyAppState extends State<MyApp> {
   }
 
   void _handleDeepLink(DeepLink link) {
+    // Someone following a link has finished looking at the introduction again.
+    widget.welcome?.endReplay();
+    _links.add(link);
+  }
+
+  void _openDeepLink(DeepLink link) {
     final navigator = rootNavigatorKey.currentState;
     if (navigator == null) return;
     final provider = Provider.of<MusicProvider>(context, listen: false);
@@ -370,6 +420,7 @@ class _MyAppState extends State<MyApp> {
 
   @override
   void dispose() {
+    widget.welcome?.removeListener(_welcomeChanged);
     _deepLinkSub?.cancel();
     _deepLinks.dispose();
     super.dispose();
@@ -442,9 +493,16 @@ class _MyAppState extends State<MyApp> {
           light: theme.brightness == Brightness.light,
           child: Material(
             type: MaterialType.transparency,
-            // Checks for an update after the first frame and, politely, tells
-            // you about it once (see UpdateCoordinator).
-            child: UpdateCoordinator(child: GlobalMusicOverlay(child: child!)),
+            // A fresh install sees the welcome alone (see WelcomeGate).
+            child: WelcomeGate(
+              controller: widget.welcome,
+              // UpdateCoordinator checks for an update after the first frame
+              // and, politely, tells you about it once.
+              app: (context, covered) => UpdateCoordinator(
+                hold: covered,
+                child: GlobalMusicOverlay(child: child!),
+              ),
+            ),
           ),
         );
       },

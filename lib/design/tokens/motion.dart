@@ -73,6 +73,31 @@ abstract final class Motion {
   /// setting it shows changes.
   static const Duration demo = Duration(milliseconds: 1400);
 
+  /// The welcome: the logo drawing itself, one song becoming the next, three
+  /// sung lines, a touched ribbon coming to rest, the landing in the app, and
+  /// how long it stays alive when nobody touches it.
+  static const Duration welcomeDraw = Duration(milliseconds: 1700);
+  static const Duration welcomeMix = Duration(milliseconds: 3600);
+  static const Duration welcomeSong = Duration(milliseconds: 7600);
+  static const Duration welcomePluck = Duration(milliseconds: 1700);
+  static const Duration welcomeLand = Duration(milliseconds: 1050);
+  static const Duration welcomeBreath = Duration(seconds: 9);
+  static const Duration welcomeAwake = Duration(seconds: 18);
+
+  /// The last page of the welcome has come to rest; the app is built under it.
+  static const Duration welcomeAtRest = Duration(milliseconds: 1200);
+
+  /// A frame that took longer than this was not on time.
+  static const Duration lateFrame = Duration(milliseconds: 34);
+
+  /// How long something taken away can be had back.
+  static const Duration undo = Duration(seconds: 5);
+  /// The one drawing on Home's moment card coming to life, once, then still.
+  static const Duration momentArt = Duration(milliseconds: 900);
+
+  /// How long the card's first answer waits for the year in review.
+  static const Duration momentPatience = Duration(milliseconds: 200);
+
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.
   static const Curve enter = Curves.easeOutCubic;

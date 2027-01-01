@@ -9,6 +9,7 @@ import 'dart:math';
 
 // Flutter Foundation & Material
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter/material.dart'
     hide RepeatMode; // Added for NetworkImage
 
@@ -37,6 +38,7 @@ import '../models/bitchord_page_models.dart';
 import '../services/audio_service.dart'; // Your audio player wrapper
 import '../services/thermal_service.dart';
 import '../services/spotify_service.dart';
+import '../services/local_music_access.dart';
 import '../services/local_music_service.dart';
 import '../services/network_service.dart';
 import '../services/innertube/innertube_service.dart';
@@ -57,6 +59,7 @@ import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
 import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
+import '../services/backup/restore_signal.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/explore/music_quality_filter.dart';
 import '../presentation/home/home_presentation.dart' show homeItemToTrack;
@@ -2529,7 +2532,13 @@ for (final track in releases)
     final settings = _loadSettings();
     // The mini player needs nothing else, so it waits for nothing else.
     final restored = settings.then((_) => _restoreSession());
-    unawaited(listeningStats.load());
+    if (restoreUnfinished) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _tell(
+          'A restore is not finished, so changes are not saved. Free some space '
+          'on the phone, then close Mine Music and open it again.'));
+    } else {
+      unawaited(listeningStats.load());
+    }
     // None of these reads what another loads. All are in before the player is
     // listened to and the feeds are asked for.
     await Future.wait([
@@ -2626,6 +2635,8 @@ for (final track in releases)
         // App returning to foreground - resume normal operation
         _startRetryTimer();
         _downloads.processQueue(); // the listener may have made room
+        // Access to the phone's music may have been given in Settings.
+        if (_localPermissionDenied) unawaited(_recheckLocalAccess());
         // Force refresh palette if track changed while in background
         if (_currentTrack != null &&
             _paletteService.trackId != _currentTrack!.id) {
@@ -2885,6 +2896,63 @@ for (final track in releases)
     }
   }
 
+  // --- Restore from a backup (services/backup) ---
+
+  /// True while a restore rewrites what is stored: nothing of what is in
+  /// memory may be written over it.
+  bool _restoring = restoreUnfinished;
+
+  /// What was changed up to now is saved first: a restore adds to it, and keeps
+  /// it for Undo.
+  Future<void> holdStoredData() async {
+    await Future.wait([
+      _likes.settled(),
+      _history.settled(),
+      _playlists.settled(),
+      listeningStats.settled(),
+    ]);
+    _restoring = true;
+    // One that began since is of the old state.
+    for (final key in _librarySaves.keys.toList()) {
+      _librarySaves[key] = _librarySaves[key]! + 1;
+    }
+    listeningStats.holdForRestore();
+  }
+
+  /// Takes in the library, listening log and settings as now stored, without
+  /// touching what is playing.
+  Future<void> reloadStoredData() async {
+    try {
+      _playlistPlayedAt.clear();
+      await Future.wait(
+          [_likes.reload(), _history.reload(), _playlists.reload()]);
+      await loadUserPlaylists();
+      // These are about this phone now and are not in a backup.
+      final offline = _isOfflineMode;
+      final chosen = _userManuallySetOffline;
+      final source = _currentMusicSource;
+      final sort = _localTracksSortCriteria;
+      final p = await SharedPreferences.getInstance();
+      _lofi.setEnabled(p.getBool('lofiEnabled') ?? false);
+      await _loadSettings();
+      _isOfflineMode = offline;
+      _userManuallySetOffline = chosen;
+      _currentMusicSource = source;
+      if (sort != _localTracksSortCriteria && _localTracks.isNotEmpty) {
+        final wanted = _localTracksSortCriteria;
+        _localTracksSortCriteria = sort;
+        sortLocalTracks(wanted);
+      }
+      await transitionSettings.load();
+      await _lyricsService.reloadProviderChoices();
+      await listeningStats.reloadAfterRestore();
+    } finally {
+      _restoring = restoreUnfinished;
+      _bumpHomeContent();
+      notifyListeners();
+    }
+  }
+
   // --- Settings Persistence ---
   Future<void> _loadSettings() async {
     try {
@@ -2960,6 +3028,7 @@ for (final track in releases)
   }
 
   Future<void> _saveSettings() async {
+    if (_restoring) return;
     try {
       final p = await SharedPreferences.getInstance();
       await p.setInt('wifiBitrate', _wifiBitrate);
@@ -6607,7 +6676,9 @@ for (final track in releases)
     final save = _librarySaves[key] = (_librarySaves[key] ?? 0) + 1;
     final p = await SharedPreferences.getInstance();
     final encoded = await compute(_jsonEncode, snapshot());
-    if (save == _librarySaves[key]) await p.setString(key, encoded);
+    if (save == _librarySaves[key] && !_restoring) {
+      await p.setString(key, encoded);
+    }
   }
 
   Future<void> _saveLikedSongs() async {
@@ -6764,9 +6835,9 @@ for (final track in releases)
 
       // OPTIMIZED RELOAD LOGIC
       if (source == MusicSource.local) {
-        // Immediately load local files if empty
+        // The listener chose this: ask for access if it is not there yet.
         if (_localTracks.isEmpty) {
-          loadLocalMusicFiles();
+          unawaited(requestLocalMusicAccess(openSettingsIfBlocked: false));
         }
       } else if (_networkService.isConnected && !_isOfflineMode) {
         // Only fetch if online
@@ -6801,10 +6872,14 @@ for (final track in releases)
       } while (criteria != _localTracksSortCriteria);
       _localTracks = sorted;
       _errorMessage = null;
+      if (_localPermissionDenied) _forgetMissingArt();
       _localPermissionDenied = false;
       _localLoadedOnce = true;
     } catch (e) {
-      _errorMessage = 'Failed to load local files: ${e.toString()}';
+      // Not allowed yet is a state of the on-device screen, not a failure.
+      if (e is! LocalAccessNeeded) {
+        _errorMessage = 'Failed to load local files: ${e.toString()}';
+      }
       _localTracks = [];
       _localPermissionDenied = e.toString().toLowerCase().contains('permission');
       _localLoadedOnce = true;
@@ -6812,6 +6887,31 @@ for (final track in releases)
       _isLoadingLocal = false;
       notifyListeners();
     }
+  }
+
+  /// "Allow access": the system's question, then a scan. Refused for good, the
+  /// app's settings open instead.
+  Future<void> requestLocalMusicAccess({bool openSettingsIfBlocked = true}) async {
+    final access = LocalMusicAccess.instance;
+    switch (await access.request()) {
+      case LocalAccess.granted:
+        await loadLocalMusicFiles(forceRescan: true);
+      case LocalAccess.blocked:
+        if (openSettingsIfBlocked) await access.openSettings();
+      case LocalAccess.denied:
+        break;
+    }
+  }
+
+  Future<void> _recheckLocalAccess() async {
+    if (await LocalMusicAccess.instance.granted()) await loadLocalMusicFiles();
+  }
+
+  /// Covers asked for without access came back empty: ask again.
+  void _forgetMissingArt() {
+    _localArt.removeWhere((_, bytes) => bytes == null);
+    _localArtFiles.clear();
+    _localArtFor = null;
   }
 
   bool _localPermissionDenied = false;
@@ -7210,6 +7310,7 @@ for (final track in releases)
     unawaited(() async {
       try {
         final p = await SharedPreferences.getInstance();
+        if (_restoring) return;
         await p.setString(_kPlaylistPlayedKey, jsonEncode(_playlistPlayedAt));
       } catch (_) {}
     }());
@@ -8251,24 +8352,52 @@ for (final track in releases)
   /// The sleep setting in force: minutes, 0 for "End of Track", null when off.
   int? get sleepTimerChoice => _sleepChoice;
 
+  DateTime? _sleepEnds;
+
+  /// What is left of a timer in minutes; null without one.
+  Duration? get sleepLeft {
+    final ends = _sleepEnds;
+    if (ends == null) return null;
+    final left = ends.difference(DateTime.now());
+    return left > Duration.zero ? left : null;
+  }
+
+  /// Gives a running timer [minutes] more.
+  void extendSleepTimer(int minutes) {
+    final left = sleepLeft;
+    if (left == null) return;
+    final total = left + Duration(minutes: minutes);
+    _sleepChoice = (total.inSeconds / 60).ceil();
+    _armSleep(total);
+    notifyListeners();
+  }
+
+  void _armSleep(Duration length) {
+    _sleepTimer?.cancel();
+    _sleepEnds = DateTime.now().add(length);
+    _sleepTimer = Timer(length, () {
+      _sleepChoice = null;
+      _sleepEnds = null;
+      // Fade out instead of cutting, when the listener allows it.
+      if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
+        transitions.fadeOutNow();
+      } else {
+        stopTrack();
+        notifyListeners();
+      }
+    });
+  }
+
   void setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
+    _sleepEnds = null;
     transitions.cancelSleepFade();
     // The newest choice is the only one in force.
     final held = _stopAfterCurrentTrack;
     _stopAfterCurrentTrack = minutes == 0;
     _sleepChoice = minutes >= 0 ? minutes : null;
     if (minutes > 0) {
-      _sleepTimer = Timer(Duration(minutes: minutes), () {
-        _sleepChoice = null;
-        // Fade out instead of cutting, when the listener allows it.
-        if (transitionSettings.sleepFade && _isPlaying && !_isCasting) {
-          transitions.fadeOutNow();
-        } else {
-          stopTrack();
-          notifyListeners();
-        }
-      });
+      _armSleep(Duration(minutes: minutes));
       _errorMessage = "Sleep timer set for $minutes minutes.";
     } else if (minutes == 0) {
       _errorMessage = "Playback will stop after this track.";
@@ -8310,6 +8439,7 @@ for (final track in releases)
     final held = _stopAfterCurrentTrack;
     _sleepTimer?.cancel();
     _sleepChoice = null;
+    _sleepEnds = null;
     _stopAfterCurrentTrack = false;
     await stopTrack();
     // After the stop: a loop set on a finished player could start it again.

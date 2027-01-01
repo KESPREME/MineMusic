@@ -9,23 +9,44 @@
 // page's artwork, so a page costs one ticker and nothing runs when paused.
 //
 // Pages are built from what is true: a period with no top album has no album
-// page; no genre tags means no genre page.
+// page; no genre tags means no genre page. A year adds its months, its days and
+// one habit, each only when there is enough to say (replay_recap.dart).
+//
+// With the phone's animations off the pages are still pictures that cross-fade.
 
+import 'dart:io' show File;
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../widgets/jelly_icon_button.dart';
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
+import '../design/tokens/motion.dart';
+import '../presentation/replay/without_mini_player.dart';
 import '../services/replay/replay_summary.dart';
 import '../utils/app_image_cache.dart';
-import '../utils/image_quality_utils.dart';
+import '../widgets/fallback_network_image.dart';
+import '../widgets/replay/habit_emblem.dart';
+import '../widgets/replay/held_growth.dart';
+import '../widgets/replay/recap_charts.dart';
+import '../widgets/replay/whole_words.dart';
 import '../widgets/replay/replay_card.dart';
-import 'replay_screen.dart' show replayShareText;
+import 'replay_share_screen.dart';
 
-enum _Page { intro, minutes, song, artists, albums, genres, pattern, outro }
+enum _Page {
+  intro,
+  minutes,
+  months,
+  song,
+  artists,
+  albums,
+  genres,
+  days,
+  pattern,
+  personality,
+  outro,
+}
 
 class ReplayStoryScreen extends StatefulWidget {
   const ReplayStoryScreen({super.key, required this.summary, this.pageDuration});
@@ -37,14 +58,18 @@ class ReplayStoryScreen extends StatefulWidget {
 
   static Future<void> open(BuildContext context, ReplaySummary summary) {
     HapticFeedback.mediumImpact();
-    return Navigator.of(context, rootNavigator: true).push(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    return withoutMiniPlayer(context, () => navigator.push(
       PageRouteBuilder<void>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 380),
         reverseTransitionDuration: const Duration(milliseconds: 260),
         pageBuilder: (_, __, ___) => ReplayStoryScreen(summary: summary),
-        transitionsBuilder: (_, a, __, child) {
-          final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
+        transitionsBuilder: (context, a, __, child) {
+          final c = CurvedAnimation(parent: a, curve: Motion.enter);
+          if (MediaQuery.disableAnimationsOf(context)) {
+            return FadeTransition(opacity: c, child: child);
+          }
           return FadeTransition(
             opacity: c,
             child: ScaleTransition(
@@ -54,7 +79,7 @@ class ReplayStoryScreen extends StatefulWidget {
           );
         },
       ),
-    );
+    ));
   }
 
   /// The pages a summary can honestly fill.
@@ -63,11 +88,14 @@ class ReplayStoryScreen extends StatefulWidget {
   static List<_Page> _pages(ReplaySummary s) => [
         _Page.intro,
         _Page.minutes,
+        if (s.recap?.hasMonthArc ?? false) _Page.months,
         if (s.topSongs.isNotEmpty) _Page.song,
         if (s.topArtists.isNotEmpty) _Page.artists,
         if (s.topAlbums.isNotEmpty) _Page.albums,
         if (s.topGenres.isNotEmpty) _Page.genres,
+        if (s.recap?.hasDays ?? false) _Page.days,
         if (s.peakHour != null) _Page.pattern,
+        if (s.recap?.personality != null) _Page.personality,
         _Page.outro,
       ];
 
@@ -81,7 +109,13 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
   late final AnimationController _progress = AnimationController(
     vsync: this,
     duration: widget.pageDuration ?? const Duration(seconds: 6),
+    // The clock that turns the pages keeps its pace with animations off.
+    animationBehavior: AnimationBehavior.preserve,
   )..addStatusListener(_onStatus);
+
+  /// The first third of a page, in which its chart grows.
+  late final Animation<double> _grow = _progress.drive(
+      CurveTween(curve: const Interval(0, .3, curve: Motion.enter)));
   int _index = 0;
   double _drag = 0;
 
@@ -130,9 +164,7 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
 
   void _share() {
     _progress.stop();
-    SharePlus.instance
-        .share(ShareParams(text: replayShareText(widget.summary)))
-        .whenComplete(() {
+    ReplayShareScreen.open(context, widget.summary).whenComplete(() {
       if (mounted) _progress.forward();
     });
   }
@@ -140,10 +172,18 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
   String? _artFor(_Page p) {
     final s = widget.summary;
     return switch (p) {
-      _Page.intro || _Page.minutes || _Page.song || _Page.outro => s.topSongs.firstOrNull?.artUrl,
+      _Page.intro ||
+      _Page.minutes ||
+      _Page.months ||
+      _Page.song ||
+      _Page.days ||
+      _Page.genres ||
+      _Page.pattern ||
+      _Page.personality ||
+      _Page.outro =>
+        s.topSongs.firstOrNull?.artUrl,
       _Page.artists => s.topArtists.firstOrNull?.artUrl,
       _Page.albums => s.topAlbums.firstOrNull?.artUrl,
-      _ => null,
     };
   }
 
@@ -154,11 +194,13 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
     final pad = MediaQuery.paddingOf(context);
     final art = _artFor(page);
     final yy = s.period == ReplayPeriod.allTime ? '' : ' ${s.label.split(' ').last.substring(2)}';
+    final still = MediaQuery.disableAnimationsOf(context);
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTapUp: (d) {
           final w = MediaQuery.sizeOf(context).width;
           d.localPosition.dx < w / 3 ? _previous() : _next();
@@ -201,81 +243,105 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
                               opacity: 0.28,
                               child: ImageFiltered(
                                 imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50),
-                                child: CachedNetworkImage(
-                                  imageUrl: art,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 200,
-                                  errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                                ),
+                                child: _cover(art, 200, const SizedBox.expand()),
                               ),
                             ),
                           ),
                         ),
                 ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(22, pad.top + 12, 22, pad.bottom + 20),
+                  // The end is narrow for the close button, whose glyph then
+                  // sits in line with everything else.
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                      22, pad.top + 12, 12, pad.bottom + 20),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          const Spacer(),
-                          Semantics(
-                            button: true,
-                            label: 'Close Replay',
-                            child: JellyIconButton(
-                              onPressed: () => Navigator.maybePop(context),
-                              icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                      _inset(_Bars(count: _pages.length, index: _index, progress: _progress)),
+                      const SizedBox(height: 6),
+                      // A running head: its size stops where all of it still fits.
+                      MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.15,
+                        child: Row(
+                          children: [
+                            Image.asset('assets/images/mine_music_mark.png',
+                                height: 20,
+                                color: Colors.white,
+                                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(children: [
+                                  const TextSpan(text: 'Mine Music'),
+                                  TextSpan(
+                                      text: '  Replay$yy',
+                                      style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.6))),
+                                ]),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: ReplayStyle.title(17, weight: FontWeight.w700),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      _Bars(count: _pages.length, index: _index, progress: _progress),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text('Replay$yy',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: ReplayStyle.title(18, weight: FontWeight.w700)),
-                          ),
-                          const Spacer(),
-                          Image.asset('assets/images/mine_music_mark.png',
-                              height: 20,
-                              color: Colors.white,
-                              errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text('Mine Music',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: ReplayStyle.title(18, weight: FontWeight.w700)),
-                          ),
-                        ],
+                            Semantics(
+                              button: true,
+                              label: 'Close Replay',
+                              child: JellyIconButton(
+                                onPressed: () => Navigator.maybePop(context),
+                                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 18),
                       Expanded(
-                        child: AnimatedSwitcher(
+                        child: _inset(AnimatedSwitcher(
                           duration: const Duration(milliseconds: 320),
-                          switchInCurve: Curves.easeOutCubic,
+                          // One page is gone before the next comes: words on
+                          // words are not read.
+                          switchInCurve: const Interval(.5, 1),
+                          switchOutCurve: const Interval(.5, 1),
                           transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
                           child: KeyedSubtree(
                             key: ValueKey(_index),
-                            child: _PageBody(page: page, summary: s, drift: _progress),
+                            child: HeldGrowth(
+                              follow: still ? kAlwaysCompleteAnimation : _grow,
+                              builder: (context, grow) => _PageBody(
+                                page: page,
+                                summary: s,
+                                drift: still ? kAlwaysDismissedAnimation : _progress,
+                                grow: grow,
+                              ),
+                            ),
                           ),
-                        ),
+                        )),
                       ),
-                      Row(
+                      const SizedBox(height: 12),
+                      _inset(Row(
                         children: [
                           Expanded(
                             child: Text('Built privately from your listening history on this device.',
                                 style: ReplayStyle.meta(size: 13, alpha: 0.55)),
                           ),
-                          const SizedBox(width: 16),
+                          // Ways for a screen reader to turn the page.
+                          Semantics(
+                            button: true,
+                            label: 'Previous page',
+                            onTap: _previous,
+                            child: const SizedBox.square(dimension: 8),
+                          ),
+                          Semantics(
+                            button: true,
+                            label: 'Next page',
+                            onTap: _next,
+                            child: const SizedBox.square(dimension: 8),
+                          ),
                           Semantics(
                             button: true,
                             label: 'Share my Replay',
+                            onTap: _share,
+                            excludeSemantics: true,
                             child: Material(
                               color: Colors.white.withValues(alpha: 0.16),
                               shape: const CircleBorder(),
@@ -291,7 +357,7 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ],
                   ),
                 ),
@@ -302,6 +368,26 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
       ),
     );
   }
+}
+
+/// What the close button's narrow end padding takes, given back.
+Widget _inset(Widget child) => Padding(
+    padding: const EdgeInsetsDirectional.only(end: 10), child: child);
+
+/// A cover from the network, trying the source's own link where the larger one
+/// fails, or from this phone's files.
+Widget _cover(String url, int width, Widget placeholder) {
+  if (url.contains('://') && !url.startsWith('file:')) {
+    return FallbackNetworkImage.forUrl(url,
+        placeholder: placeholder, memCacheWidth: width);
+  }
+  return Image(
+    image: ResizeImage(
+        FileImage(url.startsWith('file:') ? File.fromUri(Uri.parse(url)) : File(url)),
+        width: width),
+    fit: BoxFit.cover,
+    errorBuilder: (_, __, ___) => placeholder,
+  );
 }
 
 class _Bars extends StatelessWidget {
@@ -374,18 +460,17 @@ class _Art extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ph = Container(color: Colors.white10, width: size, height: size);
-    final img = url.isEmpty
-        ? ph
-        : CachedNetworkImage(
-            imageUrl: ImageQualityUtils.getHighResArtwork(url),
-            width: size,
-            height: size,
-            fit: BoxFit.cover,
-            memCacheWidth: AppImageCache.cardMemCache,
-            placeholder: (_, __) => ph,
-            errorWidget: (_, __, ___) => ph,
-          );
+    final ph = ColoredBox(
+      color: Colors.white10,
+      child: Center(
+        child: Icon(circle ? Icons.person_rounded : Icons.music_note_rounded,
+            size: size * 0.4, color: Colors.white54),
+      ),
+    );
+    final img = SizedBox.square(
+      dimension: size,
+      child: url.isEmpty ? ph : _cover(url, AppImageCache.cardMemCache, ph),
+    );
     return Container(
       width: size,
       height: size,
@@ -407,11 +492,17 @@ class _Art extends StatelessWidget {
 }
 
 class _PageBody extends StatelessWidget {
-  const _PageBody({required this.page, required this.summary, required this.drift});
+  const _PageBody({
+    required this.page,
+    required this.summary,
+    required this.drift,
+    required this.grow,
+  });
 
   final _Page page;
   final ReplaySummary summary;
   final Animation<double> drift;
+  final Animation<double> grow;
 
   Widget _heading(String muted, String bold, [String tail = '']) => Text.rich(
         TextSpan(children: [
@@ -450,7 +541,7 @@ class _PageBody extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: ReplayStyle.title(i == 0 ? 21 : 17, weight: FontWeight.w700)),
                         Text(meta(list[i]),
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: ReplayStyle.meta(size: 14)),
                       ],
@@ -469,7 +560,13 @@ class _PageBody extends StatelessWidget {
     if (page == _Page.intro) return _content(context);
     // Every other page is a fixed composition that must fit any screen and any
     // text size: it is laid out at full width and scaled down, never clipped.
-    final centred = page == _Page.minutes || page == _Page.pattern || page == _Page.outro;
+    final centred = page == _Page.minutes ||
+        page == _Page.months ||
+        page == _Page.genres ||
+        page == _Page.days ||
+        page == _Page.pattern ||
+        page == _Page.personality ||
+        page == _Page.outro;
     return LayoutBuilder(
       builder: (context, c) => Align(
         alignment: centred ? Alignment.centerLeft : Alignment.topLeft,
@@ -485,12 +582,18 @@ class _PageBody extends StatelessWidget {
   Widget _content(BuildContext context) {
     final s = summary;
     String plays(int n) => n == 1 ? '1 play' : '${groupThousands(n)} plays';
+    final recap = s.recap;
+    final since = recap?.sinceLine;
     switch (page) {
       case _Page.intro:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _Reveal(order: 0, child: _heading('Your ', 'Replay', ' is ready.')),
+            if (since != null) ...[
+              const SizedBox(height: 10),
+              _Reveal(order: 1, child: Text(since, style: ReplayStyle.meta(size: 15, alpha: 0.7))),
+            ],
             Expanded(child: _Collage(summary: s, drift: drift)),
           ],
         );
@@ -516,6 +619,8 @@ class _PageBody extends StatelessWidget {
                 ),
               ),
             ),
+            // Clear of the comma's tail.
+            const SizedBox(height: 12),
             _Reveal(order: 2, child: Text('MINUTES', style: ReplayStyle.caps().copyWith(fontSize: 16))),
             const SizedBox(height: 26),
             _Reveal(
@@ -525,6 +630,103 @@ class _PageBody extends StatelessWidget {
                 '${s.distinctSongs == 1 ? 'song' : 'songs'}.',
                 style: ReplayStyle.meta(size: 18, alpha: 0.7),
               ),
+            ),
+          ],
+        );
+      case _Page.months:
+        final best = recap!.bestMonth;
+        final minutes = recap.monthMs[best - 1] ~/ Duration.millisecondsPerMinute;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Reveal(
+              order: 0,
+              child: _heading('', ReplaySummary.monthName(best),
+                  recap.ongoing ? ' is your biggest month so far.' : ' was your biggest month.'),
+            ),
+            const SizedBox(height: 30),
+            MonthArc(
+              recap: recap,
+              grow: grow,
+              color: ReplayStyle.rankOne,
+              muted: Colors.white.withValues(alpha: 0.26),
+              label: ReplayStyle.meta(size: 13, alpha: 0.6),
+              height: 220,
+            ),
+            const SizedBox(height: 22),
+            _Reveal(
+              order: 2,
+              child: Text('${groupThousands(minutes)} minutes of music that month.',
+                  style: ReplayStyle.meta(size: 18, alpha: 0.72)),
+            ),
+          ],
+        );
+      case _Page.days:
+        final run = recap!.longestStreak;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Reveal(order: 0, child: _heading('There was music on', '')),
+            _Reveal(
+              order: 1,
+              // Display figures are large already; growing them only shrinks the page.
+              child: Text('${recap.listeningDays} days',
+                  textScaler: TextScaler.noScaling, style: ReplayStyle.display(72)),
+            ),
+            const SizedBox(height: 22),
+            DayDots(
+              recap: recap,
+              grow: grow,
+              color: ReplayStyle.rankOne,
+              muted: Colors.white.withValues(alpha: 0.16),
+              label: ReplayStyle.meta(alpha: 0.55),
+            ),
+            if (run >= 2) ...[
+              const SizedBox(height: 22),
+              _Reveal(
+                order: 2,
+                child: Text('Your longest run: $run days in a row.',
+                    style: ReplayStyle.meta(size: 18, alpha: 0.72)),
+              ),
+            ],
+          ],
+        );
+      case _Page.personality:
+        final who = recap!.personality!;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Reveal(order: 0, child: _heading('Your listening style', '')),
+            const SizedBox(height: 28),
+            Center(
+              child: _Reveal(
+                order: 1,
+                child: HabitEmblem(
+                  habit: who.habit,
+                  grow: grow,
+                  plate: const CircleBorder(),
+                  fill: Colors.white.withValues(alpha: 0.10),
+                  rim: Colors.white.withValues(alpha: 0.22),
+                  ink: Colors.white,
+                  accent: ReplayStyle.rankOne,
+                ),
+              ),
+            ),
+            const SizedBox(height: 28),
+            _Reveal(
+              order: 1,
+              // Large already; growing it only breaks the name.
+              child: Text(who.title,
+                  textScaler: TextScaler.noScaling, style: ReplayStyle.display(52)),
+            ),
+            const SizedBox(height: 14),
+            _Reveal(
+              order: 2,
+              child: Text(who.reason,
+                  style: ReplayStyle.meta(size: 19, alpha: 0.75).copyWith(height: 1.4)),
             ),
           ],
         );
@@ -573,19 +775,21 @@ class _PageBody extends StatelessWidget {
         );
       case _Page.genres:
         return Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _Reveal(order: 0, child: _heading('You were into ', s.topGenres.first.title, '.')),
-            const SizedBox(height: 20),
-            for (var i = 0; i < s.topGenres.length; i++)
-              _Reveal(
-                order: i + 1,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Text('${i + 1}  ${s.topGenres[i].title}  ·  ${formatListenTime(s.topGenres[i].ms)}',
-                      style: ReplayStyle.title(i == 0 ? 24 : 18, weight: FontWeight.w700)),
-                ),
-              ),
+            const SizedBox(height: 32),
+            GenreBars(
+              genres: s.topGenres,
+              totalMs: s.totalMs,
+              grow: grow,
+              color: ReplayStyle.rankOne,
+              other: Colors.white.withValues(alpha: 0.72),
+              track: Colors.white.withValues(alpha: 0.12),
+              name: ReplayStyle.title(22, weight: FontWeight.w700),
+              detail: ReplayStyle.meta(size: 14, alpha: 0.6),
+            ),
           ],
         );
       case _Page.pattern:
@@ -594,15 +798,18 @@ class _PageBody extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _Reveal(order: 0, child: _heading('You listen most around', '')),
-            _Reveal(
-              order: 1,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(formatHour(s.peakHour!), style: ReplayStyle.display(88)),
-              ),
+            const SizedBox(height: 8),
+            HourRing(
+              hourMs: s.hourMs,
+              peak: s.peakHour!,
+              grow: grow,
+              color: ReplayStyle.rankOne,
+              muted: Colors.white.withValues(alpha: 0.38),
+              label: ReplayStyle.meta(size: 12, alpha: 0.6),
+              centre: Text(formatHour(s.peakHour!),
+                  textScaler: TextScaler.noScaling, style: ReplayStyle.display(48)),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
             if (s.biggestDay != null)
               _Reveal(
                 order: 2,
@@ -625,6 +832,90 @@ class _PageBody extends StatelessWidget {
           ],
         );
       case _Page.outro:
+        if (recap != null) {
+          // Two by two, so that large text does not shrink the whole summary.
+          final facts = <(String, String)>[
+            ('Top song', s.topSongs.isEmpty ? '' : s.topSongs.first.title),
+            ('Top artist', s.topArtists.isEmpty ? '' : s.topArtists.first.title),
+            ('Days with music', '${recap.listeningDays}'),
+            ('Plays', groupThousands(s.plays)),
+          ].where((f) => f.$2.isNotEmpty).toList();
+          Widget fact((String, String) f) => MergeSemantics(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white.withValues(alpha: .14)),
+                  ),
+                  child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(f.$1, style: ReplayStyle.meta(size: 13, alpha: 0.6)),
+                    LayoutBuilder(
+                      builder: (context, box) => Text(f.$2,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: wholeWords(
+                              context,
+                              f.$2,
+                              ReplayStyle.title(21, weight: FontWeight.w700),
+                              box.maxWidth)),
+                    ),
+                  ],
+                  ),
+                  ),
+                ),
+              );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Reveal(
+                order: 0,
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.15,
+                  child: _heading("That's your ", '${recap.year}', '.'),
+                ),
+              ),
+              const SizedBox(height: 20),
+              _Reveal(
+                order: 1,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(groupThousands(s.minutes),
+                      textScaler: TextScaler.noScaling, style: ReplayStyle.display(80)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _Reveal(order: 1, child: Text('MINUTES', style: ReplayStyle.caps())),
+              const SizedBox(height: 18),
+              for (var i = 0; i < facts.length; i += 2)
+                _Reveal(
+                  order: i ~/ 2 + 2,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: fact(facts[i])),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: i + 1 < facts.length ? fact(facts[i + 1]) : const SizedBox()),
+                      ],
+                    ),
+                  ),
+                ),
+              if (recap.ongoing)
+                Text('It keeps filling in as you listen.',
+                    style: ReplayStyle.meta(size: 15, alpha: 0.65)),
+              if (since != null)
+                Text(since, style: ReplayStyle.meta(size: 13, alpha: 0.55)),
+            ],
+          );
+        }
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -656,12 +947,24 @@ class _Collage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = summary;
+    final seen = <String>{};
+    List<String> fresh(Iterable<ReplayEntry> entries) => [
+          for (final e in entries)
+            if (e.artUrl.isNotEmpty && seen.add(e.artUrl)) e.artUrl,
+        ];
+    // Covers first in the squares, artists in the circles.
+    final squares = fresh([...s.topSongs.take(1), ...s.topAlbums.take(2)]);
+    final faces = fresh(s.topArtists);
+    final spare = fresh([...s.topSongs, ...s.topAlbums]);
+    String take(List<String> from) => from.isNotEmpty
+        ? from.removeAt(0)
+        : spare.isNotEmpty
+            ? spare.removeAt(0)
+            : '';
     final items = <({String url, bool circle})>[
-      if (s.topSongs.isNotEmpty) (url: s.topSongs[0].artUrl, circle: false),
-      for (final a in s.topAlbums.skip(0).take(2)) (url: a.artUrl, circle: false),
-      for (final a in s.topArtists.take(3)) (url: a.artUrl, circle: true),
-    ].where((e) => e.url.isNotEmpty).toList();
-    if (items.isEmpty) return const SizedBox.shrink();
+      for (var i = 0; i < 3; i++) (url: take(squares), circle: false),
+      for (var i = 0; i < 3; i++) (url: take(faces), circle: true),
+    ];
 
     // Positions as fractions of the box: centre piece, then satellites.
     const spots = [
@@ -669,11 +972,13 @@ class _Collage extends StatelessWidget {
       (0.22, 0.28, 0.34),
       (0.78, 0.22, 0.26),
       (0.16, 0.72, 0.24),
-      (0.82, 0.48, 0.24),
-      (0.56, 0.86, 0.22),
+      (0.83, 0.73, 0.27),
+      (0.50, 0.89, 0.22),
     ];
     return LayoutBuilder(builder: (context, c) {
       final w = c.maxWidth, h = c.maxHeight;
+      // Sized by the shorter side, so a low box does not spill over the words.
+      final unit = math.min(w, h * 0.9);
       return AnimatedBuilder(
         animation: drift,
         builder: (_, __) {
@@ -684,7 +989,7 @@ class _Collage extends StatelessWidget {
               for (var i = items.length - 1; i >= 0; i--)
                 Builder(builder: (_) {
                   final (x, y, f) = spots[i];
-                  final size = w * f;
+                  final size = unit * f;
                   final dir = i.isEven ? 1.0 : -1.0;
                   return Positioned(
                     left: x * w - size / 2 + dir * 10 * d,

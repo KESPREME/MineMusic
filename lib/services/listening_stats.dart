@@ -23,6 +23,9 @@
 // slot taken by another log, the stored one is left where it is and nothing is
 // saved. A bad entry costs that entry, and is written back as it was.
 //
+// The log is bounded; each play is also folded into per-year totals that are
+// kept for good (replay/replay_archive.dart).
+//
 // Known gap, stated rather than hidden: a session still open when the process is
 // killed is lost, because it is only written when it closes.
 
@@ -32,6 +35,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
+import 'backup/restore_signal.dart';
+import 'replay/replay_archive.dart';
 
 /// What the log remembers about a track: enough to draw it, nothing more.
 @immutable
@@ -144,6 +149,10 @@ class ListeningStats extends ChangeNotifier {
   /// Minutes known only as a total, per year (the pre-log counter).
   final Map<int, int> _untrackedMs = {};
 
+  /// Per-year totals, which outlive the log.
+  ReplayArchive get archive => _archive;
+  ReplayArchive _archive = ReplayArchive();
+
   ListenedTrack? _current;
   DateTime? _openedAt;
 
@@ -223,8 +232,12 @@ class ListeningStats extends ChangeNotifier {
   int get msThisYear {
     final now = _clock();
     var ms = _untrackedMs[now.year] ?? 0;
-    for (final r in _records) {
-      if (r.start.year == now.year) ms += r.ms;
+    if (_loaded) {
+      ms += _archive.years[now.year]?.ms ?? 0;
+    } else {
+      for (final r in _records) {
+        if (r.start.year == now.year) ms += r.ms;
+      }
     }
     final open = _openedAt;
     if (open != null) ms += _sessionMs(open, now);
@@ -232,6 +245,27 @@ class ListeningStats extends ChangeNotifier {
   }
 
   int get minutesThisYear => msThisYear ~/ Duration.millisecondsPerMinute;
+
+  /// Calendar years with a minute or more of listening, newest first.
+  List<int> get years {
+    final ms = <int, int>{..._untrackedMs};
+    void add(int year, int value) => ms[year] = (ms[year] ?? 0) + value;
+    if (_loaded) {
+      for (final y in _archive.years.values) {
+        add(y.year, y.ms);
+      }
+    } else {
+      for (final r in _records) {
+        add(r.start.year, r.ms);
+      }
+    }
+    final open = _openedAt;
+    if (open != null) add(_clock().year, openSessionMs);
+    return [
+      for (final e in ms.entries)
+        if (e.value >= Duration.millisecondsPerMinute) e.key,
+    ]..sort((a, b) => b.compareTo(a));
+  }
 
   // ── Feeding ────────────────────────────────────────────────────────────
 
@@ -295,7 +329,10 @@ class ListeningStats extends ChangeNotifier {
     final track = _current;
     if (track != null) _tracks[track.id] = track;
     final at = _openRecord;
-    if (at != null && at < _records.length) {
+    // A play paused over New Year is not added to last year's.
+    if (at != null &&
+        at < _records.length &&
+        _records[at].start.year == from.year) {
       _records[at] = _records[at].withMs(_records[at].ms + ms);
     } else {
       _records.add(PlayRecord(
@@ -310,10 +347,51 @@ class ListeningStats extends ChangeNotifier {
   }
 
   void _changed() {
+    // Before the trim: nothing leaves the log unfolded.
+    _fold();
     _trim();
     notifyListeners();
-    _persist();
+    _store();
   }
+
+  /// Adds what the log holds to the year totals. Only a log that has been read:
+  /// what was folded before is known only then.
+  void _fold() {
+    if (_loaded) _archive.fold(_records, _tracks);
+  }
+
+  /// The log first, then the totals: a crash between leaves them behind, and
+  /// the next start catches up.
+  ///
+  /// One at a time: what changes while it is written goes in the next, once.
+  Future<void> _store() {
+    if (_storing) {
+      _storeAgain = true;
+      return _stored;
+    }
+    _storing = true;
+    return _stored = _storeNow();
+  }
+
+  /// The last write, done or not.
+  Future<void> _stored = Future.value();
+
+  /// What was counted so far is on disk, or could not be written.
+  Future<void> settled() => _stored;
+
+  Future<void> _storeNow() async {
+    try {
+      do {
+        _storeAgain = false;
+        if (await _persist()) await _archive.save();
+      } while (_storeAgain);
+    } finally {
+      _storing = false;
+    }
+  }
+
+  bool _storing = false;
+  bool _storeAgain = false;
 
   void _trim() {
     final excess = _records.length - maxRecords;
@@ -358,22 +436,30 @@ class ListeningStats extends ChangeNotifier {
 
       final legacy = prefs.getString(storageKey);
       final legacyTotal = legacy == null ? null : _legacyTotal(legacy);
+      final archive = ReplayArchive();
+      await archive.load(prefs);
       // Cleared while this was being read: what was read is gone.
       if (clears != _clears) return;
 
+      _archive = archive;
       if (log != null) _restore(log);
       if (legacyTotal != null) {
         final (year, ms) = legacyTotal;
         _untrackedMs[year] = (_untrackedMs[year] ?? 0) + ms;
       }
       _loaded = true;
+      // On the first run this is the whole log; later, what a crash left out.
+      _fold();
 
       final owed = _dirtyBeforeLoad || legacyTotal != null || recovered != null;
       _dirtyBeforeLoad = false;
       // The old places go only once what they held is in the log on disk.
-      if (owed && await _persist()) {
+      if (!owed) {
+        await _archive.save();
+      } else if (await _persist()) {
         if (legacyTotal != null) await prefs.remove(storageKey);
         if (recovered != null) await prefs.remove(asideKey);
+        await _archive.save();
       }
       notifyListeners();
     } catch (e) {
@@ -435,10 +521,9 @@ class ListeningStats extends ChangeNotifier {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
+      final clears = _clears;
       final used = {for (final r in _records) r.trackId}..remove(null);
-      return await prefs.setString(
-        logKey,
-        jsonEncode({
+      final log = {
           'v': 1,
           'tracks': {
             ..._badTracks,
@@ -458,12 +543,42 @@ class ListeningStats extends ChangeNotifier {
                 if (r.trackId != null) r.trackId,
               ],
           ],
-        }),
-      );
+        };
+      // A long log takes longer to write out than a frame lasts.
+      final text = _records.length > 1000
+          ? await compute(jsonEncode, log)
+          : jsonEncode(log);
+      // Cleared meanwhile: there is nothing to keep.
+      if (clears != _clears) return false;
+      return await prefs.setString(logKey, text);
     } catch (e) {
       debugPrint('ListeningStats: save failed: $e');
       return false;
     }
+  }
+
+  /// A restore is about to replace the stored log: nothing is written over it,
+  /// and what was read is let go. [reloadAfterRestore] reads it again; plays
+  /// counted in between are added to it.
+  void holdForRestore() {
+    _loaded = false;
+    _records.clear();
+    _logChanged();
+    _tracks.clear();
+    _untrackedMs.clear();
+    _badPlays = const [];
+    _badTracks = const {};
+    _badUntracked = const {};
+    _openRecord = null;
+    // A save already on its way must not land on the restored totals.
+    _archive.forget();
+    _clears++;
+  }
+
+  Future<void> reloadAfterRestore() async {
+    if (restoreUnfinished) return;
+    await load();
+    notifyListeners();
   }
 
   /// Forget everything (Replay > Clear listening history).
@@ -476,6 +591,8 @@ class ListeningStats extends ChangeNotifier {
     _badTracks = const {};
     _badUntracked = const {};
     _openRecord = null;
+    _archive.forget();
+    _archive = ReplayArchive();
     _clears++;
     // Nothing stored is wanted any more, so the log may be written again.
     _loaded = true;
@@ -487,6 +604,7 @@ class ListeningStats extends ChangeNotifier {
       await prefs.remove(logKey);
       await prefs.remove(storageKey);
       await prefs.remove(asideKey);
+      await ReplayArchive.removeStored(prefs);
     } catch (_) {}
   }
 }

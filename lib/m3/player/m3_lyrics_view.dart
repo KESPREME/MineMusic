@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/lyrics_entry.dart';
+import '../../presentation/share_card/lyric_share.dart';
 import '../../providers/music_provider.dart';
 import '../../services/lyrics/lyric_clock.dart';
 import '../../services/lyrics/lyric_sub_line.dart';
@@ -20,6 +21,7 @@ import '../components/m3_empty.dart';
 import '../components/m3_loading_indicator.dart';
 import '../components/m3_snack.dart';
 import '../motion/m3_spring.dart';
+import '../pages/more/m3_replay_share_page.dart' show M3SharePicturePage;
 import '../sheets/m3_song_sheets.dart';
 import '../tokens/m3_motion.dart';
 import '../tokens/m3_type.dart';
@@ -531,6 +533,13 @@ class _M3LyricsViewState extends State<M3LyricsView>
     return false;
   }
 
+  /// The line as a picture to share.
+  void _share(List<LyricsEntry> lyrics, int index) {
+    final track = context.read<MusicProvider>().currentTrack;
+    final picture = track == null ? null : lyricPicture(track, lyrics, index);
+    if (picture != null) M3SharePicturePage.open(context, picture);
+  }
+
   void _seek(int index) {
     final lyrics = _lyrics;
     if (lyrics == null || index >= lyrics.length) return;
@@ -883,6 +892,9 @@ class _M3LyricsViewState extends State<M3LyricsView>
               if (!_touchedHidden) _seek(index);
             }
           : null,
+      onShare: () {
+        if (!_touchedHidden) _share(lyrics, index);
+      },
       onMount: (i, context) => _rows[i] = context,
       onUnmount: (i, context) {
         if (identical(_rows[i], context)) _rows.remove(i);

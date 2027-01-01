@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/music_source.dart';
+import '../../../presentation/backup/backup_copy.dart';
+import '../../../presentation/welcome/welcome_gate.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/lyrics_hiding.dart';
 import '../../../providers/mini_player_visibility.dart';
@@ -19,6 +21,7 @@ import '../../../services/app_platform.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/equalizer_service.dart';
 import '../../../services/lock_screen/lock_screen_settings.dart';
+import '../../../services/moments/moments_controller.dart';
 import '../../../services/session/session_store.dart';
 import '../../../widgets/settings/identity_row.dart' show describeIdentity;
 import '../../../widgets/settings/items/appearance_items.dart'
@@ -36,6 +39,7 @@ import '../../../widgets/settings/storage_card.dart' show StorageMeter;
 import '../../../widgets/settings/clear_cache_sheet.dart'
     show kClearCacheDeleted, kClearCacheKept;
 import '../../../widgets/themed_downloaded_songs_screen.dart';
+import '../../../widgets/themed_settings_screen.dart';
 import '../../../widgets/update/update_actions.dart' show maybeUpdateService;
 import '../../components/m3_snack.dart';
 import '../../components/m3_shaped_art.dart';
@@ -94,6 +98,15 @@ final Map<String, Widget Function()> kM3SettingRows = {
             options: kMiniPlayerChoices,
             onChanged: MiniPlayerVisibility.instance.setMode,
           ),
+        ),
+      ),
+  'prefs.moments': () => ListenableBuilder(
+        listenable: MomentsController.instance,
+        builder: (context, _) => M3SettingSwitch(
+          title: 'Seasonal moments',
+          subtitle: 'A small card on Home for festivals and your year',
+          value: MomentsController.instance.enabled,
+          onChanged: MomentsController.instance.setEnabled,
         ),
       ),
   'playback.autoQueue': () => _switch(
@@ -185,8 +198,17 @@ final Map<String, Widget Function()> kM3SettingRows = {
   'lock.paused': () => const _LockScreen(paused: true),
   'quick.downloads': () => const _Downloads(),
   'data.cache': () => const _ClearCache(),
+  'data.backup': () => Builder(
+        builder: (context) => M3SettingRow(
+          title: kBackupTitle,
+          subtitle: kBackupRowDetail,
+          trailing: _chevron,
+          onTap: () => m3Push(context, const ThemedBackupScreen()),
+        ),
+      ),
   'version': () => const _Version(),
   'about.update': () => const _SoftwareUpdate(),
+  'about.introduction': () => const _Introduction(),
   'source': () => const M3SettingRow(title: 'Source', value: 'InnerTube'),
   'about.credit': () => const M3SettingRow(
         title: 'Made by',
@@ -619,6 +641,17 @@ class _ClearCache extends StatelessWidget {
           await StorageMeter.instance.refresh();
           if (context.mounted) showM3Snack(context, message: 'Cache cleared');
         },
+      );
+}
+
+class _Introduction extends StatelessWidget {
+  const _Introduction();
+
+  @override
+  Widget build(BuildContext context) => M3SettingRow(
+        title: 'See the introduction again',
+        trailing: _chevron,
+        onTap: () => WelcomeGate.maybeOf(context)?.replay(),
       );
 }
 

@@ -28,6 +28,29 @@ class DeepLink {
   final String? query;
 }
 
+/// Keeps a link that cannot be opened yet: the latest one, opened once.
+class DeepLinkHold {
+  DeepLinkHold({required this.ready, required this.open});
+
+  final bool Function() ready;
+  final void Function(DeepLink link) open;
+
+  DeepLink? _held;
+
+  void add(DeepLink link) {
+    _held = link;
+    flush();
+  }
+
+  /// Call when [ready] may have become true.
+  void flush() {
+    final link = _held;
+    if (link == null || !ready()) return;
+    _held = null;
+    open(link);
+  }
+}
+
 /// Listens for `minemusic://` links and emits parsed [DeepLink]s.
 ///
 /// Handles cold start (initial link) and warm start (stream).
@@ -74,6 +97,18 @@ class DeepLinkService {
         return DeepLinkRoute.artist;
       default:
         return DeepLinkRoute.track;
+    }
+  }
+
+  /// Whether this launch came with a link the app understands.
+  Future<bool> openedByLink() async {
+    try {
+      final uri = await _appLinks
+          .getInitialLink()
+          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+      return uri != null && parseUri(uri) != null;
+    } catch (_) {
+      return false;
     }
   }
 

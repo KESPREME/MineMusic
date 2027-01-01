@@ -99,6 +99,13 @@ class HomeViewModeStore extends ChangeNotifier {
     }
   }
 
+  /// Reads the stored choices again (a restore).
+  Future<void> reload() {
+    _modes.clear();
+    _initialized = false;
+    return initialize();
+  }
+
   /// Load persisted choices.
   ///
   /// Called once from main() alongside the other controllers that own a

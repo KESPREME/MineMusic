@@ -43,6 +43,10 @@ void main() {
   test('only the named files outside use lib/m3', () {
     const allowed = <String>{
       'lib/main.dart',
+      // The introduction draws both themes side by side.
+      'lib/presentation/welcome/welcome_look.dart',
+      'lib/presentation/welcome/welcome_phones.dart',
+      'lib/presentation/welcome/welcome_screen.dart',
       'lib/providers/theme_provider.dart',
       'lib/widgets/settings/items/appearance_items.dart',
       'lib/screens/settings/settings_registry.dart',

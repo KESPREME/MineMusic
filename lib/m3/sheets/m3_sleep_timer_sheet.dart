@@ -75,6 +75,18 @@ class _SleepTimerState extends State<_SleepTimer> {
     });
   }
 
+  void _more() {
+    final music = context.read<MusicProvider>();
+    final before = _started[music];
+    music.extendSleepTimer(10);
+    final minutes = music.sleepTimerChoice;
+    if (before == null || minutes == null) return;
+    setState(() => _started[music] = (
+          minutes: minutes,
+          end: before.end.add(const Duration(minutes: 10)),
+        ));
+  }
+
   static String _clock(Duration left) {
     final seconds = (left.inMilliseconds / 1000).ceil();
     final minutes = seconds ~/ 60;
@@ -140,6 +152,13 @@ class _SleepTimerState extends State<_SleepTimer> {
                       selected: choice == 0,
                       onSelected: (_) => _set(0),
                     ),
+                    if (left != null)
+                      M3Chip(
+                        label: '10 min more',
+                        icon: Icons.add_rounded,
+                        selected: false,
+                        onSelected: (_) => _more(),
+                      ),
                   ],
                 ),
               ),

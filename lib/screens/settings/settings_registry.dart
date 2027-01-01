@@ -12,6 +12,7 @@ import '../../providers/theme_provider.dart';
 import '../../widgets/settings/items/about_items.dart';
 import '../../widgets/settings/items/appearance_items.dart';
 import '../../widgets/settings/items/artwork_items.dart';
+import '../../widgets/settings/items/backup_items.dart';
 import '../../widgets/settings/items/lock_screen_items.dart';
 import '../../widgets/settings/items/lyrics_items.dart';
 import '../../widgets/settings/items/playback_items.dart';
@@ -222,6 +223,17 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     ],
     builder: () => const MiniPlayerItem(),
   ),
+  SettingItem(
+    'prefs.moments',
+    page: SettingsPageId.appearance,
+    group: 5,
+    title: 'Seasonal moments',
+    keywords: [
+      'home', 'festival', 'holiday', 'celebration', 'Diwali', 'Holi',
+      'Christmas', 'New Year', 'year in review', 'card', //
+    ],
+    builder: () => const SeasonalMomentsItem(),
+  ),
 
   // ── Playback ──────────────────────────────────────────────────────────
   SettingItem(
@@ -397,6 +409,18 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     inline: false,
     builder: () => const ClearCacheItem(),
   ),
+  SettingItem(
+    'data.backup',
+    page: SettingsPageId.storage,
+    group: 2,
+    title: 'Backup and restore',
+    keywords: [
+      'export', 'import', 'save', 'file', 'transfer', 'new phone',
+      'playlists', 'liked songs', //
+    ],
+    inline: false,
+    builder: () => const BackupItem(),
+  ),
 
   // ── About ─────────────────────────────────────────────────────────────
   SettingItem(
@@ -417,6 +441,14 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     ],
     inline: false,
     builder: () => const SoftwareUpdateItem(),
+  ),
+  SettingItem(
+    'about.introduction',
+    page: SettingsPageId.about,
+    title: 'See the introduction again',
+    keywords: ['welcome', 'intro', 'tour', 'onboarding', 'first run'],
+    inline: false,
+    builder: () => const IntroductionItem(),
   ),
   SettingItem(
     'source',

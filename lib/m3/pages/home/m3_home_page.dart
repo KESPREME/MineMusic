@@ -27,6 +27,7 @@ import 'm3_cards.dart';
 import 'm3_genres_page.dart' show M3MoodResults;
 import 'm3_home_parts.dart';
 import 'm3_home_sections.dart';
+import 'm3_moment_card.dart';
 
 typedef M3MoodsLoader = Future<List<DiscoverMood>> Function();
 
@@ -451,6 +452,8 @@ class _M3HomePageState extends State<M3HomePage> {
                 ),
               ),
             ),
+          // The one card for a festival or the year, when there is one.
+          const M3MomentSliver(),
           if (chips != null)
             SliverPadding(
               padding: const EdgeInsets.only(top: 8),

@@ -11,6 +11,7 @@ import '../../../m3/tokens/m3_type.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/mini_player_visibility.dart';
 import '../../../providers/theme_provider.dart';
+import '../../../services/moments/moments_controller.dart';
 import '../../../theme/app_font.dart';
 import '../accent_swatches.dart';
 import '../font_picker_sheet.dart';
@@ -146,6 +147,22 @@ class MiniPlayerItem extends StatelessWidget {
             selected: MiniPlayerVisibility.instance.mode,
             onChanged: MiniPlayerVisibility.instance.setMode,
           ),
+        ),
+      );
+}
+
+/// Home's card for festivals and the year in review.
+class SeasonalMomentsItem extends StatelessWidget {
+  const SeasonalMomentsItem({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: MomentsController.instance,
+        builder: (context, _) => SettingsSwitchRow(
+          title: 'Seasonal moments',
+          subtitle: 'A small card on Home for festivals and your year',
+          value: MomentsController.instance.enabled,
+          onChanged: MomentsController.instance.setEnabled,
         ),
       );
 }

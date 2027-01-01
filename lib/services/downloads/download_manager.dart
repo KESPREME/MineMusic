@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/track.dart';
 import '../app_platform.dart';
 import 'chunked_downloader.dart';
+import 'download_failure.dart';
 
 String _jsonEncodeData(Object data) => jsonEncode(data);
 List<dynamic> _jsonDecodeData(String s) => jsonDecode(s) as List<dynamic>;
@@ -553,7 +554,6 @@ class DownloadManager extends ChangeNotifier {
         _requeue(track);
         _pauseForSpace(e);
       } else {
-        onMessage('Download failed: ${track.trackName}');
         final transient = e is SocketException ||
             e is TimeoutException ||
             e is HttpException ||
@@ -566,6 +566,7 @@ class DownloadManager extends ChangeNotifier {
                   DioExceptionType.connectionError,
                   DioExceptionType.unknown
                 ].contains(e.type));
+        onMessage(downloadFailure(track.trackName, e, retries: transient));
         if (transient) {
           // Finished ranges stay on disk: the retry resumes, it does not
           // start over.

@@ -633,6 +633,8 @@ void main() {
         (tester) async {
       await _openedPlayer(tester);
       final finger = await tester.startGesture(const Offset(200, 200));
+      // Slides a little: one held still on a line opens its share picture.
+      await finger.moveBy(const Offset(-30, 0));
       await wait(tester, 12);
       expect(_controlsShown(tester), isTrue);
       await finger.up();

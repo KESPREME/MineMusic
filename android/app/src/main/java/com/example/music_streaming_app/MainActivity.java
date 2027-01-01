@@ -11,6 +11,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioDeviceCallback;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.provider.Settings;
 
 import androidx.annotation.NonNull;
@@ -34,6 +35,25 @@ import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodChannel;
 
 public class MainActivity extends AudioServiceFragmentActivity {
+
+    /** How long the launch screen takes to give way to the first frame. */
+    private static final long LAUNCH_FADE_MS = 160;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // Left alone Android fades the mark to black before it shows the app.
+        // The welcome starts with that same mark in the same place, so the
+        // launch screen only fades off it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSplashScreen().setOnExitAnimationListener(splash -> splash.animate()
+                    .alpha(0f)
+                    .setDuration(LAUNCH_FADE_MS)
+                    .withEndAction(splash::remove)
+                    .start());
+        }
+    }
+
     private static final String METHODS = "mine_music/audio_output";
     private static final String EVENTS = "mine_music/audio_output_events";
     private static final String DECODE = "mine_music/audio_decode";

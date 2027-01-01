@@ -48,6 +48,7 @@ class M3LyricRow extends StatefulWidget {
     required this.trail,
     required this.trailSteps,
     required this.onSeek,
+    this.onShare,
     required this.onMount,
     required this.onUnmount,
   });
@@ -84,6 +85,9 @@ class M3LyricRow extends StatefulWidget {
 
   /// Null for a line with no time to go to.
   final VoidCallback? onSeek;
+
+  /// Held down: the line as a picture.
+  final VoidCallback? onShare;
 
   /// The view measures rows through these.
   final void Function(int index, BuildContext context) onMount;
@@ -154,6 +158,7 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
     if (widget.entry.isMusicalBreak) return _break(context);
 
     final onSeek = widget.onSeek;
+    final onShare = widget.onShare;
     final sub = widget.sub;
 
     final words = AnimatedBuilder(
@@ -185,11 +190,14 @@ class _M3LyricRowState extends State<M3LyricRow> with TickerProviderStateMixin {
       label: sub == null ? text : '$text\n$sub',
       onTap: onSeek,
       onTapHint: onSeek == null ? null : 'seek to this line',
+      onLongPress: onShare,
+      onLongPressHint: onShare == null ? null : 'share this line',
       excludeSemantics: true,
-      child: onSeek == null
+      child: onSeek == null && onShare == null
           ? body
           : M3Press(
               onTap: onSeek,
+              onLongPress: onShare,
               stateLayerShape: (_) => const RoundedRectangleBorder(
                 borderRadius:
                     BorderRadius.all(Radius.circular(M3Corners.large)),

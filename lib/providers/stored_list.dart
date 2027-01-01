@@ -67,6 +67,18 @@ class StoredList<T> {
 
   String get copyKey => '${key}_unreadable';
 
+  /// The stored list was replaced underneath (a restore): what is on screen
+  /// gives way to it.
+  Future<void> reload() {
+    _read = false;
+    _replacing = true;
+    _removed.clear();
+    _unreadable = const [];
+    return load().whenComplete(() => _replacing = false);
+  }
+
+  bool _replacing = false;
+
   Future<void> load() {
     final reading = _run();
     _reading = reading;
@@ -98,12 +110,13 @@ class StoredList<T> {
       }
       _unreadable = unreadable;
       if (!_read) {
-        final here = {for (final item in items()) idOf(item), ..._removed};
+        final kept = _replacing ? <T>[] : items();
+        final here = {for (final item in kept) idOf(item), ..._removed};
         final stored = [
           for (final item in read)
             if (!here.contains(idOf(item))) item,
         ];
-        final merged = newFirst ? [...items(), ...stored] : [...stored, ...items()];
+        final merged = newFirst ? [...kept, ...stored] : [...stored, ...kept];
         replace(limit == null ? merged : merged.take(limit!).toList());
         _read = true;
         _removed.clear();
@@ -125,7 +138,26 @@ class StoredList<T> {
 
   /// Writes the list on screen, after any read in progress. A list that was
   /// never read is read first, and left alone on disk if that fails.
-  Future<void> save() async {
+  Future<void> save() {
+    final saving = _save();
+    _saving.add(saving);
+    return saving.whenComplete(() => _saving.remove(saving));
+  }
+
+  final Set<Future<void>> _saving = {};
+
+  /// Every save asked for so far is on disk, or has failed.
+  Future<void> settled() async {
+    while (_saving.isNotEmpty) {
+      try {
+        await Future.wait(_saving.toList());
+      } catch (_) {}
+      // Lets those that are done leave the set.
+      await Future<void>.value();
+    }
+  }
+
+  Future<void> _save() async {
     _edits++;
     final reading = _reading ?? (_read ? null : load());
     if (reading != null) await reading;

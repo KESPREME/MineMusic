@@ -30,11 +30,7 @@ bool ownsBackGesture(ModalRoute<dynamic> route) {
   var navigator = route.navigator;
   while (navigator != null) {
     final outer = navigator.context.findAncestorStateOfType<NavigatorState>();
-    if (outer == null) {
-      final scope =
-          navigator.context.getInheritedWidgetOfExactType<BackGestureScope>();
-      return scope == null || !scope.covered();
-    }
+    if (outer == null) return !_covered(navigator.context);
     Route<dynamic>? top;
     outer.popUntil((route) {
       top = route;
@@ -46,6 +42,17 @@ bool ownsBackGesture(ModalRoute<dynamic> route) {
     navigator = outer;
   }
   return false;
+}
+
+/// Any of the scopes above, as each covers the pages for a reason of its own.
+bool _covered(BuildContext context) {
+  var covered = false;
+  context.visitAncestorElements((element) {
+    final scope = element.widget;
+    covered = scope is BackGestureScope && scope.covered();
+    return !covered;
+  });
+  return covered;
 }
 
 bool _within(BuildContext context, ModalRoute<dynamic> route) {

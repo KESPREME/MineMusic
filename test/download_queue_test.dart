@@ -219,7 +219,7 @@ void main() {
       expect(w.manager.isPausedForSpace, isTrue);
       expect(w.queued, ['a', 'b', 'c', 'd']);
       expect(w.running, isEmpty);
-      expect(w.messages.where((m) => m.startsWith('Download failed')), isEmpty);
+      expect(w.messages.where((m) => m.startsWith('Could not download')), isEmpty);
       expect(range.existsSync(), isTrue);
       expect(half.existsSync(), isFalse);
       expect(await _storedQueue(), ['a', 'b', 'c', 'd']);
