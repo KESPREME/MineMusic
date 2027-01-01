@@ -63,6 +63,7 @@ import '../services/backup/restore_signal.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/explore/music_quality_filter.dart';
 import '../presentation/home/home_presentation.dart' show homeItemToTrack;
+import '../presentation/home/home_shelf_plan.dart' show isStreamableTrack;
 import '../services/home/home_diagnostics.dart';
 import '../services/home/home_models.dart';
 import '../services/home/ytm_home_source.dart';
@@ -79,6 +80,7 @@ import '../services/lyrics/lyrics_service.dart'; // Multi-provider lyrics servic
 import '../services/lyrics/provider_race.dart' show LyricsRaceCallbacks;
 import '../services/recommendation_service.dart'; // AI recommendation engine
 import '../services/home/home_picks.dart';
+import '../services/home/home_charts.dart';
 import '../services/lyrics/lyrics_translation_service.dart';
 import '../services/recommendation/taste_profile.dart';
 import '../services/recommendation/candidate_metadata.dart';
@@ -555,7 +557,16 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   List<Track> _mix = const [];
   List<Track> _related = const [];
   List<Track> _global = const [];
-  HomeChart _regional = const (tracks: [], languageMatch: false);
+  HomeCharts _regional = const HomeCharts();
+  List<Track> _outside = const [];
+  Future<HomeCharts>? _loadingGlobal;
+  bool _expandedCharts = false;
+  bool _checkingRegion = false;
+
+  bool get _hasPickEvidence =>
+      _recentlyPlayed.take(20).any(isStreamableTrack) ||
+      _likedSongs.take(24).any(isStreamableTrack) ||
+      (isLoggedIn && (_homeFeed?.sections.any(hasPersonalSongs) ?? false));
   HomePicks _lastGood = const HomePicks();
   DateTime? _chartsAt;
 
@@ -563,7 +574,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final auth = AuthService();
     final who = auth.isLoggedIn ? auth.identityKey : 'anon';
     final locales = WidgetsBinding.instance.platformDispatcher.locales.join('_');
-    return 'home_feed_snapshot_picks_v1_${who}_$locales';
+    return 'home_feed_snapshot_picks_v2_${who}_$locales';
   }
 
   Future<void> _restoreHomePicks() async {
@@ -586,6 +597,10 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
 
   void _updateHomePicks(HomeFeed feed) {
     _displayFeed = displayHome(feed, _quickPicks);
+    // The account feed can arrive after the guest-sized chart request.
+    if (!_expandedCharts && _hasPickEvidence && !_cutOff) {
+      unawaited(fetchTrendingTracks());
+    }
     final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
     if (id != _mixId) {
       _mixId = id;
@@ -628,10 +643,11 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       shelves: _homeFeed?.sections ?? const [],
       history: history, likes: _likedSongs.take(24).toList(), skipped: skipped,
       mix: _mix, related: _related,
-      regional: _regional, global: _global, previous: _lastGood,
+      regional: _regional, global: _global, outside: _outside,
+      checkingRegion: _checkingRegion, previous: _lastGood,
     );
     if (_homeFeed == null && history.isEmpty && _likedSongs.isEmpty &&
-        _global.isEmpty && _regional.tracks.isEmpty &&
+        _global.isEmpty && _regional.isEmpty && _outside.isEmpty &&
         _lastGood.quick.isEmpty && _lastGood.trending.isEmpty) {
       return;
     }
@@ -2541,7 +2557,10 @@ for (final track in releases)
     _chartRequest++;
     _mixId = null;
     _mix = _related = _global = const [];
-    _regional = const (tracks: [], languageMatch: false);
+    _regional = const HomeCharts();
+    _outside = const [];
+    _loadingGlobal = null;
+    _expandedCharts = _checkingRegion = false;
     _chartsAt = null;
     _lastGood = const HomePicks();
     _quickPicks = [];
@@ -6884,6 +6903,8 @@ for (final track in releases)
       _trendingTracks = [];
       _fullTrendingTracks = [];
       _chartRequest++;
+      _loadingGlobal = null;
+      _expandedCharts = _checkingRegion = false;
       _chartsAt = null;
 
       notifyListeners(); // Immediate update for UI switch
@@ -7841,42 +7862,57 @@ for (final track in releases)
   Future<List<Track>> fetchTrendingTracks({bool forceRefresh = false}) async {
     final now = DateTime.now();
     final last = _chartsAt;
-    if (!forceRefresh && last != null && last.day == now.day &&
-        now.difference(last) < _discoveryCacheTTL) {
-      return _fullTrendingTracks;
-    }
-    if (_isOfflineMode || _currentMusicSource == MusicSource.local) {
+    final expand = _hasPickEvidence;
+    final fresh = !forceRefresh && last != null && last.day == now.day &&
+        now.difference(last) < _discoveryCacheTTL;
+    if ((!forceRefresh && _checkingRegion) ||
+        (fresh && (!expand || _expandedCharts)) ||
+        _isOfflineMode || _currentMusicSource == MusicSource.local) {
       return _fullTrendingTracks;
     }
     final request = ++_chartRequest;
     final key = _picksKey;
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
-    final names = dispatcher.locales.map((l) =>
-        LyricsTranslationService.languageName(l.languageCode))
-        .where((name) => name.length > 2).toList();
-    Future<HomeChart> chart(String? country) async {
+    final country = dispatcher.locale.countryCode;
+    final names = dispatcher.locales.map((l) => switch (l.languageCode) {
+      'bho' => 'Bhojpuri',
+      'bgc' => 'Haryanvi',
+      _ => LyricsTranslationService.languageName(l.languageCode),
+    }).where((name) => name.length > 2).toSet().toList();
+    Future<HomeCharts> chart(String? market, {List<String>? languages}) async {
       try {
         return await _innerTubeService.getHomeChart(
-          country: country, languages: country == 'ZZ' ? const [] : names,
-        );
+            country: market, languages: languages);
       } catch (_) {
-        return (tracks: <Track>[], languageMatch: false);
+        return const HomeCharts();
       }
     }
+
+    _expandedCharts = _checkingRegion = expand;
+    if (forceRefresh) _loadingGlobal = null;
+    final global = fresh && _global.isNotEmpty
+        ? Future.value(HomeCharts(songs: _global))
+        : _loadingGlobal ??= chart('ZZ');
     final charts = await Future.wait([
-      chart('ZZ'),
-      if (isLoggedIn || _recentlyPlayed.isNotEmpty || _likedSongs.isNotEmpty)
-        chart(dispatcher.locale.countryCode),
+      global,
+      if (expand) chart(country, languages: names),
+      if (expand) chart(country == 'US' ? 'GB' : 'US'),
     ]);
     if (_disposed || request != _chartRequest || key != _picksKey) {
       return _fullTrendingTracks;
     }
-    _global = charts.first.tracks;
-    _regional = charts.length > 1
-        ? charts.last : const (tracks: [], languageMatch: false);
+    _loadingGlobal = null;
+    _checkingRegion = false;
+    _global = charts.first.preferred;
+    // A failed refresh must not erase the regional evidence that keeps
+    // duplicate local hits out of the world chart.
+    if (!expand || !charts[1].isEmpty) {
+      _regional = expand ? charts[1] : const HomeCharts();
+    }
+    _outside = expand ? charts[2].preferred : const [];
     await _selectHomePicks();
     if (request == _chartRequest && _fullTrendingTracks.isNotEmpty &&
-        (_global.isNotEmpty || _regional.tracks.isNotEmpty)) {
+        charts.any((c) => !c.isEmpty)) {
       _chartsAt = now;
     }
     return _fullTrendingTracks;
@@ -8389,6 +8425,8 @@ for (final track in releases)
       _trendingTracks = [];
       _fullTrendingTracks = [];
       _chartRequest++;
+      _loadingGlobal = null;
+      _expandedCharts = _checkingRegion = false;
       _chartsAt = null;
       _artistTracks = [];
       _genreTracks = [];

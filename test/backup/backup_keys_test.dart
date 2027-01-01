@@ -157,7 +157,7 @@ void main() {
     for (final key in [
       'home_section_memory_v3_profile',
       'home_feed_snapshot_v7_profile_primary_en',
-      'home_feed_snapshot_picks_v1_profile_en',
+      'home_feed_snapshot_picks_v2_profile_en',
     ]) {
       expect(backupDenialFor(key), isNotNull, reason: key);
       expect(backupKeyFor(key), isNull, reason: key);
@@ -182,7 +182,7 @@ void main() {
       'home_feed_snapshot_v6_youtube_en',
       'home_section_memory_v3_12345',
       'home_feed_snapshot_v7_anon_primary_en',
-      'home_feed_snapshot_picks_v1_anon_en',
+      'home_feed_snapshot_picks_v2_anon_en',
       'session_v1_core',
       'downloadedTracks',
       'welcome_v1',

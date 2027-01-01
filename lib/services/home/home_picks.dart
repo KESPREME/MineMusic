@@ -6,10 +6,8 @@ import '../../presentation/home/home_shelf_plan.dart';
 import '../explore/music_quality_filter.dart';
 import '../recommendation/candidate.dart';
 import '../recommendation/quick_picks_engine.dart';
-import '../recommendation/section_engines_v2.dart';
+import 'home_charts.dart';
 import 'home_models.dart';
-
-typedef HomeChart = ({List<Track> tracks, bool languageMatch});
 
 /// Only these two jobs are replaced. Other editorial shelves can still
 /// legitimately share songs with each other.
@@ -25,6 +23,11 @@ bool _isMix(HomeSection shelf) {
       name == 'made for you' ||
       name == 'your mixes';
 }
+
+bool hasPersonalSongs(HomeSection shelf) =>
+    !isHomeChart(shelf) &&
+    (shelfRoleOf(shelf) != null || _isMix(shelf)) &&
+    shelf.items.isNotEmpty;
 
 String? personalMix(HomeFeed feed) {
   for (final shelf in feed.sections.where(_isMix)) {
@@ -113,7 +116,9 @@ class HomePickSources {
     this.likes = const [],
     this.related = const [],
     this.mix = const [],
-    this.regional = const (tracks: <Track>[], languageMatch: false),
+    this.checkingRegion = false,
+    this.regional = const HomeCharts(),
+    this.outside = const [],
     this.global = const [],
     this.previous = const HomePicks(),
     this.skipped = const {},
@@ -121,9 +126,11 @@ class HomePickSources {
 
   final int day;
   final bool signedIn;
+  final bool checkingRegion;
   final List<HomeSection> shelves;
   final List<Track> history, likes, related, mix, global;
-  final HomeChart regional;
+  final HomeCharts regional;
+  final List<Track> outside;
   final HomePicks previous;
   final Set<String> skipped;
 
@@ -185,18 +192,26 @@ class HomePickSources {
     final artists = familiar.expand(_artists).toSet();
     bool known(Track t) => _artists(t).any(artists.contains);
 
-    // The anonymous regional carousel can be echoed under a personal
-    // title. A matching artist or an explicit language choice rescues it.
-    final regionalKeys =
-        regional.tracks.map(MusicQualityFilter.songKey).toSet();
+    // One boundary for both jobs. A regional hit may also appear on
+    // Global, in radio or under a personal title, with another video id.
+    final localCharts = [...regional.songs, ...regional.videos];
+    final languages = regional.languages.expand((list) => list);
+    final regionalKeys = localCharts.map(MusicQualityFilter.songKey).toSet();
+    final regionalIds = localCharts.map((t) => t.id).toSet();
+    final languageKeys = languages.map(MusicQualityFilter.songKey).toSet();
+    final languageIds = languages.map((t) => t.id).toSet();
+    bool matches(Track t) {
+      if (known(t) || languageIds.contains(t.id)) return true;
+      final key = MusicQualityFilter.songKey(t);
+      return languageKeys.contains(key) ||
+          (!regionalIds.contains(t.id) && !regionalKeys.contains(key));
+    }
+
     final discoveries = [
-      for (final t in account)
-        if (known(t) ||
-            regional.languageMatch ||
-            !regionalKeys.contains(MusicQualityFilter.songKey(t)))
-          t,
+      ...account,
       if (local.isNotEmpty) ...related.where((t) => _song(t)),
-    ].where((t) => !skipped.contains(t.id)).toList();
+    ].where((t) => !skipped.contains(t.id) && matches(t) &&
+        (!checkingRegion || known(t))).toList();
     final quick = <QuickPickCandidate>[];
     final ids = <String>{};
     final songs = <String>{};
@@ -236,9 +251,7 @@ class HomePickSources {
       for (final c in previous.quick) {
         if (!skipped.contains(c.track.id) &&
             _song(c.track, played: localIds.contains(c.track.id)) &&
-            (known(c.track) ||
-                regional.languageMatch ||
-                !regionalKeys.contains(MusicQualityFilter.songKey(c.track))) &&
+            matches(c.track) &&
             admit(c.track)) {
           quick.add(c);
         }
@@ -266,29 +279,59 @@ class HomePickSources {
       if (before == quick.length) break;
     }
 
-    // Never promote a personal song into a chart. Only let a regional
-    // chart through on an artist match or a matched language playlist.
+    // Score complete charts by distinct artists, not by how often one
+    // artist appears. When none match, prefer the list with fewer rows
+    // outside the listener's taste. Preserve source order on an exact tie.
     counts.clear();
-    final regionalSongs = regional.tracks
-        .where((t) =>
-            !skipped.contains(t.id) &&
-            _song(t) &&
-            (known(t) || regional.languageMatch))
-        .toList();
-    final world =
-        global.where((t) => !skipped.contains(t.id) && _song(t)).toList();
-    final ranked = const TrendingEngineV2().generate(
-      regionalChart: regionalSongs,
-      globalChart: world,
-      limit: regionalSongs.length + world.length,
-    );
-    final chart = ranked.map((c) => c.track).where(admit).take(20).toList();
+    final charts = [
+      ...regional.languages,
+      global,
+      outside,
+      regional.preferred,
+      if (regional.songs.isNotEmpty) regional.videos,
+    ];
+    final ranked = <({int score, int rejected, int index, List<Track> rows})>[];
+    for (final (index, list) in charts.indexed) {
+      final rows = <Track>[];
+      final found = <String>{};
+      var rejected = 0;
+      for (final t in list) {
+        if (skipped.contains(t.id) || !_song(t)) continue;
+        if (!matches(t)) {
+          rejected++;
+          continue;
+        }
+        found.addAll(_artists(t).where(artists.contains));
+        rows.add(t);
+      }
+      if (rows.isNotEmpty) {
+        ranked.add((score: found.length, rejected: rejected, index: index, rows: rows));
+      }
+    }
+    ranked.sort((a, b) {
+      if (a.score != b.score) return b.score.compareTo(a.score);
+      if (a.rejected != b.rejected) return a.rejected.compareTo(b.rejected);
+      return a.index.compareTo(b.index);
+    });
+
+    final chart = <Track>[];
+    for (final familiarFirst in [true, false]) {
+      for (final list in ranked) {
+        final start = chart.length;
+        chart.addAll(list.rows.where((t) => known(t) == familiarFirst)
+            .where(admit).take(20 - start));
+        // Keep the guest chart intact and never rotate a discovery
+        // ahead of a familiar artist or across a chart boundary.
+        if (artists.isNotEmpty && chart.length > start + 1) {
+          chart.setAll(start, _daily(chart.skip(start).take(5).toList()));
+        }
+        if (chart.length == 20) break;
+      }
+      if (chart.length == 20) break;
+    }
     if (chart.isEmpty) {
-      chart.addAll(previous.trending
-          .where((t) => !skipped.contains(t.id) && _song(t) && admit(t)));
-    } else {
-      // Rotate the lead group only. Keep the chart's long tail in order.
-      chart.setAll(0, _daily(chart.take(5).toList()));
+      chart.addAll(previous.trending.where((t) =>
+          !skipped.contains(t.id) && _song(t) && matches(t) && admit(t)));
     }
     return HomePicks(quick: quick, trending: chart);
   }

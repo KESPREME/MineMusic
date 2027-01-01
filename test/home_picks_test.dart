@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/services/home/home_charts.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/auth_service.dart';
 import 'package:music_streaming_app/services/explore/music_quality_filter.dart';
@@ -57,14 +58,14 @@ List<String> _ids(HomePicks picks) =>
     picks.quick.map((c) => c.track.id).toList();
 
 class _Charts extends QuietInnerTube {
-  Completer<HomeChart>? pending;
+  Completer<HomeCharts>? pending;
+  final requests = <String?>[];
   @override
-  Future<HomeChart> getHomeChart(
-      {required String? country,
-      List<String> languages = const [],
-      int limit = 40}) async {
+  Future<HomeCharts> getHomeChart(
+      {required String? country, List<String>? languages}) async {
+    requests.add(country);
     if (pending != null && country == 'ZZ') return pending!.future;
-    return (tracks: <Track>[], languageMatch: false);
+    return const HomeCharts();
   }
 }
 
@@ -90,7 +91,7 @@ void main() {
       day: 0,
       signedIn: true,
       shelves: feed.sections,
-      regional: (tracks: regional, languageMatch: false),
+      regional: HomeCharts(videos: regional),
       global: [...world, _song(12, 'West', title: 'Song 9 (Official Video)')],
     ));
     expect(
@@ -131,12 +132,89 @@ void main() {
         day: 0,
         signedIn: true,
         history: language ? [] : [_song(13, 'River'), _song(14, 'Hills')],
-        regional: (tracks: regional, languageMatch: language),
+        regional: HomeCharts(songs: regional, languages: [if (language) regional]),
         global: world,
       ));
       expect(result.trending, containsAll(regional.skip(1)));
       expect(result.trending.contains(regional.first), language);
     }
+  });
+
+  group('song and video charts in the same market', () {
+    final hit = _song(60, 'River', title: 'Kya Baat Hai');
+    final video = _song(61, 'Lake', title: 'Bangaaru Ravanamma',
+        type: MusicQualityFilter.omv);
+    final bhojpuri = _song(62, 'Valley', title: 'नया दिन');
+    final dance = _song(63, 'David Guetta');
+    final pop = _song(64, 'The Weeknd');
+    final global = [hit, video, world.first, dance, world.last];
+    final india = HomeCharts(songs: [hit, bhojpuri], videos: [video]);
+    final history = [
+      _song(65, 'The Weeknd'),
+      _song(66, 'David Guetta'),
+      _song(67, 'Portugal. The Man'),
+    ];
+
+    test('a better artist match leads, and both regional lists gate both jobs', () {
+      final other = _song(68, 'Outside');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0, signedIn: true, global: global, regional: india,
+        outside: [other, pop, dance],
+        shelves: [
+          _shelf('Listen again', history),
+          _shelf('Quick picks', [
+            hit, _song(69, 'Lake', title: 'Bangaaru Ravanamma (Official Video)'),
+            _song(70, 'New'), _song(71, 'More'), _song(72, 'Extra'),
+          ]),
+        ],
+      ));
+      expect(picks.trending, [pop, dance, other, ...world]);
+      expect(_ids(picks), containsAll([_song(70, 'New').id, _song(71, 'More').id]));
+      expect(_ids(picks), hasLength(5));
+    });
+
+    test('equal artist scores prefer less regional overlap', () {
+      final other = _song(73, 'Outside');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0, signedIn: false, history: history, regional: india,
+        global: [hit, ...world, video], outside: [other],
+        related: [hit, video],
+      ));
+      expect(picks.trending, [other, ...world]);
+      expect(_ids(picks), history.map((t) => t.id));
+    });
+
+    test('a Bhojpuri listener gets the matching chart, not every local hit', () {
+      final next = _song(74, 'Hill');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0, signedIn: false, history: [_song(75, 'Valley')],
+        regional: HomeCharts(songs: india.songs, videos: india.videos,
+            languages: [[next, bhojpuri]]),
+        global: global, outside: [pop],
+      ));
+      expect(picks.trending.take(2), [bhojpuri, next]);
+      expect(picks.trending, isNot(contains(hit)));
+      expect(picks.trending, isNot(contains(video)));
+    });
+
+    test('mixed listening keeps familiar artists from both charts first', () {
+      final picks = HomePickSources.select(HomePickSources(
+        day: 1, signedIn: true, history: [...history, _song(75, 'Valley')],
+        regional: india, global: global, outside: [world.first, pop, dance],
+      ));
+      expect(picks.trending.take(2), unorderedEquals([pop, dance]));
+      expect(picks.trending[2], bhojpuri);
+      expect(picks.trending.skip(3), world);
+    });
+
+    test('the guest chart keeps its official order and drops episodes', () {
+      final picks = HomePickSources.select(HomePickSources(
+        day: 3, signedIn: false,
+        global: [_song(76, 'Talk', type: MusicQualityFilter.podcast), ...global],
+      ));
+      expect(picks.trending, global);
+      expect(picks.quick, isEmpty);
+    });
   });
 
   test('guest uses local plays and their radio, never the account or its mix',
@@ -321,6 +399,24 @@ void main() {
         isEmpty);
   });
 
+  test('a guest expands the cached chart only after listening', () async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    final tube = _Charts()
+      ..pending = (Completer<HomeCharts>()..complete(HomeCharts(songs: world)));
+    final p = MusicProvider(audioService: FakeAudio(), innerTubeService: tube);
+    addTearDown(p.dispose);
+    await waitUntil(() => p.trendingTracks.isNotEmpty, 'world chart');
+    await p.fetchTrendingTracks();
+    expect(tube.requests, ['ZZ']);
+    p.debugSetRecentlyPlayed(local);
+    await p.fetchTrendingTracks();
+    await p.fetchTrendingTracks();
+    expect(tube.requests.where((c) => c == 'ZZ'), hasLength(1));
+    expect(tube.requests.toSet(), hasLength(3));
+    expect(tube.requests, hasLength(3));
+  });
+
   test('a signed-in switch clears both lists and drops a late chart', () async {
     SharedPreferences.setMockInitialValues({});
     mockPlaybackChannels();
@@ -334,18 +430,18 @@ void main() {
     });
     await settle(400);
     p.debugPublishHomeFeed(_feed([_shelf('Quick picks', local)]));
-    tube.pending = Completer<HomeChart>()
-      ..complete((tracks: world, languageMatch: false));
+    tube.pending = Completer<HomeCharts>()
+      ..complete(HomeCharts(songs: world));
     await p.fetchTrendingTracks(forceRefresh: true);
     expect(p.quickPicks, isNotEmpty);
     expect(p.trendingTracks, isNotEmpty);
     final first = auth.identityKey;
-    final held = tube.pending = Completer<HomeChart>();
+    final held = tube.pending = Completer<HomeCharts>();
     final late = p.fetchTrendingTracks(forceRefresh: true);
     tube.pending = null;
     await auth.saveCookies({'SAPISID': 'fixture_b'});
     expect(auth.identityKey, isNot(first));
-    held.complete((tracks: regional, languageMatch: false));
+    held.complete(HomeCharts(videos: regional));
     await late;
     await settle(100);
     expect(p.quickPicks, isEmpty);
@@ -373,8 +469,8 @@ void main() {
     final tube = _Charts();
     final p = MusicProvider(audioService: FakeAudio(), innerTubeService: tube);
     await settle(400);
-    tube.pending = Completer<HomeChart>()
-      ..complete((tracks: world, languageMatch: false));
+    tube.pending = Completer<HomeCharts>()
+      ..complete(HomeCharts(songs: world));
     await p.fetchTrendingTracks(forceRefresh: true);
     final expected = p.fullTrendingTracks.map((t) => t.id).toList();
     expect(expected, hasLength(2));
