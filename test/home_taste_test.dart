@@ -362,7 +362,7 @@ void main() {
       ));
 
       expect(result.sections.map((s) => s.title),
-          ['Listen again', 'From your library', 'The Weeknd']);
+          containsAllInOrder(['Listen again', 'From your library', 'The Weeknd']));
       final listen =
           result.sections.singleWhere((s) => s.title == 'Listen again');
       expect(listen.items.map((i) => i.id),
@@ -393,7 +393,8 @@ void main() {
           ]),
         ],
       ));
-      expect(result.sections, isEmpty);
+      expect(result.sections.map((s) => s.title),
+          isNot(contains('Mixed for you')));
     });
   });
 
@@ -420,11 +421,10 @@ void main() {
 
       expect(result.trending, isNotEmpty);
       expect(result.newReleases.length, greaterThanOrEqualTo(4));
-      expect(result.sections, hasLength(1));
-      expect(result.sections.single.title, 'New releases');
-      expect(result.sections.single.items.length, greaterThanOrEqualTo(4));
-      expect(result.sections.single.items.map((i) => i.id),
-          isNot(contains('MPREb_spam')));
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      expect(newRel.items.length, greaterThanOrEqualTo(4));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_spam')));
     });
 
     test('signed out cold guest with global chart only still gets New releases',
@@ -442,7 +442,12 @@ void main() {
       ));
       expect(result.trending, hasLength(4));
       expect(result.newReleases.length, greaterThanOrEqualTo(4));
-      expect(result.sections.single.items.length, greaterThanOrEqualTo(4));
+      expect(
+          result.sections
+              .singleWhere((s) => s.title == 'New releases')
+              .items
+              .length,
+          greaterThanOrEqualTo(4));
     });
   });
 
@@ -509,7 +514,12 @@ void main() {
         preferredLanguages: const {'ja'},
         shelves: [jpShelf],
       ));
-      expect(localListener.sections.single.items.length, 4);
+      expect(
+          localListener.sections
+              .singleWhere((s) => s.title == 'Recommended albums')
+              .items
+              .length,
+          4);
 
       // Western-pop listener in Japan who does NOT play Japanese music -> dropped.
       final expatListener = HomePickSources.select(HomePickSources(
@@ -522,7 +532,64 @@ void main() {
         preferredLanguages: const {'en'},
         shelves: [jpShelf],
       ));
-      expect(expatListener.sections, isEmpty);
+      expect(expatListener.sections.map((s) => s.title),
+          isNot(contains('Recommended albums')));
+    });
+  });
+
+  group('curated Home rows (Music videos, From your likes, New releases)', () {
+    test(
+        'synthesizes taste-filtered Music videos, From your likes, and omitted New releases',
+        () {
+      final likes = [
+        _song(501, 'Daft Punk', title: 'Instant Crush'),
+        _song(502, 'Tame Impala', title: 'Let It Happen'),
+        _song(503, 'Phoenix', title: '1901'),
+        _song(504, 'MGMT', title: 'Electric Feel'),
+        _song(505, 'Spammer', title: 'Bad (slowed + reverb)'),
+      ];
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: westernHistory,
+        likes: likes,
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('Listen again', [
+            _songItem(1, 'The Weeknd', title: 'Blinding Lights'),
+            _songItem(2, 'The Weeknd', title: 'Starboy'),
+            _songItem(3, 'Dua Lipa', title: 'Levitating'),
+            _songItem(4, 'Dua Lipa', title: 'Houdini'),
+          ]),
+        ],
+      ));
+
+      final titles = result.sections.map((s) => s.title).toList();
+      expect(titles, containsAll(['Listen again', 'New releases', 'Music videos', 'From your likes']));
+
+      final videos =
+          result.sections.singleWhere((s) => s.title == 'Music videos');
+      expect(videos.presentation, HomePresentation.videoRail);
+      expect(videos.items.length, greaterThanOrEqualTo(4));
+      expect(videos.items.every((i) => i.contentType == HomeContentType.video),
+          isTrue);
+      // Regional Indian music video is excluded for western-pop listener.
+      expect(videos.items.map((i) => i.id), isNot(contains(_vid(33))));
+
+      final fromLikes =
+          result.sections.singleWhere((s) => s.title == 'From your likes');
+      expect(fromLikes.items.length, 4);
+      expect(fromLikes.items.map((i) => i.id), isNot(contains(_vid(505))));
+
+      // Neighbouring rows never repeat an item.
+      for (var i = 1; i < result.sections.length; i++) {
+        final prev = result.sections[i - 1].items.map((x) => x.id).toSet();
+        final curr = result.sections[i].items.map((x) => x.id).toSet();
+        expect(prev.intersection(curr), isEmpty);
+      }
     });
   });
 
@@ -549,8 +616,8 @@ void main() {
           ]),
         ],
       ));
-      expect(refilled.sections, hasLength(1));
-      final items = refilled.sections.single.items;
+      expect(refilled.sections.first.title, 'Song mixes');
+      final items = refilled.sections.first.items;
       expect(items.length, 4);
       expect(items.first.id, 'VLRD_keep1');
       // Played artists' new releases filled slots 2..4.
@@ -569,7 +636,7 @@ void main() {
           ]),
         ],
       ));
-      expect(dropped.sections, isEmpty);
+      expect(dropped.sections.map((s) => s.title), isNot(contains('Song mixes')));
     });
 
     test('already-loaded mix tracks judge a creditless mix without network', () {
@@ -604,7 +671,11 @@ void main() {
           ]),
         ],
       ));
-      final ids = result.sections.single.items.map((i) => i.id).toList();
+      final ids = result.sections
+          .singleWhere((s) => s.title == 'Song mixes')
+          .items
+          .map((i) => i.id)
+          .toList();
       expect(ids, ['VLRD_good1', 'VLRD_good2', 'VLRD_good3', 'VLRD_good4']);
     });
 
@@ -635,10 +706,12 @@ void main() {
           ]),
         ],
       ));
-      expect(result.sections, hasLength(2));
-      final row0 = result.sections[0].items.map((i) => i.id).toSet();
-      final row1 = result.sections[1].items.map((i) => i.id).toSet();
-      expect(row0.intersection(row1), isEmpty);
+      expect(result.sections.length, greaterThanOrEqualTo(2));
+      for (var i = 1; i < result.sections.length; i++) {
+        final prev = result.sections[i - 1].items.map((x) => x.id).toSet();
+        final curr = result.sections[i].items.map((x) => x.id).toSet();
+        expect(prev.intersection(curr), isEmpty);
+      }
     });
 
     test('stable within a day and rotates on a new day', () {
@@ -668,10 +741,13 @@ void main() {
       final day1a = run(5);
       final day1b = run(5);
       final day2 = run(6);
-      expect(day1a.sections.single.items.map((i) => i.id).toList(),
-          day1b.sections.single.items.map((i) => i.id).toList());
-      expect(day1a.sections.single.items.map((i) => i.id).toList(),
-          isNot(day2.sections.single.items.map((i) => i.id).toList()));
+      List<String> relIds(HomePicks p) => p.sections
+          .singleWhere((s) => s.title == 'New releases')
+          .items
+          .map((i) => i.id)
+          .toList();
+      expect(relIds(day1a), relIds(day1b));
+      expect(relIds(day1a), isNot(relIds(day2)));
     });
 
     test('1.3.1 snapshots (schema v7 and legacy HomePicks) are rejected', () {
@@ -714,7 +790,7 @@ void main() {
         shelves: feed.sections,
       ));
       final roundtrip = HomePicks.decode(picks.encode());
-      expect(roundtrip.sections.map((s) => s.title), ['New releases']);
+      expect(roundtrip.sections.map((s) => s.title), contains('New releases'));
       expect(roundtrip.newReleases.length, greaterThanOrEqualTo(4));
     });
 

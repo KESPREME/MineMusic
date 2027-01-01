@@ -60,7 +60,8 @@ class HomeTaste {
     this.skipped = const {},
     this.preferredLanguages = const {},
     this.knownCollectionTracks = const {},
-  }) : _familiar = familiar {
+  })  : _familiar = familiar,
+        _likes = likes {
     artists = familiar.expand(artistsOfTrack).toSet();
     likedArtists = likes.expand(artistsOfTrack).toSet();
 
@@ -122,6 +123,7 @@ class HomeTaste {
   final Set<String> preferredLanguages;
   final Map<String, List<Track>> knownCollectionTracks;
   final List<Track> _familiar;
+  final List<Track> _likes;
 
   late final Set<String> artists;
   late final Set<String> likedArtists;
@@ -1042,6 +1044,174 @@ class HomeTaste {
         final section = _copySection(shelf, kept);
         result.add(section);
         (prevIds, prevKeys) = _neighbourKeys(kept);
+      }
+    }
+
+    // Curated Home categories not always sent by FEmusic_home (at most 3 new
+    // rows: New releases when omitted, From your likes rediscovery, and
+    // official Music videos 16:9). Each goes through the exact same taste,
+    // spam, 4-item floor, and neighbour-dedupe rules.
+    if (shelves.isNotEmpty) {
+      // 1. New releases (guaranteed when omitted by native Home).
+      if (!result.any(isNewReleasesShelf) &&
+          filteredNewReleases.length >= kMinHomeRowItems) {
+        final items = <HomeItem>[];
+        final seenIds = <String>{};
+        final seenKeys = <String>{};
+        final artistCounts = <String, int>{};
+        for (final item in filteredNewReleases) {
+          if (items.length >= kMaxHomeRowItems) break;
+          if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+          if (!_admitItem(item,
+              seenIds: seenIds,
+              seenKeys: seenKeys,
+              artistCounts: artistCounts,
+              maxPerArtist: 2)) {
+            continue;
+          }
+          items.add(item);
+        }
+        if (items.length >= kMinHomeRowItems) {
+          result.add(HomeSection(
+            id: 'curated_new_releases:album',
+            title: 'New releases',
+            items: items,
+            presentation: HomePresentation.grid,
+            provenance: 'new_release',
+          ));
+          (prevIds, prevKeys) = _neighbourKeys(items);
+        }
+      }
+
+      // 2. From your likes (rediscover clean liked songs; sits between New
+      // releases and Music videos so neighbours stay distinct).
+      final hasLibraryShelf = result.any((s) {
+        final n = SectionIdentity.normalizedTitle(s.title);
+        return _libraryTitles.contains(n);
+      });
+      if (!hasLibraryShelf && _likes.length >= kMinHomeRowItems) {
+        final quickIds = quick.map((t) => t.id).toSet();
+        final recentIds = {
+          for (final s in result)
+            if (shelfRoleOf(s) == HomeShelfRole.history)
+              ...s.items.take(8).map((i) => i.id),
+        };
+        final cleanAll = _likes
+            .where((t) =>
+                !skipped.contains(t.id) &&
+                !recentIds.contains(t.id) &&
+                isCleanSong(t, played: true))
+            .toList();
+        final withoutQuick =
+            cleanAll.where((t) => !quickIds.contains(t.id)).toList();
+        final pool =
+            withoutQuick.length >= kMinHomeRowItems ? withoutQuick : cleanAll;
+        final items = <HomeItem>[];
+        final seenIds = <String>{};
+        final seenKeys = <String>{};
+        final artistCounts = <String, int>{};
+        for (final t in dailyRotate(pool, day)) {
+          if (items.length >= kMaxHomeRowItems) break;
+          final item = itemFromTrack(t);
+          if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+          if (!_admitItem(item,
+              seenIds: seenIds,
+              seenKeys: seenKeys,
+              artistCounts: artistCounts,
+              maxPerArtist: 2)) {
+            continue;
+          }
+          items.add(item);
+        }
+        if (items.length >= kMinHomeRowItems) {
+          result.add(HomeSection(
+            id: 'curated_from_your_likes:song',
+            title: 'From your likes',
+            items: items,
+            presentation: HomePresentation.artworkRail,
+            provenance: 'local_likes',
+          ));
+          (prevIds, prevKeys) = _neighbourKeys(items);
+        }
+      }
+
+      // 3. Music videos (16:9 official music videos only, taste-filtered).
+      final hasVideoShelf = result.any((s) =>
+          SectionIdentity.semanticSlug(s) == 'videos' ||
+          s.presentation == HomePresentation.videoRail);
+      if (!hasVideoShelf) {
+        final videoCandidates = <Track>[
+          for (final t in [
+            ...accountSongs,
+            ...relatedSongs,
+            ...mixSongs,
+            ...outside.current,
+            ...regional.languages.expand((l) => l),
+            ...global,
+            ...outside.preferred,
+            ...regional.videos,
+            ..._familiar,
+          ])
+            if (t.videoType == MusicQualityFilter.omv &&
+                t.artistChannel != false &&
+                !skipped.contains(t.id) &&
+                isCleanSong(t) &&
+                matchesTrack(t) &&
+                !artistsOfTrack(t).every(isRejectedRegionalArtist))
+              t,
+        ];
+        final playedVids = videoCandidates
+            .where((t) => artistsOfTrack(t).any(playedArtist))
+            .toList();
+        final otherVids = videoCandidates
+            .where((t) => !artistsOfTrack(t).any(playedArtist))
+            .toList();
+        final orderedVids = [
+          ...(hasTaste ? dailyRotate(playedVids, day) : playedVids),
+          ...(hasTaste ? dailyRotate(otherVids, day) : otherVids),
+        ];
+        final items = <HomeItem>[];
+        final seenIds = <String>{};
+        final seenKeys = <String>{};
+        final artistCounts = <String, int>{};
+        for (final t in orderedVids) {
+          if (items.length >= kMaxHomeRowItems) break;
+          final raw = itemFromTrack(t);
+          final item = HomeItem(
+            id: raw.id,
+            videoId: t.id,
+            title: raw.title,
+            subtitle: raw.subtitle,
+            artworkUrl: raw.artworkUrl,
+            contentType: HomeContentType.video,
+            artists: raw.artists,
+            playability: Playability.playable,
+            supportLevel: raw.supportLevel,
+            videoType: t.videoType,
+            artistChannel: t.artistChannel,
+            durationMs: t.durationMs,
+            albumId: t.albumId,
+          );
+          if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+          if (!_admitItem(item,
+              seenIds: seenIds,
+              seenKeys: seenKeys,
+              artistCounts: artistCounts,
+              maxPerArtist: 2)) {
+            continue;
+          }
+          items.add(item);
+        }
+        if (items.length >= kMinHomeRowItems) {
+          result.add(HomeSection(
+            id: 'curated_music_videos:video',
+            title: 'Music videos',
+            items: items,
+            presentation: HomePresentation.videoRail,
+            provenance: 'curated_videos',
+          ));
+          (prevIds, prevKeys) = _neighbourKeys(items);
+        }
       }
     }
 
