@@ -46,6 +46,8 @@ import '../services/auth_service.dart';
 import '../services/stream_resolution_service.dart';
 import '../services/window_filler.dart';
 import '../services/playback/mine_audio_handler.dart';
+import '../services/playback/car_browser.dart';
+import '../services/playback/car_session.dart';
 import '../services/session/session_snapshot.dart';
 import '../services/session/session_store.dart';
 import '../services/transition/analysis_service.dart';
@@ -104,6 +106,8 @@ import '../utils/network_config.dart';
 import '../models/music_source.dart'; // Music source enum
 import 'mini_player_visibility.dart';
 import '../widgets/fallback_network_image.dart' show FallbackNetworkImage;
+
+part 'playback/car_player.dart';
 
 
 // Enums
@@ -2534,6 +2538,7 @@ for (final track in releases)
   void _unbindMediaSession() {
     final handler = MineAudioHandler.shared;
     if (handler == null) return;
+    handler.detachCar();
     handler.onPlay = null;
     handler.onPause = null;
     handler.onStop = null;
@@ -2552,6 +2557,7 @@ for (final track in releases)
   /// Replace the repository synchronously. Even a switch straight from
   /// one signed-in profile to another invalidates every outstanding answer.
   Future<void> _refreshFeedForNewIdentity() async {
+    MineAudioHandler.shared?.browser.clear();
     _homeRepository = _newHomeRepository();
     _pickRequest++;
     _chartRequest++;
@@ -2621,6 +2627,7 @@ for (final track in releases)
     ]);
 
     _setupAudioListeners();
+    if (!_disposed) _attachCar();
     _startRetryTimer();
     _setupConnectivityMonitoring();
 
@@ -8668,6 +8675,7 @@ for (final track in releases)
       return;
     }
     _ensureCurrentLocalArt();
+    _syncCar();
     super.notifyListeners();
     // Every change the provider announces is also a chance to note the session.
     // One hook rather than a call at each of the dozens of places the queue or

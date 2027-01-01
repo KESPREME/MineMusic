@@ -1,7 +1,6 @@
 // Android Auto gets opaque handles to snapshots. A tap plays the list the
 // driver saw, even if Home has refreshed or the library has been reordered.
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
@@ -111,9 +110,9 @@ class CarBrowser {
   static const _home = {'quick': 'Quick picks', 'mixes': 'Mixes'};
   static const _package = 'com.example.music_streaming_app';
 
-  final _lists = LinkedHashMap<String, ({String title, List<Track> songs})>();
-  final _folders = LinkedHashMap<String, List<_Group>>();
-  final _mixes = LinkedHashMap<String, CarMix>();
+  final _lists = <String, ({String title, List<Track> songs})>{};
+  final _folders = <String, List<_Group>>{};
+  final _mixes = <String, CarMix>{};
 
   void clear() {
     _lists.clear();
@@ -121,11 +120,12 @@ class CarBrowser {
     _mixes.clear();
   }
 
-  void _remember<T>(LinkedHashMap<String, T> cache, String key, T value) {
+  void _remember<T>(Map<String, T> cache, String key, T value) {
     cache.remove(key);
     cache[key] = value;
-    if (cache.length > (identical(cache, _folders) ? 4 : 128))
+    if (cache.length > (identical(cache, _folders) ? 4 : 128)) {
       cache.remove(cache.keys.first);
+    }
   }
 
   MediaItem _folder(String id, String title, {Uri? art}) => MediaItem(
@@ -151,8 +151,9 @@ class CarBrowser {
     if (parent == 'root') return _menu(_roots);
     if (parent == 'home') return _menu(_home);
     if (parent == 'library') return _menu(_library);
-    if (parent == 'message')
+    if (parent == 'message') {
       return _message('Go back and choose another list.');
+    }
     final page = options?['android.media.browse.extra.PAGE'] ?? 0;
     final size = options?['android.media.browse.extra.PAGE_SIZE'] ?? pageSize;
     if (page is! int ||
@@ -161,7 +162,9 @@ class CarBrowser {
         page >= _limit ||
         size < 1 ||
         size > pageSize ||
-        page * size >= _limit) return [];
+        page * size >= _limit) {
+      return [];
+    }
     final paged = options?['android.media.browse.extra.PAGE'] != null;
     try {
       return await _children(parent, page * size, size, paged)
@@ -180,8 +183,9 @@ class CarBrowser {
       parent = more[1]!;
     }
     final list = _lists[parent];
-    if (list != null && list.songs.isEmpty)
+    if (list != null && list.songs.isEmpty) {
       return _message('No songs here yet.');
+    }
     if (list != null) return _songs(parent, list.songs, start, size, paged);
     final folders = _folders[parent];
     if (folders != null) return _groups(parent, folders, start, size, paged);
@@ -191,11 +195,15 @@ class CarBrowser {
         parent != 'history' &&
         parent != 'downloads' &&
         !_home.containsKey(parent) &&
-        !_library.containsKey(parent)) return [];
+        !_library.containsKey(parent)) {
+      return [];
+    }
     final lib = await load(home: _home.containsKey(parent));
     if (parent == 'recent') {
       final last = lib.current ?? lib.history.firstOrNull;
-      return last == null ? [] : _tracks('Recently played', [last], 0, 1, true);
+      return last == null
+          ? <MediaItem>[]
+          : await _tracks('Recently played', [last], 0, 1, true);
     }
     final downloaded = lib.downloads.map((t) => t.id).toSet();
     Iterable<Track> available(Iterable<Track> tracks) => tracks.where((t) =>
@@ -240,8 +248,9 @@ class CarBrowser {
         ));
       }
     } else {
-      if (mix != null && lib.offline)
+      if (mix != null && lib.offline) {
         return _message('Connect to the internet for mixes.');
+      }
       final songs = switch (parent) {
         'quick' => lib.quick,
         'likes' => lib.likes,
@@ -345,7 +354,7 @@ class CarBrowser {
     if (query == null) return [];
     try {
       final tracks = await find(query).timeout(const Duration(seconds: 7));
-      return _tracks('Search results', tracks, 0, pageSize, true,
+      return await _tracks('Search results', tracks, 0, pageSize, true,
           empty: 'No matching songs.');
     } catch (_) {
       return _message('Search unavailable. Try Downloads.');

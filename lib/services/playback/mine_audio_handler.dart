@@ -13,12 +13,16 @@
 // It owns no playback state. It publishes what it is told and relays what it is
 // asked, which is why it is small and why it can be tested without a player.
 
+import 'car_art.dart';
+import 'car_session.dart';
 import 'package:audio_service/audio_service.dart' as svc;
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 /// The commands the system can send. Set by [MusicProvider].
-class MineAudioHandler extends svc.BaseAudioHandler with svc.SeekHandler {
-  MineAudioHandler();
+class MineAudioHandler extends svc.BaseAudioHandler
+    with svc.SeekHandler, CarSession {
+  MineAudioHandler({this.waitForPlayer = false});
+  final bool waitForPlayer;
 
   /// The handler the app initialised, or null before that (and in tests, where
   /// every publish is a no-op).
@@ -32,13 +36,21 @@ class MineAudioHandler extends svc.BaseAudioHandler with svc.SeekHandler {
   Future<void> Function(Duration position)? onSeek;
 
   @override
-  Future<void> play() async => await onPlay?.call();
+  Future<void> play() async {
+    if (waitForPlayer && onPlay == null) return playFromSearch('');
+    cancelCarRequest();
+    await onPlay?.call();
+  }
 
   @override
-  Future<void> pause() async => await onPause?.call();
+  Future<void> pause() async {
+    cancelCarRequest();
+    await onPause?.call();
+  }
 
   @override
   Future<void> stop() async {
+    cancelCarRequest();
     await onStop?.call();
     await super.stop();
   }
@@ -70,7 +82,8 @@ class MineAudioHandler extends svc.BaseAudioHandler with svc.SeekHandler {
       position: position,
       buffered: buffered,
       speed: speed,
-      queueIndex: queueIndex,
+      queueIndex: carActive ? carIndex : queueIndex,
+      extraControls: carControls,
     ));
   }
 
@@ -80,9 +93,20 @@ class MineAudioHandler extends svc.BaseAudioHandler with svc.SeekHandler {
       return;
     }
     mediaItem.add(item);
+    if (item != null && carActive) {
+      CarArt.cover(item.id, item.artUri?.toString() ?? '').then((uri) {
+        if (uri == null || !identical(mediaItem.value, item)) return;
+        mediaItem.add(item.copyWith(extras: {
+          ...?item.extras,
+          'android.media.metadata.ALBUM_ART_URI': uri.toString(),
+        }));
+      });
+    }
   }
 
-  void publishQueue(List<svc.MediaItem> items) => queue.add(items);
+  void publishQueue(List<svc.MediaItem> items) {
+    if (!carActive) queue.add(items);
+  }
 
   /// The transport state for a given player snapshot. Pure, so the mapping the
   /// system relies on (which buttons exist, what "loading" means) is testable.
@@ -94,19 +118,28 @@ class MineAudioHandler extends svc.BaseAudioHandler with svc.SeekHandler {
     required Duration buffered,
     required double speed,
     required int? queueIndex,
+    List<svc.MediaControl> extraControls = const [],
   }) {
     return previous.copyWith(
       controls: <svc.MediaControl>[
         svc.MediaControl.skipToPrevious,
         if (playing) svc.MediaControl.pause else svc.MediaControl.play,
         svc.MediaControl.skipToNext,
+        ...extraControls,
       ],
       systemActions: const <svc.MediaAction>{
+        svc.MediaAction.playFromMediaId,
+        svc.MediaAction.playFromSearch,
+        svc.MediaAction.skipToQueueItem,
+        svc.MediaAction.setRepeatMode,
+        svc.MediaAction.setShuffleMode,
         svc.MediaAction.seek,
         svc.MediaAction.seekForward,
         svc.MediaAction.seekBackward,
       },
       androidCompactActionIndices: const <int>[0, 1, 2],
+      errorCode: null,
+      errorMessage: null,
       processingState: processingStateOf(processing),
       playing: playing,
       updatePosition: position,

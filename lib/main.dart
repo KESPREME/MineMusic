@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:audio_service/audio_service.dart' as svc;
 import 'services/playback/mine_audio_handler.dart';
+import 'services/playback/car_browser.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -154,8 +155,9 @@ void main() async {
       // The media session. One handler over however many decks the engine runs
       // (a crossfade needs two; just_audio_background supports one).
       MineAudioHandler.shared = await svc.AudioService.init(
-        builder: () => MineAudioHandler(),
+        builder: () => MineAudioHandler(waitForPlayer: true),
         config: const svc.AudioServiceConfig(
+          androidBrowsableRootExtras: carRootExtras,
           androidNotificationChannelId:
               'com.example.music_streaming_app.channel.audio',
           androidNotificationChannelName: 'Music Playback',
@@ -228,6 +230,10 @@ void main() async {
   // Made before runApp, which is what lets it take back first.
   final welcome = await welcomeDecided;
 
+  // A media browser can start this engine without an Activity. There may
+  // never be a first frame to read a lazy provider.
+  final accent = AccentController();
+  final music = MusicProvider(accentController: accent);
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context
     // from inside it, so the glass shader reads the app's Theme rather than the
@@ -237,12 +243,8 @@ void main() async {
       brightnessResolver: Theme.maybeBrightnessOf,
       child: MultiProvider(
         providers: [
-          ChangeNotifierProvider(create: (context) => AccentController()),
-          ChangeNotifierProvider(
-            create: (context) => MusicProvider(
-              accentController: context.read<AccentController>(),
-            ),
-          ),
+          ChangeNotifierProvider(create: (_) => accent, lazy: false),
+          ChangeNotifierProvider(create: (_) => music, lazy: false),
           // The player over the lock screen (off by default): tells the native
           // side its settings and the current lyrics.
           Provider<LockScreenService>(
