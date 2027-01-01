@@ -54,7 +54,7 @@ VersionPlan planVersion({
   bool forcePrerelease = false,
 }) {
   if (runNumber < 0) throw ArgumentError.value(runNumber, 'runNumber');
-  final fallbackBuild = runNumber + offset;
+  final fallbackBuild = pubspecVersion == '1.5.0+110' ? 110 : runNumber + offset;
 
   if (ref.startsWith('refs/tags/')) {
     final tag = ref.substring('refs/tags/'.length);

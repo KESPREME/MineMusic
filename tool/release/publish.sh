@@ -15,9 +15,15 @@ PRERELEASE="${PRERELEASE:-false}"
 
 files=()
 while IFS= read -r f; do files+=("$f"); done \
-  < <(find "$dir" -maxdepth 1 -type f \( -name 'MineMusic-*' -o -name update.json \) | sort)
+  < <(find "$dir" -maxdepth 1 -type f \( -name 'MineMusic-*' -o -name update.json -o -name update-app.json \) | sort)
 [ -f "$dir/update.json" ] || { echo "::error::update.json is missing"; exit 1; }
-ls "$dir"/MineMusic-*.apk >/dev/null || { echo "::error::no APK to publish"; exit 1; }
+if [ "$BUILD" -ge 110 ]; then
+  test -f "$dir/update-app.json"
+  ls "$dir"/MineMusic-*.apk.bin >/dev/null
+  if [ "$BUILD" = 110 ]; then ls "$dir"/MineMusic-Bridge-*.apk >/dev/null; fi
+else
+  ls "$dir"/MineMusic-*.apk >/dev/null
+fi
 
 flags=()
 [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
@@ -68,10 +74,16 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
   curl -fsSL "$base/update.json" > public.json || echo '{}' > public.json
   build="$(jq -r .build public.json || true)"
   bad=0
+  if [ "$BUILD" -ge 110 ]; then
+    curl -fsSL "$base/update-app.json" > app.json || bad=1
+    cmp -s app.json "$dir/update-app.json" || bad=1
+    [ "$build" = 110 ] || bad=1
+    build="$(jq -r .successor.build public.json || true)"
+  fi
   while read -r url size; do
     got="$(curl -fsSIL "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n}' || true)"
     [ "$got" = "$size" ] || bad=1
-  done < <(jq -r '.assets[]? | "\(.url) \(.size)"' public.json)
+  done < <(jq -r '.assets[]?, .successor.assets[]? | "\(.url) \(.size)"' public.json)
   cmp -s public.json "$dir/update.json" || bad=1
   if [ "$latest" = "$TAG" ] && [ "$build" = "$BUILD" ] && [ "$bad" = 0 ]; then
     echo "the app will find $TAG"

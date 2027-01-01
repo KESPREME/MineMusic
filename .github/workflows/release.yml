@@ -23,6 +23,10 @@ on:
       - '.kiro/**'
   workflow_dispatch:
     inputs:
+      phone_tested:
+        description: 'Owner tested this 1.5.0 commit on a phone. Publish it.'
+        type: boolean
+        default: false
       prerelease:
         description: 'Publish on the beta channel (marked pre-release)'
         type: boolean
@@ -132,20 +136,28 @@ jobs:
         # No --no-pub here: resolving again is what writes the plugin list for a release.
         # The one left by "flutter pub get" names test-only plugins, and does not compile.
         run: |
-          flutter build apk --release --target-platform android-arm64 \
-            --build-name "${{ steps.plan.outputs.name }}" \
-            --build-number "${{ steps.plan.outputs.build }}"
-          cp build/app/outputs/flutter-apk/app-release.apk build/app-arm64.apk
-          flutter build apk --release \
-            --build-name "${{ steps.plan.outputs.name }}" \
-            --build-number "${{ steps.plan.outputs.build }}"
+          flavors=(standard)
+          if [[ "${{ steps.plan.outputs.tag }}" == v1.5.0+110 ]]; then flavors+=(bridge); fi
+          for flavor in "${flavors[@]}"; do
+            for abi in arm64 universal; do
+              flags=()
+              if [[ $abi == arm64 ]]; then flags+=(--target-platform android-arm64); fi
+              flutter build apk --release --flavor "$flavor" "${flags[@]}" \
+                --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
+              cp "build/app/outputs/flutter-apk/app-$flavor-release.apk" "build/$flavor-$abi.apk"
+            done
+          done
 
       - name: Check the signature
         shell: bash
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           want=$(tr -d '[:space:]' < release/signing-certificate.sha256)
-          for apk in build/app-arm64.apk build/app/outputs/flutter-apk/app-release.apk; do
+          for apk in build/*.apk; do
+            id=io.github.kespreme.minemusic
+            if [[ "$apk" == build/bridge-* ]]; then id=com.example.music_streaming_app; fi
+            "$tools/aapt" dump badging "$apk" > badging.txt
+            grep -F "package: name='$id' versionCode='${{ steps.plan.outputs.build }}'" badging.txt
             "$tools/apksigner" verify --print-certs "$apk" | tee signature.txt
             got=$(grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]{64}' signature.txt | awk '{print $NF}')
             if [ "$got" != "$want" ]; then
@@ -167,13 +179,19 @@ jobs:
           echo "previous release tag: ${prev:-none}"
           flags=""
           if [ "${{ steps.plan.outputs.prerelease }}" = "true" ]; then flags="--prerelease true"; fi
+          if [[ "$tag" == v1.5.0+110 ]]; then
+            flags="$flags --bridge-apk build/bridge-universal.apk --bridge-arm64 build/bridge-arm64.apk"
+          else
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.5.0%2B110/update.json" > build/bridge.json
+            flags="$flags --bridge-manifest build/bridge.json"
+          fi
           dart run tool/release/prepare.dart notes \
             --repo "$GITHUB_REPOSITORY" \
             --name "${{ steps.plan.outputs.name }}" \
             --build "${{ steps.plan.outputs.build }}" \
             --tag "$tag" \
-            --apk build/app/outputs/flutter-apk/app-release.apk \
-            --apk-arm64 build/app-arm64.apk \
+            --apk build/standard-universal.apk \
+            --apk-arm64 build/standard-arm64.apk \
             --out build/release \
             --from "$prev" --to HEAD \
             --min-sdk 24 $flags
@@ -183,7 +201,11 @@ jobs:
             cat build/release/notes.md
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify installed clients
+        run: python tool/release/check_clients.py build/release
+
       - name: Publish the release
+        if: steps.plan.outputs.name != '1.5.0' || (inputs.phone_tested && !inputs.prerelease && github.ref == 'refs/heads/master')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -200,4 +222,6 @@ jobs:
           path: |
             build/release/MineMusic-*.apk
             build/release/MineMusic-*.apk.sha256
+            build/release/MineMusic-*.bin*
+            build/release/update*.json
           retention-days: 14

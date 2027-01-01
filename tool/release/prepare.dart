@@ -194,6 +194,11 @@ Future<void> _notes(Map<String, String> o) async {
     gallery: gallery,
     extraApks: extra,
   ));
+  if (o.containsKey('bridge-apk') || o.containsKey('bridge-manifest')) {
+    await _split(o, out, manifest, repo, tag);
+  } else if (name == '1.5.0') {
+    throw const FormatException('Missing bridge');
+  }
   final manifestText = encodeManifest(manifest);
   _refuseAsterisks('update.json', manifestText);
   File('${out.path}/update.json').writeAsStringSync(manifestText);
@@ -259,4 +264,53 @@ Future<List<String>> _commitSubjects(String? from, String to) async {
     return const [];
   }
   return const LineSplitter().convert(r.stdout as String);
+}
+
+// Older clients take any .apk on the release when update.json is unavailable.
+// Give the successor a transport suffix and keep the install name in JSON.
+Future<void> _split(Map<String,String> o, Directory out,
+    Map<String,Object?> manifest, String repo, String tag) async {
+  const pinned = 'v1.5.0+110';
+  const old = 'com.example.music_streaming_app';
+  final certificate = File('release/signing-certificate.sha256').readAsStringSync().trim();
+  if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(certificate)) throw const FormatException();
+  final assets = manifest['assets'] as List;
+  if (assets.length != 2) throw const FormatException('Both ABIs required');
+  for (final asset in assets) {
+    final file = File('${out.path}/${asset['name']}');
+    file.renameSync('${file.path}.bin');
+    File('${file.path}.sha256').deleteSync();
+    File('${file.path}.bin.sha256').writeAsStringSync("${asset['sha256']}  ${asset['name']}.bin\n");
+    asset['url'] = "${asset['url']}.bin";
+  }
+  final app = {...manifest, 'package':'io.github.kespreme.minemusic','certificate':certificate};
+  File('${out.path}/update-app.json').writeAsStringSync(encodeManifest(app));
+  if (tag == pinned && manifest['version']=='1.5.0' && manifest['build']==110) {
+    final bridge = <Map<String,Object>>[];
+    for (final asset in assets) {
+      final arm = asset['abi']=='arm64-v8a';
+      final src = File(_req(o,arm?'bridge-arm64':'bridge-apk'));
+      final name = "MineMusic-Bridge-1.5.0-b110${arm?'-arm64-v8a':''}.apk";
+      final file = src.copySync('${out.path}/$name');
+      final sha = (await sha256.bind(file.openRead()).first).toString();
+      File('${file.path}.sha256').writeAsStringSync('$sha  $name\n');
+      bridge.add({'name':name,'abi':asset['abi'],'url':assetUrl(repo,tag,name),
+        'size':file.lengthSync(),'sha256':sha});
+    }
+    manifest['assets']=bridge;
+    manifest['package']=old;
+    manifest['certificate']=certificate;
+  } else {
+    final frozen = jsonDecode(File(_req(o,'bridge-manifest')).readAsStringSync()) as Map<String,dynamic>;
+    if ((manifest['build'] as int)<=110 || frozen['tag']!=pinned || frozen['version']!='1.5.0' ||
+        frozen['package']!=old || frozen['build']!=110 || frozen['certificate']!=certificate ||
+        (frozen['assets'] as List).length!=2) throw const FormatException('Wrong bridge');
+    for (final asset in frozen['assets']) {
+      if (asset['url']!=assetUrl(repo,pinned,asset['name']) ||
+          !asset['name'].endsWith('.apk') || asset['size']<=0 ||
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset['sha256'])) throw const FormatException('Wrong bridge asset');
+    }
+    manifest..clear()..addAll(frozen);
+  }
+  manifest['successor']=app;
 }

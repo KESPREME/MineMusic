@@ -45,13 +45,36 @@ that already has the app. Change that file only together with the key.
 The files go up to a draft release, which is published once all of them are there, and CI then
 asks GitHub the same questions the app does. See `tool/release/publish.sh`.
 
+## Moving to the permanent app ID
+
+1.5.0+110 is a one-time dual build. Run the release workflow without
+`phone_tested` to get signed test artifacts. Test the exact commit on the
+owner's phone before dispatching from master with that box checked. Normal
+pushes of 1.5.0 produce artifacts only. Both flavors use the same release key.
+Android reserves the main source set, so use `--flavor standard` (default)
+or `--flavor bridge`. Check the package and certificate of every build.
+
+Keep **v1.5.0+110**, its tag and all its assets permanently. Exclude it from
+all release cleanup. Only unfinished drafts may be discarded. Later releases
+build standard alone, download that tag's update.json and reuse the original
+version, notes and bridge URLs. They refresh its successor with the contents
+of update-app.json. The workflow exercises the actual tagged clients against
+both the original and republished feed using tool/release/check_clients.py.
+
+Old installations use update.json. The main app only uses update-app.json.
+The bridge APKs end in .apk and are only attached to v1.5.0+110. The
+permanent app's APKs have an extra .bin suffix so older GitHub clients
+cannot mistake them for an in-place update. For a manual install remove
+only that suffix after verifying the checksum. The in-app installer handles
+this automatically.
+
 ## What a release contains
 
 | Asset | Used for |
 | --- | --- |
-| `MineMusic-<version>-b<build>.apk` | the universal APK (~100 MB; runs on any CPU) |
-| `MineMusic-<version>-b<build>-arm64-v8a.apk` | the arm64 APK (about a third of the size); the app picks it on phones that run arm64, which is nearly all of them |
-| `...apk.sha256` | checksum (also inside `update.json`) |
+| `MineMusic-<version>-b<build>.apk.bin` | the universal APK (~100 MB; runs on any CPU) |
+| `MineMusic-<version>-b<build>-arm64-v8a.apk.bin` | the arm64 APK (about a third of the size); the app picks it on phones that run arm64, which is nearly all of them |
+| `...apk.bin.sha256` | checksum (also inside `update.json`) |
 | `update.json` | what the app reads: version, notes, images, size, checksum |
 | `...-banner.png`, `...-<screenshot>` | shown in the app's update screen and the release page |
 
@@ -94,7 +117,7 @@ In order of preference:
   "releaseUrl": "https://github.com/<owner>/<repo>/releases/tag/v1.1.0%2B142" }
 ```
 
-Without `update.json` the app falls back to the GitHub release body (same layout, parsed) and a
+Without `update.json` the legacy client falls back to the GitHub release body (same layout, parsed) and a
 sibling `.sha256` asset.
 
 ## In the app

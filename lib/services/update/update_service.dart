@@ -94,7 +94,7 @@ class UpdateService extends ChangeNotifier {
     this.minCheckInterval = const Duration(hours: 6),
     this.incompleteRetry = const Duration(minutes: 20),
     this.reconnectDelays = kReconnectDelays,
-  })  : _repo = repository ?? UpdateRepository(),
+  })  : _repo = repository ?? UpdateRepository(packageName: AppPlatform.applicationId),
         _ownsRepo = repository == null,
         _downloader = downloader ?? UpdateDownloader(),
         _ownsDownloader = downloader == null,
