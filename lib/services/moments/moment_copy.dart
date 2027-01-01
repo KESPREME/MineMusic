@@ -22,8 +22,8 @@ class MomentCopy {
         MomentKind.holi => MomentCopy(m.eve ? 'Holi is tomorrow' : 'Happy Holi',
             'Play Holi songs', 'holi songs'),
         MomentKind.worldMusicDay => const MomentCopy(
-            'Happy World Music Day', 'Play a world mix', 'world music mix'),
-        MomentKind.independenceDay => const MomentCopy('Happy Independence Day',
+            'Happy World Music\u00a0Day', 'Play a world mix', 'world music mix'),
+        MomentKind.independenceDay => const MomentCopy('Happy Independence\u00a0Day',
             'Play patriotic songs', 'desh bhakti songs'),
         MomentKind.diwali => MomentCopy(
             m.eve ? 'Diwali is tomorrow' : 'Happy Diwali',
@@ -34,7 +34,7 @@ class MomentCopy {
             'Play Christmas songs',
             'christmas songs'),
         MomentKind.republicDay => const MomentCopy(
-            'Happy Republic Day', 'Play patriotic songs', 'desh bhakti songs'),
+            'Happy Republic\u00a0Day', 'Play patriotic songs', 'desh bhakti songs'),
         MomentKind.yearInReview =>
           MomentCopy('Your ${m.year} in music', 'See your year'),
       };
