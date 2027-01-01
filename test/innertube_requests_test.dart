@@ -98,42 +98,93 @@ void main() {
         }
       };
 
-  test('chart picker prefers an official list over raw videos and matches language', () async {
+  http.Response playlist(String title, String song) {
+    final data = page([
+      {'musicPlaylistShelfRenderer': {'contents': [
+        {'musicResponsiveListItemRenderer': {
+          'playlistItemData': {'videoId': 'song0000001'},
+          'flexColumns': [
+            for (final text in [song, 'The Band'])
+              {'musicResponsiveListItemFlexColumnRenderer': {
+                'text': {'runs': [{'text': text}]}
+              }}
+          ],
+        }}
+      ]}}
+    ]);
+    data['header'] = {'musicResponsiveHeaderRenderer': {
+      'title': {'runs': [{'text': title}]}
+    }};
+    return http.Response.bytes(utf8.encode(jsonEncode(data)), 200);
+  }
+
+  test('a verified world song chart needs just one request', () async {
+    final asked = <String>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final body = jsonDecode(request.body);
+      asked.add(body['browseId']);
+      expect(body['context']['client'].containsKey('gl'), isFalse);
+      expect(body['context']['client']['hl'], 'en');
+      return playlist('Top 100 Songs Global', 'World');
+    }));
+    final global = await tube.getHomeChart(country: 'ZZ');
+    expect(asked, hasLength(1));
+    expect(global.songs.single.trackName, 'World');
+    expect(global.videos, isEmpty);
+  });
+
+  test('a changed playlist title falls back to the world chart picker', () async {
     final asked = <String>[];
     final tube = InnerTubeService.withClient(MockClient((request) async {
       final body = jsonDecode(request.body);
       final id = body['browseId'];
+      asked.add(id);
       if (id == 'FEmusic_charts') {
         expect(body['context']['client'].containsKey('gl'), isFalse);
-        asked.add(body['formData']['selectedValues'].single);
+        expect(body['formData']['selectedValues'].single, 'ZZ');
         return http.Response.bytes(utf8.encode(jsonEncode(page([
           {'musicCarouselShelfRenderer': {'contents': [
-            card('VLraw', 'Trending 20'),
+            card('VLraw', 'Daily Top Music Videos - Global'),
             card('VLworld', 'Top 100 Songs Global'),
-            card('VLlanguage', 'Top 100 Songs Hindi'),
           ]}},
         ]))), 200);
       }
-      asked.add(id);
-      return http.Response.bytes(utf8.encode(jsonEncode(page([
-        {'musicPlaylistShelfRenderer': {'contents': [
-          {'musicResponsiveListItemRenderer': {
-            'playlistItemData': {'videoId': 'song0000001'},
-            'flexColumns': [
-              for (final text in ['One', 'The Band'])
-                {'musicResponsiveListItemFlexColumnRenderer': {
-                  'text': {'runs': [{'text': text}]}
-                }}
-            ],
-          }}
-        ]}}
-      ]))), 200);
+      return id == 'VLworld'
+          ? playlist('Top 100 Songs Global', 'World')
+          : playlist('Top 100 Songs India', 'Wrong market');
     }));
     final global = await tube.getHomeChart(country: 'ZZ');
-    final regional = await tube.getHomeChart(country: 'IN', languages: ['Hindi']);
-    expect(asked, ['ZZ', 'VLworld', 'IN', 'VLlanguage']);
-    expect(global.languageMatch, isFalse);
-    expect(regional.languageMatch, isTrue);
+    expect(asked.skip(1), ['FEmusic_charts', 'VLworld']);
+    expect(global.songs.single.trackName, 'World');
+  });
+
+  test('the regional song list, daily videos and only matching languages load',
+      () async {
+    final asked = <String>[];
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      final body = jsonDecode(request.body);
+      final id = body['browseId'];
+      asked.add(id);
+      if (id == 'FEmusic_charts') {
+        expect(body['formData']['selectedValues'].single, 'IN');
+        return http.Response.bytes(utf8.encode(jsonEncode(page([
+          {'musicCarouselShelfRenderer': {'contents': [
+            card('VLraw', 'Trending 20 India'),
+            card('VLweekly', 'Top 100 Music Videos India'),
+            card('VLdaily', 'Daily Top Music Videos - India'),
+            card('VLlanguage', 'Top Weekly Videos Bhojpuri'),
+            card('VLother', 'Top Weekly Videos Hindi'),
+          ]}},
+        ]))), 200);
+      }
+      return playlist('Top 100 Songs India', id);
+    }));
+    final local = await tube.getHomeChart(
+        country: 'IN', languages: ['English', 'Bhojpuri']);
+    expect(asked, hasLength(4));
+    expect(local.songs, hasLength(1));
+    expect(local.videos.single.trackName, 'VLdaily');
+    expect(local.languages.single.single.trackName, 'VLlanguage');
   });
 
   test('a server ignoring the world picker cannot return a local playlist', () async {
@@ -143,7 +194,7 @@ void main() {
             card('VLlocal', 'Top 100 Songs Local')
           ]}},
         ]))), 200)));
-    expect((await tube.getHomeChart(country: 'ZZ')).tracks, isEmpty);
+    expect((await tube.getHomeChart(country: 'ZZ')).preferred, isEmpty);
   });
 
   test('charts that list only playlists open the first one', () async {

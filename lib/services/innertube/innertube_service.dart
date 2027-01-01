@@ -17,6 +17,7 @@ import '../resolve_failure.dart';
 import '../../models/album.dart';
 import '../metadata/track_metadata_enricher.dart';
 import '../explore/music_quality_filter.dart';
+import '../home/home_charts.dart';
 import '../../models/bitchord_page_models.dart';
 import 'account_parser.dart';
 import 'search_filter_params.dart';
@@ -2665,7 +2666,10 @@ class InnerTubeService {
   }
 
   static List<Track> _parsePlaylistSongs((Uint8List, String?) answer) {
-    final data = _decodeAnswer(answer.$1, answer.$2);
+    return _playlistRows(_decodeAnswer(answer.$1, answer.$2));
+  }
+
+  static List<Track> _playlistRows(dynamic data) {
     final tracks = <Track>[];
 
     // Playlist structure:
@@ -3393,16 +3397,73 @@ class InnerTubeService {
 
   Future<List<Track>> getTrendingTracks({int limit = 20}) async {
     final country = PlatformDispatcher.instance.locale.countryCode;
-    return (await getHomeChart(country: country, limit: limit)).tracks;
+    final chart = await _loadChartPage(country, null);
+    return chart.preferred.take(limit).toList();
+  }
+
+  // The picker often exposes only videos. These are the public YouTube
+  // Charts song playlists. Treat each id as a hint, not a guarantee.
+  static const _songLists = {
+    'ZZ': ('VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i', 'Global'),
+    'IN': ('VLPL4fGSI1pDJn4pTWyM3t61lOyZ6_4jcNOw', 'India'),
+    'US': ('VLPL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI', 'United States'),
+    'GB': ('VLPL4fGSI1pDJn6_f5P3MnzXg9l3GDfnSlXa', 'United Kingdom'),
+  };
+
+  Future<HomeCharts> getHomeChart({
+    required String? country,
+    List<String>? languages,
+  }) async {
+    // Only the home market needs the page as well as a verified song
+    // list. Start both together. Other markets normally cost one browse.
+    final page = languages == null ? null : _chartPage(country, languages);
+    final hint = _songLists[country];
+    final songs = hint == null ? const <Track>[] : await _verifiedSongs(hint);
+    if (page == null && songs.isNotEmpty) return HomeCharts(songs: songs);
+    final fallback = await (page ?? _chartPage(country, null));
+    return HomeCharts(
+      songs: songs.isEmpty ? fallback.songs : songs,
+      videos: fallback.videos,
+      languages: fallback.languages,
+    );
+  }
+
+  Future<List<Track>> _verifiedSongs((String, String) hint) async {
+    try {
+      final context = _buildBrowseContext();
+      context['client']['hl'] = 'en';
+      final response = await _httpClient.post(
+        Uri.parse('$_apiUrl/browse?prettyPrint=false'),
+        headers: _buildHeaders(),
+        body: jsonEncode({'context': context, 'browseId': hint.$1}),
+      );
+      if (response.statusCode == 200) {
+        return await compute(_readSongs, (response.bodyBytes, hint.$2));
+      }
+    } catch (_) {} // A retired id or changed response falls back to Charts.
+    return const [];
+  }
+
+  static List<Track> _readSongs((Uint8List, String) input) {
+    final data = jsonDecode(utf8.decode(input.$1));
+    final header = _collectRenderers(data, 'musicResponsiveHeaderRenderer').firstOrNull;
+    final runs = header?['title']?['runs'] as List?;
+    final title = runs?.map((r) => r['text']).join().trim();
+    if (title != 'Top 100 Songs ${input.$2}') return const [];
+    return _playlistRows(data).take(100).toList();
+  }
+
+  Future<HomeCharts> _chartPage(String? country, List<String>? languages) async {
+    try {
+      return await _loadChartPage(country, languages);
+    } catch (_) {
+      return const HomeCharts();
+    }
   }
 
   /// The country picker on Charts is independent of the browse client.
   /// ZZ is the worldwide chart. With no country, let the service choose.
-  Future<({List<Track> tracks, bool languageMatch})> getHomeChart({
-    required String? country,
-    List<String> languages = const [],
-    int limit = 40,
-  }) async {
+  Future<HomeCharts> _loadChartPage(String? country, List<String>? languages) async {
     final context = _buildBrowseContext();
     // Match chart labels in one language, including the names in the
     // language picker. This only changes labels on the charts request.
@@ -3422,25 +3483,32 @@ class InnerTubeService {
       throw Exception('Charts browse failed: ${response.statusCode}');
     }
     final page = await compute(
-        _readChart, (response.bodyBytes, languages, country == 'ZZ'));
-    if (page.playlist != null) {
-      final rows = await getPlaylistDetails(page.playlist!);
-      final songs = await compute(_chartSongs, (rows, limit));
-      if (songs.isNotEmpty) {
-        return (tracks: songs, languageMatch: page.languageMatch);
-      }
+        _readChart, (response.bodyBytes, languages ?? const <String>[], country == 'ZZ'));
+    Future<List<Track>> rows(String? id) async {
+      if (id == null) return const [];
+      return compute(_chartSongs, await getPlaylistDetails(id));
     }
-    return (tracks: page.rows.take(limit).toList(), languageMatch: false);
+
+    final lists = await Future.wait([
+      rows(page.songs),
+      rows(languages != null || page.songs == null ? page.videos : null),
+      for (final id in page.languages) rows(id),
+    ]);
+    return HomeCharts(
+      songs: lists.first,
+      videos: lists[1].isNotEmpty ? lists[1] : page.rows,
+      languages: lists.skip(2).toList(),
+    );
   }
 
-  static List<Track> _chartSongs((List<Track>, int) input) => input.$1
+  static List<Track> _chartSongs(List<Track> rows) => rows
       .where(const MusicQualityFilter(requireCover: false).accepts)
-      .take(input.$2).toList();
+      .take(100).toList();
 
   /// A raw carousel of videos may precede the actual ranked playlist.
   /// Never walk into unrelated shelves, menus or recommendations for filler.
-  static ({String? playlist, bool languageMatch, List<Track> rows}) _readChart(
-      (Uint8List, List<String>, bool) input) {
+  static ({String? songs, String? videos, List<String> languages, List<Track> rows})
+      _readChart((Uint8List, List<String>, bool) input) {
     final data = jsonDecode(utf8.decode(input.$1));
     final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'];
     final sections = (tabs as List?)?.firstOrNull?['tabRenderer']?['content']
@@ -3453,7 +3521,8 @@ class InnerTubeService {
         .any((option) => option['selected'] == true &&
             (option['formItemEntityKey'] == 'ZZ' ||
              worldwide.hasMatch(option['title']?.toString() ?? '')));
-    String? playlist;
+    String? songList, videos;
+    final languages = <String>{};
     var best = 0;
     final labels = input.$2.map((name) =>
         RegExp('\\b${RegExp.escape(name)}\\b', caseSensitive: false)).toList();
@@ -3473,13 +3542,21 @@ class InnerTubeService {
         if (track.id.startsWith('VL')) {
           final title = track.trackName.toLowerCase();
           if (input.$3 && !globalShelf && !worldwide.hasMatch(title)) continue;
-          final priority = labels.any((label) => label.hasMatch(title)) ? 4
-              : title.contains('top') && title.contains('song') ? 3
+          if (labels.any((label) => label.hasMatch(title)) &&
+              title.startsWith('top ')) {
+            languages.add(track.id);
+            continue;
+          }
+          if (title.contains('top') && title.contains('song')) {
+            songList ??= track.id;
+            continue;
+          }
+          final priority = title.startsWith('daily top music video') ? 3
               : title.contains('top') && title.contains('music video') ? 2
               : title.contains('trending') ? 1 : 0;
           if (priority > best) {
             best = priority;
-            playlist = track.id;
+            videos = track.id;
           }
         } else if ((!input.$3 || globalShelf) &&
             const MusicQualityFilter(requireCover: false).accepts(track)) {
@@ -3487,7 +3564,8 @@ class InnerTubeService {
         }
       }
     }
-    return (playlist: playlist, languageMatch: best == 4, rows: songs);
+    return (songs: songList, videos: videos,
+        languages: languages.take(2).toList(), rows: songs);
   }
 
   void dispose() {
