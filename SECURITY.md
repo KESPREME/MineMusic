@@ -10,22 +10,15 @@ We aim to acknowledge within 72 hours.
 
 ## What is *not* a leak
 
-The repository contains three Google API keys. GitHub's secret scanning flags all of
+The repository contains two Google API keys. GitHub's secret scanning flags all of
 them, and every one is a public identifier rather than a credential:
 
 | Location | Key | Why it is public |
 |---|---|---|
 | `lib/services/innertube/innertube_service.dart` | InnerTube WEB key | Ships in every `youtube.com` page and every YouTube client. |
 | `lib/services/potoken/po_token_webview.dart` | WEB_REMIX key | Same key the YouTube Music web player uses to run BotGuard. |
-| `android/app/google-services.json` | Firebase Android key | Identifying config, shipped inside the APK by design. Access is controlled by Firebase security rules, not by hiding the key. |
 
-None of them grant access to a Google account, and none can be rotated by this
-project — they belong to Google. Alerts for these three files can be closed as
-"used in tests" / false positive.
-
-The Firebase key should still be **restricted** in the Firebase console (API
-restrictions: Android apps, package `com.example.music_streaming_app`, your signing
-SHA-1). That is the control that matters; hiding the key is not.
+Neither key grants access to an account. Android builds no longer use Firebase.
 
 ## What *is* a leak
 

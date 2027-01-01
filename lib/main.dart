@@ -155,9 +155,9 @@ void main() async {
       // (a crossfade needs two; just_audio_background supports one).
       MineAudioHandler.shared = await svc.AudioService.init(
         builder: () => MineAudioHandler(),
-        config: const svc.AudioServiceConfig(
+        config: svc.AudioServiceConfig(
           androidNotificationChannelId:
-              'com.example.music_streaming_app.channel.audio',
+              '${(await AppPlatform.info()).packageName}.channel.audio',
           androidNotificationChannelName: 'Music Playback',
           androidNotificationOngoing: true,
         ),

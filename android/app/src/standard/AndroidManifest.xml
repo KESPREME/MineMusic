@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.example.music_streaming_app" />
+    </queries>
+    <uses-permission android:name="com.example.music_streaming_app.permission.MOVE" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+</manifest>
