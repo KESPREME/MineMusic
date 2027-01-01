@@ -39,6 +39,7 @@ class CarArt {
 
   static Future<Uri?> cover(String id, String url) async {
     if (!Platform.isAndroid || url.length > 2048) return null;
+    if (id.isEmpty && url.isEmpty) return null;
     try {
       final dir = await (_folder ??= _open());
       final key = sha256.convert(utf8.encode(jsonEncode([id, url])));

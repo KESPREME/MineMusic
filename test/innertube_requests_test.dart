@@ -159,6 +159,42 @@ void main() {
   http.Response playlist(String title, String song) =>
       playlistRows(title, [playlistRow('song0000001', song)]);
 
+  test('the country is read from the Charts picker in any language', () async {
+    String key(String code) => Uri.encodeComponent(base64Url.encode(latin1
+        .encode("\x12'\x1eexplore_charts_country_menu_316766567$code \x91\x01(\x01")));
+    Map<String, dynamic> option(String code, String name) => {
+          'musicMultiSelectMenuItemRenderer': {
+            'title': {'runs': [{'text': name}]},
+            'formItemEntityKey': key(code),
+          }
+        };
+    var asked = 0;
+    final tube = InnerTubeService.withClient(MockClient((request) async {
+      asked++;
+      expect(jsonDecode(request.body).containsKey('formData'), isFalse);
+      final data = page([
+        {
+          'musicShelfRenderer': {
+            'subheaders': [
+              {
+                'musicSortFilterButtonRenderer': {
+                  'title': {'runs': [{'text': 'Indien'}]},
+                  'menu': [option('ZZ', 'Global'), option('IN', 'Indien'),
+                      option('DE', 'Deutschland')],
+                }
+              }
+            ],
+            'contents': [],
+          }
+        }
+      ]);
+      return http.Response.bytes(utf8.encode(jsonEncode(data)), 200);
+    }));
+    expect(await tube.connectionCountry(), 'IN');
+    expect(await tube.connectionCountry(), 'IN');
+    expect(asked, 1);
+  });
+
   test('a verified world song chart needs just one request', () async {
     final asked = <String>[];
     final tube = InnerTubeService.withClient(MockClient((request) async {

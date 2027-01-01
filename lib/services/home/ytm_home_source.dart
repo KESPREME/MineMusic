@@ -13,6 +13,7 @@ import '../innertube/music_video_kind.dart';
 import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
+import 'home_taste.dart';
 
 /// Internal: a discovered shelf candidate before parsing.
 class _ShelfCandidate {
@@ -84,7 +85,20 @@ class YouTubeMusicHomeSource {
         );
         return null;
       }
-      return await _parseSectionList(root, perShelfLimit);
+      final parsed = await _parseSectionList(root, perShelfLimit);
+      if (parsed == null) return null;
+      final country = InnerTubeService.countryFromResponse(data) ??
+          HomeTaste.countryFromShelves(parsed.sections);
+      if (country == null) return parsed;
+      return HomeFeed(
+        sections: parsed.sections,
+        fetchedAt: parsed.fetchedAt,
+        source: parsed.source,
+        heroCandidate: parsed.heroCandidate,
+        continuationToken: parsed.continuationToken,
+        filtered: parsed.filtered,
+        country: country,
+      );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: parse error: $e');
       return null;
@@ -288,6 +302,7 @@ class YouTubeMusicHomeSource {
             sourcePath: candidate.path,
             renderer: candidate.renderer,
             sourceSubtitle: _straplineOf(shelf['header']),
+            headerBrowseId: _headerBrowseIdOf(shelf),
           );
           sections.add(section);
 
@@ -426,6 +441,49 @@ class YouTubeMusicHomeSource {
     return text.isEmpty ? null : text;
   }
 
+  /// Language-independent browseId attached to the shelf header (more button,
+  /// title link, strapline link, or shelf bottomEndpoint).
+  static String? _headerBrowseIdOf(Map<String, dynamic> shelf) {
+    String? fromEndpoint(dynamic ep) {
+      if (ep is! Map<String, dynamic>) return null;
+      final id = ep['browseEndpoint']?['browseId'];
+      return (id is String && id.isNotEmpty) ? id : null;
+    }
+
+    String? fromRuns(dynamic node) {
+      if (node is! Map<String, dynamic>) return null;
+      final runs = node['runs'];
+      if (runs is! List) return null;
+      for (final run in runs) {
+        if (run is Map<String, dynamic>) {
+          final id = fromEndpoint(run['navigationEndpoint']);
+          if (id != null) return id;
+        }
+      }
+      return null;
+    }
+
+    final header = shelf['header'];
+    if (header is Map<String, dynamic>) {
+      for (final key in const [
+        'musicCarouselShelfBasicHeaderRenderer',
+        'musicResponsiveHeaderRenderer',
+      ]) {
+        final r = header[key];
+        if (r is! Map<String, dynamic>) continue;
+        final more = fromEndpoint(
+          r['moreContentButton']?['buttonRenderer']?['navigationEndpoint'],
+        );
+        if (more != null) return more;
+        final titleId = fromRuns(r['title']);
+        if (titleId != null) return titleId;
+        final strapId = fromRuns(r['strapline']);
+        if (strapId != null) return strapId;
+      }
+    }
+    return fromEndpoint(shelf['bottomEndpoint']);
+  }
+
   /// Next page of Home shelves after [token] (the section list's
   /// continuation). Same parser, same accounting; [lastReport] keeps
   /// describing the first page.
@@ -450,7 +508,20 @@ class YouTubeMusicHomeSource {
     if (root == null) return null;
     final firstPage = lastReport;
     try {
-      return await _parseSectionList(root, perShelfLimit);
+      final parsed = await _parseSectionList(root, perShelfLimit);
+      if (parsed == null) return null;
+      final country = InnerTubeService.countryFromResponse(data) ??
+          HomeTaste.countryFromShelves(parsed.sections);
+      if (country == null) return parsed;
+      return HomeFeed(
+        sections: parsed.sections,
+        fetchedAt: parsed.fetchedAt,
+        source: parsed.source,
+        heroCandidate: parsed.heroCandidate,
+        continuationToken: parsed.continuationToken,
+        filtered: parsed.filtered,
+        country: country,
+      );
     } finally {
       lastReport = firstPage;
     }
@@ -883,35 +954,9 @@ class FallbackHomeSource {
       if (t.id.isEmpty || !seen.add(t.id)) continue;
       if (t.trackName.isEmpty) continue;
 
-      // LIVE-RUN FIX: getNewReleases returns Track objects whose ids are
-      // frequently MPREb album browse ids (or VL playlists). Classifying
-      // them as songs with videoId=MPREb… produced the "Skipping
-      // non-playable track" failures on every hero/grid tap. Identity
-      // prefix decides the type here — exactly the parser discipline.
-      final isAlbum = t.id.startsWith('MPREb') || t.id.startsWith('OLAK');
-      final isPlaylist = t.id.startsWith('VL') || t.id.startsWith('PL');
-      final isArtist = t.id.startsWith('UC');
-      final isSong = !isAlbum && !isPlaylist && !isArtist && t.id.length == 11;
-
-      items.add(HomeItem(
-        id: t.id,
-        videoId: isSong ? t.id : null,
-        browseId: isSong ? null : t.id,
-        title: t.trackName,
-        subtitle: t.artistName,
-        artworkUrl: t.albumArtUrl,
-        contentType: isAlbum
-            ? HomeContentType.album
-            : isPlaylist
-                ? HomeContentType.playlist
-                : isArtist
-                    ? HomeContentType.artist
-                    : HomeContentType.song,
-        supportLevel: t.albumArtUrl.isEmpty
-            ? SupportLevel.partiallySupported
-            : SupportLevel.fullySupported,
-        playability: isSong ? Playability.playable : Playability.unknown,
-      ));
+      final item = HomeTaste.itemFromTrack(t);
+      if (!HomeTaste.isCleanItem(item)) continue;
+      items.add(item);
       if (items.length >= 12) break;
     }
     return HomeSection(
@@ -944,7 +989,7 @@ class HomeRepository {
   final YouTubeMusicHomeSource _primary;
   final FallbackHomeSource _fallback;
 
-  static const _cachePrefix = 'home_feed_snapshot_v7';
+  static const _cachePrefix = 'home_feed_snapshot_v8';
   static const _freshTtl = Duration(minutes: 45);
   static const _maxBackoff = Duration(hours: 2);
 
@@ -992,13 +1037,13 @@ class HomeRepository {
   /// restored from disk and merged into the new account's feed - Quick picks and
   /// Listen again from somebody else's history, standing in for shelves the new
   /// feed had not sent. The unscoped v1 key is deleted on first load.
-  /// 3: require the current song evidence (see [kHomeFeedSchemaVersion]).
-  static const _memorySchema = 3;
+  /// 4: taste-filtered rows only; invalidates unfiltered 1.3.1 memory.
+  static const _memorySchema = 4;
   static const _memoryPrefix = 'home_section_memory';
   static const _legacyMemoryKey = 'home_section_memory_v1';
 
   static String memoryKeyFor(String identity) =>
-      '${_memoryPrefix}_v3_$identity';
+      '${_memoryPrefix}_v4_$identity';
 
   Future<void> _persistMemory() async {
     final identity = _identityTag();
@@ -1428,6 +1473,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       source: 'native+enriched',
       heroCandidate: native.heroCandidate,
       continuationToken: native.continuationToken,
+      country: native.country,
     );
   }
 
@@ -1446,12 +1492,14 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
                 renderer: s.renderer,
                 sourceSubtitle: s.sourceSubtitle,
                 provenance: s.provenance ?? provenance,
+                headerBrowseId: s.headerBrowseId,
               ))
           .toList(),
       fetchedAt: feed.fetchedAt,
       source: feed.source,
       heroCandidate: feed.heroCandidate,
       continuationToken: feed.continuationToken,
+      country: feed.country,
     );
   }
 
@@ -1501,6 +1549,22 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     } catch (e) {
       if (kDebugMode) debugPrint('HomeRepository: cache write failed: $e');
     }
+  }
+
+  /// Save the settled taste-filtered display snapshot to disk without
+  /// replacing the raw candidate feed ([_current]) or clearing [_sectionMemory],
+  /// so convergence and failed refreshes keep the full raw candidate shelves.
+  Future<void> saveFilteredSnapshot(HomeFeed filtered) async {
+    if (!filtered.filtered) return;
+    if (filtered.sections.isEmpty) {
+      // Nothing fits any more: rows saved under older evidence must not return.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_cacheKeyFor(_currentSourceTag, _localeTag()));
+      } catch (_) {}
+      return;
+    }
+    await _writeCache(filtered, filtered.source);
   }
 
   /// Dev-only: clear Home cache without touching anything else.

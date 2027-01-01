@@ -20,7 +20,9 @@ library;
 /// schema v6, parser v7, ctx v4: a song carries its video kind and whether an
 /// artist's page is credited, which a snapshot from before cannot say.
 /// v7: duration, release links, personal mixes and separate chart selection.
-const int kHomeFeedSchemaVersion = 7;
+/// v8: every Home row (New releases, Song mixes, continuations, fallback) is
+/// taste- and quality-filtered; 1.3.1 snapshots must not show unfiltered rows.
+const int kHomeFeedSchemaVersion = 8;
 const int kHomeParserVersion = 8;
 const int kHomeRequestContextVersion = 5;
 
@@ -449,6 +451,7 @@ class HomeSection {
     this.renderer,
     this.sourceSubtitle,
     this.provenance,
+    this.headerBrowseId,
   });
 
   /// Stable section identity: normalized source title + dominant type.
@@ -467,6 +470,11 @@ class HomeSection {
   /// 'new_release' | 'local'. Never fabricated labels — the enrichment
   /// layer stamps this and the composer preserves it.
   final String? provenance;
+
+  /// Source header endpoint browseId when provided by InnerTube (e.g.
+  /// `FEmusic_history`, `FEmusic_liked_playlists`, `FEmusic_new_releases`,
+  /// `FEmusic_charts`, or an artist `UC...` id). Language-independent.
+  final String? headerBrowseId;
 
   HomeContentType get dominantType {
     final counts = <HomeContentType, int>{};
@@ -492,6 +500,7 @@ class HomeSection {
         if (renderer != null) 'renderer': renderer,
         if (sourceSubtitle != null) 'sub': sourceSubtitle,
         if (provenance != null) 'prov': provenance,
+        if (headerBrowseId != null) 'hb': headerBrowseId,
         'items': items.map((i) => i.toJson()).toList(),
       };
 
@@ -507,6 +516,7 @@ class HomeSection {
         renderer: json['renderer'] as String?,
         sourceSubtitle: json['sub'] as String?,
         provenance: json['prov'] as String?,
+        headerBrowseId: json['hb'] as String?,
         items: ((json['items'] as List?) ?? [])
             .whereType<Map<String, dynamic>>()
             .map(HomeItem.fromJson)
@@ -521,6 +531,8 @@ class HomeFeed {
     required this.source,
     this.heroCandidate,
     this.continuationToken,
+    this.filtered = false,
+    this.country,
   });
 
   final List<HomeSection> sections;
@@ -537,6 +549,12 @@ class HomeFeed {
   /// for future explicit "load more" — never auto-consumed (spec #24).
   final String? continuationToken;
 
+  /// Whether every shelf in [sections] has passed [HomeTaste] filtering.
+  final bool filtered;
+
+  /// Connection country observed from the Home response (e.g. `IN`), when known.
+  final String? country;
+
   Map<String, dynamic> toJson() => {
         'schema': kHomeFeedSchemaVersion,
         'parser': kHomeParserVersion,
@@ -544,6 +562,8 @@ class HomeFeed {
         'fetchedAt': fetchedAt.millisecondsSinceEpoch,
         'source': source,
         if (continuationToken != null) 'cont': continuationToken,
+        if (filtered) 'flt': true,
+        if (country != null) 'cc': country,
         'sections': sections.map((s) => s.toJson()).toList(),
       };
 
@@ -567,6 +587,8 @@ class HomeFeed {
       fetchedAt: DateTime.fromMillisecondsSinceEpoch(fetched),
       source: json['source'] as String? ?? 'unknown',
       continuationToken: json['cont'] as String?,
+      filtered: json['flt'] == true,
+      country: json['cc'] as String?,
     );
   }
 }

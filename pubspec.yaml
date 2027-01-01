@@ -56,6 +56,9 @@ dependencies:
 dependency_overrides:
   just_audio:
     path: packages/just_audio
+  # Only trusted apps may browse the library (packages/audio_service/PATCHES.md).
+  audio_service:
+    path: packages/audio_service
 
 flutter:
   default-flavor: standard

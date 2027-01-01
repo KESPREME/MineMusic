@@ -20,15 +20,20 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import javax.net.ssl.HttpsURLConnection;
 
 /** Only small, re-encoded thumbnails are public. The private references are
  * written by CarArt, and are never interpreted as general file paths. */
 public final class CarArtProvider extends ContentProvider {
+    private static final ExecutorService LOADERS = Executors.newFixedThreadPool(3);
+
     @Override public boolean onCreate() {
         // A car can connect before Dart has ever configured audio_service.
         // Set the first synchronous BrowserRoot and notification tap target.
@@ -58,35 +63,51 @@ public final class CarArtProvider extends ContentProvider {
         String key = path.substring(1);
         File image = new File(dir, key + ".jpg");
         try {
-            if (!image.isFile()) {
-                File ref = new File(dir, key + ".ref");
-                JSONArray spec = new JSONArray(new String(read(new FileInputStream(ref), 16384), "UTF-8"));
-                byte[] bytes = source(spec.getString(0), spec.getString(1));
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                if (options.outWidth <= 0 || options.outHeight <= 0) throw new FileNotFoundException();
-                options.inSampleSize = 1;
-                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 512) {
-                    options.inSampleSize *= 2;
-                }
-                options.inJustDecodeBounds = false;
-                Bitmap cover = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                if (cover == null) throw new FileNotFoundException();
-                File tmp = File.createTempFile("art", ".tmp", dir);
-                try {
-                    try (FileOutputStream out = new FileOutputStream(tmp)) {
-                        if (!cover.compress(Bitmap.CompressFormat.JPEG, 85, out)) throw new FileNotFoundException();
-                    }
-                    if (!tmp.renameTo(image)) throw new FileNotFoundException();
-                } finally {
-                    cover.recycle();
-                    tmp.delete();
-                }
+            if (image.isFile()) {
+                return ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY);
             }
-            return ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY);
+            File ref = new File(dir, key + ".ref");
+            if (!ref.isFile()) throw new FileNotFoundException();
+            // A download must not hold the caller's Binder thread.
+            ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createReliablePipe();
+            LOADERS.execute(() -> {
+                try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+                    make(dir, ref, image);
+                    out.write(read(new FileInputStream(image), 4194304));
+                } catch (Exception ignored) {
+                    // The car shows its own placeholder.
+                }
+            });
+            return pipe[0];
         } catch (Exception ignored) {
             throw new FileNotFoundException();
+        }
+    }
+
+    private void make(File dir, File ref, File image) throws Exception {
+        if (image.isFile()) return;
+        JSONArray spec = new JSONArray(new String(read(new FileInputStream(ref), 16384), "UTF-8"));
+        byte[] bytes = source(spec.getString(0), spec.getString(1));
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) throw new FileNotFoundException();
+        options.inSampleSize = 1;
+        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 512) {
+            options.inSampleSize *= 2;
+        }
+        options.inJustDecodeBounds = false;
+        Bitmap cover = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        if (cover == null) throw new FileNotFoundException();
+        File tmp = File.createTempFile("art", ".tmp", dir);
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                if (!cover.compress(Bitmap.CompressFormat.JPEG, 85, out)) throw new FileNotFoundException();
+            }
+            if (!tmp.renameTo(image)) throw new FileNotFoundException();
+        } finally {
+            cover.recycle();
+            tmp.delete();
         }
     }
 

@@ -2373,6 +2373,9 @@ class _MoodsSectionState extends State<_MoodsSection> {
       return const SizedBox.shrink();
     }
 
+    final cardHeight = EditorialMoodTile.cardHeight(context, base: 112);
+    final cardWidth = (cardHeight * 1.24).clamp(144.0, 260.0);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2386,19 +2389,19 @@ class _MoodsSectionState extends State<_MoodsSection> {
         if (moods == null)
           // Geometry-matched skeleton while loading.
           SizedBox(
-            height: 44,
+            height: cardHeight,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(
                   horizontal: t.HomeTokens.contentPadding),
-              itemCount: 5,
+              itemCount: 4,
               itemBuilder: (context, i) => Padding(
-                padding: const EdgeInsets.only(right: 10),
+                padding: const EdgeInsets.only(right: 12),
                 child: Container(
-                  width: 90.0 + (i % 3) * 26,
+                  width: cardWidth,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(14),
+                    color: Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(GlassTokens.radiusCard),
                   ),
                 ),
               ),
@@ -2406,7 +2409,7 @@ class _MoodsSectionState extends State<_MoodsSection> {
           )
         else
           SizedBox(
-            height: 44,
+            height: cardHeight,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(
@@ -2416,9 +2419,11 @@ class _MoodsSectionState extends State<_MoodsSection> {
               itemBuilder: (context, index) {
                 final mood = moods[index] as dynamic;
                 return Padding(
-                  padding: const EdgeInsets.only(right: 10),
+                  padding: const EdgeInsets.only(right: 12),
                   child: EditorialMoodTile(
                     label: mood.title as String,
+                    width: cardWidth,
+                    height: cardHeight,
                     onTap: () {
                       HapticFeedback.selectionClick();
                       context

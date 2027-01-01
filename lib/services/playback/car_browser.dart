@@ -91,7 +91,8 @@ MediaItem carSong(Track t, String id, Uri? cover) => MediaItem(
 class CarBrowser {
   CarBrowser(this.load, {this.cover});
 
-  final Future<CarLibrary> Function({required bool home}) load;
+  final Future<CarLibrary> Function({required bool home, required bool car})
+      load;
   final CarCover? cover;
 
   static const pageSize = 32;
@@ -199,7 +200,8 @@ class CarBrowser {
         !_library.containsKey(parent)) {
       return [];
     }
-    final lib = await load(home: _home.containsKey(parent));
+    final lib =
+        await load(home: _home.containsKey(parent), car: parent != 'recent');
     if (parent == 'recent') {
       final last = lib.current ?? lib.history.firstOrNull;
       return last == null
@@ -322,7 +324,7 @@ class CarBrowser {
   }
 
   Future<List<Track>> find(String query) async {
-    final lib = await load(home: query.isEmpty);
+    final lib = await load(home: query.isEmpty, car: false);
     if (query.isEmpty) {
       if (!lib.offline && lib.quick.isNotEmpty) return lib.quick;
       return lib.downloads;

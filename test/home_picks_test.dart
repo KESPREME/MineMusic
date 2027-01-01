@@ -583,6 +583,61 @@ void main() {
     expect(p.fullTrendingTracks, isEmpty);
   });
 
+  test('a new guest waits for the charts, and rows that fail them go', () async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    final tube = _Charts()..pending = Completer<HomeCharts>();
+    final p = MusicProvider(audioService: FakeAudio(), innerTubeService: tube);
+    addTearDown(p.dispose);
+    await settle(300);
+    List<String> shown() => [
+          for (final s in p.homeFeed?.sections ?? const <HomeSection>[])
+            ...s.items.map((i) => i.id),
+        ];
+    p.debugPublishHomeFeed(_feed([
+      _shelf('Song mixes', [
+        for (var i = 30; i < 36; i++) _song(i, 'Village $i'),
+      ]),
+    ]));
+    await settle(300);
+    expect(shown(), isEmpty, reason: 'nothing is known yet');
+    expect(p.isHomeLoadExhausted, isFalse, reason: 'still loading');
+    tube.pending!.complete(HomeCharts(songs: world));
+    await waitUntil(() => p.fullTrendingTracks.isNotEmpty, 'charts');
+    await settle(200);
+    expect(shown(), isEmpty, reason: 'unknown local uploads');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys().where((k) => k.contains('snapshot_v8')), isEmpty);
+  });
+
+  test('a missing world chart does not delete good saved rows', () async {
+    SharedPreferences.setMockInitialValues({});
+    mockPlaybackChannels();
+    final tube = _Charts()
+      ..pending = (Completer<HomeCharts>()..complete(HomeCharts(songs: world)));
+    final p = MusicProvider(audioService: FakeAudio(), innerTubeService: tube);
+    addTearDown(p.dispose);
+    await waitUntil(() => p.fullTrendingTracks.isNotEmpty, 'charts');
+    p.debugPublishHomeFeed(HomeFeed(
+      sections: [_shelf('Hits', world)],
+      fetchedAt: DateTime(2026),
+      source: 'snapshot',
+      filtered: true,
+    ));
+    await settle(200);
+    final before = p.homeFeed?.sections.length;
+    tube.pending = Completer<HomeCharts>()..complete(const HomeCharts());
+    await p.fetchTrendingTracks(forceRefresh: true);
+    p.debugPublishHomeFeed(_feed([
+      _shelf('Song mixes', [
+        for (var i = 30; i < 36; i++) _song(i, 'Village $i'),
+      ]),
+    ]));
+    await settle(200);
+    expect(before, 1);
+    expect(p.homeFeed?.sections, isNotEmpty);
+  });
+
   test('an offline restart restores the last good chart for this guest',
       () async {
     SharedPreferences.setMockInitialValues({});

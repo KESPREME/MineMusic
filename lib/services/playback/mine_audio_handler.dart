@@ -37,9 +37,7 @@ class MineAudioHandler extends svc.BaseAudioHandler
 
   @override
   Future<void> play() async {
-    if (waitForPlayer && (onPlay == null || carActive)) {
-      return playFromSearch('');
-    }
+    if (waitForPlayer) return playLast(() async => onPlay?.call());
     cancelCarRequest();
     await onPlay?.call();
   }

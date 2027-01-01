@@ -84,11 +84,9 @@ import '../services/home/home_picks.dart';
 import '../services/home/home_charts.dart';
 import '../services/lyrics/lyrics_translation_service.dart';
 import '../services/recommendation/taste_profile.dart';
-import '../services/recommendation/candidate_metadata.dart';
 import '../services/recommendation/search_followup_graph.dart';
 import '../services/recommendation/search_followup_store.dart';
 import '../services/recommendation/quick_picks_engine.dart';
-import '../services/recommendation/section_engines_v2.dart';
 import '../models/lyrics_entry.dart'; // Lyrics data model
 import '../services/metadata/track_metadata_enricher.dart';
 import '../services/recommendation/autoplay_fill_runner.dart';
@@ -344,15 +342,20 @@ class MusicProvider
 
   HomeFeed? _homeFeed;
   HomeFeed? _displayFeed;
+  bool _displayFromSnapshot = false;
+  String? _firstPageContinuationToken;
+  bool _homeSelectionPending = false;
   HomeFeed? get homeFeed => _displayFeed;
 
   /// Whether Home should render a loading placeholder.
   ///
-  /// True only on a cold start with nothing cached and a fetch in flight. A
-  /// background refresh over an existing feed is deliberately not loading: the
-  /// sections are already on screen, and replacing them with a shimmer would
-  /// throw away the work and read as a flash.
-  bool get isHomeLoading => _homeRepository.isColdStarting;
+  /// True on a cold start with nothing cached while either the first fetch or
+  /// the first taste selection is still in flight. A background refresh over
+  /// an existing feed is deliberately not loading: the sections are already on
+  /// screen, and replacing them with a shimmer would throw away the work.
+  bool get isHomeLoading =>
+      _homeRepository.isColdStarting ||
+      (_homeSelectionPending && !hasHomeContent);
 
 /// The first Home load finished and produced no feed at all.
 ///
@@ -416,7 +419,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final arrived = repository.current;
     if (arrived != null && !identical(feed, arrived)) {
       _publishHomeFeed(arrived);
-    } else if (arrived == null) {
+    } else if (arrived == null || (_homeFeed == null && !hasHomeContent)) {
       _homeLoadFailed = true;
       _bumpHomeContent();
       notifyListeners();
@@ -466,8 +469,18 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     );
     if (feed == null || identical(feed, _homeFeed)) return;
     _homeFeed = feed;
+    _firstPageContinuationToken = feed.continuationToken;
     _homeMoreExhausted = false;
     _homePagedIds.clear();
+    // Only a previously filtered snapshot may paint before the background
+    // taste pass finishes; raw YouTube shelves wait for _selectHomePicks.
+    if (feed.filtered) {
+      _displayFeed = feed;
+      _displayFromSnapshot = true;
+      _homeLoadFailed = false;
+    } else if (!hasHomeContent) {
+      _homeSelectionPending = true;
+    }
     _updateHomePicks(feed);
     _bumpHomeContent();
     notifyListeners();
@@ -544,26 +557,39 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       _homePagedIds.addAll(
           merged.sections.map((s) => s.id).where((id) => !before.contains(id)));
       _homeFeed = merged;
-      _updateHomePicks(merged);
       if (merged.continuationToken == null) _homeMoreExhausted = true;
+      await _updateHomePicksAndWait(merged);
     }
     _bumpHomeContent();
     notifyListeners();
   }
 
   // All entry points (including late pages and chart refreshes) publish
-  // the two shelves together. A stale worker cannot undo a newer selection.
+  // the filtered rows together. A stale worker cannot undo a newer selection.
   int _pickRequest = 0;
   int _chartRequest = 0;
   String? _mixId;
   List<Track> _mix = const [];
   List<Track> _related = const [];
   List<Track> _global = const [];
+  List<Track> _rawNewReleases = const [];
   HomeCharts _regional = const HomeCharts();
   HomeCharts _outside = const HomeCharts();
   Future<HomeCharts>? _loadingGlobal;
   bool _expandedCharts = false;
   bool _checkingRegion = false;
+
+  /// Whether the charts have answered (or failed) once for this listener.
+  /// Until then an empty chart is no evidence of anything.
+  bool _chartsTried = false;
+  bool get _chartsPending =>
+      _checkingRegion ||
+      _loadingGlobal != null ||
+      (!_chartsTried &&
+          !_cutOff &&
+          _currentMusicSource != MusicSource.local);
+
+  String? _regionalCountry;
 
   bool get _hasPickEvidence =>
       _recentlyPlayed.take(20).any(isStreamableTrack) ||
@@ -576,7 +602,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final auth = AuthService();
     final who = auth.isLoggedIn ? auth.identityKey : 'anon';
     final locales = WidgetsBinding.instance.platformDispatcher.locales.join('_');
-    return 'home_feed_snapshot_picks_v2_${who}_$locales';
+    return 'home_feed_snapshot_picks_v3_${who}_$locales';
   }
 
   Future<void> _restoreHomePicks() async {
@@ -590,17 +616,45 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         if (_disposed || repository != _homeRepository) return;
         _lastGood = HomePicks(
           quick: _lastGood.quick.isEmpty ? saved.quick : _lastGood.quick,
-          trending: _lastGood.trending.isEmpty ? saved.trending : _lastGood.trending,
+          trending:
+              _lastGood.trending.isEmpty ? saved.trending : _lastGood.trending,
+          newReleases: _lastGood.newReleases.isEmpty
+              ? saved.newReleases
+              : _lastGood.newReleases,
+          sections:
+              _lastGood.sections.isEmpty ? saved.sections : _lastGood.sections,
         );
+        if (_displayFeed == null && saved.sections.isNotEmpty) {
+          _displayFeed = HomeFeed(
+            sections: saved.sections,
+            fetchedAt: DateTime.now(),
+            source: 'snapshot',
+            filtered: true,
+          );
+          _displayFromSnapshot = true;
+          _bumpHomeContent();
+          notifyListeners();
+        }
       }
     } catch (_) {} // A missing or unreadable cache is a cold start.
     if (!_disposed && repository == _homeRepository) await _selectHomePicks();
   }
 
   void _updateHomePicks(HomeFeed feed) {
-    _displayFeed = displayHome(feed, _quickPicks);
-    // The account feed can arrive after the guest-sized chart request.
-    if (!_expandedCharts && _hasPickEvidence && !_cutOff) {
+    unawaited(_updateHomePicksAndWait(feed));
+  }
+
+  Future<void> _updateHomePicksAndWait(HomeFeed feed) async {
+    // The account feed can arrive after the guest-sized chart request, or
+    // reveal the connection's real country (e.g. IN on an en-US phone).
+    final feedCountry = _innerTubeService.detectedCountry ?? feed.country;
+    final wrongCountry = feedCountry != null &&
+        _regionalCountry != null &&
+        feedCountry != _regionalCountry;
+    if ((!_expandedCharts || wrongCountry) && _hasPickEvidence && !_cutOff) {
+      unawaited(fetchTrendingTracks(forceRefresh: wrongCountry));
+    } else if (_chartsPending && !_checkingRegion && _loadingGlobal == null) {
+      // A start without a connection never asked for the charts.
       unawaited(fetchTrendingTracks());
     }
     final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
@@ -609,7 +663,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       _mix = const [];
       if (id != null) unawaited(_loadMix(id));
     }
-    unawaited(_selectHomePicks());
+    await _selectHomePicks();
   }
 
   Future<void> _loadMix(String id) async {
@@ -638,19 +692,41 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         skipped.add(t.id);
       }
     }
+    final preferredLanguages = WidgetsBinding.instance.platformDispatcher.locales
+        .map((l) => l.languageCode.toLowerCase())
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    final preferredCountries = WidgetsBinding.instance.platformDispatcher.locales
+        .map((l) => l.countryCode?.toUpperCase() ?? '')
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    final connectionCountry =
+        _innerTubeService.detectedCountry ?? _homeFeed?.country;
+    final knownCollections = <String, List<Track>>{
+      if (_mixId != null && _mix.isNotEmpty) _mixId!: _mix,
+    };
     final sources = HomePickSources(
       signedIn: isLoggedIn,
       day: DateTime.utc(now.year, now.month, now.day).millisecondsSinceEpoch ~/
           Duration.millisecondsPerDay,
       shelves: _homeFeed?.sections ?? const [],
       history: history, likes: _likedSongs.take(24).toList(), skipped: skipped,
-      mix: _mix, related: _related,
+      mix: _mix, related: _related, newReleases: _rawNewReleases,
       regional: _regional, global: _global, outside: _outside,
-      checkingRegion: _checkingRegion, previous: _lastGood,
+      checkingRegion: _checkingRegion || (!_hasPickEvidence && _chartsPending),
+      previous: _lastGood,
+      preferredLanguages: preferredLanguages,
+      preferredCountries: preferredCountries,
+      connectionCountry: connectionCountry,
+      knownCollectionTracks: knownCollections,
+      pagedSectionIds: Set.of(_homePagedIds),
     );
     if (_homeFeed == null && history.isEmpty && _likedSongs.isEmpty &&
         _global.isEmpty && _regional.isEmpty && _outside.isEmpty &&
-        _lastGood.quick.isEmpty && _lastGood.trending.isEmpty) {
+        _rawNewReleases.isEmpty &&
+        _lastGood.quick.isEmpty && _lastGood.trending.isEmpty &&
+        _lastGood.sections.isEmpty) {
+      _homeSelectionPending = false;
       return;
     }
     final HomePicks result;
@@ -658,23 +734,145 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       result = await compute(HomePickSources.select, sources);
     } catch (e) {
       if (kDebugMode) debugPrint('Home selection failed: $e');
+      if (!_disposed && request == _pickRequest && _homeSelectionPending) {
+        _homeSelectionPending = false;
+        if (!hasHomeContent) _homeLoadFailed = true;
+        _bumpHomeContent();
+        notifyListeners();
+      }
       return;
     }
     if (_disposed || request != _pickRequest || key != _picksKey) return;
-    _lastGood = result;
+    _homeSelectionPending = false;
+    final rawFeed = _homeFeed;
+    // The charts that vouch for unfamiliar artists. With one missing, a
+    // thinner page says nothing about the rows already saved.
+    final chartsVouch = _global.isNotEmpty &&
+        (!_hasPickEvidence || !_outside.isEmpty);
+    final hasChartEvidence =
+        _global.isNotEmpty || !_regional.isEmpty || !_outside.isEmpty;
+    final evidenceSettled = !_checkingRegion &&
+        _loadingGlobal == null &&
+        (_hasPickEvidence || !_chartsPending);
+    final lessEvidence = _cutOff || !chartsVouch || !evidenceSettled;
+    final savedDisplay = _displayFeed;
+    final hasSavedSnapshot = _displayFromSnapshot &&
+        savedDisplay != null &&
+        savedDisplay.filtered &&
+        savedDisplay.sections.isNotEmpty;
+    final keepSavedDisplay = hasSavedSnapshot &&
+        ((_cutOff && rawFeed != null && rawFeed.filtered) ||
+            (lessEvidence &&
+                _isThinnerFeed(result.sections, savedDisplay.sections)));
+    // With the charts in, a page where nothing fits is an answer: earlier
+    // rows that fail the same rules must go, on screen and on disk.
+    final nothingFits = !lessEvidence &&
+        rawFeed != null &&
+        !rawFeed.filtered &&
+        result.sections.isEmpty;
+
+    _lastGood = HomePicks(
+      quick: result.quick.isNotEmpty ? result.quick : _lastGood.quick,
+      trending:
+          result.trending.isNotEmpty ? result.trending : _lastGood.trending,
+      newReleases: result.newReleases.isNotEmpty
+          ? result.newReleases
+          : _lastGood.newReleases,
+      sections: keepSavedDisplay
+          ? savedDisplay.sections
+          : (result.sections.isNotEmpty
+              ? result.sections
+              : nothingFits
+                  ? const []
+                  : _lastGood.sections),
+    );
     _quickPickCandidates = result.quick;
     _quickPicks = result.quick.map((c) => c.track).toList();
     _fullTrendingTracks = result.trending;
     _trendingTracks = result.trending.take(5).toList();
-    if (_homeFeed != null) _displayFeed = displayHome(_homeFeed!, _quickPicks);
+    _newReleases = result.newReleases;
+
+    if (keepSavedDisplay) {
+      _homeLoadFailed = false;
+    } else if (result.sections.isNotEmpty || nothingFits) {
+      _homeLoadFailed = false;
+      _displayFromSnapshot = false;
+      _displayFeed = HomeFeed(
+        sections: result.sections,
+        fetchedAt: rawFeed?.fetchedAt ?? now,
+        source: rawFeed?.source ?? 'snapshot',
+        heroCandidate: rawFeed?.heroCandidate,
+        continuationToken: rawFeed?.continuationToken,
+        filtered: true,
+      );
+      // Persist the settled filtered first-page snapshot (paged continuation
+      // shelves stay in memory only, and the saved first page keeps page one's
+      // own continuation token so restarts never skip page two). Never
+      // overwrite a saved filtered snapshot when offline or missing charts.
+      if (rawFeed != null &&
+          evidenceSettled &&
+          !_cutOff &&
+          (!rawFeed.filtered || hasChartEvidence)) {
+        final firstPageSections = result.sections
+            .where((s) => !_homePagedIds.contains(s.id))
+            .toList();
+        if (firstPageSections.isNotEmpty || nothingFits) {
+          unawaited(_homeRepository.saveFilteredSnapshot(HomeFeed(
+            sections: firstPageSections,
+            fetchedAt: rawFeed.fetchedAt,
+            source: rawFeed.source,
+            heroCandidate: rawFeed.heroCandidate,
+            continuationToken: _firstPageContinuationToken,
+            filtered: true,
+          )));
+        }
+      }
+    } else if (rawFeed != null &&
+        _displayFeed == null &&
+        _lastGood.sections.isNotEmpty) {
+      _homeLoadFailed = false;
+      _displayFeed = HomeFeed(
+        sections: _lastGood.sections,
+        fetchedAt: rawFeed.fetchedAt,
+        source: rawFeed.source,
+        heroCandidate: rawFeed.heroCandidate,
+        continuationToken: rawFeed.continuationToken,
+        filtered: true,
+      );
+    }
+    if (rawFeed != null && !hasHomeContent) {
+      // Still loading until the charts answer; a retry is for after that.
+      _homeSelectionPending = !_cutOff && _chartsPending;
+      _homeLoadFailed = !_homeSelectionPending;
+    }
     _bumpHomeContent();
     notifyListeners();
-    if (result.quick.isEmpty && result.trending.isEmpty) return;
+    if (!evidenceSettled ||
+        keepSavedDisplay ||
+        _cutOff ||
+        (result.quick.isEmpty &&
+            result.trending.isEmpty &&
+            result.newReleases.isEmpty &&
+            result.sections.isEmpty)) {
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       if (_disposed || request != _pickRequest) return;
       await prefs.setString(key, result.encode());
     } catch (_) {} // A full device must not take down a good in-memory list.
+  }
+
+  static bool _isThinnerFeed(
+    List<HomeSection> candidate,
+    List<HomeSection> saved,
+  ) {
+    if (candidate.isEmpty) return true;
+    if (candidate.length < saved.length) return true;
+    if (candidate.length > saved.length) return false;
+    final nextItems = candidate.fold<int>(0, (n, s) => n + s.items.length);
+    final savedItems = saved.fold<int>(0, (n, s) => n + s.items.length);
+    return nextItems < savedItems;
   }
 
   /// Explicit rich taste profile (spec #9) built from local signals,
@@ -692,36 +890,14 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   }
 
   Future<void> fetchNewReleases({bool forceRefresh = false}) async {
-    if (!forceRefresh && _newReleases.isNotEmpty) return;
+    if (!forceRefresh && _rawNewReleases.isNotEmpty) return;
     if (_isOfflineMode || !_networkService.isConnected) return;
+    final repository = _homeRepository;
     try {
       final releases = await _innerTubeService.getNewReleases(limit: 24);
-      // Rank by affinity + freshness (spec #42): a new release from a
-      // favorite artist is highly visible; validation drops staleness.
-      final ranked = NewReleasesEngineV2().generate(
-        releases: [
-for (final track in releases)
-        RichCandidate.fromTrack(
-          trackId: track.id,
-          title: track.trackName,
-          artistName: track.artistName,
-          source: 'new_release', // trusted new-releases shelf
-          genre: track.genre,
-          albumName: track.albumName,
-          durationMs: track.durationMs,
-          // Carried through so the release rail and any Quick Pick drawn from
-          // it show a cover. Omitting this is what left every new-release track
-          // with a blank tile, because the engine's fallback below has nothing
-          // to fall back to.
-          albumArt: track.albumArtUrl,
-        ),
-        ],
-        profile: _buildTasteProfile(),
-        limit: 12,
-      );
-      _newReleases = ranked.map((c) => c.track).toList();
-      _bumpHomeContent();
-      notifyListeners();
+      if (_disposed || repository != _homeRepository) return;
+      _rawNewReleases = releases;
+      await _selectHomePicks();
     } catch (e) {
       if (kDebugMode) debugPrint('MusicProvider: New releases failed: $e');
     }
@@ -2561,21 +2737,26 @@ for (final track in releases)
     _pickRequest++;
     _chartRequest++;
     _mixId = null;
-    _mix = _related = _global = const [];
+    _mix = _related = _global = _rawNewReleases = const [];
     _regional = const HomeCharts();
     _outside = const HomeCharts();
     _loadingGlobal = null;
-    _expandedCharts = _checkingRegion = false;
+    _expandedCharts = _checkingRegion = _chartsTried = false;
+    _regionalCountry = null;
     _chartsAt = null;
     _lastGood = const HomePicks();
     _quickPicks = [];
     _quickPickCandidates = [];
     _trendingTracks = [];
     _fullTrendingTracks = [];
+    _newReleases = [];
     _tracks = [];
     _recommendedTracks = [];
     _cachedTracks.remove('popular_music');
     _homeFeed = _displayFeed = null;
+    _displayFromSnapshot = false;
+    _firstPageContinuationToken = null;
+    _homeSelectionPending = false;
     _homePagedIds.clear();
     _homeLoadFailed = false;
     _quickPicksGeneration = 0;
@@ -7881,7 +8062,7 @@ for (final track in releases)
     final request = ++_chartRequest;
     final key = _picksKey;
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
-    final country = dispatcher.locale.countryCode;
+    final localeCountry = dispatcher.locale.countryCode?.toUpperCase();
     final names = dispatcher.locales.map((l) => switch (l.languageCode) {
       'bho' => 'Bhojpuri',
       'bgc' => 'Haryanvi',
@@ -7899,21 +8080,34 @@ for (final track in releases)
       }
     }
 
+    // The answer belongs to an earlier language or listener: ask again.
+    Future<List<Track>> restart() {
+      _checkingRegion = false;
+      _loadingGlobal = null;
+      return fetchTrendingTracks(forceRefresh: true);
+    }
+
     _expandedCharts = _checkingRegion = expand;
     if (forceRefresh) _loadingGlobal = null;
     final global = fresh && _global.isNotEmpty
         ? Future.value(HomeCharts(songs: _global))
         : _loadingGlobal ??= chart('ZZ');
+    final country = await _innerTubeService.connectionCountry() ??
+        _homeFeed?.country ??
+        localeCountry;
+    if (_disposed || request != _chartRequest) return _fullTrendingTracks;
+    if (key != _picksKey) return restart();
+    _regionalCountry = country;
     final charts = await Future.wait([
       global,
       if (expand) chart(country, languages: names),
       if (expand) chart(country == 'US' ? 'GB' : 'US', includeCurrent: true),
     ]);
-    if (_disposed || request != _chartRequest || key != _picksKey) {
-      return _fullTrendingTracks;
-    }
+    if (_disposed || request != _chartRequest) return _fullTrendingTracks;
+    if (key != _picksKey) return restart();
     _loadingGlobal = null;
     _checkingRegion = false;
+    _chartsTried = true;
     _global = charts.first.preferred;
     // A failed refresh must not erase the regional evidence that keeps
     // duplicate local hits out of the world chart.
@@ -7921,10 +8115,15 @@ for (final track in releases)
       _regional = expand ? charts[1] : const HomeCharts();
     }
     _outside = expand ? charts[2] : const HomeCharts();
-    await _selectHomePicks();
-    if (request == _chartRequest && _fullTrendingTracks.isNotEmpty &&
-        charts.any((c) => !c.isEmpty)) {
+    if (charts.any((c) => !c.isEmpty)) {
       _chartsAt = now;
+    }
+    await _selectHomePicks();
+    if (request == _chartRequest &&
+        _global.isEmpty &&
+        _regional.isEmpty &&
+        _outside.isEmpty) {
+      _chartsAt = null;
     }
     return _fullTrendingTracks;
   }

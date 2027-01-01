@@ -38,7 +38,8 @@ mixin CarSession on BaseAudioHandler {
   bool _liked = false;
 
   late final browser = CarBrowser(
-      ({required home}) async => (await _connect()).library(home: home),
+      ({required home, required car}) async =>
+          (await _connect(car: car)).library(home: home),
       cover: CarArt.cover);
 
   void attachCar(CarPlayer player) {
@@ -54,10 +55,12 @@ mixin CarSession on BaseAudioHandler {
     carActive = false;
   }
 
-  Future<CarPlayer> _connect() async {
+  /// [car] is false for what the phone itself asks (its media card after a
+  /// restart, a headset button): that must not switch the session to car mode.
+  Future<CarPlayer> _connect({bool car = true}) async {
     await _ready.future.timeout(const Duration(seconds: 10));
     final player = _player!;
-    if (!carActive) {
+    if (car && !carActive) {
       carActive = true;
       player.refresh();
     }
@@ -85,18 +88,40 @@ mixin CarSession on BaseAudioHandler {
 
   void cancelCarRequest() => _request++;
 
-  Future<void> _play(Future<bool> Function(CarPlayer, int) command) async {
+  /// Play pressed on a headset or the media card. [resume] is the phone's own
+  /// play; only with nothing loaded does the last song played stand in for it.
+  Future<void> playLast(Future<void> Function() resume) =>
+      _play(car: carActive, (player, request) async {
+        if (player.current() != null) {
+          await resume();
+          return true;
+        }
+        final library = await player.library(home: false);
+        if (request != _request) return true;
+        final last = library.history.firstOrNull;
+        final tracks = last != null ? [last] : await browser.find('');
+        if (request != _request || tracks.isEmpty) return false;
+        return player.start((tracks: tracks, index: 0, title: 'Recently played'));
+      });
+
+  Future<void> _play(Future<bool> Function(CarPlayer, int) command,
+      {bool car = true}) async {
     final request = ++_request;
     try {
-      final player = await _connect();
+      final player = await _connect(car: car);
       if (request != _request) return;
       if (await command(player, request)) return;
     } catch (_) {
       // Don't expose a transport exception or a URL on the dashboard.
     }
     if (request != _request) return;
-    playbackState.add(playbackState.value.copyWith(
-      processingState: AudioProcessingState.error,
+    // A song that is loaded goes on as it was: the car shows the sentence, and
+    // the next change of state takes it away.
+    final now = playbackState.value;
+    playbackState.add(now.copyWith(
+      processingState: now.processingState == AudioProcessingState.idle
+          ? AudioProcessingState.error
+          : now.processingState,
       errorCode: 1,
       errorMessage: 'Couldn’t play that. Try another song or Downloads.',
     ));
@@ -203,7 +228,10 @@ mixin CarSession on BaseAudioHandler {
       _tracks = tracks;
       queue.add([for (final t in tracks) carSong(t, t.id, null)]);
     }
+    final failed = previous.processingState == AudioProcessingState.error;
     playbackState.add(previous.copyWith(
+      errorCode: failed ? previous.errorCode : null,
+      errorMessage: failed ? previous.errorMessage : null,
       queueIndex: index,
       shuffleMode: mode,
       repeatMode: loop,
