@@ -112,8 +112,9 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
           M3SectionHeading(
             'Charts',
             subtitle: 'Trending now',
-            onAction: () => m3OpenOnce(() => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+            onAction: () => m3OpenOnce(
+                context,
+                () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => const ThemedTrendingNowScreen()))),
           ),
           M3FadeIn(
@@ -198,8 +199,9 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
           SliverToBoxAdapter(
             child: M3SectionHeading(
               'Moods',
-              onAction: () => m3OpenOnce(() => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+              onAction: () => m3OpenOnce(
+                  context,
+                  () => Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => const ThemedAllGenresScreen()))),
             ),
           ),
@@ -214,8 +216,9 @@ class _M3ExplorePageState extends State<M3ExplorePage> {
           child: M3ShelfArtists(
             title: 'Top artists',
             artists: artists,
-            onShowAll: () => m3OpenOnce(() => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+            onShowAll: () => m3OpenOnce(
+                context,
+                () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => const ThemedAllArtistsScreen()))),
           ),
         ));
@@ -246,7 +249,7 @@ class _Discover extends StatelessWidget {
         page: page,
         corner: M3Corners.largeIncreased,
         builder: (context, open) => M3Press(
-          onTap: () => m3OpenOnce(open),
+          onTap: () => m3OpenOnce(context, open),
           semanticLabel: 'Discover. Swipe through songs for you',
           builder: (context, pressed, states) => DecoratedBox(
             decoration: BoxDecoration(
@@ -335,7 +338,7 @@ class _ReleasesState extends State<_Releases> {
       return;
     }
     final open = _keys[t.id]?.currentState;
-    if (open != null) m3OpenOnce(open.open);
+    if (open != null) m3OpenOnce(context, open.open);
   }
 
   void _hold(Track t) {

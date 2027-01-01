@@ -113,7 +113,7 @@ class _EqGraphState extends State<EqGraph> with SingleTickerProviderStateMixin {
   int? _active;
   double _grab = 0;
   bool _dragging = false;
-  DateTime _lastUp = DateTime.fromMillisecondsSinceEpoch(0);
+  final Stopwatch _sinceLastUp = Stopwatch();
   int _lastUpBand = -1;
   double _lastZeroSide = 0;
   bool _atLimit = false;
@@ -214,10 +214,12 @@ class _EqGraphState extends State<EqGraph> with SingleTickerProviderStateMixin {
   void _up() {
     final i = _active;
     if (i == null) return;
-    final now = DateTime.now();
-    final isDouble =
-        _lastUpBand == i && now.difference(_lastUp) < const Duration(milliseconds: 320);
-    _lastUp = now;
+    final isDouble = _lastUpBand == i &&
+        _sinceLastUp.isRunning &&
+        _sinceLastUp.elapsed < const Duration(milliseconds: 320);
+    _sinceLastUp
+      ..reset()
+      ..start();
     _lastUpBand = i;
     _dragging = false;
     setState(() => _active = null);
