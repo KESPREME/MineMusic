@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers/music_provider.dart';
 import '../../services/replay/replay_archive.dart';
@@ -27,16 +28,17 @@ abstract final class YearReady {
 
 /// The year to offer on [now]: this one through December, last year through
 /// January. Null in other months, or when there is not enough (see [YearReady]).
-/// Reads what is stored, so it needs no player; it does not throw.
+/// Reads what is stored, so it needs no player; it does not throw. A year once
+/// ready stays so, and its totals are not read again.
 Future<int?> yearReadyToReview(DateTime now) async {
-  final year = switch (now.month) {
-    DateTime.december => now.year,
-    DateTime.january => now.year - 1,
-    _ => null,
-  };
+  final year = yearToReview(now);
   if (year == null) return null;
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getInt(ReplayArchive.readyKey) == year) return year;
   final kept = (await ReplayArchive.storedYears())[year];
-  return kept != null && YearReady.isEnough(kept) ? year : null;
+  if (kept == null || !YearReady.isEnough(kept)) return null;
+  await prefs.setInt(ReplayArchive.readyKey, year);
+  return year;
 }
 
 /// Opens Replay at [year] in the theme in use, with its story playing over it.

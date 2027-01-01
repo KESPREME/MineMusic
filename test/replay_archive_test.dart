@@ -267,6 +267,41 @@ void main() {
       expect(await _stored(ReplayArchive.asideKey), 'one');
     });
 
+    test('totals that lost their place are not added to again', () async {
+      final c = _Clock(DateTime(2026, 5, 3));
+      final s = await _open(c);
+      _play(s, c, _t('a'), const Duration(minutes: 3));
+      await _written();
+      final raw = jsonDecode((await _stored(ReplayArchive.storageKey))!)
+          as Map<String, dynamic>;
+      for (final mark in [null, 'x']) {
+        raw['mark'] = mark;
+        await _store(ReplayArchive.storageKey, jsonEncode(raw));
+        final next = await _open(c);
+        expect(year(next, 2026).ms, 3 * 60000);
+        expect(year(next, 2026).plays, 1);
+      }
+      final after = await _open(c);
+      _play(after, c, _t('b'), const Duration(minutes: 2));
+      expect(year(after, 2026).plays, 2);
+    });
+
+    test('a year that cannot be read is made again from the log', () async {
+      final c = _Clock(DateTime(2026, 12, 30));
+      final s = await _open(c);
+      _play(s, c, _t('a'), const Duration(minutes: 3));
+      c.now = DateTime(2027, 1, 2);
+      _play(s, c, _t('b'), const Duration(minutes: 2));
+      await _written();
+      final raw = jsonDecode((await _stored(ReplayArchive.storageKey))!)
+          as Map<String, dynamic>;
+      (raw['years'] as Map<String, dynamic>)['2026'] = 'torn';
+      await _store(ReplayArchive.storageKey, jsonEncode(raw));
+      final next = await _open(c);
+      expect(year(next, 2026).ms, 3 * 60000);
+      expect(year(next, 2027).ms, 2 * 60000);
+    });
+
     test('the songs kept are bounded, the counts are not', () {
       final a = ReplayArchive();
       final tracks = <String, ListenedTrack>{};

@@ -161,6 +161,12 @@ class ArchiveYear {
   static const int maxSeen = 30000;
 
   String? _encoded;
+  int _changes = 0;
+
+  void _touched() {
+    _encoded = null;
+    _changes++;
+  }
 
   static int dayOfYear(DateTime t) =>
       DateTime.utc(t.year, t.month, t.day)
@@ -184,7 +190,7 @@ class ArchiveYear {
   void add(PlayRecord r, ListenedTrack? track, {int folded = 0}) {
     final added = r.ms - folded;
     if (added <= 0) return;
-    _encoded = null;
+    _touched();
     final at = r.start;
     final sec = r.startMs ~/ 1000;
     final counted = ListeningStats.countedPlay.inMilliseconds;
@@ -256,7 +262,7 @@ class ArchiveYear {
 
   /// Takes [other] in as well: a year added to another for "All time".
   void merge(ArchiveYear other) {
-    _encoded = null;
+    _touched();
     ms += other.ms;
     plays += other.plays;
     final f = other.first;
@@ -329,7 +335,7 @@ class ArchiveYear {
     _trim(genres, ArchiveLimit.genres);
     if (songs.length + artists.length + albums.length + genres.length !=
         before) {
-      _encoded = null;
+      _touched();
     }
   }
 
@@ -340,6 +346,19 @@ class ArchiveYear {
     final bytes = Uint8List.fromList(base64Decode(v as String));
     return bytes.buffer.asUint32List(0, bytes.length ~/ 4);
   }
+
+  /// Enough to be felt when it is written out between two frames.
+  bool get isLarge => _encoded == null && songs.length > 200;
+
+  /// [encode], done ahead on another isolate. Of no use, and no harm, when the
+  /// year changes meanwhile.
+  Future<void> encodeAside() async {
+    final at = _changes;
+    final text = await compute(_encodeYear, this);
+    if (at == _changes) _encoded = text;
+  }
+
+  static String _encodeYear(ArchiveYear y) => y.encode();
 
   /// Kept until the year changes, so a finished year is written out once.
   String encode() => _encoded ??= jsonEncode({
@@ -415,9 +434,21 @@ final RegExp _artistJoin = RegExp(
     r'\s*(?:,|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\s+x\s+)\s*',
     caseSensitive: false);
 
+/// The year there is to look back on at [now], enough or not: this one through
+/// December, last year through January.
+int? yearToReview(DateTime now) => switch (now.month) {
+      DateTime.december => now.year,
+      DateTime.january => now.year - 1,
+      _ => null,
+    };
+
 class ReplayArchive {
   static const String storageKey = 'replay_archive_v1';
   static const String asideKey = '${storageKey}_unreadable';
+
+  /// The last year found ready to be looked back on, so that the totals need
+  /// not be read to know it again.
+  static const String readyKey = 'replay_year_ready';
 
   final Map<int, ArchiveYear> _years = {};
 
@@ -433,6 +464,7 @@ class ReplayArchive {
   /// place to keep it.
   bool _mayWrite = true;
   bool _recovered = false;
+  bool _forgotten = false;
 
   Map<int, ArchiveYear> get years => Map.unmodifiable(_years);
 
@@ -441,9 +473,30 @@ class ReplayArchive {
     return s == null ? null : DateTime.fromMillisecondsSinceEpoch(s * 1000);
   }
 
+  /// Years that were stored but could not be read.
+  final Set<int> _lost = {};
+
   /// Folds whatever of [records] is not in yet. True when anything was.
   bool fold(List<PlayRecord> records, Map<String, ListenedTrack> tracks) {
     if (records.isEmpty) return false;
+    // Totals that do not say how far they go: beside what the log says, never
+    // on top of it.
+    final blind = _mark == null && _years.isNotEmpty;
+    final changed = !blind && _add(records, tracks);
+    if (!blind && _lost.isEmpty) return changed;
+    final fresh = ReplayArchive().._add(records, tracks);
+    fresh._years.forEach((year, theirs) {
+      final ours = _years[year];
+      if (ours == null || theirs.ms > ours.ms) _years[year] = theirs;
+    });
+    if (blind) _mark = fresh._mark;
+    final s = fresh._since;
+    if (s != null && (_since == null || s < _since!)) _since = s;
+    _lost.clear();
+    return _dirty = true;
+  }
+
+  bool _add(List<PlayRecord> records, Map<String, ListenedTrack> tracks) {
     final mark = _mark;
     var from = 0;
     var folded = false;
@@ -509,6 +562,7 @@ class ReplayArchive {
       _years.addAll(read.years);
       _mark = read.mark;
       _since = read.since;
+      _lost.addAll(read.lost);
     }
     if (raw != null && (read == null || !read.whole) && raw != aside) {
       // A copy first, or nothing is saved over the only one.
@@ -524,6 +578,7 @@ class ReplayArchive {
       final ours = _years[year];
       if (ours == null || theirs.ms > ours.ms) _years[year] = theirs;
     });
+    _lost.removeAll(other.years.keys);
     final s = other.since;
     if (s != null && (_since == null || s < _since!)) _since = s;
     _mark ??= other.mark;
@@ -535,12 +590,14 @@ class ReplayArchive {
     Map<int, ArchiveYear> years,
     (int, int, String?)? mark,
     int? since,
+    Set<int> lost,
     bool whole,
   })? _parse(String raw) {
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
       if (j['v'] != 1) return null;
       var whole = true;
+      final lost = <int>{};
       final years = <int, ArchiveYear>{};
       (j['years'] as Map<String, dynamic>).forEach((name, value) {
         try {
@@ -548,6 +605,7 @@ class ReplayArchive {
           years[year] = ArchiveYear.decode(year, value);
         } catch (_) {
           whole = false;
+          if (int.tryParse(name) case final year?) lost.add(year);
         }
       });
       final m = j['mark'];
@@ -557,6 +615,7 @@ class ReplayArchive {
             ? (m[0] as int, m[1] as int, m[2] as String?)
             : null,
         since: j['since'] as int?,
+        lost: lost,
         whole: whole,
       );
     } catch (_) {
@@ -580,6 +639,11 @@ class ReplayArchive {
     try {
       final prefs = await SharedPreferences.getInstance();
       _dirty = false;
+      for (final y in _years.values) {
+        if (!y.isLarge) continue;
+        await y.encodeAside();
+        if (_forgotten) return;
+      }
       if (!await prefs.setString(storageKey, _encode())) {
         _dirty = true;
         return;
@@ -607,6 +671,8 @@ class ReplayArchive {
 
   /// Forgets everything; the stored copies go too.
   void forget() {
+    _forgotten = true;
+    _lost.clear();
     _years.clear();
     _mark = null;
     _since = null;
@@ -618,5 +684,6 @@ class ReplayArchive {
   static Future<void> removeStored(SharedPreferences prefs) async {
     await prefs.remove(storageKey);
     await prefs.remove(asideKey);
+    await prefs.remove(readyKey);
   }
 }

@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../design/tokens/motion.dart';
+import '../replay/replay_archive.dart' show ReplayArchive, yearToReview;
 import 'moment.dart';
 import 'moment_dates.dart' show kIndia;
 import 'moment_picker.dart';
@@ -73,6 +74,7 @@ class MomentsController extends ChangeNotifier with WidgetsBindingObserver {
   Moment? _current;
   bool _started = false;
   bool _inFront = true;
+  bool _owesYear = false;
   Timer? _midnight;
   int _asked = 0;
 
@@ -84,18 +86,24 @@ class MomentsController extends ChangeNotifier with WidgetsBindingObserver {
   bool isDismissed(Moment moment) => _dismissed.contains(moment.id);
 
   /// Reads the switch and the dismissals, and decides, before Home is drawn.
-  Future<void> load() async {
+  /// [askYear] false leaves a year not known to be ready for [start] to ask
+  /// about, as that may read a year of listening.
+  Future<void> load({bool askYear = true}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       _enabled = prefs.getBool(enabledKey) ?? true;
       _dismissed.addAll(prefs.getStringList(dismissedKey) ?? const []);
+      final known = prefs.getInt(ReplayArchive.readyKey);
+      if (known == yearToReview(_clock())) _readyYear = known;
     } catch (e) {
       // Unread: show nothing rather than a card that was put away.
       if (kDebugMode) debugPrint('Moments: could not read: $e');
       return;
     }
     _loaded = true;
-    await refresh();
+    if (askYear) return refresh();
+    _owesYear = true;
+    _publish();
   }
 
   /// Follows the app coming and going, and midnight.
@@ -104,6 +112,10 @@ class MomentsController extends ChangeNotifier with WidgetsBindingObserver {
     _started = true;
     WidgetsBinding.instance.addObserver(this);
     _armMidnight();
+    if (!_owesYear) return;
+    _owesYear = false;
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => unawaited(refresh()));
   }
 
   @override

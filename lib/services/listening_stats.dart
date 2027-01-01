@@ -361,9 +361,26 @@ class ListeningStats extends ChangeNotifier {
 
   /// The log first, then the totals: a crash between leaves them behind, and
   /// the next start catches up.
+  ///
+  /// One at a time: what changes while it is written goes in the next, once.
   Future<void> _store() async {
-    if (await _persist()) await _archive.save();
+    if (_storing) {
+      _storeAgain = true;
+      return;
+    }
+    _storing = true;
+    try {
+      do {
+        _storeAgain = false;
+        if (await _persist()) await _archive.save();
+      } while (_storeAgain);
+    } finally {
+      _storing = false;
+    }
   }
+
+  bool _storing = false;
+  bool _storeAgain = false;
 
   void _trim() {
     final excess = _records.length - maxRecords;
@@ -493,10 +510,9 @@ class ListeningStats extends ChangeNotifier {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
+      final clears = _clears;
       final used = {for (final r in _records) r.trackId}..remove(null);
-      return await prefs.setString(
-        logKey,
-        jsonEncode({
+      final log = {
           'v': 1,
           'tracks': {
             ..._badTracks,
@@ -516,8 +532,14 @@ class ListeningStats extends ChangeNotifier {
                 if (r.trackId != null) r.trackId,
               ],
           ],
-        }),
-      );
+        };
+      // A long log takes longer to write out than a frame lasts.
+      final text = _records.length > 1000
+          ? await compute(jsonEncode, log)
+          : jsonEncode(log);
+      // Cleared meanwhile: there is nothing to keep.
+      if (clears != _clears) return false;
+      return await prefs.setString(logKey, text);
     } catch (e) {
       debugPrint('ListeningStats: save failed: $e');
       return false;

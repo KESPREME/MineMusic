@@ -144,10 +144,13 @@ class WelcomeStore {
   }
 
   Future<void> save(WelcomeState state) async {
-    try {
-      await (await _prefs()).setString(key, state.encode());
-    } catch (e) {
-      debugPrint('WelcomeStore: could not save: $e');
+    // A welcome that is over must not come back for one failed write.
+    for (var i = 0; i < 3; i++) {
+      try {
+        if (await (await _prefs()).setString(key, state.encode())) return;
+      } catch (e) {
+        debugPrint('WelcomeStore: could not save: $e');
+      }
     }
   }
 }

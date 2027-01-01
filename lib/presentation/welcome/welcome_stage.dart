@@ -450,7 +450,8 @@ class WelcomeStage extends CustomPainter {
         Paint()..color = look.accent.withValues(alpha: a * .22));
     // Gone before the app is uncovered under it.
     final player = a * (1 - _smooth(0, .18, motion.land.value));
-    if (player > 0) _miniPlayer(canvas, r, player);
+    final room = stages[WelcomePage.ready].height >= 200;
+    if (player > 0 && room) _miniPlayer(canvas, r, player);
     for (var i = 0; i < icons.length; i++) {
       final text = TextPainter(
         text: TextSpan(

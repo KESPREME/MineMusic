@@ -217,7 +217,7 @@ void main() async {
     LyricsHiding.instance.load(),
     MiniPlayerVisibility.instance.load(),
     // Home's seasonal card is decided before Home is first drawn.
-    MomentsController.instance.load(),
+    MomentsController.instance.load(askYear: false),
     welcomeDecided,
   ]);
   MomentsController.instance.start();

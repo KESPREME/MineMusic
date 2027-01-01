@@ -377,7 +377,7 @@ class _WelcomeState extends State<_Welcome>
           size.width,
           math
               .min(room * (cramped ? .44 : share), room - words * scale)
-              .clamp(math.min(190.0, room * .44), 600.0),
+              .clamp(math.min(190.0, room * (cramped ? .38 : .44)), 600.0),
         ),
     ];
     final navBar = Rect.fromLTWH(
@@ -445,6 +445,7 @@ class _WelcomeState extends State<_Welcome>
                               title: _title(i),
                               text: _text(i),
                               look: look,
+                              cramped: cramped,
                               below: _below(i, look, themes),
                             ),
                         ],
@@ -582,9 +583,12 @@ class _PageFrame extends StatelessWidget {
     required this.title,
     required this.text,
     required this.look,
+    required this.cramped,
     required this.below,
   });
 
+  /// Little room for large words: smaller headlines, closer together.
+  final bool cramped;
   final int index;
   final ValueListenable<double> at;
   final bool still;
@@ -627,7 +631,7 @@ class _PageFrame extends StatelessWidget {
             Expanded(
               child: _SoftFoot(
                 child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+                padding: EdgeInsets.fromLTRB(24, cramped ? 10 : 20, 24, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -638,17 +642,19 @@ class _PageFrame extends StatelessWidget {
                         // Already the largest words here: they grow less.
                         child: Text(title,
                             textScaler: MediaQuery.textScalerOf(context)
-                                .clamp(maxScaleFactor: 1.2),
+                                .clamp(maxScaleFactor: cramped ? 1 : 1.2),
                             style: index == WelcomePage.hello
                                 ? look.title.copyWith(
                                     fontSize: look.title.fontSize! * 1.32)
-                                : look.title),
+                                : cramped
+                                    ? look.title.copyWith(fontSize: 24)
+                                    : look.title),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    SizedBox(height: cramped ? 6 : 10),
                     _late(120, Text(text, style: look.body)),
                     if (below != null) ...[
-                      const SizedBox(height: 20),
+                      SizedBox(height: cramped ? 10 : 20),
                       _late(180, below!),
                     ],
                   ],
@@ -1035,6 +1041,7 @@ class _SungLines extends StatelessWidget {
   Widget _line(BuildContext context, int i) {
     final entry = _lines[i];
     final reduced = MediaQuery.disableAnimationsOf(context);
+    final light = look.ground.computeLuminance() > .5;
     return Semantics(
       button: true,
       label: entry.text,
@@ -1055,7 +1062,7 @@ class _SungLines extends StatelessWidget {
                     clock: clock,
                     feather: true,
                     glow: !reduced,
-                    tailAlpha: .38,
+                    tailAlpha: light ? .56 : .46,
                     style: look.title.copyWith(fontSize: 30, height: 1.2),
                   ),
                 ),
@@ -1275,26 +1282,28 @@ class _Shades extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final from = MediaQuery.sizeOf(context).bottomCenter(Offset.zero);
+    final narrow = MediaQuery.sizeOf(context).width < 440;
     if (themes.isMaterialYou) {
       return M3ConnectedGroup<M3Appearance>(
         height: 48,
-        segments: const [
+        // Names rather than signs where there is no room for both.
+        segments: [
           M3Segment(
               value: M3Appearance.system,
               label: 'Auto',
-              icon: Icons.brightness_auto_rounded),
+              icon: narrow ? null : Icons.brightness_auto_rounded),
           M3Segment(
               value: M3Appearance.light,
               label: 'Light',
-              icon: Icons.light_mode_rounded),
+              icon: narrow ? null : Icons.light_mode_rounded),
           M3Segment(
               value: M3Appearance.dark,
               label: 'Dark',
-              icon: Icons.dark_mode_rounded),
+              icon: narrow ? null : Icons.dark_mode_rounded),
           M3Segment(
               value: M3Appearance.black,
               label: 'Black',
-              icon: Icons.contrast_rounded),
+              icon: narrow ? null : Icons.contrast_rounded),
         ],
         selected: {themes.m3Appearance},
         onChanged: (v) {
