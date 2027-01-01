@@ -815,6 +815,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        if (!BrowserCallers.trusted(this, clientPackageName)) return null;
         Boolean isRecentRequest = rootHints == null ? null : (Boolean)rootHints.getBoolean(BrowserRoot.EXTRA_RECENT);
         if (isRecentRequest == null) isRecentRequest = false;
         Bundle extras = config.getBrowsableRootExtras();
@@ -825,8 +826,11 @@ public class AudioService extends MediaBrowserServiceCompat {
         //return listener.onGetRoot(clientPackageName, clientUid, rootHints);
     }
 
-    /** Anyone may connect, as before; only trusted callers are shown anything. */
+    /** Asked again for every list: a connection can outlive the check in onGetRoot. */
     private boolean callerTrusted() {
+        // Before Android 9 the current browser has no name here, only in onGetRoot,
+        // which nobody else gets past.
+        if (Build.VERSION.SDK_INT < 28) return true;
         try {
             return BrowserCallers.trusted(this, getCurrentBrowserInfo().getPackageName());
         } catch (IllegalStateException e) {

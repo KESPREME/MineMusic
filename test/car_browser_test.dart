@@ -50,7 +50,7 @@ void main() {
     calls = [];
     songs = List.generate(80, song);
     library = source();
-    browser = CarBrowser(({required home}) async => library);
+    browser = CarBrowser(({required home, required car}) async => library);
     handler = MineAudioHandler(waitForPlayer: true);
     player = CarPlayer(
         library: ({required home}) async => library,
@@ -246,5 +246,43 @@ void main() {
     expect(calls, ['skip track3', 'like', 'shuffle', 'repeat']);
     expect(handler.playbackState.value.processingState,
         AudioProcessingState.error);
+  });
+
+  test('the phone\'s media card and a headset do not start car mode', () async {
+    handler.onPlay = () async => calls.add('phone play');
+    final early = handler.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, isEmpty);
+    current = songs.first;
+    handler.attachCar(player);
+    await early;
+    expect(calls, ['phone play']);
+    expect((await handler.getChildren('recent')).single.title, 'Track 79');
+    expect(handler.carActive, isFalse);
+
+    // Nothing loaded: the song the card showed, not Quick picks.
+    current = null;
+    final shown = (await handler.getChildren('recent')).single.title;
+    await handler.play();
+    expect(selected!.tracks.single.trackName, shown);
+    expect(handler.carActive, isFalse);
+
+    await handler.getChildren('likes');
+    expect(handler.carActive, isTrue);
+  });
+
+  test('a failed request leaves the song that is playing alone', () async {
+    handler.attachCar(player);
+    handler.playbackState.add(handler.playbackState.value.copyWith(
+        processingState: AudioProcessingState.ready, playing: true));
+    await handler.playFromMediaId('nothing');
+    final state = handler.playbackState.value;
+    expect(state.processingState, AudioProcessingState.ready);
+    expect(state.playing, isTrue);
+    expect(state.errorMessage, isNotNull);
+    await handler.getChildren('likes');
+    handler.syncCar(songs.take(2).toList(), 0,
+        liked: false, shuffle: false, repeat: 'none');
+    expect(handler.playbackState.value.errorMessage, isNull);
   });
 }

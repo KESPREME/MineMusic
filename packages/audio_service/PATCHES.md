@@ -10,5 +10,5 @@ the service itself can see who is asking.
 
 | File | Change |
 |---|---|
-| `android/.../AudioService.java` | `callerTrusted()`, asked first in `onLoadChildren`, `onLoadItem` and `onSearch`; anyone else gets the empty answer upstream gives before the app is ready |
+| `android/.../AudioService.java` | `onGetRoot` refuses anyone `BrowserCallers` does not trust; `callerTrusted()` asks again in `onLoadChildren`, `onLoadItem` and `onSearch` (Android 9 and later, where the caller is known there) |
 | `android/.../BrowserCallers.java` | new: this app, apps signed with its key, apps that come with the phone, and Android Auto by its certificate |
