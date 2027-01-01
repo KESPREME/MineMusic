@@ -616,7 +616,7 @@ void main() {
       final backup = BackupData(
         values: {
           'userPlaylists': jsonEncode([
-            playlist('pl_1', [], image: '${kCoverOnPhone}../secret.jpg'),
+            playlist('pl_1', [], image: '$kCoverOnPhone../secret.jpg'),
           ]),
         },
         createdAt: DateTime(2027),

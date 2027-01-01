@@ -213,6 +213,7 @@ const Map<String, String> kBackupDenied = {
   'update_retry_after_ms': _updater,
   'welcome_v1': 'whether this install has seen the introduction',
   'moments_dismissed': 'which cards were put away on this phone',
+  'replay_year_ready': 'worked out from the year totals',
 };
 
 const Map<String, String> kBackupDeniedPrefixes = {
