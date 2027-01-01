@@ -4,8 +4,7 @@
 #
 #   tool/release/make_banner.sh <version> <output.png>
 #
-# 1600x800: a deep violet-to-black gradient (reads well on the app's pure-black
-# theme), the app mark, the name, and the version. Uses ImageMagick, which is on
+# 1600x800: a deep blue-to-black gradient (the colours of docs/images/banner.png), the app mark, the name, and the version. Uses ImageMagick, which is on
 # GitHub's ubuntu runners; exits non-zero (and the workflow carries on without a
 # banner) if it is not.
 set -euo pipefail
@@ -22,7 +21,7 @@ for f in "DejaVu-Sans-Bold" "Liberation-Sans-Bold" "Helvetica-Bold"; do
   if "${IM[@]}" -list font 2>/dev/null | grep -q "Font: $f\$"; then font_args=(-font "$f"); break; fi
 done
 
-args=(-size 1600x800 "gradient:#2b1247-#000000")
+args=(-size 1600x800 "gradient:#12305f-#05070d")
 
 if [ -f "$mark" ]; then
   args+=( \( "$mark" -resize 230x230 \) -gravity center -geometry +0-150 -composite )
@@ -32,7 +31,7 @@ args+=(
   "${font_args[@]}"
   -gravity center
   -fill white -pointsize 104 -annotate +0+70 "Mine Music"
-  -fill "#cdb8f0" -pointsize 46 -annotate +0+165 "Version ${version}"
+  -fill "#b9c4da" -pointsize 46 -annotate +0+165 "Version ${version}"
   "$out"
 )
 

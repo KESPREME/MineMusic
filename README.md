@@ -8,7 +8,7 @@
 
 **YouTube Music for Android, in two looks: Liquid Glass and Material You**
 
-[![Release](https://img.shields.io/github/v/release/KESPREME/MineMusic?style=flat-square&label=release&labelColor=0d1117&color=7c5cff)](https://github.com/KESPREME/MineMusic/releases/latest)
+[![Release](https://img.shields.io/github/v/release/KESPREME/MineMusic?style=flat-square&label=release&labelColor=0d1117&color=4f86d8)](https://github.com/KESPREME/MineMusic/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/KESPREME/MineMusic/release.yml?style=flat-square&label=build&labelColor=0d1117)](https://github.com/KESPREME/MineMusic/actions/workflows/release.yml)
 [![Downloads](https://img.shields.io/github/downloads/KESPREME/MineMusic/total?style=flat-square&labelColor=0d1117)](https://github.com/KESPREME/MineMusic/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47-02569B?style=flat-square&logo=flutter&labelColor=0d1117)](https://flutter.dev)
@@ -18,7 +18,7 @@
 
 <br/>
 
-<img src="docs/images/banner.png" alt="Mine Music" width="100%" />
+<img src="docs/images/banner.png" alt="Mine Music: a glass ribbon running past the player in Liquid Glass and in Material You" width="100%" />
 
 </div>
 
