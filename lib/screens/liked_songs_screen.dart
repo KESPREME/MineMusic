@@ -37,6 +37,7 @@ import '../widgets/themed_options_sheet.dart';
 import '../widgets/song_sheet_plan.dart';
 import '../widgets/baked_shadow.dart';
 import '../services/downloads/download_manager.dart';
+import '../services/backup/restore_signal.dart';
 
 const String kLikedContextId = 'liked_songs';
 const String kLikedSortPref = 'liked_sort_v1';
@@ -61,9 +62,8 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
 
   final _view = LikedView();
 
-  @override
-  void initState() {
-    super.initState();
+  /// Also after a restore from a backup.
+  void _readStored() {
     SharedPreferences.getInstance().then((p) {
       final sort = LikedSort.fromName(p.getString(kLikedSortPref));
       if (mounted && sort != _query.sort) {
@@ -73,7 +73,15 @@ class _LikedSongsScreenState extends State<LikedSongsScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _readStored();
+    restoredData.addListener(_readStored);
+  }
+
+  @override
   void dispose() {
+    restoredData.removeListener(_readStored);
     _scroll.dispose();
     _search.dispose();
     _searchFocus.dispose();

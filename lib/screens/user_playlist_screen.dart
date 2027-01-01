@@ -46,6 +46,7 @@ import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/themed_liked_songs_screen.dart';
 import '../widgets/themed_playlist_detail_screen.dart';
 import '../widgets/themed_playlist_import_screen.dart';
+import '../services/backup/restore_signal.dart';
 
 const String kPlaylistSortPref = 'playlists_sort_v1';
 const String kPlaylistViewPref = 'playlists_view_v1';
@@ -83,12 +84,8 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
 
   DateTime get _now => widget.now ?? DateTime.now();
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<MusicProvider>().loadYouTubeLibraryPlaylists();
-    });
+  /// Also after a restore from a backup.
+  void _readStored() {
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       final sort = PlaylistSort.fromName(p.getString(kPlaylistSortPref));
@@ -105,7 +102,18 @@ class _UserPlaylistScreenState extends State<UserPlaylistScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<MusicProvider>().loadYouTubeLibraryPlaylists();
+    });
+    _readStored();
+    restoredData.addListener(_readStored);
+  }
+
+  @override
   void dispose() {
+    restoredData.removeListener(_readStored);
     _scroll.dispose();
     _search.dispose();
     _searchFocus.dispose();

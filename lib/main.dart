@@ -10,6 +10,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'design/glass/chrome_glass.dart';
 import 'design/tokens/system_ui.dart';
 import 'services/app_platform.dart';
+import 'services/backup/backup_service.dart';
 import 'services/lock_screen/lock_screen_service.dart';
 import 'services/network_service.dart';
 import 'services/update/update_service.dart';
@@ -136,6 +137,9 @@ void main() async {
   unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]));
   
   final atLaunch = await preferencesAtLaunch;
+  // A restore from a backup that was cut short is finished before anything
+  // else reads preferences.
+  await BackupService().recover();
 
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,

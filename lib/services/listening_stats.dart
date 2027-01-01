@@ -546,6 +546,29 @@ class ListeningStats extends ChangeNotifier {
     }
   }
 
+  /// A restore is about to replace the stored log: nothing is written over it,
+  /// and what was read is let go. [reloadAfterRestore] reads it again; plays
+  /// counted in between are added to it.
+  void holdForRestore() {
+    _loaded = false;
+    _records.clear();
+    _logChanged();
+    _tracks.clear();
+    _untrackedMs.clear();
+    _badPlays = const [];
+    _badTracks = const {};
+    _badUntracked = const {};
+    _openRecord = null;
+    // A save already on its way must not land on the restored totals.
+    _archive.forget();
+    _clears++;
+  }
+
+  Future<void> reloadAfterRestore() async {
+    await load();
+    notifyListeners();
+  }
+
   /// Forget everything (Replay > Clear listening history).
   Future<void> clear() async {
     _records.clear();

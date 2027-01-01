@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/music_source.dart';
+import '../../../presentation/backup/backup_copy.dart';
 import '../../../presentation/welcome/welcome_gate.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/lyrics_hiding.dart';
@@ -38,6 +39,7 @@ import '../../../widgets/settings/storage_card.dart' show StorageMeter;
 import '../../../widgets/settings/clear_cache_sheet.dart'
     show kClearCacheDeleted, kClearCacheKept;
 import '../../../widgets/themed_downloaded_songs_screen.dart';
+import '../../../widgets/themed_settings_screen.dart';
 import '../../../widgets/update/update_actions.dart' show maybeUpdateService;
 import '../../components/m3_snack.dart';
 import '../../components/m3_shaped_art.dart';
@@ -196,6 +198,14 @@ final Map<String, Widget Function()> kM3SettingRows = {
   'lock.paused': () => const _LockScreen(paused: true),
   'quick.downloads': () => const _Downloads(),
   'data.cache': () => const _ClearCache(),
+  'data.backup': () => Builder(
+        builder: (context) => M3SettingRow(
+          title: kBackupTitle,
+          subtitle: kBackupRowDetail,
+          trailing: _chevron,
+          onTap: () => m3Push(context, const ThemedBackupScreen()),
+        ),
+      ),
   'version': () => const _Version(),
   'about.update': () => const _SoftwareUpdate(),
   'about.introduction': () => const _Introduction(),

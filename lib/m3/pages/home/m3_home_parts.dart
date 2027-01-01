@@ -5,6 +5,7 @@ import '../../components/m3_buttons.dart';
 import '../../components/m3_loading_indicator.dart';
 import '../../tokens/m3_type.dart';
 import '../../tokens/m3_corners.dart';
+import '../../../services/backup/restore_signal.dart';
 
 /// The wait for a page with nothing to show yet.
 class M3Wait extends StatelessWidget {
@@ -95,15 +96,27 @@ class _M3SignInRowState extends State<M3SignInRow> {
   /// Null until read: a row put away must not show for a moment.
   bool? _dismissed;
 
-  @override
-  void initState() {
-    super.initState();
+  /// Also after a restore from a backup.
+  void _readStored() {
     SharedPreferences.getInstance().then((p) {
       if (mounted) {
         setState(() =>
             _dismissed = p.getBool(kM3SignInDismissedPref) ?? false);
       }
     }).catchError((_) {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _readStored();
+    restoredData.addListener(_readStored);
+  }
+
+  @override
+  void dispose() {
+    restoredData.removeListener(_readStored);
+    super.dispose();
   }
 
   void _dismiss() {

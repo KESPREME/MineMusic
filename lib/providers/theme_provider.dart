@@ -106,6 +106,18 @@ class ThemeProvider extends ChangeNotifier {
   /// Check if current theme is Material You
   bool get isMaterialYou => _currentTheme == AppThemeMode.materialYou;
 
+  /// Reads the stored look again (a restore).
+  Future<void> reload() {
+    _currentTheme = AppThemeMode.glassmorphism;
+    _isDynamicColorEnabled = true;
+    _isAmoled = false;
+    _glassRendering = GlassRendering.auto;
+    _m3Appearance = null;
+    _m3ColorSource = M3ColorSource.wallpaper;
+    _isInitialized = false;
+    return initialize();
+  }
+
   /// Initialize theme from saved preferences
   Future<void> initialize() async {
     if (_isInitialized) return;
