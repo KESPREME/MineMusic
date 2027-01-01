@@ -54,6 +54,12 @@ public class MainActivity extends AudioServiceFragmentActivity {
         }
     }
 
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        MoveChannel.noteIntent(intent);
+    }
+
     private static final String METHODS = "mine_music/audio_output";
     private static final String EVENTS = "mine_music/audio_output_events";
     private static final String DECODE = "mine_music/audio_decode";

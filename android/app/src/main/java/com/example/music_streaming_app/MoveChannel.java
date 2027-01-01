@@ -22,9 +22,19 @@ import io.flutter.plugin.common.MethodChannel;
 import static com.example.music_streaming_app.MoveRules.*;
 
 final class MoveChannel {
+    static final String EXTRA_OPEN_MOVE = "mine_music_open_move";
     private static final Uri SOURCE = Uri.parse("content://" + AUTHORITY);
+    private static final java.util.concurrent.atomic.AtomicBoolean peerOpened =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private static java.lang.ref.WeakReference<MethodChannel> active;
     private final MoveStore store;
+
+    static void noteIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_MOVE, false)) {
+            peerOpened.set(true);
+            intent.removeExtra(EXTRA_OPEN_MOVE);
+        }
+    }
 
     static void retired() {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
@@ -61,6 +71,7 @@ final class MoveChannel {
 
     private Object handle(MethodCall call) throws Exception {
         if ("trusted".equals(call.method)) return store.trusted();
+        if ("peerOpened".equals(call.method)) return peerOpened.getAndSet(false);
         if ("folder".equals(call.method)) {
             store.root.mkdirs();
             return store.root.getPath();
@@ -70,6 +81,12 @@ final class MoveChannel {
             Intent intent;
             if ("open".equals(call.method)) {
                 intent = store.pm.getLaunchIntentForPackage(store.peer());
+                if (intent != null && store.bridge && intent.getComponent() != null) {
+                    intent = new Intent(Intent.ACTION_MAIN)
+                            .setComponent(intent.getComponent())
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            .putExtra(EXTRA_OPEN_MOVE, true);
+                }
             } else {
                 if (store.bridge || !new File(store.root, "done").isFile()) throw new SecurityException();
                 intent = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + OLD));

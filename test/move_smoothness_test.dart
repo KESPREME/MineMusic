@@ -11,6 +11,7 @@ import 'package:music_streaming_app/core/navigation/root_navigator.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/app_platform.dart';
+import 'package:music_streaming_app/services/auth_service.dart';
 import 'package:music_streaming_app/services/backup/backup_service.dart';
 import 'package:music_streaming_app/services/move/app_move.dart';
 import 'package:music_streaming_app/services/update/update_downloader.dart';
@@ -44,6 +45,8 @@ class _ScriptedMove extends AppMove {
   int receiveCalls = 0;
   bool? lastMergeOnly;
   bool failReceiveOnce = false;
+  bool refuseSignInOnce = false;
+  bool peerOpenedNext = false;
   final List<String> actions = [];
   int downloadCalls = 0;
   File? fakeApk;
@@ -53,6 +56,13 @@ class _ScriptedMove extends AppMove {
 
   @override
   Future<bool> get moved async => isMoved;
+
+  @override
+  Future<bool> consumePeerOpened() async {
+    final v = peerOpenedNext;
+    peerOpenedNext = false;
+    return v;
+  }
 
   @override
   Future<String?> status() async => moveStatus;
@@ -105,6 +115,10 @@ class _ScriptedMove extends AppMove {
   }) async {
     receiveCalls++;
     lastMergeOnly = mergeOnly;
+    if (refuseSignInOnce) {
+      refuseSignInOnce = false;
+      throw const MovedSignInRefused();
+    }
     if (failReceiveOnce) {
       failReceiveOnce = false;
       throw const FormatException('boom');
@@ -120,7 +134,7 @@ class _ScriptedMove extends AppMove {
   @override
   Future<void> later() async {
     actions.add('later');
-    await File('${_root.path}/later').create(recursive: true);
+    File('${_root.path}/later').createSync(recursive: true);
   }
 }
 
@@ -213,6 +227,7 @@ void main() {
   late Directory tmp;
 
   setUp(() {
+    resetMoveSessionForTest();
     tmp = Directory.systemTemp.createTempSync('move_smooth_');
     SharedPreferences.setMockInitialValues({});
     mockPlaybackChannels();
@@ -270,6 +285,10 @@ void main() {
     expect(service.whatsNew, isNull, reason: 'What\'s new marked seen on bridge start');
     expect(find.text('Mine Music is moving'), findsOneWidget);
     expect(find.textContaining('One more quick install'), findsOneWidget);
+    expect(
+      find.textContaining('This copy signs out once the new one works. You choose when to remove it.'),
+      findsOneWidget,
+    );
     // Point 8: plain download size, no technical "Allow at least" text.
     expect(find.textContaining('Mine Music 1.5.0 · 46.0 MB'), findsOneWidget);
     expect(find.textContaining('Allow at least'), findsNothing);
@@ -389,6 +408,7 @@ void main() {
     expect(find.text('Your music is here'), findsOneWidget);
 
     // 4b. Warm sheet with downloads running does NOT auto-start.
+    resetMoveSessionForTest();
     final busyMove = _ScriptedMove(root: tmp)..moveStatus = 'ready';
     await tester.pumpWidget(MaterialApp(
       key: UniqueKey(),
@@ -417,6 +437,7 @@ void main() {
     expect(find.textContaining('Wait for your downloads'), findsOneWidget);
 
     // 4c. Warm sheet with no downloads auto-starts with mergeOnly == true.
+    resetMoveSessionForTest();
     final warmMove = _ScriptedMove(root: tmp)..moveStatus = 'ready';
     await tester.pumpWidget(MaterialApp(
       key: UniqueKey(),
@@ -434,6 +455,7 @@ void main() {
     expect(warmMove.lastMergeOnly, isTrue);
 
     // 4d. Error shows Retry and does not auto-loop.
+    resetMoveSessionForTest();
     final errMove = _ScriptedMove(root: tmp)
       ..moveStatus = 'ready'
       ..failReceiveOnce = true;
@@ -456,6 +478,7 @@ void main() {
     expect(errMove.receiveCalls, 1, reason: 'must not auto-loop after error');
 
     // 4e. status == null stays on "Start in the original app".
+    resetMoveSessionForTest();
     final setupMove = _ScriptedMove(root: tmp)..moveStatus = null;
     await tester.pumpWidget(MaterialApp(
       key: UniqueKey(),
@@ -675,5 +698,117 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.textContaining('Free up about'), findsOneWidget);
+  });
+
+  testWidgets(
+      '9) cold refusal + Not now holds across app start and normal resume; original Open Mine Music reopens with button and no auto-start',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    var coldFinished = false;
+    final move = _ScriptedMove(root: tmp)
+      ..isTrusted = true
+      ..moveStatus = 'ready'
+      ..refuseSignInOnce = true;
+
+    // 1. Cold start fails with MovedSignInRefused.
+    await tester.pumpWidget(MaterialApp(
+      key: UniqueKey(),
+      home: Scaffold(
+        body: buildMovePanelForTest(
+          mode: 'offer',
+          warm: false,
+          move: move,
+          finish: () => coldFinished = true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(move.receiveCalls, 1);
+    expect(find.text('Retry'), findsOneWidget);
+
+    // 2. User taps Not now.
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(coldFinished, isTrue);
+    expect(move.actions, contains('later'));
+
+    // 3. Main app starts with UpdateCoordinator on the new app package ID.
+    final service = UpdateService(
+      updatesDir: () async => tmp,
+      repository: UpdateRepository(
+        client: _feedClient(_releaseJson(version: '1.5.0', build: 150)),
+        packageName: AppPlatform.standard,
+      ),
+      appInfo: () async => const AppInfo(
+        packageName: AppPlatform.standard,
+        versionName: '1.5.0',
+        versionCode: 150,
+        abis: ['arm64-v8a'],
+        sdkInt: 34,
+      ),
+    );
+    await tester.runAsync(service.initialize);
+    await tester.pumpWidget(MaterialApp(
+      key: UniqueKey(),
+      navigatorKey: rootNavigatorKey,
+      builder: (context, child) => UpdateCoordinator(
+        service: service,
+        move: move,
+        settleDelay: const Duration(milliseconds: 50),
+        retryDelay: const Duration(milliseconds: 50),
+        child: child!,
+      ),
+      home: const Scaffold(body: Text('Home')),
+    ));
+    await settleCoordinator(tester);
+
+    // Must NOT reopen sheet or call receive() a second time!
+    expect(find.text('Bring your music over'), findsNothing);
+    expect(find.text('Your music is here'), findsNothing);
+    expect(move.receiveCalls, 1, reason: 'no second receive after cold refusal + Not now');
+
+    // 4. Normal app resume must ALSO stay quiet.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settleCoordinator(tester);
+    expect(find.text('Bring your music over'), findsNothing);
+    expect(move.receiveCalls, 1, reason: 'no reopen on normal resume');
+
+    // 5. User goes to original app and taps Open Mine Music -> warm sheet
+    //    reopens WITH the button and WITHOUT auto-start.
+    move.peerOpenedNext = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settleCoordinator(tester);
+    expect(find.text('Bring your music over'), findsOneWidget);
+    expect(find.text('Bring everything over'), findsOneWidget);
+    expect(move.receiveCalls, 1, reason: 'auto-start already used once in this process');
+
+    // Tapping the button explicitly performs add-only receive and finishes.
+    await tester.tap(find.text('Bring everything over'));
+    await tester.pumpAndSettle();
+    expect(move.receiveCalls, 2);
+    expect(move.lastMergeOnly, isTrue);
+    expect(find.text('Your music is here'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    service.dispose();
+  });
+
+  testWidgets('10) bridge installed state also includes sign-out sentence', (tester) async {
+    final move = _ScriptedMove(root: tmp)..isTrusted = true;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: buildMovePanelForTest(
+          mode: 'bridge',
+          move: move,
+          finish: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue the move'), findsOneWidget);
+    expect(
+      find.textContaining('This copy signs out once the new one works. You choose when to remove it.'),
+      findsOneWidget,
+    );
   });
 }

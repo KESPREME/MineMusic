@@ -90,6 +90,13 @@ class AppMove {
       await channel.invokeMethod<bool>('trusted') == true;
   Future<bool> get moved async =>
       await channel.invokeMethod<bool>('moved') == true;
+  Future<bool> consumePeerOpened() async {
+    try {
+      return await channel.invokeMethod<bool>('peerOpened') == true;
+    } catch (_) {
+      return false;
+    }
+  }
   Future<void> action(String method) => channel.invokeMethod<void>(method);
   Future<Directory> get _folder async =>
       Directory((await channel.invokeMethod<String>('folder'))!);

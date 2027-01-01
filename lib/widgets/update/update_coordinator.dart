@@ -105,7 +105,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     s.addListener(_onChanged);
     unawaited(s.check());
     if (s.installed.packageName == AppPlatform.standard) {
-      unawaited(_checkIncoming());
+      unawaited(_checkIncoming(fromResume: false));
     }
     _schedule(widget.settleDelay);
   }
@@ -128,17 +128,19 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     if (s == null || state != AppLifecycleState.resumed) return;
     // Back from the installer or from "install unknown apps" settings.
     if (s.installed.packageName == AppPlatform.standard) {
-      unawaited(_checkIncoming());
+      unawaited(_checkIncoming(fromResume: true));
     }
     unawaited(s.refreshAfterResume());
     unawaited(s.check());
   }
 
   // The original may open a new app whose player is already running.
-  Future<void> _checkIncoming() async {
+  Future<void> _checkIncoming({required bool fromResume}) async {
     if (_showing || widget.hold) return;
     try {
       final move = _move;
+      final peerOpened = fromResume ? await move.consumePeerOpened() : false;
+      if (isMoveIncomingDismissed && !peerOpened) return;
       if (!await move.trusted || await move.status() != 'ready') return;
       final ctx = rootNavigatorKey.currentContext;
       if (!mounted ||

@@ -12,7 +12,23 @@ import '../../services/auth_service.dart';
 import '../../services/move/app_move.dart';
 import '../../services/playback/mine_audio_handler.dart';
 import '../../services/update/update_repository.dart';
+import '../../theme/app_font.dart';
+import '../../theme/glass_theme.dart';
 import '../../utils/update_format.dart';
+
+bool _autoStartedReceiveInProcess = false;
+bool _incomingDismissedInProcess = false;
+
+/// Whether the listener dismissed an incoming move sheet ("Not now") in this
+/// app process. Used by [UpdateCoordinator] so startup and routine resumes do
+/// not reopen the sheet unless the original app explicitly taps Open Mine Music.
+bool get isMoveIncomingDismissed => _incomingDismissedInProcess;
+
+@visibleForTesting
+void resetMoveSessionForTest() {
+  _autoStartedReceiveInProcess = false;
+  _incomingDismissedInProcess = false;
+}
 
 Future<void> showMoveSheet(
   BuildContext context, {
@@ -54,9 +70,18 @@ Future<void> moveBeforeWelcome(String mode, {AppMove? move}) {
   final ready = Completer<void>();
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xff6750a4)),
-    darkTheme: ThemeData(
-        brightness: Brightness.dark, colorSchemeSeed: const Color(0xffb69df8)),
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AccentColors.peach,
+        brightness: Brightness.light,
+      ),
+      textTheme: AppFont.textTheme(ThemeData.light(useMaterial3: true).textTheme),
+    ),
+    darkTheme: GlassTheme.build(
+      AccentColors.peach,
+      textTheme: AppFont.textTheme(ThemeData.dark(useMaterial3: true).textTheme),
+    ),
     home: Scaffold(
         body: SafeArea(
             child: Center(
@@ -101,14 +126,12 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
   bool busy = false, installed = false, prepared = false;
   bool _awaitingPermission = false;
   bool _autoOpenedPeer = false;
-  bool _autoStartedReceive = false;
   String? error, hint, step;
   double? progress;
   int? bytes;
   int? freeSpace;
   int? downloadSize;
   Successor? next;
-  File? _downloadedApk;
   bool get source => mode == 'bridge' || mode == 'waiting';
 
   bool get _spaceShort =>
@@ -254,7 +277,7 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
         } else {
           mode = 'offer';
           if (st == 'ready' &&
-              !_autoStartedReceive &&
+              !_autoStartedReceiveInProcess &&
               !busy &&
               error == null &&
               _isInteractiveForeground) {
@@ -262,7 +285,7 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
               hint =
                   'Wait for your downloads to finish, then tap to bring your music over.';
             } else {
-              _autoStartedReceive = true;
+              _autoStartedReceiveInProcess = true;
               shouldAutoStartReceive = true;
             }
           }
@@ -354,17 +377,11 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
     }
     File? apk;
     if (!installed) {
-      final cached = _downloadedApk;
       final candidate = next ?? await move.successor();
       next = candidate;
-      if (cached != null && await cached.exists()) {
-        // Still re-verifies SHA-256 and package/cert inside move.download with
-        // zero network transfer.
-        apk = await move.download(candidate, _report);
-      } else {
-        apk = await move.download(candidate, _report);
-      }
-      _downloadedApk = apk;
+      // Re-verifies SHA-256 and package/cert inside move.download; reuses any
+      // already-verified APK in cache/updates/move with zero network transfer.
+      apk = await move.download(candidate, _report);
     }
     await MineAudioHandler.shared?.stop();
     await move.prepare(_report);
@@ -395,6 +412,7 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
       prepared = false;
     }
     if (mode == 'offer' || mode == 'setup') {
+      _incomingDismissedInProcess = true;
       try {
         await move.later();
       } catch (_) {} // Asked once more, then.
@@ -434,8 +452,8 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
       _ => (
           'Mine Music is moving',
           installed
-              ? 'The new Mine Music is installed. Continue to copy your library, playlists, settings, downloads and YouTube sign-in across.'
-              : 'One more quick install puts Mine Music in its permanent home. Your library, playlists, settings, downloads and YouTube sign-in copy straight across.',
+              ? 'The new Mine Music is installed. Continue to copy your library, playlists, settings, downloads and YouTube sign-in across. This copy signs out once the new one works. You choose when to remove it.'
+              : 'One more quick install puts Mine Music in its permanent home. Your library, playlists, settings, downloads and YouTube sign-in copy straight across. This copy signs out once the new one works. You choose when to remove it.',
           installed ? 'Continue the move' : 'Install the new app'
         ),
     };
