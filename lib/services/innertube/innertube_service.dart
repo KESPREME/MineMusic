@@ -3413,12 +3413,30 @@ class InnerTubeService {
   Future<HomeCharts> getHomeChart({
     required String? country,
     List<String>? languages,
+    bool includeCurrent = false,
   }) async {
-    // Only the home market needs the page as well as a verified song
-    // list. Start both together. Other markets normally cost one browse.
+    final wantCurrent =
+        includeCurrent && languages == null && country != null && country != 'ZZ';
+    // The home market needs the page for videos and languages; an outside
+    // market needs it for Trending 20. Start both alongside the verified
+    // song list. World (ZZ) normally costs one browse.
     final page = languages == null ? null : _chartPage(country, languages);
+    final currentPage = wantCurrent ? _loadCurrentChart(country) : null;
     final hint = _songLists[country];
     final songs = hint == null ? const <Track>[] : await _verifiedSongs(hint);
+    if (currentPage != null) {
+      final loaded = await currentPage;
+      if (songs.isNotEmpty) {
+        return HomeCharts(current: loaded.current, songs: songs);
+      }
+      final fallback = await _chartLists(loaded.page,
+          wantVideos: false, cachedCurrent: loaded.current);
+      return HomeCharts(
+        current: loaded.current,
+        songs: fallback.songs,
+        videos: fallback.videos,
+      );
+    }
     if (page == null && songs.isNotEmpty) return HomeCharts(songs: songs);
     final fallback = await (page ?? _chartPage(country, null));
     return HomeCharts(
@@ -3453,6 +3471,16 @@ class InnerTubeService {
     return _playlistRows(data).take(100).toList();
   }
 
+  Future<({List<Track> current, _ChartPage? page})> _loadCurrentChart(
+      String country) async {
+    try {
+      final page = await _fetchChartPage(country, null);
+      return (current: await _chartPlaylist(page.current), page: page);
+    } catch (_) {
+      return (current: const <Track>[], page: null);
+    }
+  }
+
   Future<HomeCharts> _chartPage(String? country, List<String>? languages) async {
     try {
       return await _loadChartPage(country, languages);
@@ -3464,6 +3492,11 @@ class InnerTubeService {
   /// The country picker on Charts is independent of the browse client.
   /// ZZ is the worldwide chart. With no country, let the service choose.
   Future<HomeCharts> _loadChartPage(String? country, List<String>? languages) async {
+    final page = await _fetchChartPage(country, languages);
+    return _chartLists(page, wantVideos: languages != null);
+  }
+
+  Future<_ChartPage> _fetchChartPage(String? country, List<String>? languages) async {
     final context = _buildBrowseContext();
     // Match chart labels in one language, including the names in the
     // language picker. This only changes labels on the charts request.
@@ -3482,17 +3515,35 @@ class InnerTubeService {
     if (response.statusCode != 200) {
       throw Exception('Charts browse failed: ${response.statusCode}');
     }
-    final page = await compute(
-        _readChart, (response.bodyBytes, languages ?? const <String>[], country == 'ZZ'));
-    Future<List<Track>> rows(String? id) async {
-      if (id == null) return const [];
-      return compute(_chartSongs, await getPlaylistDetails(id));
-    }
+    return compute(
+      _readChart,
+      (
+        response.bodyBytes,
+        languages ?? const <String>[],
+        country == 'ZZ',
+        _songLists[country]?.$2.toLowerCase(),
+      ),
+    );
+  }
 
+  Future<HomeCharts> _chartLists(
+    _ChartPage? page, {
+    required bool wantVideos,
+    List<Track>? cachedCurrent,
+  }) async {
+    if (page == null) return const HomeCharts();
+    final loadVideos = wantVideos || page.songs == null;
+    final reuseCurrent =
+        cachedCurrent != null && page.videos != null && page.videos == page.current;
     final lists = await Future.wait([
-      rows(page.songs),
-      rows(languages != null || page.songs == null ? page.videos : null),
-      for (final id in page.languages) rows(id),
+      _chartPlaylist(page.songs),
+      if (!loadVideos)
+        Future.value(const <Track>[])
+      else if (reuseCurrent)
+        Future.value(cachedCurrent)
+      else
+        _chartPlaylist(page.videos),
+      for (final id in page.languages) _chartPlaylist(id),
     ]);
     return HomeCharts(
       songs: lists.first,
@@ -3501,14 +3552,18 @@ class InnerTubeService {
     );
   }
 
+  Future<List<Track>> _chartPlaylist(String? id) async {
+    if (id == null) return const [];
+    return compute(_chartSongs, await getPlaylistDetails(id));
+  }
+
   static List<Track> _chartSongs(List<Track> rows) => rows
       .where(const MusicQualityFilter(requireCover: false).accepts)
       .take(100).toList();
 
   /// A raw carousel of videos may precede the actual ranked playlist.
   /// Never walk into unrelated shelves, menus or recommendations for filler.
-  static ({String? songs, String? videos, List<String> languages, List<Track> rows})
-      _readChart((Uint8List, List<String>, bool) input) {
+  static _ChartPage _readChart((Uint8List, List<String>, bool, String?) input) {
     final data = jsonDecode(utf8.decode(input.$1));
     final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'];
     final sections = (tabs as List?)?.firstOrNull?['tabRenderer']?['content']
@@ -3521,11 +3576,12 @@ class InnerTubeService {
         .any((option) => option['selected'] == true &&
             (option['formItemEntityKey'] == 'ZZ' ||
              worldwide.hasMatch(option['title']?.toString() ?? '')));
-    String? songList, videos;
+    String? current, songList, videos;
     final languages = <String>{};
     var best = 0;
     final labels = input.$2.map((name) =>
         RegExp('\\b${RegExp.escape(name)}\\b', caseSensitive: false)).toList();
+    final market = input.$4;
     for (final section in sections) {
       final shelf = section['musicCarouselShelfRenderer'] ?? section['musicShelfRenderer'];
       final items = shelf?['contents'];
@@ -3551,6 +3607,10 @@ class InnerTubeService {
             songList ??= track.id;
             continue;
           }
+          if (title.startsWith('trending 20') &&
+              (market == null || title.contains(market))) {
+            current ??= track.id;
+          }
           final priority = title.startsWith('daily top music video') ? 3
               : title.contains('top') && title.contains('music video') ? 2
               : title.contains('trending') ? 1 : 0;
@@ -3564,7 +3624,7 @@ class InnerTubeService {
         }
       }
     }
-    return (songs: songList, videos: videos,
+    return (current: current, songs: songList, videos: videos,
         languages: languages.take(2).toList(), rows: songs);
   }
 
@@ -3631,6 +3691,14 @@ class AccountHome {
   /// Playlist ids of the personal mixes (Supermix, My Mix, Discover Mix, ...).
   final List<String> mixIds;
 }
+
+typedef _ChartPage = ({
+  String? current,
+  String? songs,
+  String? videos,
+  List<String> languages,
+  List<Track> rows,
+});
 
 class _CachedBrowseEntry {
   final Object? value;

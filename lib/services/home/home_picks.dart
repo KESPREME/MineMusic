@@ -118,7 +118,7 @@ class HomePickSources {
     this.mix = const [],
     this.checkingRegion = false,
     this.regional = const HomeCharts(),
-    this.outside = const [],
+    this.outside = const HomeCharts(),
     this.global = const [],
     this.previous = const HomePicks(),
     this.skipped = const {},
@@ -129,8 +129,7 @@ class HomePickSources {
   final bool checkingRegion;
   final List<HomeSection> shelves;
   final List<Track> history, likes, related, mix, global;
-  final HomeCharts regional;
-  final List<Track> outside;
+  final HomeCharts regional, outside;
   final HomePicks previous;
   final Set<String> skipped;
 
@@ -280,23 +279,29 @@ class HomePickSources {
     }
 
     // Score complete charts by distinct artists, not by how often one
-    // artist appears. When none match, prefer the list with fewer rows
-    // outside the listener's taste. Preserve source order on an exact tie.
+    // artist appears. When none match, prefer the list with a smaller share
+    // of rows outside the listener's taste (charts can differ in length).
+    // Preserve source order on an exact tie.
     counts.clear();
     final charts = [
       ...regional.languages,
       global,
-      outside,
+      [...outside.current, ...outside.preferred],
       regional.preferred,
       if (regional.songs.isNotEmpty) regional.videos,
     ];
-    final ranked = <({int score, int rejected, int index, List<Track> rows})>[];
+    final ranked =
+        <({int score, int rejected, int total, int index, List<Track> rows})>[];
     for (final (index, list) in charts.indexed) {
       final rows = <Track>[];
       final found = <String>{};
+      final seenIds = <String>{};
+      final seenKeys = <String>{};
       var rejected = 0;
       for (final t in list) {
         if (skipped.contains(t.id) || !_song(t)) continue;
+        final key = MusicQualityFilter.songKey(t);
+        if (!seenIds.add(t.id) || !seenKeys.add(key)) continue;
         if (!matches(t)) {
           rejected++;
           continue;
@@ -305,12 +310,19 @@ class HomePickSources {
         rows.add(t);
       }
       if (rows.isNotEmpty) {
-        ranked.add((score: found.length, rejected: rejected, index: index, rows: rows));
+        ranked.add((
+          score: found.length,
+          rejected: rejected,
+          total: rows.length + rejected,
+          index: index,
+          rows: rows,
+        ));
       }
     }
     ranked.sort((a, b) {
       if (a.score != b.score) return b.score.compareTo(a.score);
-      if (a.rejected != b.rejected) return a.rejected.compareTo(b.rejected);
+      final overlap = (a.rejected * b.total).compareTo(b.rejected * a.total);
+      if (overlap != 0) return overlap;
       return a.index.compareTo(b.index);
     });
 

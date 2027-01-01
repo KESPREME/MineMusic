@@ -558,7 +558,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   List<Track> _related = const [];
   List<Track> _global = const [];
   HomeCharts _regional = const HomeCharts();
-  List<Track> _outside = const [];
+  HomeCharts _outside = const HomeCharts();
   Future<HomeCharts>? _loadingGlobal;
   bool _expandedCharts = false;
   bool _checkingRegion = false;
@@ -2558,7 +2558,7 @@ for (final track in releases)
     _mixId = null;
     _mix = _related = _global = const [];
     _regional = const HomeCharts();
-    _outside = const [];
+    _outside = const HomeCharts();
     _loadingGlobal = null;
     _expandedCharts = _checkingRegion = false;
     _chartsAt = null;
@@ -7879,10 +7879,13 @@ for (final track in releases)
       'bgc' => 'Haryanvi',
       _ => LyricsTranslationService.languageName(l.languageCode),
     }).where((name) => name.length > 2).toSet().toList();
-    Future<HomeCharts> chart(String? market, {List<String>? languages}) async {
+    Future<HomeCharts> chart(String? market,
+        {List<String>? languages, bool includeCurrent = false}) async {
       try {
         return await _innerTubeService.getHomeChart(
-            country: market, languages: languages);
+            country: market,
+            languages: languages,
+            includeCurrent: includeCurrent);
       } catch (_) {
         return const HomeCharts();
       }
@@ -7896,7 +7899,7 @@ for (final track in releases)
     final charts = await Future.wait([
       global,
       if (expand) chart(country, languages: names),
-      if (expand) chart(country == 'US' ? 'GB' : 'US'),
+      if (expand) chart(country == 'US' ? 'GB' : 'US', includeCurrent: true),
     ]);
     if (_disposed || request != _chartRequest || key != _picksKey) {
       return _fullTrendingTracks;
@@ -7909,7 +7912,7 @@ for (final track in releases)
     if (!expand || !charts[1].isEmpty) {
       _regional = expand ? charts[1] : const HomeCharts();
     }
-    _outside = expand ? charts[2].preferred : const [];
+    _outside = expand ? charts[2] : const HomeCharts();
     await _selectHomePicks();
     if (request == _chartRequest && _fullTrendingTracks.isNotEmpty &&
         charts.any((c) => !c.isEmpty)) {

@@ -417,6 +417,7 @@ class QuietInnerTube extends Fake implements InnerTubeService {
   Future<HomeCharts> getHomeChart({
     required String? country,
     List<String>? languages,
+    bool includeCurrent = false,
   }) async => HomeCharts(songs: await getTrendingTracks(limit: 100));
   @override
   Future<List<Track>> getHomeTracks({int limit = 20}) async => <Track>[];

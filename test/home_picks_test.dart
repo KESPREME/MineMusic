@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/services/home/home_charts.dart';
@@ -60,10 +61,15 @@ List<String> _ids(HomePicks picks) =>
 class _Charts extends QuietInnerTube {
   Completer<HomeCharts>? pending;
   final requests = <String?>[];
+  final currentRequests = <String?>[];
   @override
-  Future<HomeCharts> getHomeChart(
-      {required String? country, List<String>? languages}) async {
+  Future<HomeCharts> getHomeChart({
+    required String? country,
+    List<String>? languages,
+    bool includeCurrent = false,
+  }) async {
     requests.add(country);
+    if (includeCurrent) currentRequests.add(country);
     if (pending != null && country == 'ZZ') return pending!.future;
     return const HomeCharts();
   }
@@ -159,7 +165,7 @@ void main() {
       final other = _song(68, 'Outside');
       final picks = HomePickSources.select(HomePickSources(
         day: 0, signedIn: true, global: global, regional: india,
-        outside: [other, pop, dance],
+        outside: HomeCharts(songs: [other, pop, dance]),
         shelves: [
           _shelf('Listen again', history),
           _shelf('Quick picks', [
@@ -177,7 +183,7 @@ void main() {
       final other = _song(73, 'Outside');
       final picks = HomePickSources.select(HomePickSources(
         day: 0, signedIn: false, history: history, regional: india,
-        global: [hit, ...world, video], outside: [other],
+        global: [hit, ...world, video], outside: HomeCharts(songs: [other]),
         related: [hit, video],
       ));
       expect(picks.trending, [other, ...world]);
@@ -190,7 +196,7 @@ void main() {
         day: 0, signedIn: false, history: [_song(75, 'Valley')],
         regional: HomeCharts(songs: india.songs, videos: india.videos,
             languages: [[next, bhojpuri]]),
-        global: global, outside: [pop],
+        global: global, outside: HomeCharts(songs: [pop]),
       ));
       expect(picks.trending.take(2), [bhojpuri, next]);
       expect(picks.trending, isNot(contains(hit)));
@@ -200,7 +206,8 @@ void main() {
     test('mixed listening keeps familiar artists from both charts first', () {
       final picks = HomePickSources.select(HomePickSources(
         day: 1, signedIn: true, history: [...history, _song(75, 'Valley')],
-        regional: india, global: global, outside: [world.first, pop, dance],
+        regional: india, global: global,
+        outside: HomeCharts(songs: [world.first, pop, dance]),
       ));
       expect(picks.trending.take(2), unorderedEquals([pop, dance]));
       expect(picks.trending[2], bhojpuri);
@@ -214,6 +221,77 @@ void main() {
       ));
       expect(picks.trending, global);
       expect(picks.quick, isEmpty);
+    });
+
+    test(
+        'outside current songs lead ahead of the older chart without repeats, '
+        'UGC, Quick picks or regional hits', () {
+      final fresh1 = _song(80, 'SZA',
+          title: 'Low', type: MusicQualityFilter.omv);
+      final fresh2 = _song(81, 'Rod Wave',
+          title: 'Heaven or Hell', type: MusicQualityFilter.omv);
+      final fresh3 = _song(82, 'SZA',
+          title: 'Kill Bill', type: MusicQualityFilter.omv);
+      final fresh4 = _song(83, 'SZA',
+          title: 'Snooze', type: MusicQualityFilter.omv);
+      final ugc = _song(84, 'Uploader',
+          title: 'Fan Clip', type: MusicQualityFilter.ugc);
+      final quickDup = _song(85, 'Anuel AA',
+          title: 'Neblina', type: MusicQualityFilter.omv);
+      final olderRepeat = _song(86, 'SZA', title: 'Low');
+      final older1 = _song(87, 'Mariah Carey', title: 'Winter Song');
+      final older2 = _song(88, 'Wham!', title: 'Last December');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        global: global,
+        regional: india,
+        shelves: [
+          _shelf('Listen again', history),
+          _shelf('Quick picks', [quickDup]),
+        ],
+        outside: HomeCharts(
+          current: [fresh1, ugc, hit, quickDup, fresh2, fresh3, fresh4],
+          songs: [olderRepeat, older1, pop, dance, older2],
+        ),
+      ));
+      expect(picks.trending,
+          [pop, dance, fresh1, fresh2, fresh3, older1, older2, ...world]);
+      expect(picks.trending, isNot(contains(ugc)));
+      expect(picks.trending, isNot(contains(hit)));
+      expect(picks.trending, isNot(contains(quickDup)));
+      expect(picks.trending, isNot(contains(olderRepeat)));
+      expect(picks.trending, isNot(contains(fresh4)));
+    });
+
+    test('missing current falls back to the outside song chart', () {
+      final older = _song(89, 'Older');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: history,
+        regional: india,
+        global: global,
+        outside: HomeCharts(songs: [older, pop, dance]),
+      ));
+      expect(picks.trending, [pop, dance, older, ...world]);
+    });
+
+    test('extra current rows do not demote the outside chart on overlap share',
+        () {
+      final c1 = _song(90, 'Current One', type: MusicQualityFilter.omv);
+      final c2 = _song(91, 'Current Two', type: MusicQualityFilter.omv);
+      final o1 = _song(92, 'Outside One');
+      final o2 = _song(93, 'Outside Two');
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: history,
+        regional: india,
+        global: [hit, ...world],
+        outside: HomeCharts(current: [c1, c2, hit], songs: [o1, o2]),
+      ));
+      expect(picks.trending.take(4), [c1, c2, o1, o2]);
     });
   });
 
@@ -415,6 +493,9 @@ void main() {
     expect(tube.requests.where((c) => c == 'ZZ'), hasLength(1));
     expect(tube.requests.toSet(), hasLength(3));
     expect(tube.requests, hasLength(3));
+    final ownRegion =
+        WidgetsBinding.instance.platformDispatcher.locale.countryCode;
+    expect(tube.currentRequests, [ownRegion == 'US' ? 'GB' : 'US']);
   });
 
   test('a signed-in switch clears both lists and drops a late chart', () async {
