@@ -7,6 +7,7 @@ import '../core/navigation/root_navigator.dart';
 import '../m3/pages/more/m3_account_page.dart';
 import '../m3/pages/more/m3_equalizer_page.dart';
 import '../m3/pages/more/m3_replay_page.dart';
+import '../m3/pages/more/m3_replay_story_page.dart';
 import '../m3/pages/more/m3_route.dart';
 import '../m3/pages/more/m3_sign_in_page.dart';
 import '../m3/pages/more/m3_song_code_dialog.dart';
@@ -21,8 +22,10 @@ import '../screens/account_switcher_sheet.dart';
 import '../screens/equalizer_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/replay_screen.dart';
+import '../screens/replay_story_screen.dart';
 import '../screens/software_update_screen.dart';
 import '../screens/song_transitions_screen.dart';
+import '../services/replay/replay_summary.dart';
 import '../services/transition/transition_settings.dart';
 import '../services/update/update_service.dart';
 import 'update/update_sheets.dart';
@@ -103,9 +106,20 @@ abstract final class ThemedLoginScreen {
 }
 
 abstract final class ThemedReplayScreen {
-  static Future<void> open(BuildContext context) => _m3(context)
-      ? m3Push<void>(context, const M3ReplayPage())
-      : ReplayScreen.open(context);
+  /// [year] picks a year; [story] plays it over the page.
+  static Future<void> open(BuildContext context,
+      {int? year, ReplaySummary? story}) {
+    final m3 = _m3(context);
+    final page = m3
+        ? m3Push<void>(context, M3ReplayPage(initialYear: year))
+        : ReplayScreen.open(context, year: year);
+    if (story != null) {
+      m3
+          ? openM3ReplayStory(context, story)
+          : ReplayStoryScreen.open(context, story);
+    }
+    return page;
+  }
 }
 
 abstract final class ThemedSongCodeDialog {
