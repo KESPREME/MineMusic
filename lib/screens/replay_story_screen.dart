@@ -29,6 +29,7 @@ import '../utils/app_image_cache.dart';
 import '../widgets/fallback_network_image.dart';
 import '../widgets/replay/habit_emblem.dart';
 import '../widgets/replay/recap_charts.dart';
+import '../widgets/replay/whole_words.dart';
 import '../widgets/replay/replay_card.dart';
 import 'replay_share_screen.dart';
 
@@ -296,7 +297,10 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
                       Expanded(
                         child: _inset(AnimatedSwitcher(
                           duration: const Duration(milliseconds: 320),
-                          switchInCurve: Curves.easeOutCubic,
+                          // One page is gone before the next comes: words on
+                          // words are not read.
+                          switchInCurve: const Interval(.5, 1),
+                          switchOutCurve: const Interval(.5, 1),
                           transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
                           child: KeyedSubtree(
                             key: ValueKey(_index),
@@ -837,10 +841,16 @@ class _PageBody extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(f.$1, style: ReplayStyle.meta(size: 13, alpha: 0.6)),
-                    Text(f.$2,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: ReplayStyle.title(21, weight: FontWeight.w700)),
+                    LayoutBuilder(
+                      builder: (context, box) => Text(f.$2,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: wholeWords(
+                              context,
+                              f.$2,
+                              ReplayStyle.title(21, weight: FontWeight.w700),
+                              box.maxWidth)),
+                    ),
                   ],
                 ),
               );

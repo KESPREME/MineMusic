@@ -10,6 +10,7 @@ import '../../../screens/replay_story_screen.dart' show ReplayStoryScreen;
 import '../../../services/replay/replay_summary.dart';
 import '../../../widgets/replay/habit_emblem.dart';
 import '../../../widgets/replay/recap_charts.dart';
+import '../../../widgets/replay/whole_words.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../motion/m3_spring.dart';
@@ -201,6 +202,10 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
                         Expanded(
                           child: AnimatedSwitcher(
                             duration: M3Motion.pictureIn * 2,
+                            // One page is gone before the next comes: words on
+                            // words are not read.
+                            switchInCurve: const Interval(.5, 1),
+                            switchOutCurve: const Interval(.5, 1),
                             // Scaled down, never cut, on small screens.
                             child: LayoutBuilder(
                               key: ValueKey(_index),
@@ -746,7 +751,7 @@ class _TileGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final type = M3Type.of(context);
-    Widget tile((String, String, Color, Color) t) {
+    Widget tile((String, String, Color, Color) t, double width) {
       final (label, value, ground, on) = t;
       return Expanded(
         child: MergeSemantics(
@@ -767,7 +772,11 @@ class _TileGrid extends StatelessWidget {
                   Text(value,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: type.emphasized.titleLarge!.copyWith(color: on)),
+                      style: wholeWords(
+                          context,
+                          value,
+                          type.emphasized.titleLarge!.copyWith(color: on),
+                          width - 2 * 16)),
                 ],
               ),
             ),
@@ -776,7 +785,9 @@ class _TileGrid extends StatelessWidget {
       );
     }
 
-    return Column(
+    return LayoutBuilder(builder: (context, box) {
+      final half = (box.maxWidth - 8) / 2;
+      return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var i = 0; i < tiles.length; i += 2) ...[
@@ -785,17 +796,18 @@ class _TileGrid extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                tile(tiles[i]),
+                tile(tiles[i], i + 1 < tiles.length ? half : box.maxWidth),
                 if (i + 1 < tiles.length) ...[
                   const SizedBox(width: 8),
-                  tile(tiles[i + 1]),
+                  tile(tiles[i + 1], half),
                 ],
               ],
             ),
           ),
         ],
       ],
-    );
+      );
+    });
   }
 }
 

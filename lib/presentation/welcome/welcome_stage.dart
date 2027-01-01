@@ -434,7 +434,9 @@ class WelcomeStage extends CustomPainter {
     );
     if (two > .5) _beats(canvas, _smooth(.5, 1, two) * solid);
     final ready = (1 - (p - WelcomePage.ready).abs()).clamp(0.0, 1.0);
-    if (ready > .5) _bar(canvas, _smooth(.6, 1, ready) * solid * done);
+    if (ready > .5) {
+      _bar(canvas, _smooth(.6, 1, ready) * solid * done, _smooth(.6, 1, ready));
+    }
   }
 
   /// The beats of both songs, drifting apart or falling in step.
@@ -474,7 +476,7 @@ class WelcomeStage extends CustomPainter {
 
   /// What is in the bar the ribbon has become: the app's own, tab by tab, so
   /// that the one can give way to the other unseen.
-  void _bar(Canvas canvas, double a) {
+  void _bar(Canvas canvas, double a, double apart) {
     final bar = _barRect;
     // Gone before the app is uncovered under it.
     final player = a * (1 - _smooth(0, .18, motion.land.value));
@@ -482,7 +484,7 @@ class WelcomeStage extends CustomPainter {
     if (player > 0 && room) _miniPlayer(canvas, bar, player);
     final scheme = look.scheme;
     if (scheme == null) {
-      _glassTabs(canvas, bar, a);
+      _glassTabs(canvas, bar, a, apart);
     } else {
       _materialTabs(canvas, bar, a, scheme);
     }
@@ -490,7 +492,8 @@ class WelcomeStage extends CustomPainter {
 
   static const _labels = ['Home', 'Explore', 'Library'];
 
-  void _glassTabs(Canvas canvas, Rect bar, double a) {
+  /// [a] is how much of it is seen, [apart] how far the round one has come out.
+  void _glassTabs(Canvas canvas, Rect bar, double a, double apart) {
     final (pill, button) = _glassBar(bar);
     // The round one comes out of the long one.
     final out = Rect.lerp(
@@ -498,7 +501,7 @@ class WelcomeStage extends CustomPainter {
             center: Offset(pill.right - pill.height / 2, pill.center.dy),
             radius: pill.height / 2 - 2),
         button,
-        a)!;
+        apart)!;
     _capsule(_second, out, out.height / 2);
     _brush.paint(canvas, _second, look.ribbon.faded(a),
         light: motion.breath.value + .4, rimWidth: 1.5);
