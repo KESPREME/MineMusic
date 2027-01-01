@@ -223,15 +223,7 @@ class TrendingEngineV2 {
     return [
       for (final track in picked)
         QuickPickCandidate(
-          track: Track(
-            id: track.id,
-            trackName: track.trackName,
-            artistName: track.artistName,
-            albumName: '',
-            previewUrl: '',
-            albumArt: track.albumArt,
-            source: 'youtube',
-          ),
+          track: track,
           reason: pickedSources[track.id] == 'regional'
               ? CandidateReason.regionalTrending
               : pickedSources[track.id] == 'global'
