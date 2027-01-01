@@ -2885,6 +2885,55 @@ for (final track in releases)
     }
   }
 
+  // --- Restore from a backup (services/backup) ---
+
+  /// True while a restore rewrites what is stored: nothing of what is in
+  /// memory may be written over it.
+  bool _restoring = false;
+
+  void holdStoredData() {
+    _restoring = true;
+    // A save already being encoded is of the old state.
+    for (final key in _librarySaves.keys.toList()) {
+      _librarySaves[key] = _librarySaves[key]! + 1;
+    }
+    listeningStats.holdForRestore();
+  }
+
+  /// Takes in the library, listening log and settings as now stored, without
+  /// touching what is playing.
+  Future<void> reloadStoredData() async {
+    try {
+      _playlistPlayedAt.clear();
+      await Future.wait(
+          [_likes.reload(), _history.reload(), _playlists.reload()]);
+      await loadUserPlaylists();
+      // These are about this phone now and are not in a backup.
+      final offline = _isOfflineMode;
+      final chosen = _userManuallySetOffline;
+      final source = _currentMusicSource;
+      final sort = _localTracksSortCriteria;
+      final p = await SharedPreferences.getInstance();
+      _lofi.setEnabled(p.getBool('lofiEnabled') ?? false);
+      await _loadSettings();
+      _isOfflineMode = offline;
+      _userManuallySetOffline = chosen;
+      _currentMusicSource = source;
+      if (sort != _localTracksSortCriteria && _localTracks.isNotEmpty) {
+        final wanted = _localTracksSortCriteria;
+        _localTracksSortCriteria = sort;
+        sortLocalTracks(wanted);
+      }
+      await transitionSettings.load();
+      await _lyricsService.reloadProviderChoices();
+      await listeningStats.reloadAfterRestore();
+    } finally {
+      _restoring = false;
+      _bumpHomeContent();
+      notifyListeners();
+    }
+  }
+
   // --- Settings Persistence ---
   Future<void> _loadSettings() async {
     try {
@@ -2960,6 +3009,7 @@ for (final track in releases)
   }
 
   Future<void> _saveSettings() async {
+    if (_restoring) return;
     try {
       final p = await SharedPreferences.getInstance();
       await p.setInt('wifiBitrate', _wifiBitrate);
@@ -6607,7 +6657,9 @@ for (final track in releases)
     final save = _librarySaves[key] = (_librarySaves[key] ?? 0) + 1;
     final p = await SharedPreferences.getInstance();
     final encoded = await compute(_jsonEncode, snapshot());
-    if (save == _librarySaves[key]) await p.setString(key, encoded);
+    if (save == _librarySaves[key] && !_restoring) {
+      await p.setString(key, encoded);
+    }
   }
 
   Future<void> _saveLikedSongs() async {
@@ -7210,6 +7262,7 @@ for (final track in releases)
     unawaited(() async {
       try {
         final p = await SharedPreferences.getInstance();
+        if (_restoring) return;
         await p.setString(_kPlaylistPlayedKey, jsonEncode(_playlistPlayedAt));
       } catch (_) {}
     }());

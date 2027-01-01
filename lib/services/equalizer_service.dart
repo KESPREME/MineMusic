@@ -225,6 +225,19 @@ class EqualizerService extends ChangeNotifier {
     }
   }
 
+  /// A restore is about to replace the stored state.
+  void holdForRestore() {
+    _saveTimer?.cancel();
+    _keepStored = true;
+  }
+
+  Future<void> reloadAfterRestore() async {
+    _keepStored = false;
+    _state = _normalized(await _load());
+    notifyListeners();
+    _schedulePush();
+  }
+
   /// Kept for the old call site; the player no longer carries the effect.
   void setAudioService(Object audioService) {}
 

@@ -23,6 +23,7 @@ import 'm3_detail_parts.dart';
 import 'm3_playlist_sheets.dart';
 import 'm3_selection.dart';
 import '../../../services/downloads/download_manager.dart';
+import '../../../services/backup/restore_signal.dart';
 
 /// What playing from here is called, and where the sort is kept. The other
 /// theme uses the same two.
@@ -46,9 +47,8 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
 
   MusicProvider get _music => context.read<MusicProvider>();
 
-  @override
-  void initState() {
-    super.initState();
+  /// Also after a restore from a backup.
+  void _readStored() {
     SharedPreferences.getInstance().then((p) {
       final sort = LikedSort.fromName(p.getString(_sortPref));
       if (mounted && sort != _query.sort) {
@@ -58,7 +58,15 @@ class _M3LikedSongsPageState extends State<M3LikedSongsPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _readStored();
+    restoredData.addListener(_readStored);
+  }
+
+  @override
   void dispose() {
+    restoredData.removeListener(_readStored);
     _search.dispose();
     super.dispose();
   }

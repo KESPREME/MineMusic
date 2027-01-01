@@ -30,6 +30,7 @@ import 'm3_cards.dart';
 import 'm3_home_items.dart';
 import 'm3_quick_picks.dart';
 import '../m3_art.dart';
+import '../../../services/backup/restore_signal.dart';
 
 /// YouTube shouts some of its section lines; those are said normally.
 String? m3Calm(String? line) =>
@@ -317,13 +318,25 @@ class _M3QuickPicksState extends State<M3QuickPicks> {
   // Kept outside the widget, which is rebuilt as it scrolls back.
   static bool _cards = false;
 
-  @override
-  void initState() {
-    super.initState();
+  /// Also after a restore from a backup.
+  void _readStoredView() {
     unawaited(SharedPreferences.getInstance().then((prefs) {
       final saved = prefs.getBool(M3QuickPicks.prefsKey) ?? false;
       if (mounted && saved != _cards) setState(() => _cards = saved);
     }));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _readStoredView();
+    restoredData.addListener(_readStoredView);
+  }
+
+  @override
+  void dispose() {
+    restoredData.removeListener(_readStoredView);
+    super.dispose();
   }
 
   void _swap() {

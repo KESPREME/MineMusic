@@ -40,6 +40,7 @@ import 'm3_library_search_page.dart';
 import 'm3_playlist_actions.dart';
 import 'm3_shifter.dart';
 import '../m3_art.dart';
+import '../../../services/backup/restore_signal.dart';
 
 /// In the order the glass library stores its own sort.
 enum M3LibrarySort {
@@ -73,6 +74,14 @@ class _M3LibraryPageState extends State<M3LibraryPage>
   List<dynamic>? _artists;
   List<Track>? _albums;
 
+  /// Also after a restore from a backup.
+  void _readStored() {
+    SharedPreferences.getInstance().then((p) {
+      final grid = p.getString(kM3LibraryViewPref) != 'list';
+      if (mounted && grid != _grid) setState(() => _grid = grid);
+    }).catchError((_) {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -82,10 +91,8 @@ class _M3LibraryPageState extends State<M3LibraryPage>
         saved.librarySort < M3LibrarySort.values.length) {
       _sort = M3LibrarySort.values[saved.librarySort];
     }
-    SharedPreferences.getInstance().then((p) {
-      final list = p.getString(kM3LibraryViewPref) == 'list';
-      if (mounted && list) setState(() => _grid = false);
-    }).catchError((_) {});
+    _readStored();
+    restoredData.addListener(_readStored);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_load());
@@ -95,6 +102,7 @@ class _M3LibraryPageState extends State<M3LibraryPage>
 
   @override
   void dispose() {
+    restoredData.removeListener(_readStored);
     _shifter.dispose();
     super.dispose();
   }

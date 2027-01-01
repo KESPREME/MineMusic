@@ -67,6 +67,15 @@ class AccentController extends ChangeNotifier {
   static String _toHex(Color c) =>
       c.toARGB32().toRadixString(16).toUpperCase().padLeft(8, '0');
 
+  /// Reads the stored accent again (a restore).
+  Future<void> reload() {
+    _preset = AccentPreset.peach;
+    _customColor = peach;
+    _isAlbumAdaptive = false;
+    _isInitialized = false;
+    return initialize();
+  }
+
   Future<void> initialize() async {
     if (_isInitialized) return;
     try {

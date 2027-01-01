@@ -517,13 +517,15 @@ class LyricsService {
 
   bool _isInitialized = false;
 
-  /// Initialize the service (call once on app start)
-  Future<void> initialize() async {
-    if (_isInitialized) return;
-    await _diskCache.initialize();
-
+  /// Reads the stored provider order and choices again (a restore).
+  Future<void> reloadProviderChoices() async {
     final prefs = await SharedPreferences.getInstance();
-    await _forgetRemovedKey(prefs);
+    _providerOrder = List.from(defaultProviderOrder);
+    _enabledProviders = Set.from(defaultProviderOrder);
+    _readProviderChoices(prefs);
+  }
+
+  void _readProviderChoices(SharedPreferences prefs) {
     final savedOrder = prefs.getStringList(_orderPrefKey);
     if (savedOrder != null && savedOrder.isNotEmpty) {
       final parsed = <LyricsProvider>[];
@@ -551,6 +553,16 @@ class LyricsService {
         _enabledProviders = parsed;
       }
     }
+  }
+
+  /// Initialize the service (call once on app start)
+  Future<void> initialize() async {
+    if (_isInitialized) return;
+    await _diskCache.initialize();
+
+    final prefs = await SharedPreferences.getInstance();
+    await _forgetRemovedKey(prefs);
+    _readProviderChoices(prefs);
 
     _isInitialized = true;
     if (kDebugMode) {

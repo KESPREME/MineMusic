@@ -53,6 +53,17 @@ class LockScreenSettings extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> load() => _loading ??= _load();
 
+  /// Reads the stored choices again (a restore). Nothing to do before [load].
+  Future<void> reload() async {
+    if (_loading == null) return;
+    await _loading;
+    final prefs = await _prefs();
+    _wanted = prefs.getBool(enabledKey) ?? false;
+    _showWhilePaused = prefs.getBool(pausedKey) ?? false;
+    _intent++;
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> _load() async {
     try {
       final prefs = await _prefs();

@@ -27,6 +27,7 @@ import 'm3_library_parts.dart';
 import 'm3_playlist_actions.dart';
 import 'm3_shifter.dart';
 import '../m3_art.dart';
+import '../../../services/backup/restore_signal.dart';
 
 // The keys the glass page saves under, so a choice holds in both themes.
 const String _sortPref = 'playlists_sort_v1';
@@ -68,12 +69,8 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
   final _ytShown = LastResult<List<YouTubeLibraryPlaylist>>();
   final _offline = PlaylistOfflineCache();
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<MusicProvider>().loadYouTubeLibraryPlaylists();
-    });
+  /// Also after a restore from a backup.
+  void _readStored() {
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       final sort = PlaylistSort.fromName(p.getString(_sortPref));
@@ -89,7 +86,18 @@ class _M3PlaylistsPageState extends State<M3PlaylistsPage>
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<MusicProvider>().loadYouTubeLibraryPlaylists();
+    });
+    _readStored();
+    restoredData.addListener(_readStored);
+  }
+
+  @override
   void dispose() {
+    restoredData.removeListener(_readStored);
     _shifter.dispose();
     _search.dispose();
     super.dispose();
