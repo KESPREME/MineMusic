@@ -21,7 +21,7 @@ class MoodCoverArt extends StatefulWidget {
     super.key,
     required this.spec,
     this.brightness,
-    this.labelZoneFraction = 0.48,
+    this.labelProtectionScale = 1.0,
     this.clock,
     this.animate = true,
   });
@@ -31,7 +31,7 @@ class MoodCoverArt extends StatefulWidget {
 
   final MoodArtSpec spec;
   final Brightness? brightness;
-  final double labelZoneFraction;
+  final double labelProtectionScale;
   final AmbientClock? clock;
   final bool animate;
 
@@ -158,6 +158,9 @@ class MoodCoverArtState extends State<MoodCoverArt>
   @override
   Widget build(BuildContext context) {
     final brightness = widget.brightness ?? Theme.of(context).brightness;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.8);
+    final effectiveScale =
+        widget.labelProtectionScale * (1.0 + (textScale - 1.0) * 0.55);
     return RepaintBoundary(
       child: CustomPaint(
         isComplex: true,
@@ -165,7 +168,7 @@ class MoodCoverArtState extends State<MoodCoverArt>
           spec: widget.spec,
           brightness: brightness,
           phase: _loop,
-          labelZoneFraction: widget.labelZoneFraction,
+          labelProtectionScale: effectiveScale,
         ),
         child: const SizedBox.expand(),
       ),

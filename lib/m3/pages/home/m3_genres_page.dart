@@ -13,7 +13,6 @@ import '../../../widgets/mood_art/mood_cover_art.dart';
 import '../../../widgets/themed_genre_songs_screen.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_press.dart';
-import '../../shapes/m3_shapes.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
@@ -51,11 +50,10 @@ class M3MoodTiles extends StatelessWidget {
             spacing: 10,
             runSpacing: 10,
             children: [
-              for (final (i, mood) in moods.indexed)
+              for (final mood in moods)
                 _M3ArtCard(
                   key: ValueKey(mood.params),
                   label: mood.title,
-                  index: i,
                   width: width,
                   height: height,
                   page: (_) =>
@@ -70,40 +68,30 @@ class M3MoodTiles extends StatelessWidget {
 }
 
 /// Material 3 Expressive mood/genre card sharing the procedural cover art,
-/// styled with M3 Expressive corners, shape-squeeze press, expressive badge,
-/// and Google Sans Flex typography.
+/// styled with M3 Expressive corners, shape-squeeze press, and Google Sans Flex
+/// typography.
 class _M3ArtCard extends StatelessWidget {
   const _M3ArtCard({
     super.key,
     required this.label,
-    required this.index,
     required this.page,
     required this.width,
     required this.height,
   });
 
   final String label;
-  final int index;
   final WidgetBuilder page;
   final double width;
   final double height;
 
-  static final _badgeShapes = [
-    M3Shapes.softBurst,
-    M3Shapes.cookie4Sided,
-    M3Shapes.clover4Leaf,
-    M3Shapes.sunny,
-  ];
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final brightness = theme.brightness;
     final type = M3Type.of(context);
     final spec = MoodArtCatalog.resolve(label);
     final palette = spec.paletteFor(brightness);
-    final badgeShape = _badgeShapes[index % _badgeShapes.length];
+    final protectionScale = label.length > 12 ? 1.25 : 1.0;
 
     BorderRadius radius(double pressed) => BorderRadius.circular(
         M3Corners.extraLarge - 10 * pressed.clamp(0.0, 1.0));
@@ -127,45 +115,17 @@ class _M3ArtCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  MoodCoverArt(spec: spec, brightness: brightness),
-                  // Subtle M3 Expressive tonal outline
-                  IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: r,
-                        border: Border.all(
-                          width: 1.0,
-                          color: scheme.outlineVariant.withValues(
-                            alpha: brightness == Brightness.dark ? 0.32 : 0.42,
-                          ),
-                        ),
-                      ),
-                    ),
+                  MoodCoverArt(
+                    spec: spec,
+                    brightness: brightness,
+                    labelProtectionScale: protectionScale,
                   ),
-                  // Expressive M3 corner shape accent
-                  ExcludeSemantics(
-                    child: Align(
-                      alignment: AlignmentDirectional.topStart,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            color: palette.primary.withValues(
-                              alpha: brightness == Brightness.dark ? 0.30 : 0.22,
-                            ),
-                            shape: M3ShapeBorder(badgeShape),
-                          ),
-                          child: const SizedBox.square(dimension: 14),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Bottom-left Google Sans Flex label inside protected contrast zone
+                  // Bottom-left Google Sans Flex label inside protected corner
                   ExcludeSemantics(
                     child: Align(
                       alignment: AlignmentDirectional.bottomStart,
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                        padding: const EdgeInsets.fromLTRB(16, 10, 20, 14),
                         child: Text(
                           label,
                           maxLines: 2,
@@ -240,10 +200,9 @@ class _M3GenresPageState extends State<M3GenresPage> {
                 spacing: 10,
                 runSpacing: 10,
                 children: [
-                  for (final (i, genre) in genres.indexed)
+                  for (final genre in genres)
                     _M3ArtCard(
                       label: genre['name'] as String,
-                      index: i,
                       width: width,
                       height: height,
                       page: (_) => ThemedGenreSongsScreen(
