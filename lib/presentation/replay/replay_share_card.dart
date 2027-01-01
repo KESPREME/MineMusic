@@ -20,7 +20,7 @@ ShareCard replayShareCard(ReplaySummary s) {
       const ShareGap(10),
       ShareText(groupThousands(s.minutes), ShareType.display, maxLines: 1),
       const ShareText('minutes of music', ShareType.body),
-      const ShareGap(34),
+      const ShareGap(28),
       ShareStats([
         (groupThousands(s.plays), s.plays == 1 ? 'play' : 'plays'),
         (groupThousands(s.distinctSongs), 'songs'),
@@ -32,7 +32,7 @@ ShareCard replayShareCard(ReplaySummary s) {
         ShareText(since, ShareType.caption),
       ],
       if (songs.isNotEmpty) ...[
-        const ShareGap(56),
+        const ShareGap(48),
         const ShareText('Top songs', ShareType.heading),
         const ShareGap(18),
         ShareRanked([
@@ -41,7 +41,7 @@ ShareCard replayShareCard(ReplaySummary s) {
         ]),
       ],
       if (artists.isNotEmpty) ...[
-        const ShareGap(48),
+        const ShareGap(44),
         const ShareText('Top artists', ShareType.heading),
         const ShareGap(24),
         ShareCircles([
