@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../design/motion/ambient_clock.dart';
 import '../../design/motion/ambient_loop.dart';
-import '../../m3/tokens/m3_motion.dart';
 import 'mood_art_painter.dart';
 import 'mood_art_spec.dart';
 
@@ -15,7 +14,7 @@ import 'mood_art_spec.dart';
 ///   page) so only cards currently on screen hold the clock and move.
 /// - Stops automatically when hidden (`TickerMode` off), scrolled away, in the
 ///   background ([AmbientClock] lifecycle observer), or under reduced motion
-///   (`MediaQuery.disableAnimations` or `M3Motion.reduced`).
+///   (`MediaQuery.disableAnimations`).
 class MoodCoverArt extends StatefulWidget {
   const MoodCoverArt({
     super.key,
@@ -50,7 +49,7 @@ class MoodCoverArtState extends State<MoodCoverArt>
   final List<ScrollPosition> _positions = [];
   bool _inViewport = true;
   bool _viewportCheckQueued = false;
-  bool _m3Reduced = false;
+  bool _reduced = false;
 
   /// Exposed for widget tests verifying motion gating.
   @visibleForTesting
@@ -60,11 +59,11 @@ class MoodCoverArtState extends State<MoodCoverArt>
   AmbientLoop get ambientLoop => _loop;
 
   @override
-  bool get ambientWanted => widget.animate && _inViewport && !_m3Reduced;
+  bool get ambientWanted => widget.animate && _inViewport && !_reduced;
 
   @override
   void didChangeDependencies() {
-    _m3Reduced = M3Motion.of(context).reduced;
+    _reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     super.didChangeDependencies();
     _watchScrollables();
   }
