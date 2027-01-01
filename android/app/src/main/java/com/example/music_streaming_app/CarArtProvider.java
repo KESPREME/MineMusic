@@ -42,8 +42,10 @@ public final class CarArtProvider extends ContentProvider {
         config.activityClassName = MainActivity.class.getName();
         config.save();
         try (FileOutputStream out = new FileOutputStream(new File(getContext().getFilesDir(), "identity"))) {
-            out.write(getContext().getPackageName().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (java.io.IOException ignored) {}
+            String state = new MoveStore(getContext()).launch();
+            String identity = getContext().getPackageName() + "\n" + state;
+            out.write(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception ignored) {}
         return true;
     }
 

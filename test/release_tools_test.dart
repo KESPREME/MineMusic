@@ -339,8 +339,8 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final out = (r.stdout as String).trim().split(RegExp(r'\r?\n'));
       expect(out.any((l) => l.startsWith('name=')), isTrue);
-      expect(out, contains('build=109'));
-      expect(out.any((l) => RegExp(r'^tag=v\d+\.\d+\.\d+\+109$').hasMatch(l)), isTrue);
+      expect(out, contains('build=110'));
+      expect(out.any((l) => RegExp(r'^tag=v\d+\.\d+\.\d+\+110$').hasMatch(l)), isTrue);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('notes builds the apk name, checksum, manifest, body and images', () async {

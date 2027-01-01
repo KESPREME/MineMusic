@@ -98,6 +98,7 @@ public class MainActivity extends AudioServiceFragmentActivity {
 
         // Version, ABIs, install hand-off, move-to-background, thermal status.
         if (appChannel != null) appChannel.dispose();
+        MoveChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
         appChannel = AppChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
         // The player over the lock screen (off by default).
         LockScreenChannel.register(this, flutterEngine.getDartExecutor().getBinaryMessenger());
