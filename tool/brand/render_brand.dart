@@ -207,6 +207,37 @@ void main() {
         }
 
         const k = kRibbonStep;
+        // The tip turns forward and runs out to a point: drawn along its middle,
+        // as the strip itself twists shut there.
+        Offset mid(int i) => Offset((pose.ax[i] + pose.bx[i]) / 2,
+            (pose.ay[i] + pose.by[i]) / 2);
+        // It leaves the fold along the whole of its edge, as the other legs do.
+        const first = 4 * k, last = 5 * k;
+        final fold = Offset(pose.ax[first] - pose.bx[first],
+                pose.ay[first] - pose.by[first]) /
+            2;
+        final over = <Offset>[], under = <Offset>[];
+        for (var i = first; i <= last; i++) {
+          final t = (i - first) / (last - first);
+          final along = mid(math.min(i + 1, last)) - mid(math.max(i - 1, first));
+          var out = Offset(-along.dy, along.dx) / along.distance;
+          if (out.dx * fold.dx + out.dy * fold.dy < 0) out = -out;
+          final turned = Curves.easeInOut.transform(math.min(1, t * 2));
+          final half = Offset.lerp(fold, out * fold.distance, turned)! *
+              math.pow(1 - t, .85).toDouble();
+          over.add(mid(i) + half);
+          under.add(mid(i) - half);
+        }
+        final tip = Path()..addPolygon([...over, ...under.reversed], true);
+        final ink = Paint()..color = const Color(0xFFFFFFFF);
+        canvas
+          ..drawPath(tip, ink)
+          ..drawPath(
+              tip,
+              ink
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = side * .010
+                ..strokeJoin = StrokeJoin.round);
         // (from, to, tone), the far ones first.
         for (final (from, to, tone) in const [
           (3 * k, 4 * k, .58),
@@ -229,37 +260,6 @@ void main() {
                   ..blendMode = BlendMode.src
                   ..color = Color.fromRGBO(255, 255, 255, tone));
         }
-        // The tip turns forward and runs out to a point: drawn along its middle,
-        // as the strip itself twists shut there.
-        Offset mid(int i) => Offset((pose.ax[i] + pose.bx[i]) / 2,
-            (pose.ay[i] + pose.by[i]) / 2);
-        const first = 4 * k - k ~/ 4, last = 5 * k;
-        final wide = (Offset(pose.ax[first], pose.ay[first]) -
-                Offset(pose.bx[first], pose.by[first]))
-            .distance;
-        final over = <Offset>[], under = <Offset>[];
-        for (var i = first; i <= last; i++) {
-          final t = (i - first) / (last - first);
-          final along = mid(math.min(i + 1, last)) - mid(math.max(i - 1, first));
-          final out = Offset(-along.dy, along.dx) / along.distance;
-          // Grows out of the leg, widest as it turns, then runs out.
-          final half = wide *
-              .36 *
-              math.min(1, t * 2.6) *
-              math.pow(1 - t, .7);
-          over.add(mid(i) + out * half);
-          under.add(mid(i) - out * half);
-        }
-        final tip = Path()..addPolygon([...over, ...under.reversed], true);
-        final ink = Paint()..color = const Color(0xFFFFFFFF);
-        canvas
-          ..drawPath(tip, ink)
-          ..drawPath(
-              tip,
-              ink
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = side * .010
-                ..strokeJoin = StrokeJoin.round);
         final image = await recorder.endRecording().toImage(side, side);
         File('android/app/src/main/res/drawable-${name}dpi/'
                 'ic_launcher_monochrome.png')
