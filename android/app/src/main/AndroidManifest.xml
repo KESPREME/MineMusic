@@ -44,7 +44,14 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/backup_extraction_rules">
         
-        <!-- Just Audio Background Service -->
+        <meta-data android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <provider android:name=".CarArtProvider"
+            android:authorities="${applicationId}.carart"
+            android:exported="true" />
+
+        <!-- The same media session serves the phone and Android Auto. -->
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="true">

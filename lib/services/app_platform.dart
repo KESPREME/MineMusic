@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 // lib/services/app_platform.dart
 //
 // The few things only the host can answer: which version is installed, which
@@ -100,6 +102,24 @@ enum ApkVerdict {
 
 class AppPlatform {
   AppPlatform._();
+
+  static const bridge = 'com.example.music_streaming_app';
+  static const standard = 'io.github.kespreme.minemusic';
+  static String applicationId = standard;
+  static String launchMove = '';
+
+  // A car can start the engine without an Activity or its method channel.
+  static Future<void> loadIdentity() async {
+    if (!Platform.isAndroid) return;
+    final files = await getApplicationSupportDirectory();
+    try {
+      final lines = await File('${files.path}/identity').readAsLines();
+      applicationId = lines.first;
+      launchMove = lines.length > 1 ? lines.last : '';
+    } catch (_) {
+      applicationId = files.parent.uri.pathSegments.where((s) => s.isNotEmpty).last;
+    }
+  }
 
   @visibleForTesting
   static MethodChannel channel = const MethodChannel('mine_music/app');
