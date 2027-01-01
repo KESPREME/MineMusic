@@ -1,14 +1,14 @@
 // Replay told one fact per page. The progress controller is the only clock; it
-// stops while a finger holds the page, and nothing else ticks.
+// stops while a finger holds the page, and nothing else ticks. With the phone's
+// animations off the pages are still pictures that cross-fade.
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
-import '../../../providers/music_provider.dart';
-import '../../../screens/replay_screen.dart' show replayShareText;
+import '../../../design/tokens/motion.dart';
+import '../../../presentation/replay/without_mini_player.dart';
 import '../../../screens/replay_story_screen.dart' show ReplayStoryScreen;
 import '../../../services/replay/replay_summary.dart';
+import '../../../widgets/replay/recap_charts.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_shaped_art.dart';
 import '../../motion/m3_spring.dart';
@@ -17,18 +17,20 @@ import '../../shapes/m3_shapes.dart';
 import '../../sheets/m3_sheet_parts.dart';
 import '../../tokens/m3_motion.dart';
 import '../../tokens/m3_type.dart';
+import 'm3_replay_share_page.dart';
 import 'm3_route.dart';
 
 /// The whole screen is the story's: the mini player is away until it closes.
-Future<void> openM3ReplayStory(
-    BuildContext context, ReplaySummary summary) async {
-  final music = context.read<MusicProvider>()..setHideMiniPlayer(true);
-  await Navigator.of(context, rootNavigator: true)
-      .push<void>(M3AxisRoute<void>(
-    motion: M3Motion.of(context),
-    builder: (_) => M3ReplayStoryPage(summary: summary),
-  ));
-  music.setHideMiniPlayer(false);
+Future<void> openM3ReplayStory(BuildContext context, ReplaySummary summary) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final motion = M3Motion.of(context);
+  return withoutMiniPlayer(
+    context,
+    () => navigator.push<void>(M3AxisRoute<void>(
+      motion: motion,
+      builder: (_) => M3ReplayStoryPage(summary: summary),
+    )),
+  );
 }
 
 class M3ReplayStoryPage extends StatefulWidget {
@@ -50,6 +52,10 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
     duration: widget.pageDuration ?? const Duration(seconds: 6),
     animationBehavior: AnimationBehavior.preserve,
   )..addStatusListener(_onStatus);
+
+  /// The first third of a page, in which its chart grows.
+  late final Animation<double> _grow = _progress.drive(
+      CurveTween(curve: const Interval(0, .3, curve: Motion.enter)));
   late final M3Spring _drag =
       M3Spring(vsync: this, tolerance: M3Spring.pixels);
   int _index = 0;
@@ -86,9 +92,7 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
 
   void _share() {
     _progress.stop();
-    SharePlus.instance
-        .share(ShareParams(text: replayShareText(widget.summary)))
-        .whenComplete(() {
+    openM3ReplayShare(context, widget.summary).whenComplete(() {
       if (mounted) _progress.forward();
     });
   }
@@ -261,10 +265,18 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
             ),
         ];
     const gap = SizedBox(height: 24);
+    final recap = s.recap;
+    final since = recap?.sinceLine;
+    final grow = M3Motion.of(context).reduced
+        ? kAlwaysCompleteAnimation
+        : _grow;
+    final letters = type.baseline.labelMedium!.copyWith(color: ink);
+    final faint = ink.withValues(alpha: .22);
 
     final List<Widget> parts = switch (page) {
       'intro' => [
           head('Your Replay is ready.'),
+          if (since != null) ...[const SizedBox(height: 8), Text(since)],
           gap,
           if (s.topSongs.isNotEmpty)
             Center(child: art(s.topSongs.first.artUrl, 224)),
@@ -276,6 +288,47 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
           gap,
           Text('${plays(s.plays)} across ${groupThousands(s.distinctSongs)} '
               '${s.distinctSongs == 1 ? 'song' : 'songs'}.'),
+        ],
+      'months' => [
+          head(recap!.ongoing
+              ? '${ReplaySummary.monthName(recap.bestMonth)} is your biggest '
+                  'month so far.'
+              : '${ReplaySummary.monthName(recap.bestMonth)} was your biggest '
+                  'month.'),
+          gap,
+          MonthArc(
+              recap: recap,
+              grow: grow,
+              color: ink,
+              muted: faint,
+              label: letters,
+              height: 220),
+          gap,
+          Text(
+              '${groupThousands(recap.monthMs[recap.bestMonth - 1] ~/ Duration.millisecondsPerMinute)} '
+              'minutes of music that month.'),
+        ],
+      'days' => [
+          head('There was music on'),
+          big('${recap!.listeningDays} days'),
+          gap,
+          DayDots(
+              recap: recap,
+              grow: grow,
+              color: ink,
+              muted: faint,
+              label: letters),
+          if (recap.longestStreak >= 2) ...[
+            gap,
+            Text('Your longest run: ${recap.longestStreak} days in a row.'),
+          ],
+        ],
+      'personality' => [
+          head('Your listening style'),
+          gap,
+          big(recap!.personality!.title),
+          gap,
+          Text(recap.personality!.reason),
         ],
       'song' => [
           head('Your top song'),
@@ -316,6 +369,38 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
                 '${formatListenTime(s.biggestDayMs)} of listening.'),
           Text('${groupThousands(s.distinctArtists)} artists · '
               '${groupThousands(s.distinctAlbums)} albums'),
+        ],
+      'outro' when recap != null => [
+          head("That's your ${recap.year}."),
+          const SizedBox(height: 12),
+          big(groupThousands(s.minutes)),
+          const Text('minutes'),
+          const SizedBox(height: 16),
+          for (final (label, value) in [
+            if (s.topSongs.isNotEmpty) ('Top song', s.topSongs.first.title),
+            if (s.topArtists.isNotEmpty)
+              ('Top artist', s.topArtists.first.title),
+            ('Days with music', '${recap.listeningDays}'),
+            ('Plays', groupThousands(s.plays)),
+          ])
+            MergeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: letters),
+                    Text(value,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            type.emphasized.titleLarge!.copyWith(color: ink)),
+                  ],
+                ),
+              ),
+            ),
+          if (recap.ongoing) const Text('It keeps filling in as you listen.'),
+          if (since != null) Text(since, style: letters),
         ],
       _ => [
           head("That's your Replay."),

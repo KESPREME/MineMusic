@@ -360,15 +360,24 @@ class _WelcomeState extends State<_Welcome>
     const bar = 56.0;
     final foot = 88.0 + math.max(media.viewPadding.bottom, 8);
     final room = size.height - media.viewPadding.top - bar - foot;
-    // Large words need the room more than the picture does.
+    // Large words need the room more than the picture does, and no page hides
+    // what can be touched: the picture gives way to what the page has to say.
+    final cramped = scale > 1.25 || size.height < 640;
     final stages = [
-      for (final share in const [.60, .56, .58, .60, .55])
+      for (final (share, words) in const [
+        (.60, 170.0),
+        (.56, 292.0),
+        (.58, 250.0),
+        (.60, 214.0),
+        (.55, 314.0),
+      ])
         Rect.fromLTWH(
           0,
           media.viewPadding.top + bar,
           size.width,
-          (room * (scale > 1.25 || size.height < 640 ? .44 : share))
-              .clamp(136.0, 600.0),
+          math
+              .min(room * (cramped ? .44 : share), room - words * scale)
+              .clamp(math.min(190.0, room * .44), 600.0),
         ),
     ];
     final navBar = Rect.fromLTWH(
@@ -1102,7 +1111,7 @@ class _Chip extends StatelessWidget {
           duration: Motion.resolve(context, Motion.normal),
           curve: Motion.standard,
           constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             color: on ? look.accent : look.panel,
             borderRadius:
@@ -1113,7 +1122,7 @@ class _Chip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 20, color: ink),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Flexible(
                   child: Text(label, style: look.label.copyWith(color: ink))),
             ],

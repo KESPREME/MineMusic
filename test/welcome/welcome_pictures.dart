@@ -108,6 +108,12 @@ void main() {
       for (var t = 0; t < ms; t += 100) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      for (final s in tester.stateList<ScrollableState>(find.descendant(
+          of: find.byType(SingleChildScrollView),
+          matching: find.byType(Scrollable)))) {
+        // ignore: avoid_print
+        print('$name page $page hides ${s.position.maxScrollExtent}');
+      }
       await tester.runAsync(() async {
         final box =
             shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -137,5 +143,7 @@ void main() {
   testWidgets('glass', (t) => sheet(t, 'glass', all, material: false));
   testWidgets('m3 dark', (t) => sheet(t, 'm3_dark', all, material: true, appearance: M3Appearance.dark));
   testWidgets('m3 light', (t) => sheet(t, 'm3_light', all, material: true, appearance: M3Appearance.light));
+  testWidgets('narrow glass', (t) => sheet(t, 'narrow_glass', all, material: false, size: const Size(360, 736)));
+  testWidgets('narrow m3', (t) => sheet(t, 'narrow_m3', all, material: true, size: const Size(360, 736)));
   testWidgets('small', (t) => sheet(t, 'small', all, material: false, size: const Size(320, 568), text: 1.5, still: true));
 }

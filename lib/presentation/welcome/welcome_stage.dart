@@ -448,7 +448,9 @@ class WelcomeStage extends CustomPainter {
                 height: r.height - 20),
             Radius.circular(r.height / 2)),
         Paint()..color = look.accent.withValues(alpha: a * .22));
-    _miniPlayer(canvas, r, a);
+    // Gone before the app is uncovered under it.
+    final player = a * (1 - _smooth(0, .18, motion.land.value));
+    if (player > 0) _miniPlayer(canvas, r, player);
     for (var i = 0; i < icons.length; i++) {
       final text = TextPainter(
         text: TextSpan(

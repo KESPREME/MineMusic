@@ -1,9 +1,12 @@
 // THE ONE PLACE the year in review is wired into the moments card.
 //
 // The year in review itself lives in lib/presentation/replay/year_replay.dart.
-// Until it is wired here, no year card is ever shown.
+
+import 'dart:async';
 
 import 'package:flutter/widgets.dart' show BuildContext;
+
+import '../../presentation/replay/year_replay.dart';
 
 class YearInReviewHook {
   const YearInReviewHook({required this.yearReady, required this.openYear});
@@ -15,9 +18,8 @@ class YearInReviewHook {
   final void Function(BuildContext context, int year) openYear;
 }
 
-Future<int?> _noYear(DateTime now) async => null;
-void _openNothing(BuildContext context, int year) {}
+void _open(BuildContext context, int year) =>
+    unawaited(openYearReplay(context, year));
 
-/// Replace the two no-ops with the year in review's own functions.
 const YearInReviewHook kYearInReview =
-    YearInReviewHook(yearReady: _noYear, openYear: _openNothing);
+    YearInReviewHook(yearReady: yearReadyToReview, openYear: _open);

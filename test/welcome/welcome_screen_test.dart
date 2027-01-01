@@ -132,6 +132,14 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('a tap anywhere on a phone chooses it', (tester) async {
+    await open(tester, page: WelcomePage.look, size: const Size(360, 792));
+    await turn(tester);
+    await tester.tapAt(const Offset(263, 267));
+    await turn(tester);
+    expect(themes.isMaterialYou, isTrue);
+  });
+
   testWidgets('the crossfader can be moved without a finger', (tester) async {
     final semantics = tester.ensureSemantics();
     await open(tester, page: WelcomePage.mix, still: true);

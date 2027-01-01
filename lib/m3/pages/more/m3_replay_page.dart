@@ -3,10 +3,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../../providers/music_provider.dart';
-import '../../../screens/replay_screen.dart' show replayShareText;
 import '../../../services/auth_service.dart';
 import '../../../services/listening_stats.dart';
 import '../../../services/replay/replay_summary.dart';
@@ -14,6 +12,7 @@ import '../../../widgets/replay/replay_card.dart' show ReplayFace;
 import '../../../widgets/themed_album_detail_screen.dart';
 import '../../../widgets/themed_artist_detail_screen.dart';
 import '../../components/m3_buttons.dart';
+import '../../components/m3_chip.dart';
 import '../../components/m3_connected_group.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_shaped_art.dart';
@@ -28,14 +27,21 @@ import '../../../widgets/picture_flight.dart';
 import '../../../widgets/receding_stack.dart';
 import '../m3_page.dart';
 import '../m3_song_rows.dart';
+import 'm3_replay_share_page.dart';
 import 'm3_replay_story_page.dart';
 import 'm3_route.dart';
 
 class M3ReplayPage extends StatefulWidget {
   const M3ReplayPage(
-      {super.key, this.initialPeriod = ReplayPeriod.year, this.now});
+      {super.key,
+      this.initialPeriod = ReplayPeriod.year,
+      this.initialYear,
+      this.now});
 
   final ReplayPeriod initialPeriod;
+
+  /// The year shown for [ReplayPeriod.year]; the running one when null.
+  final int? initialYear;
   final DateTime? now;
 
   @override
@@ -44,6 +50,9 @@ class M3ReplayPage extends StatefulWidget {
 
 class _M3ReplayPageState extends State<M3ReplayPage> {
   late ReplayPeriod _period = widget.initialPeriod;
+  late int? _year = widget.initialYear;
+
+  int get _current => (widget.now ?? DateTime.now()).year;
 
   Future<void> _save(ReplaySummary s) async {
     final music = context.read<MusicProvider>();
@@ -82,7 +91,8 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
     return ListenableBuilder(
       listenable: stats,
       builder: (context, _) {
-        final s = ReplaySummary.of(stats, _period, now: widget.now);
+        final s = ReplaySummary.of(stats, _period,
+            now: widget.now, year: _year ?? _current);
         return M3Page(
           title: 'Replay',
           subtitle: s.label,
@@ -136,11 +146,37 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
       padded(M3ConnectedGroup<ReplayPeriod>(
         segments: [
           for (final p in ReplayPeriod.values)
-            M3Segment(value: p, label: p.label),
+            M3Segment(
+                value: p,
+                label: p == ReplayPeriod.year && (_year ?? _current) != _current
+                    ? '$_year'
+                    : p.label),
         ],
         selected: {_period},
         onChanged: (v) => setState(() => _period = v.first),
       )),
+      if (_period == ReplayPeriod.year &&
+          replayYearChoices(stats, _current).isNotEmpty)
+        padded(Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final y in replayYearChoices(stats, _current))
+                M3Chip(
+                  label: '$y',
+                  selected: y == (_year ?? _current),
+                  onSelected: (_) => setState(() => _year = y),
+                ),
+            ],
+          ),
+        )),
+      if (s.recap?.sinceLine case final since?)
+        padded(Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(since, style: quiet),
+        )),
       box(const SizedBox(height: 16)),
       // Before the cards: they are a screen and more to scroll by.
       if (!s.isEmpty)
@@ -299,8 +335,7 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
               label: 'Share my Replay',
               icon: Icons.ios_share_rounded,
               variant: M3ButtonVariant.tonal,
-              onPressed: () => SharePlus.instance
-                  .share(ShareParams(text: replayShareText(s))),
+              onPressed: () => openM3ReplayShare(context, s),
             ),
           ],
         )),
@@ -310,7 +345,7 @@ class _M3ReplayPageState extends State<M3ReplayPage> {
         child: Text('Built privately from your listening on this device.',
             style: quiet),
       )),
-      if (stats.records.isNotEmpty)
+      if (stats.records.isNotEmpty || stats.years.isNotEmpty)
         box(Align(
           alignment: AlignmentDirectional.centerStart,
           child: Padding(

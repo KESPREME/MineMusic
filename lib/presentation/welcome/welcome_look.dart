@@ -48,9 +48,13 @@ class WelcomeLook {
   }) =>
       materialYou
           ? _material(context, black: black)
-          : _glass(black: black);
+          : _glass(black: black, narrow: _narrow(context));
 
-  static WelcomeLook _glass({required bool black}) {
+  /// Narrow phones: smaller headlines, so that they keep to two lines.
+  static bool _narrow(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 380;
+
+  static WelcomeLook _glass({required bool black, required bool narrow}) {
     const ink = Color(0xFFF7F9FF);
     return WelcomeLook(
       materialYou: false,
@@ -77,7 +81,7 @@ class WelcomeLook {
         rim: Color(0xFFF0F7FF),
       ),
       title: AppFont.style(
-          fontSize: 32,
+          fontSize: narrow ? 28 : 32,
           height: 1.12,
           letterSpacing: -.9,
           fontWeight: FontWeight.w800,
@@ -143,7 +147,8 @@ class WelcomeLook {
       songA: _other(scheme, from),
       songB: from(scheme.primary, scheme.primaryContainer),
       title: type.emphasized.displaySmall!
-          .copyWith(fontSize: 34, height: 1.12, color: scheme.onSurface),
+          .copyWith(
+              fontSize: _narrow(context) ? 29 : 34, height: 1.12, color: scheme.onSurface),
       body: type.baseline.bodyLarge!.copyWith(color: scheme.onSurfaceVariant),
       label: type.emphasized.titleMedium!.copyWith(color: scheme.onSurface),
     );
