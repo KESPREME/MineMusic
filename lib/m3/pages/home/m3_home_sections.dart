@@ -577,8 +577,9 @@ class M3WhatsHot extends StatelessWidget {
         children: [
           M3SectionHeading(
             'What\'s hot',
-            onAction: () => m3OpenOnce(() => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+            onAction: () => m3OpenOnce(
+                context,
+                () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => const ThemedTrendingNowScreen()))),
           ),
           _SongRail(

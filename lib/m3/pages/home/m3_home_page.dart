@@ -313,8 +313,9 @@ class _M3HomePageState extends State<M3HomePage> {
           M3Button(
             label: 'All moods',
             variant: M3ButtonVariant.text,
-            onPressed: () => m3OpenOnce(() => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+            onPressed: () => m3OpenOnce(
+                context,
+                () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => const ThemedAllGenresScreen()))),
           ),
         ],

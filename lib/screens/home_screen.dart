@@ -477,29 +477,47 @@ void _openArtist(BuildContext context, Track artistTrack,
 /// bar sits on top of them. That is not a cosmetic difference - it is why
 /// signing in from the Home prompt looked different from signing in from the
 /// account sheet.
-DateTime _lastHomePushAt = DateTime.fromMillisecondsSinceEpoch(0);
+/// Per-navigator monotonic stopwatch so rapid double-taps on one navigator
+/// are debounced without leaking state across navigators or breaking when
+/// the wall clock jumps backward.
+final Expando<Stopwatch> _homePushWatches =
+    Expando<Stopwatch>('homePushWatch');
+const Duration _homePushDebounce = Duration(milliseconds: 250);
+
+NavigatorState _targetHomeNavigator(BuildContext context, bool aboveShell) {
+  if (aboveShell) {
+    final rootContext = rootNavigatorKey.currentContext;
+    if (rootContext != null) {
+      return Navigator.of(rootContext, rootNavigator: true);
+    }
+    return Navigator.of(context);
+  }
+  return mainNavigatorKey.currentState ?? Navigator.of(context);
+}
+
 void _pushGuarded(
   BuildContext context,
   Widget Function(BuildContext) builder, {
   bool aboveShell = false,
   PictureSourceState? source,
 }) {
-  final now = DateTime.now();
-  final sinceLast = now.difference(_lastHomePushAt);
-  if (sinceLast < const Duration(milliseconds: 250)) {
-    if (kDebugMode) {
-      debugPrint('HOME_NAV debounced (${sinceLast.inMilliseconds}ms since '
-          'last push) — double-tap swallowed');
-    }
-    return;
-  }
-  _lastHomePushAt = now;
   try {
+    final navigator = _targetHomeNavigator(context, aboveShell);
+    final watch = _homePushWatches[navigator];
+    if (watch != null && watch.elapsed < _homePushDebounce) {
+      if (kDebugMode) {
+        debugPrint('HOME_NAV debounced (${watch.elapsedMilliseconds}ms since '
+            'last push) — double-tap swallowed');
+      }
+      return;
+    }
+    (_homePushWatches[navigator] = watch ?? Stopwatch())
+      ..reset()
+      ..start();
     if (aboveShell) {
       pushAboveShell<void>(context, builder(context));
       return;
     }
-    final navigator = mainNavigatorKey.currentState ?? Navigator.of(context);
     // With its tile's picture the page opens by it, once.
     if (source?.flight != null) return;
     final pushed = navigator.push(source?.picture == null
