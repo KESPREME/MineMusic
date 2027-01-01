@@ -236,10 +236,10 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
         hasScrollBody: false,
         child: CollectionEmptyState(
           title: 'Allow access to your music',
-          message: 'Mine Music needs permission to read the songs stored on this phone. Nothing leaves the device.',
+          message: 'Mine Music needs permission to read the songs stored on this phone. Android may also ask for photos, for the cover art. Nothing leaves the device.',
           actionLabel: 'Allow access',
           actionIcon: Icons.lock_open_rounded,
-          onAction: _rescan,
+          onAction: () => context.read<MusicProvider>().requestLocalMusicAccess(),
           secondaryLabel: 'Open settings',
           onSecondary: () => openAppSettings(),
         ),

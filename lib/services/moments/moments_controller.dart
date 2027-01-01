@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../design/tokens/motion.dart';
 import 'moment.dart';
+import 'moment_dates.dart' show kIndia;
 import 'moment_picker.dart';
 import 'year_in_review_hook.dart';
 
@@ -33,8 +34,17 @@ Moment? previewMoment(String name, DateTime now) {
   return null;
 }
 
-String? _phoneCountry() =>
-    WidgetsBinding.instance.platformDispatcher.locale.countryCode;
+/// Many phones in India speak US English, so its time zone, which it shares only
+/// with Sri Lanka, counts as well as its language.
+@visibleForTesting
+String? countryFrom(String? locale, Duration offset) =>
+    offset == const Duration(hours: 5, minutes: 30) && locale != 'LK'
+        ? kIndia
+        : locale;
+
+String? _phoneCountry() => countryFrom(
+    WidgetsBinding.instance.platformDispatcher.locale.countryCode,
+    DateTime.now().timeZoneOffset);
 
 class MomentsController extends ChangeNotifier with WidgetsBindingObserver {
   MomentsController({

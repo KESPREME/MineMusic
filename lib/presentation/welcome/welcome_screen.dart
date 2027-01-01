@@ -17,6 +17,7 @@ import '../../design/motion/ambient_loop.dart';
 import '../../design/tokens/motion.dart';
 import '../../m3/components/m3_buttons.dart';
 import '../../m3/components/m3_connected_group.dart';
+import '../../m3/pages/more/m3_sign_in_page.dart';
 import '../../models/lyrics_entry.dart';
 import '../../providers/accent_controller.dart';
 import '../../providers/theme_provider.dart';
@@ -25,18 +26,18 @@ import '../../services/auth_service.dart';
 import '../../services/lyrics/lyric_clock.dart';
 import '../../widgets/jelly_press.dart';
 import '../../widgets/lyric_line/lyric_line.dart';
+import 'welcome_gate.dart' show WelcomeBack;
 import 'welcome_look.dart';
 import 'welcome_phones.dart';
 import 'welcome_stage.dart';
 
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({
     super.key,
     required this.initialPage,
     required this.onPage,
     required this.onDone,
     required this.onRevealApp,
-    this.back,
   });
 
   final int initialPage;
@@ -44,36 +45,42 @@ class WelcomeScreen extends StatelessWidget {
   final Future<void> Function({required bool skipped}) onDone;
   final VoidCallback onRevealApp;
 
-  /// The system's back button asks this first; true means it was used.
-  final WelcomeBack? back;
-
-  // The app's own navigator may not exist yet; signing in needs one.
   @override
-  Widget build(BuildContext context) => HeroControllerScope.none(
-        child: Navigator(
-          key: back?.navigator,
-          onGenerateRoute: (_) => PageRouteBuilder<void>(
-            opaque: false,
-            pageBuilder: (_, __, ___) => _Welcome(this),
-          ),
-        ),
-      );
+  State<WelcomeScreen> createState() => WelcomeScreenState();
 }
 
-/// Lets whoever holds the welcome pass the back button to it.
-class WelcomeBack {
-  final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
-  bool Function()? _page;
+class WelcomeScreenState extends State<WelcomeScreen> {
+  final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
+  bool Function()? _pageBack;
 
   /// True if the welcome went back a step; false on its first page.
-  bool handle() {
-    final nav = navigator.currentState;
+  bool back() {
+    final nav = _navigator.currentState;
     if (nav != null && nav.canPop()) {
       unawaited(nav.maybePop());
       return true;
     }
-    return _page?.call() ?? false;
+    return _pageBack?.call() ?? false;
   }
+
+  // The app's own navigator may not exist yet; signing in needs one.
+  @override
+  Widget build(BuildContext context) => WelcomeBack(
+        onBack: back,
+        child: NotificationListener<NavigationNotification>(
+          // Back is the welcome's for as long as it is here (WelcomeGate).
+          onNotification: (_) => true,
+          child: HeroControllerScope.none(
+            child: Navigator(
+              key: _navigator,
+              onGenerateRoute: (_) => PageRouteBuilder<void>(
+                opaque: false,
+                pageBuilder: (_, __, ___) => _Welcome(widget, this),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// A clock for the sample lines that says what the demonstration says.
@@ -91,8 +98,9 @@ class _SampleClock extends LyricClock {
 }
 
 class _Welcome extends StatefulWidget {
-  const _Welcome(this.host);
+  const _Welcome(this.host, this.shell);
   final WelcomeScreen host;
+  final WelcomeScreenState shell;
 
   @override
   State<_Welcome> createState() => _WelcomeState();
@@ -138,7 +146,7 @@ class _WelcomeState extends State<_Welcome>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.host.back?._page = _back;
+    widget.shell._pageBack = _back;
     _pages.addListener(() {
       _at.value = _pages.page ?? _at.value;
       _stir();
@@ -194,7 +202,7 @@ class _WelcomeState extends State<_Welcome>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.host.back?._page = null;
+    widget.shell._pageBack = null;
     _asleep?.cancel();
     _breath.dispose();
     for (final c in [_draw, _sweep, _song, _pluck, _spread, _land]) {
@@ -1337,7 +1345,16 @@ class _ReadyRows extends StatelessWidget {
           text: signedIn
               ? 'Your playlists and likes are on their way.'
               : 'Brings your YouTube Music playlists and likes.',
-          onTap: signedIn ? null : () => unawaited(LoginScreen.open(context)),
+          onTap: signedIn
+              ? null
+              // Here, and not above the app's shell, which may not be there.
+              : () => unawaited(Navigator.of(context).push<String>(
+                    MaterialPageRoute(
+                      builder: (_) => look.materialYou
+                          ? const M3SignInPage()
+                          : LoginScreen(),
+                    ),
+                  )),
         ),
         const SizedBox(height: 16),
         MergeSemantics(

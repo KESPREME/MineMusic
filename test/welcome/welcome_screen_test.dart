@@ -15,13 +15,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late ThemeProvider themes;
-  late WelcomeBack back;
   late List<String> log;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     themes = ThemeProvider();
-    back = WelcomeBack();
     log = [];
   });
 
@@ -58,7 +56,6 @@ void main() {
                 disableAnimations: still, textScaler: TextScaler.linear(text)),
             child: WelcomeScreen(
               initialPage: page,
-              back: back,
               onPage: (p) => log.add('page $p'),
               onRevealApp: () => log.add('reveal'),
               onDone: ({required skipped}) async =>
@@ -114,10 +111,10 @@ void main() {
   testWidgets('back goes one page back, and is not ours on the first',
       (tester) async {
     await open(tester, page: 1);
-    expect(back.handle(), isTrue);
+    expect(tester.state<WelcomeScreenState>(find.byType(WelcomeScreen)).back(), isTrue);
     await turn(tester);
     expect(log, ['page 0']);
-    expect(back.handle(), isFalse);
+    expect(tester.state<WelcomeScreenState>(find.byType(WelcomeScreen)).back(), isFalse);
   });
 
   testWidgets('choosing a look applies and keeps it', (tester) async {

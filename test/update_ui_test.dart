@@ -552,6 +552,47 @@ void main() {
       expect(svc.shouldPrompt, isTrue);
     });
 
+    testWidgets('says nothing while held (the welcome), then does',
+        (tester) async {
+      final (svc, _, _, _) = await boot(tester, offered: release());
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(svc.check);
+
+      var hold = true;
+      late StateSetter set;
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: rootNavigatorKey,
+        theme: GlassTheme.build(AccentColors.peach),
+        builder: (context, child) => StatefulBuilder(builder: (context, s) {
+          set = s;
+          return UpdateCoordinator(
+            service: svc,
+            hold: hold,
+            settleDelay: const Duration(milliseconds: 50),
+            retryDelay: const Duration(milliseconds: 50),
+            child: child!,
+          );
+        }),
+        home: const Scaffold(body: Center(child: Text('home'))),
+      ));
+      await letItRun(tester);
+      expect(find.text('Update available'), findsNothing);
+      expect(svc.shouldPrompt, isTrue);
+
+      set(() => hold = false);
+      await tester.pump();
+      await letItRun(tester);
+      expect(find.text('Update available'), findsOneWidget);
+    });
+
+    testWidgets('a first install has nothing to say it changed',
+        (tester) async {
+      final (svc, _, _, _) = await boot(tester);
+      expect(svc.whatsNew, isNull);
+    });
+
     testWidgets('without an updater in the tree it is invisible', (tester) async {
       await tester.pumpWidget(const MaterialApp(
         home: UpdateCoordinator(child: Text('hello')),

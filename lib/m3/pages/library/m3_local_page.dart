@@ -272,9 +272,11 @@ class _M3LocalPageState extends State<M3LocalPage> {
                             icon: Icons.lock_outline_rounded,
                             title: 'Allow access to your music',
                             message:
-                                'MineMusic needs permission to read the songs on this phone. Nothing leaves it.',
+                                'MineMusic needs permission to read the songs on this phone. Android may also ask for photos, for the cover art. Nothing leaves it.',
                             actionLabel: 'Allow access',
-                            onAction: _rescan,
+                            onAction: () => context
+                                .read<MusicProvider>()
+                                .requestLocalMusicAccess(),
                           ),
                         ),
                         const M3Button(
