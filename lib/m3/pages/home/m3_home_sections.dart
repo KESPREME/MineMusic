@@ -79,6 +79,7 @@ void m3PlayInList(BuildContext context, Track track, List<Track> list,
 
 List<Track> m3TopPicks(MusicProvider provider) =>
     homeHeroTracks(
+      signedIn: provider.isLoggedIn,
       recommendations: provider.recommendedTracks,
       quick: provider.quickPicks,
       trending: provider.trendingTracks,

@@ -48,6 +48,7 @@ class M3HomePage extends StatefulWidget {
 ReadSignature _read(MusicProvider p) => ReadSignature([
       p.homeFeed,
       List.of(p.recentlyPlayed),
+      p.isLoggedIn,
       List.of(p.quickPicks),
       List.of(p.recommendedTracks),
       List.of(p.trendingTracks),

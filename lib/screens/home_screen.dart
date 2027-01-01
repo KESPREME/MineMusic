@@ -293,6 +293,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   static List<Track> _topPicksList(MusicProvider provider) =>
     homeHeroTracks(
+      signedIn: provider.isLoggedIn,
       recommendations: provider.recommendedTracks,
       quick: provider.quickPicks,
       trending: provider.trendingTracks,
@@ -1098,6 +1099,7 @@ double _homeBottomInset(BuildContext context) =>
 /// What the hero carousel is made of: [_HomeScreenState._topPicksList] and
 /// [_HomeScreenState._heroCandidate] read nothing else.
 ReadSignature _heroRead(MusicProvider p) => ReadSignature([
+      p.isLoggedIn,
       List.of(p.recommendedTracks),
       List.of(p.quickPicks),
       List.of(p.trendingTracks),
