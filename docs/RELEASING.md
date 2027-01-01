@@ -47,41 +47,47 @@ asks GitHub the same questions the app does. See `tool/release/publish.sh`.
 
 ## Moving to the permanent app ID
 
-1.5.0+110 is a one-time dual build. Run the release workflow without
-`phone_tested` to get signed test artifacts. Test the exact commit on the
-owner's phone before dispatching from master with that box checked. Normal
-pushes of 1.5.0 produce artifacts only. Both flavors use the same release key.
-Android reserves the main source set, so use `--flavor standard` (default)
-or `--flavor bridge`. Check the package and certificate of every build.
+1.5.0+150 is a one-time dual build. Pushes to `feat/1.5.0-app-id` (or running the
+release workflow without `phone_tested`) create or refresh a **draft** GitHub release
+with the signed test files and upload them as workflow artifacts — no tag is created,
+pre-release is off, and `/releases/latest` is unchanged. Test the exact commit on the
+owner's phone before dispatching from `master` with `phone_tested` checked. Both flavors
+use the same release key. Android reserves the main source set, so use `--flavor standard`
+(default) or `--flavor bridge`. Check the package and certificate of every build.
 
-Keep **v1.5.0+110**, its tag and all its assets permanently. Exclude it from
+Keep **v1.5.0+150**, its tag and all its assets permanently. Exclude it from
 all release cleanup. Only unfinished drafts may be discarded. Later releases
-build standard alone, download that tag's update.json and reuse the original
-version, notes and bridge URLs. They refresh its successor with the contents
-of update-app.json. The workflow exercises the actual tagged clients against
-both the original and republished feed using tool/release/check_clients.py.
+build `standard` alone, download `v1.5.0+150`'s `update.json` and the three frozen
+bridge APKs, verify their sizes and SHA-256 checksums, attach them to the later
+release too, and refresh `update.json`'s `successor` with the new `update-app.json`.
+The workflow exercises the actual released `UpdateRepository.fetchLatest` code from
+`v1.1.0+103`, `v1.2.0+105`, `v1.2.1+106`, `v1.3.0+107`, `v1.3.1+108`, and `v1.4.0+110`
+via `tool/release/check_clients.py`.
 
-Old installations use update.json. The main app only uses update-app.json.
-The bridge APKs end in .apk and are only attached to v1.5.0+110. The
-permanent app's APKs have an extra .bin suffix so older GitHub clients
-cannot mistake them for an in-place update. For a manual install remove
-only that suffix after verifying the checksum. The in-app installer handles
-this automatically.
+Old installations use `update.json`. The new app (`io.github.kespreme.minemusic`) only
+uses `update-app.json` and never falls back to raw GitHub release assets.
+The new app APKs (`MineMusic-<version>.apk` for arm64 and
+`MineMusic-<version>-all-phones.apk` for universal) carry no ABI token in their
+filenames, while the three bridge APKs (`MineMusic-old-app-update-1.5.0-arm64-v8a.apk`,
+`-armeabi-v7a.apk`, `-x86_64.apk`) carry their exact ABI tokens. That way new users
+download normal `.apk` files, and even when `update.json` is unavailable, every legacy
+updater matches its exact ABI bridge APK in any asset order and never picks the new-ID APK.
 
 ## What a release contains
 
 | Asset | Used for |
 | --- | --- |
-| `MineMusic-<version>-b<build>.apk.bin` | the universal APK (~100 MB; runs on any CPU) |
-| `MineMusic-<version>-b<build>-arm64-v8a.apk.bin` | the arm64 APK (about a third of the size); the app picks it on phones that run arm64, which is nearly all of them |
-| `...apk.bin.sha256` | checksum (also inside `update.json`) |
-| `update-app.json` | permanent feed with version, notes, images, size and checksum |
-| `update.json` | legacy feed with the bridge and successor |
+| `MineMusic-<version>.apk` | new app arm64 APK (~45 MB); recommended for nearly all phones |
+| `MineMusic-<version>-all-phones.apk` | new app universal APK (~125 MB; runs on any CPU) |
+| `MineMusic-old-app-update-1.5.0-<abi>.apk` | frozen bridge APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for old installations |
+| `...apk.sha256` | checksum for each APK (also inside `update.json` / `update-app.json`) |
+| `update-app.json` | permanent feed with explicit ABIs, version, notes, images, size and checksum |
+| `update.json` | legacy feed with the frozen bridge assets and `successor` |
 | `...-banner.png`, `...-<screenshot>` | shown in the app's update screen and the release page |
 
 ### Versions
-* `version:` in `pubspec.yaml` is the **name** (`1.1.0`). Bump it when you want a new name.
-* The **build number** (Android versionCode) is pinned to 110 during 1.5.0 phone testing.
+* `version:` in `pubspec.yaml` is the **name** (`1.5.0`). Bump it when you want a new name.
+* The **build number** (Android versionCode) is pinned to `150` for `1.5.0` (1.4.0 used `110`).
   For later versions use the greater of the pubspec build and the workflow run number plus 100.
 * Push a tag `v2.0.0` (or `v2.0.0+500`) to pick the name yourself. `-beta.1` names, or *Run
   workflow > prerelease*, publish on the **beta channel** (marked pre-release; only phones with
@@ -145,7 +151,7 @@ sibling `.sha256` asset.
 | App says up to date after a push | Checks are throttled to 6 h; *Software update > Check for updates* forces one. GitHub's unauthenticated API allows 60 requests/hour per IP. |
 | Wrong notes | Add `release/notes/<version>.md`, or reword commits. |
 | Banner missing | CI uses ImageMagick; commit `release/images/banner.png` to control it. |
-| Roll back | Keep v1.5.0+110 and its assets available permanently. Ship a fix with a higher build number. Android refuses downgrades. |
+| Roll back | Keep v1.5.0+150 and its assets available permanently. Ship a fix with a higher build number. Android refuses downgrades. |
 
 ## Local release build
 

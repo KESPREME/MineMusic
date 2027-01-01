@@ -14,8 +14,8 @@ void main() {
     final dir = Directory.systemTemp.createTempSync();
     addTearDown(() => dir.deleteSync(recursive: true));
     final apk = File('${dir.path}/a')..writeAsStringSync('fixture');
-    for (final build in [110, 111]) {
-      final version = build == 110 ? '1.5.0' : '1.5.1';
+    for (final build in [150, 151]) {
+      final version = build == 150 ? '1.5.0' : '1.5.1';
       final out = '${dir.path}/$build';
       final process = await Process.run('dart', [
         'tool/release/prepare.dart',
@@ -40,18 +40,28 @@ void main() {
         'HEAD',
         '--images',
         '${dir.path}/none',
-        if (build == 110) ...[
-          '--bridge-apk',
-          apk.path,
+        if (build == 150) ...[
           '--bridge-arm64',
-          apk.path
+          apk.path,
+          '--bridge-armv7',
+          apk.path,
+          '--bridge-x86_64',
+          apk.path,
         ] else ...[
           '--bridge-manifest',
-          '${dir.path}/110/update.json'
+          '${dir.path}/150/update.json',
+          '--bridge-arm64',
+          '${dir.path}/150/MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
+          '--bridge-armv7',
+          '${dir.path}/150/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
+          '--bridge-x86_64',
+          '${dir.path}/150/MineMusic-old-app-update-1.5.0-x86_64.apk',
         ],
       ]);
       expect(process.exitCode, 0, reason: process.stderr.toString());
       final files = Directory(out).listSync();
+      expect(
+          files.any((f) => f.uri.pathSegments.last.endsWith('.bin')), isFalse);
       final rest = {
         'tag_name': 'v$version+$build',
         'assets': [
@@ -72,9 +82,13 @@ void main() {
         final repo = UpdateRepository(client: mock, packageName: id);
         final result = await repo.fetchLatest(
             channel: UpdateChannel.stable, abis: abis) as Fetched;
-        expect(result.release!.build, id == AppPlatform.bridge ? 110 : build);
-        expect(result.release!.asset!.url,
-            endsWith(id == AppPlatform.bridge ? '.apk' : '.apk.bin'));
+        expect(result.release!.build, id == AppPlatform.bridge ? 150 : build);
+        expect(result.release!.asset!.url, endsWith('.apk'));
+        expect(
+            result.release!.asset!.name,
+            id == AppPlatform.bridge
+                ? 'MineMusic-old-app-update-1.5.0-arm64-v8a.apk'
+                : 'MineMusic-$version.apk');
         if (id == AppPlatform.bridge) {
           expect((await repo.successor(abis)).release.build, build);
         }
@@ -82,7 +96,7 @@ void main() {
       final m = jsonDecode(File('$out/update-app.json').readAsStringSync())
           as Map<String, dynamic>;
       for (final entry
-          in {'package': 'other', 'certificate': 'bad', 'build': 109}.entries) {
+          in {'package': 'other', 'certificate': 'bad', 'build': 149}.entries) {
         expect(() => Successor.parse({...m, entry.key: entry.value}, abis),
             throwsFormatException);
       }

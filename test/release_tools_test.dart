@@ -339,8 +339,108 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final out = (r.stdout as String).trim().split(RegExp(r'\r?\n'));
       expect(out.any((l) => l.startsWith('name=')), isTrue);
-      expect(out, contains('build=110'));
-      expect(out.any((l) => RegExp(r'^tag=v\d+\.\d+\.\d+\+110$').hasMatch(l)), isTrue);
+      expect(out, contains('build=150'));
+      expect(out.any((l) => RegExp(r'^tag=v\d+\.\d+\.\d+\+150$').hasMatch(l)), isTrue);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('notes prepares 1.5.0+150 and later 1.6.0+151 without .bin and with all 3 bridge ABIs', () async {
+      File makeApk(String name, int seed) =>
+          File('${tmp.path}/$name')
+            ..writeAsBytesSync(List<int>.generate(4096 + seed, (i) => (i + seed) % 251));
+
+      final stdUni = makeApk('std-uni.apk', 1);
+      final stdArm = makeApk('std-arm64.apk', 2);
+      final brArm64 = makeApk('br-arm64.apk', 3);
+      final brArmv7 = makeApk('br-armv7.apk', 4);
+      final brX64 = makeApk('br-x64.apk', 5);
+      final out150 = Directory('${tmp.path}/out150');
+
+      final r150 = await Process.run('dart', [
+        'run', 'tool/release/prepare.dart', 'notes',
+        '--repo', 'KESPREME/MineMusic',
+        '--name', '1.5.0', '--build', '150', '--tag', 'v1.5.0+150',
+        '--apk', stdUni.path, '--apk-arm64', stdArm.path,
+        '--bridge-arm64', brArm64.path,
+        '--bridge-armv7', brArmv7.path,
+        '--bridge-x86_64', brX64.path,
+        '--out', out150.path, '--images', '${tmp.path}/no_images',
+      ]);
+      expect(r150.exitCode, 0, reason: '${r150.stderr}');
+
+      final names150 = out150
+          .listSync()
+          .whereType<File>()
+          .map((f) => f.uri.pathSegments.last)
+          .toSet();
+      expect(names150.any((n) => n.contains('.bin')), isFalse);
+      for (final expected in [
+        'MineMusic-1.5.0.apk',
+        'MineMusic-1.5.0.apk.sha256',
+        'MineMusic-1.5.0-all-phones.apk',
+        'MineMusic-1.5.0-all-phones.apk.sha256',
+        'MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
+        'MineMusic-old-app-update-1.5.0-arm64-v8a.apk.sha256',
+        'MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
+        'MineMusic-old-app-update-1.5.0-armeabi-v7a.apk.sha256',
+        'MineMusic-old-app-update-1.5.0-x86_64.apk',
+        'MineMusic-old-app-update-1.5.0-x86_64.apk.sha256',
+        'update.json',
+        'update-app.json',
+        'notes.md',
+      ]) {
+        expect(names150, contains(expected));
+      }
+
+      final u150 = jsonDecode(File('${out150.path}/update.json').readAsStringSync())
+          as Map<String, dynamic>;
+      final app150 = jsonDecode(File('${out150.path}/update-app.json').readAsStringSync())
+          as Map<String, dynamic>;
+      expect(u150['build'], 150);
+      expect(u150['package'], 'com.example.music_streaming_app');
+      expect((u150['assets'] as List).map((a) => (a as Map)['abi']),
+          ['arm64-v8a', 'armeabi-v7a', 'x86_64']);
+      expect(app150['package'], 'io.github.kespreme.minemusic');
+      expect((app150['assets'] as List).map((a) => (a as Map)['name']),
+          ['MineMusic-1.5.0.apk', 'MineMusic-1.5.0-all-phones.apk']);
+      expect((app150['assets'] as List).map((a) => (a as Map)['abi']),
+          ['arm64-v8a', 'universal']);
+
+      // Simulate later 1.6.0+151 release attaching the frozen bridge APKs.
+      final out160 = Directory('${tmp.path}/out160');
+      final r160 = await Process.run('dart', [
+        'run', 'tool/release/prepare.dart', 'notes',
+        '--repo', 'KESPREME/MineMusic',
+        '--name', '1.6.0', '--build', '151', '--tag', 'v1.6.0+151',
+        '--apk', makeApk('std160-uni.apk', 11).path,
+        '--apk-arm64', makeApk('std160-arm.apk', 12).path,
+        '--bridge-manifest', '${out150.path}/update.json',
+        '--bridge-arm64', '${out150.path}/MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
+        '--bridge-armv7', '${out150.path}/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
+        '--bridge-x86_64', '${out150.path}/MineMusic-old-app-update-1.5.0-x86_64.apk',
+        '--out', out160.path, '--images', '${tmp.path}/no_images',
+      ]);
+      expect(r160.exitCode, 0, reason: '${r160.stderr}');
+      final names160 = out160
+          .listSync()
+          .whereType<File>()
+          .map((f) => f.uri.pathSegments.last)
+          .toSet();
+      expect(names160.any((n) => n.contains('.bin')), isFalse);
+      for (final expected in [
+        'MineMusic-1.6.0.apk',
+        'MineMusic-1.6.0-all-phones.apk',
+        'MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
+        'MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
+        'MineMusic-old-app-update-1.5.0-x86_64.apk',
+      ]) {
+        expect(names160, contains(expected));
+        expect(names160, contains('$expected.sha256'));
+      }
+      final u160 = jsonDecode(File('${out160.path}/update.json').readAsStringSync())
+          as Map<String, dynamic>;
+      expect(u160['build'], 150);
+      expect((u160['successor'] as Map)['version'], '1.6.0');
+      expect((u160['successor'] as Map)['build'], 151);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('notes builds the apk name, checksum, manifest, body and images', () async {

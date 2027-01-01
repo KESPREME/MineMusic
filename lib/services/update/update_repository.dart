@@ -629,9 +629,9 @@ class Successor {
     final digest = normalizeSha256(json['certificate']);
     final asset = release?.asset;
     if (json['package'] != AppPlatform.standard || digest == null ||
-        release == null || release.build < 110 || asset == null ||
+        release == null || release.build < 150 || asset == null ||
         !asset.hasSafeName || asset.size <= 0 || asset.sha256.isEmpty ||
-        !Uri.parse(asset.url).path.endsWith('/${asset.name}.bin')) {
+        !Uri.parse(asset.url).path.endsWith('/${asset.name}')) {
       throw const FormatException('Invalid Mine Music release');
     }
     return Successor(release, digest);

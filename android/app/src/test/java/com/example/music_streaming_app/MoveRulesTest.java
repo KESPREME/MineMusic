@@ -27,13 +27,13 @@ public class MoveRulesTest {
     }
 
     @Test public void installerNeedsTheExactReleaseAndCurrentSigner() {
-        assertTrue(successor(OLD, APP, 110, 110, 0, "a", "a", "a"));
-        assertFalse(successor(OLD, OLD, 110, 110, 0, "a", "a", "a"));
-        assertFalse(successor(OLD, APP, 109, 109, 0, "a", "a", "a"));
-        assertFalse(successor(OLD, APP, 110, 110, 111, "a", "a", "a"));
-        assertFalse(successor(OLD, APP, 110, 111, 0, "a", "a", "a"));
-        assertFalse(successor(OLD, APP, 110, 110, 0, "a", null, "a"));
-        assertFalse(successor(OLD, APP, 110, 110, 0, "a", "b", "b"));
-        assertFalse(successor(OLD, APP, 110, 110, 0, "a", "a", "b"));
+        assertTrue(successor(OLD, APP, 150, 150, 0, "a", "a", "a"));
+        assertFalse(successor(OLD, OLD, 150, 150, 0, "a", "a", "a"));
+        assertFalse(successor(OLD, APP, 149, 149, 0, "a", "a", "a"));
+        assertFalse(successor(OLD, APP, 150, 150, 151, "a", "a", "a"));
+        assertFalse(successor(OLD, APP, 150, 151, 0, "a", "a", "a"));
+        assertFalse(successor(OLD, APP, 150, 150, 0, "a", null, "a"));
+        assertFalse(successor(OLD, APP, 150, 150, 0, "a", "b", "b"));
+        assertFalse(successor(OLD, APP, 150, 150, 0, "a", "a", "b"));
     }
 }

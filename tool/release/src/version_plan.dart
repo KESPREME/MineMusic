@@ -79,8 +79,8 @@ VersionPlan planVersion({
   final pinned = m.group(2) == null ? 0 : int.parse(m.group(2)!);
   // Never go below what pubspec says, never repeat an earlier build.
   // Private test runs must never advance the one bridge tag.
-  final build = name == '1.5.0' && pinned == 110
-      ? 110
+  final build = name == '1.5.0' && pinned == 150
+      ? 150
       : (pinned > fallbackBuild ? pinned : fallbackBuild);
   return VersionPlan(
     name: name,

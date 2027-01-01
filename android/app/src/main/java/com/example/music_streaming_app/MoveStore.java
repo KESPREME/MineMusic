@@ -69,7 +69,7 @@ final class MoveStore {
     boolean trusted() {
         try {
             PackageInfo peer = pm.getPackageInfo(peer(), FLAGS);
-            return (!bridge || peer.versionCode >= 110)
+            return (!bridge || peer.versionCode >= 150)
                     && signer(context.getPackageName()).equals(signer(peer));
         } catch (Exception ignored) {
             return false;

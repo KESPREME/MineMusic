@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Publishes a prepared release in one step, then checks what a phone would see.
 #
-#   TAG=v1.2.0+105 NAME=1.2.0 BUILD=105 PRERELEASE=false SHA=<commit> \
+#   TAG=v1.5.0+150 NAME=1.5.0 BUILD=150 PRERELEASE=false SHA=<commit> \
+#     EVENT_NAME=workflow_dispatch REF=refs/heads/master PHONE_TESTED=true \
 #     GH_TOKEN=... GITHUB_REPOSITORY=owner/repo bash tool/release/publish.sh build/release
 #
 # The files go up to a DRAFT, which no phone can see, and the draft is published
@@ -12,24 +13,55 @@ set -euo pipefail
 dir="${1:?usage: publish.sh <folder>}"
 : "${TAG:?}" "${NAME:?}" "${BUILD:?}" "${SHA:?}" "${GITHUB_REPOSITORY:?}"
 PRERELEASE="${PRERELEASE:-false}"
+EVENT_NAME="${EVENT_NAME:-}"
+REF="${REF:-}"
+PHONE_TESTED="${PHONE_TESTED:-false}"
+
+# Safety gate: never publish from feat/1.5.0-app-id, and never publish 1.5.0
+# unless explicitly dispatched from master with phone_tested=true and prerelease!=true.
+if [ "$REF" = "refs/heads/feat/1.5.0-app-id" ]; then
+  echo "::error::refusing to publish from feat/1.5.0-app-id (drafts only)"
+  exit 1
+fi
+if [ "$NAME" = "1.5.0" ]; then
+  if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$REF" != "refs/heads/master" ] || [ "$PHONE_TESTED" != "true" ] || [ "$PRERELEASE" = "true" ]; then
+    echo "::error::1.5.0 can only be published via workflow_dispatch from refs/heads/master with phone_tested=true and prerelease=false"
+    exit 1
+  fi
+fi
 
 files=()
 while IFS= read -r f; do files+=("$f"); done \
   < <(find "$dir" -maxdepth 1 -type f \( -name 'MineMusic-*' -o -name update.json -o -name update-app.json \) | sort)
 [ -f "$dir/update.json" ] || { echo "::error::update.json is missing"; exit 1; }
-if [ "$BUILD" -ge 110 ]; then
+
+if [ "$BUILD" -ge 150 ]; then
   test -f "$dir/update-app.json"
-  ls "$dir"/MineMusic-*.apk.bin >/dev/null
-  # The old REST fallback recognises every .apk. Never upload a stale
-  # ordinary APK next to a later manifest.
   shopt -s nullglob
+  bins=("$dir"/*.bin "$dir"/*.bin.sha256)
   visible=("$dir"/MineMusic-*.apk)
   shopt -u nullglob
-  if [ "$BUILD" = 110 ]; then
-    [ "$TAG" = v1.5.0+110 ] && [ "${#visible[@]}" = 2 ] || exit 1
-    for file in "${visible[@]}"; do [[ "$file" == "$dir"/MineMusic-Bridge-*.apk ]] || exit 1; done
-  elif [ "${#visible[@]}" != 0 ]; then
-    echo "::error::unexpected legacy APK in successor release"
+  if [ "${#bins[@]}" != 0 ]; then
+    echo "::error::unexpected .bin files in release directory"
+    exit 1
+  fi
+  expected_apks=(
+    "$dir/MineMusic-$NAME.apk"
+    "$dir/MineMusic-$NAME-all-phones.apk"
+    "$dir/MineMusic-old-app-update-1.5.0-arm64-v8a.apk"
+    "$dir/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk"
+    "$dir/MineMusic-old-app-update-1.5.0-x86_64.apk"
+  )
+  if [ "${#visible[@]}" != "${#expected_apks[@]}" ]; then
+    echo "::error::expected ${#expected_apks[@]} APKs, found ${#visible[@]}"
+    exit 1
+  fi
+  for apk in "${expected_apks[@]}"; do
+    [ -f "$apk" ] || { echo "::error::missing APK: $apk"; exit 1; }
+    [ -f "$apk.sha256" ] || { echo "::error::missing checksum: $apk.sha256"; exit 1; }
+  done
+  if [ "$BUILD" = 150 ] && [ "$TAG" != "v1.5.0+150" ]; then
+    echo "::error::build 150 must use tag v1.5.0+150 (got $TAG)"
     exit 1
   fi
 else
@@ -85,10 +117,10 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
   curl -fsSL "$base/update.json" > public.json || echo '{}' > public.json
   build="$(jq -r .build public.json || true)"
   bad=0
-  if [ "$BUILD" -ge 110 ]; then
+  if [ "$BUILD" -ge 150 ]; then
     curl -fsSL "$base/update-app.json" > app.json || bad=1
     cmp -s app.json "$dir/update-app.json" || bad=1
-    [ "$build" = 110 ] || bad=1
+    [ "$build" = 150 ] || bad=1
     build="$(jq -r .successor.build public.json || true)"
   fi
   while read -r url size; do

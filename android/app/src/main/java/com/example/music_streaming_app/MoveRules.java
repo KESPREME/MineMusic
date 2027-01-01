@@ -14,7 +14,7 @@ final class MoveRules {
 
     static boolean successor(String self, String name, long code, long expected, long installed,
                              String ours, String signer, String published) {
-        return OLD.equals(self) && APP.equals(name) && code >= 110 && code >= installed
+        return OLD.equals(self) && APP.equals(name) && code >= 150 && code >= installed
                 && code == expected && ours != null && ours.equals(signer) && ours.equals(published);
     }
 
