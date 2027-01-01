@@ -53,7 +53,10 @@ Map<String, Object?> planRestore(RestoreRequest request) {
   final plan = <String, Object?>{};
   if (request.mode == RestoreMode.replace) {
     for (final key in {...present.keys, ...incoming.keys}) {
-      if (request.backup.unreadable.contains(key)) continue;
+      // Totals of the old log may not stay beside a new one.
+      final stale = key == _totalsKey &&
+          incoming.containsKey(ListeningStats.logKey);
+      if (request.backup.unreadable.contains(key) && !stale) continue;
       plan[key] = incoming[key];
     }
     return plan;
@@ -61,6 +64,8 @@ Map<String, Object?> planRestore(RestoreRequest request) {
 
   for (final e in incoming.entries) {
     final spec = backupKeyFor(e.key)!;
+    // Decided with the log, below.
+    if (spec.merge == BackupMerge.yearTotals) continue;
     final here = present[e.key];
     final Object? next;
     if (spec.category == BackupCategory.settings) {
@@ -74,8 +79,11 @@ Map<String, Object?> planRestore(RestoreRequest request) {
     }
     if (next != null && next != here) plan[e.key] = next;
   }
+  _planYearTotals(plan, present, incoming);
   return plan;
 }
+
+final String _totalsKey = replayArchiveBackupKeys.single.name;
 
 Object _merge(BackupMerge rule, Object here, Object theirs) {
   if (rule == BackupMerge.keepHere || here is! String || theirs is! String) {
@@ -106,10 +114,10 @@ Object _merge(BackupMerge rule, Object here, Object theirs) {
     BackupMerge.listeningLog => mine is Map && other is Map
         ? _log(mine, other)
         : null,
-    BackupMerge.yearTotals => mine is Map && other is Map
-        ? _years(mine, other)
-        : null,
-    BackupMerge.keepHere || BackupMerge.legacyMinutes => null,
+    BackupMerge.keepHere ||
+    BackupMerge.legacyMinutes ||
+    BackupMerge.yearTotals =>
+      null,
   };
   if (merged == null) return here;
   final encoded = jsonEncode(merged);
@@ -232,30 +240,104 @@ Map<Object?, Object?>? _log(Map mine, Map theirs) {
   };
 }
 
-/// The per-year totals ({v, since, mark, years}). Two counts of one year may
-/// share listening, so the fuller one stands and they are never added.
-Map<Object?, Object?>? _years(Map mine, Map theirs) {
-  if (mine['v'] != 1 || theirs['v'] != 1) return null;
-  final a = mine['years'];
-  final b = theirs['years'];
-  if (a is! Map || b is! Map) return null;
+// ── Per-year totals ───────────────────────────────────────────────────────
+//
+// services/replay/replay_archive.dart keeps {v, since, mark, years} beside the
+// log. Each play is folded into its year once: the app adds whatever the log
+// holds past `mark`. So two sets of totals are never added together.
+
+/// While the logs still hold every play that was counted, the totals are dropped
+/// and the app counts the joined log afresh: nothing twice and nothing lost.
+/// Once old plays have been trimmed, one side's totals stand with its own mark.
+void _planYearTotals(Map<String, Object?> plan, Map<String, Object> present,
+    Map<String, Object> incoming) {
+  final here = present[_totalsKey];
+  final there = incoming[_totalsKey];
+  if (here == null && there == null) return;
+  final mine = _totals(here);
+  final theirs = _totals(there);
+  // What cannot be read is left as it is.
+  if ((here != null && mine == null) || (there != null && theirs == null)) {
+    return;
+  }
+
+  const log = ListeningStats.logKey;
+  final joined = _firstPlay(plan[log] ?? present[log]);
+  bool reaches(Map? totals, Object? ownLog) {
+    final since = totals?['since'];
+    if (since is! int) return true;
+    final own = _firstPlay(ownLog);
+    return own != null && own <= since && joined != null && joined <= since;
+  }
+
+  if (reaches(mine, present[log]) && reaches(theirs, incoming[log])) {
+    if (here != null && plan.containsKey(log)) plan[_totalsKey] = null;
+    return;
+  }
+  if (mine == null) {
+    plan[_totalsKey] = there;
+  } else if (theirs != null) {
+    final encoded = jsonEncode(_joinTotals(mine, theirs));
+    if (encoded != jsonEncode(mine)) plan[_totalsKey] = encoded;
+  }
+}
+
+Map? _totals(Object? stored) {
+  if (stored is! String) return null;
+  try {
+    final map = jsonDecode(stored);
+    return map is Map && map['v'] == 1 && map['years'] is Map ? map : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The start second of the oldest play of a stored log.
+int? _firstPlay(Object? stored) {
+  if (stored is! String) return null;
+  try {
+    final plays = (jsonDecode(stored) as Map)['plays'] as List;
+    int? first;
+    for (final p in plays) {
+      if (p is List && p.isNotEmpty && p[0] is int) {
+        final start = p[0] as int;
+        if (first == null || start < first) first = start;
+      }
+    }
+    return first;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The side with more listening, with its mark. The other's years are taken only
+/// from before the mark's year, which nothing will be added to.
+Map<Object?, Object?> _joinTotals(Map mine, Map theirs) {
   int ms(Object? year) =>
       year is Map && year['ms'] is int ? year['ms'] as int : 0;
-  final years = Map<Object?, Object?>.of(a);
-  for (final e in b.entries) {
-    if (!years.containsKey(e.key) || ms(e.value) > ms(years[e.key])) {
-      years[e.key] = e.value;
+  int total(Map totals) =>
+      (totals['years'] as Map).values.fold(0, (sum, y) => sum + ms(y));
+  final swap = total(theirs) > total(mine);
+  final base = swap ? theirs : mine;
+  final other = swap ? mine : theirs;
+  final years = Map<Object?, Object?>.of(base['years'] as Map);
+  final mark = base['mark'];
+  if (mark is List && mark.isNotEmpty && mark[0] is int) {
+    final markYear =
+        DateTime.fromMillisecondsSinceEpoch((mark[0] as int) * 1000).year;
+    for (final e in (other['years'] as Map).entries) {
+      final year = int.tryParse('${e.key}');
+      if (year == null || year >= markYear) continue;
+      if (!years.containsKey(e.key) || ms(e.value) > ms(years[e.key])) {
+        years[e.key] = e.value;
+      }
     }
   }
-  int? start(Object? mark) =>
-      mark is List && mark.isNotEmpty && mark[0] is int ? mark[0] as int : null;
   final since = [mine['since'], theirs['since']].whereType<int>();
-  // The later mark: a play is better left out of the totals than counted twice.
-  final later = (start(theirs['mark']) ?? -1) > (start(mine['mark']) ?? -1);
   return {
     'v': 1,
     'since': since.isEmpty ? null : since.reduce((x, y) => x < y ? x : y),
-    'mark': later ? theirs['mark'] : mine['mark'],
+    'mark': mark,
     'years': years,
   };
 }

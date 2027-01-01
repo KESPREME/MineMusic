@@ -88,7 +88,8 @@ const List<BackupKey> listeningBackupKeys = [
 
 /// REGISTRATION POINT for the per-year Replay archive
 /// (services/replay/replay_archive.dart, `ReplayArchive.storageKey`). If its key
-/// or stored shape changes, change it here and in [BackupMerge.yearTotals].
+/// or stored shape changes, change it here and in backup_merge.dart, which
+/// joins it together with the log so that no play is counted twice.
 const List<BackupKey> replayArchiveBackupKeys = [
   BackupKey('replay_archive_v1', _listening, _text,
       merge: BackupMerge.yearTotals, shape: BackupShape.jsonMap),
@@ -153,8 +154,8 @@ const List<BackupKey> settingsBackupKeys = [
   BackupKey('update_auto_check', _settings, _flag),
   BackupKey('update_channel', _settings, _text),
   BackupKey('m3_home_sign_in_dismissed', _settings, _flag),
+  // The Seasonal moments switch. Which cards were put away stays on the phone.
   BackupKey('moments_enabled', _settings, _flag),
-  BackupKey('moments_dismissed', _settings, _list),
 ];
 
 const List<BackupKey> kBackupAllowed = [
@@ -211,6 +212,7 @@ const Map<String, String> kBackupDenied = {
   'update_last_run_version': _updater,
   'update_retry_after_ms': _updater,
   'welcome_v1': 'whether this install has seen the introduction',
+  'moments_dismissed': 'which cards were put away on this phone',
 };
 
 const Map<String, String> kBackupDeniedPrefixes = {
