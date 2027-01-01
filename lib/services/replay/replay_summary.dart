@@ -79,6 +79,7 @@ class ReplaySummary {
     required this.biggestDay,
     required this.biggestDayMs,
     required this.memberSince,
+    this.hourMs = const [],
     this.recap,
   });
 
@@ -105,6 +106,9 @@ class ReplaySummary {
 
   /// The first play ever (not just in this period).
   final DateTime? memberSince;
+
+  /// Listening by hour of day, midnight first: 24 entries, or none.
+  final List<int> hourMs;
 
   /// A year's month arc, days and habit. Null for a month and for all time.
   final YearRecap? recap;
@@ -275,6 +279,7 @@ class ReplaySummary {
       biggestDay: bigDay,
       biggestDayMs: bigMs,
       memberSince: first,
+      hourMs: List.unmodifiable(byHour),
     );
   }
 
@@ -434,6 +439,7 @@ class ReplaySummary {
       biggestDay: bigDay,
       biggestDayMs: bigMs,
       memberSince: since,
+      hourMs: List.unmodifiable(all.hourMs),
       recap:
           one == null ? null : YearRecap.of(one, now: now, since: since),
     );

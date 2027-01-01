@@ -188,6 +188,45 @@ void main() {
         handle.dispose();
       });
 
+      testWidgets('the genres and the hours are said, not only drawn',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        final stats = await _fullYear(tester);
+        const size = Size(360, 640);
+        await _pump(tester, theme, _story(theme, _summary(stats)), stats);
+        for (var i = 1; i <= _yearPages.indexOf('genres'); i++) {
+          await _turn(tester, size);
+        }
+        expect(find.bySemanticsLabel(RegExp(r'Listening by genre\. \w+ \d+ percent')),
+            findsOneWidget);
+        await _turn(tester, size);
+        await _turn(tester, size); // days, then the hour
+        expect(
+            find.bySemanticsLabel(
+                RegExp(r'Listening by hour of the day\. Most around 11 PM')),
+            findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        handle.dispose();
+      });
+
+      testWidgets('fits with no covers and a few days of one artist',
+          (tester) async {
+        final stats = await tester.runAsync(() async {
+          await seedYear(2026,
+              fromMonth: 12, fromDay: 22, artists: 1, art: (_) => '');
+          return yearListener(_now);
+        });
+        const size = Size(360, 640);
+        final s = _summary(stats!);
+        await _pump(tester, theme, _story(theme, s), stats, textScale: 1.5);
+        final pages = ReplayStoryScreen.pagesFor(s);
+        for (var i = 1; i < pages.length; i++) {
+          await _turn(tester, size);
+          expect(tester.takeException(), isNull, reason: pages[i]);
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+
       testWidgets('with animations off the pages are stills', (tester) async {
         final stats = await _fullYear(tester);
         const size = Size(360, 640);

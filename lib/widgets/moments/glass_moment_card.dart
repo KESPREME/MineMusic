@@ -10,6 +10,7 @@ import '../../presentation/home/home_tokens.dart';
 import '../home_sections.dart' show PressableScale;
 import '../jelly_icon_button.dart';
 import 'moment_card_body.dart';
+import 'moment_palette.dart';
 import 'moment_slot.dart';
 
 /// Home's moment card, as a sliver.
@@ -59,20 +60,27 @@ class GlassMomentCard extends StatelessWidget {
               onTap: act,
               child: GlassSurface(
                 borderRadius: Radii.large,
-                padding: const EdgeInsets.all(Spacing.sm),
-                child: MomentCardBody(
-                  kind: data.moment.kind,
-                  artRadius: Radii.medium,
-                  title: Text(
-                    copy.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.Type.body(context).copyWith(
-                        fontSize: 16,
-                        height: 1.25,
-                        fontWeight: FontWeight.w700),
+                // The occasion's colour, faint, over the glass.
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: MomentPalette.tint(data.moment.kind),
+                    borderRadius: BorderRadius.circular(Radii.large),
                   ),
-                  button: _Pill(label: copy.action, busy: data.busy),
+                  child: Padding(
+                    padding: const EdgeInsets.all(Spacing.sm),
+                    child: MomentCardBody(
+                      kind: data.moment.kind,
+                      artRadius: Radii.medium,
+                      title: MomentTitle(
+                        copy.title,
+                        style: type.Type.body(context).copyWith(
+                            fontSize: 16,
+                            height: 1.25,
+                            fontWeight: FontWeight.w700),
+                      ),
+                      button: _Pill(label: copy.action, busy: data.busy),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -102,9 +110,17 @@ class _Pill extends StatelessWidget {
   final String label;
   final bool busy;
 
+  /// Black or white, whichever reads on [ground]: one of the two is 4.5:1 or
+  /// better on any accent.
+  static Color _inkOn(Color ground) =>
+      1.05 / (ground.computeLuminance() + .05) >= 4.5
+          ? Colors.white
+          : Colors.black;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final ink = _inkOn(scheme.primary);
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: scheme.primary,
@@ -124,10 +140,9 @@ class _Pill extends StatelessWidget {
                     ? Padding(
                         padding: const EdgeInsets.all(2),
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: scheme.onPrimary),
+                            strokeWidth: 2, color: ink),
                       )
-                    : Icon(Icons.play_arrow_rounded,
-                        size: 18, color: scheme.onPrimary),
+                    : Icon(Icons.play_arrow_rounded, size: 18, color: ink),
               ),
               const SizedBox(width: Spacing.xs),
               Flexible(
@@ -135,8 +150,7 @@ class _Pill extends StatelessWidget {
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: type.Type.label(context)
-                      .copyWith(color: scheme.onPrimary),
+                  style: type.Type.label(context).copyWith(color: ink),
                 ),
               ),
             ],

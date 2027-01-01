@@ -47,15 +47,31 @@ class _MomentArtState extends State<MomentArt>
   }
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: RepaintBoundary(
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(widget.radius);
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        // A hairline round the picture, so that a pale one keeps its edge on a
+        // pale card.
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: .1)),
+          ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(widget.radius),
+            borderRadius: radius,
             child: CustomPaint(
               size: Size.square(widget.size),
               painter: MomentArtPainter(widget.kind, _reveal),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

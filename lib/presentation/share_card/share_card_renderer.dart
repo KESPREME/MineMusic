@@ -286,6 +286,19 @@ class _Painter {
     p.dispose();
   }
 
+  /// One centred line, stepped down from [style]'s size until it is whole.
+  TextPainter _whole(String text, TextStyle style, double max,
+      {required double floor, required double step}) {
+    var s = style;
+    var p = _text(text, s, max, align: TextAlign.center);
+    while (p.didExceedMaxLines && s.fontSize! > floor) {
+      p.dispose();
+      s = s.copyWith(fontSize: s.fontSize! - step);
+      p = _text(text, s, max, align: TextAlign.center);
+    }
+    return p;
+  }
+
   _Laid lay(ShareBlock block) {
     switch (block) {
       case ShareGap(:final height):
@@ -310,23 +323,35 @@ class _Painter {
             (y) => _cover(art, Rect.fromLTWH((width - side) / 2, y, side, side),
                 side * .05));
       case ShareStats(:final stats):
-        final slot = width / math.max(1, stats.length);
+        // Equal columns, each on a tile so that short and long numbers read
+        // as the same width.
+        const between = 16.0, pad = 18.0;
+        final count = math.max(1, stats.length);
+        final tile = (width - between * (count - 1)) / count;
+        final inside = tile - 16;
         final cells = [
           for (final (value, label) in stats)
             (
-              _text(value, small.value, slot, align: TextAlign.center),
-              _text(label, small.label, slot, align: TextAlign.center),
+              _whole(value, small.value, inside, floor: 40, step: 4),
+              _text(label, small.label, inside, align: TextAlign.center),
             ),
         ];
+        // A long number steps down in size; its column keeps the height.
+        final tall = cells.fold<double>(0, (h, c) => math.max(h, c.$1.height));
         final height = cells.isEmpty
             ? 0.0
-            : cells.first.$1.height + cells.first.$2.height;
+            : tall + cells.first.$2.height + 2 * pad;
         return _Laid(height, (y) {
           for (var i = 0; i < cells.length; i++) {
             final (value, label) = cells[i];
-            final below = y + value.height;
-            _draw(value, Offset(i * slot, y));
-            _draw(label, Offset(i * slot, below));
+            final x = i * (tile + between);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(Rect.fromLTWH(x, y, tile, height),
+                  const Radius.circular(28)),
+              Paint()..color = _faded(.09),
+            );
+            _draw(value, Offset(x + 8, y + pad + (tall - value.height) / 2));
+            _draw(label, Offset(x + 8, y + pad + tall));
           }
         });
       case ShareRanked(:final items):
@@ -355,10 +380,11 @@ class _Painter {
         final shown = items.take(5).toList();
         // As for five, so that two or three do not grow huge; centred.
         final slot = width / 5;
-        final dia = slot - 24;
+        // Smaller than the slot, so that neighbouring names keep apart.
+        final dia = (slot - 24) * .9;
         final names = [
           for (final i in shown)
-            _text(i.title, small.circle, slot - 8,
+            _text(i.title, small.circle, slot - 20,
                 lines: 2, align: TextAlign.center),
         ];
         final tallest =
@@ -367,9 +393,10 @@ class _Painter {
           final start = (width - slot * shown.length) / 2;
           for (var i = 0; i < shown.length; i++) {
             final x = start + i * slot;
-            _cover(shown[i].art, Rect.fromLTWH(x + 12, y, dia, dia), dia / 2,
+            _cover(shown[i].art,
+                Rect.fromLTWH(x + (slot - dia) / 2, y, dia, dia), dia / 2,
                 person: true);
-            _draw(names[i], Offset(x + 4, y + dia + 18));
+            _draw(names[i], Offset(x + 10, y + dia + 18));
           }
         });
     }

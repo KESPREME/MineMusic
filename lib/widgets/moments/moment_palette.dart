@@ -1,10 +1,30 @@
-// The festival colours, in one place. They colour only the card's drawing,
-// which has a ground of its own and so reads the same in light and dark.
+// The festival colours, in one place. They colour the card's drawing, which has
+// a ground of its own and so reads the same in light and dark, and a faint tint
+// of the card it lies on.
 
 import 'dart:ui';
 
+import '../../services/moments/moment.dart';
+
 abstract final class MomentPalette {
   static const Color white = Color(0xFFFFFFFF);
+
+  /// How much of the occasion's colour the card's surface takes.
+  static const double tintAlpha = .08;
+
+  /// The occasion's colour, as faint as the card wears it.
+  static Color tint(MomentKind kind) => switch (kind) {
+        MomentKind.diwali => flameBase,
+        MomentKind.holi => gulalPink,
+        MomentKind.newYear => gold,
+        MomentKind.christmas => flagGreen,
+        MomentKind.valentines => carnation,
+        MomentKind.worldMusicDay => mint,
+        MomentKind.independenceDay => saffron,
+        MomentKind.republicDay => sky,
+        MomentKind.yearInReview => lilac,
+      }
+          .withValues(alpha: tintAlpha);
 
   // Diwali: night, terracotta, flame.
   static const Color diwaliSky = Color(0xFF2B1648);
