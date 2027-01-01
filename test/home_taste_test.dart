@@ -838,7 +838,7 @@ void main() {
             signedIn: false,
             familiar: westernHistory,
             likes: const [],
-            regional: const HomeCharts(),
+            regional: const HomeCharts(manyLanguages: false),
             outside: outsideUs,
             global: globalChart,
             preferredLanguages: const {'en'},
