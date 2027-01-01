@@ -232,6 +232,25 @@ void main() {
   });
 
   group('back', () {
+    testWidgets('is claimed from Android, and again on the way back',
+        (tester) async {
+      final claims = <Object?>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') {
+          claims.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      final c = make();
+      await pump(tester, c, welcome: spy);
+      expect(claims, [true]);
+      c.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(claims, [true, true]);
+    });
+
     testWidgets('goes one page back, then leaves the app', (tester) async {
       await pump(tester, make(page: 1));
       await back(tester);

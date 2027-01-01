@@ -135,6 +135,14 @@ class WelcomeController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// A new activity starts without the claim on back (see WelcomeGate).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && showing) {
+      SystemNavigator.setFrameworkHandlesBack(true);
+    }
+  }
+
   @override
   Future<bool> didPopRoute() async {
     if (!showing) return false;
