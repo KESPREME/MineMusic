@@ -5,6 +5,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'replay_archive.dart';
+import 'replay_summary.dart';
 
 /// A year needs this much before the story says more about it than its totals.
 abstract final class RecapThresholds {
@@ -100,9 +101,9 @@ class ListeningPersonality {
     }
 
     over(share(night), RecapThresholds.night, ListeningHabit.night,
-        '${pct(share(night))} of your listening was between 10 PM and 5 AM.');
+        '${pct(share(night))} of your listening was between 10\u00A0PM and 5\u00A0AM.');
     over(share(morning), RecapThresholds.morning, ListeningHabit.morning,
-        '${pct(share(morning))} of your listening was between 5 and 10 AM.');
+        '${pct(share(morning))} of your listening was between 5 and 10\u00A0AM.');
     over(
         share(weekend),
         RecapThresholds.weekend,
@@ -168,6 +169,15 @@ class YearRecap {
   final ListeningPersonality? personality;
 
   int get listeningDays => days.length;
+
+  /// Said wherever a year that was not recorded whole is shown.
+  String? get sinceLine {
+    final s = partialSince;
+    return s == null
+        ? null
+        : 'Recorded on this phone since ${s.day} '
+            '${ReplaySummary.monthName(s.month)} ${s.year}.';
+  }
 
   int get monthsWithListening =>
       monthMs.where((ms) => ms >= Duration.millisecondsPerMinute).length;

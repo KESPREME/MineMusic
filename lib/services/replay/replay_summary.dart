@@ -440,6 +440,13 @@ class ReplaySummary {
   }
 }
 
+/// The years to choose between where the period is chosen; none when there is
+/// only the one that is running.
+List<int> replayYearChoices(ListeningStats stats, int current) {
+  final years = stats.years;
+  return years.length == 1 && years.first == current ? const [] : years;
+}
+
 // ── Formatting shared by the Replay surfaces ─────────────────────────────
 
 /// "1513" -> "1,513".

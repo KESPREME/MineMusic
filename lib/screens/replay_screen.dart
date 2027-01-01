@@ -15,7 +15,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../theme/app_font.dart';
 import '../providers/music_provider.dart';
@@ -30,6 +29,7 @@ import '../widgets/collection/collection_kit.dart' show CollectionNavBar, showCo
 import '../widgets/liquid_glass_pill.dart';
 import '../widgets/playlist/playlist_edit_sheet.dart';
 import '../widgets/replay/replay_card.dart';
+import 'replay_share_screen.dart';
 import '../widgets/themed_album_detail_screen.dart';
 import '../widgets/themed_artist_detail_screen.dart';
 import 'replay_story_screen.dart';
@@ -50,18 +50,26 @@ String replayShareText(ReplaySummary s) {
 }
 
 class ReplayScreen extends StatefulWidget {
-  const ReplayScreen({super.key, this.initialPeriod = ReplayPeriod.year, this.now});
+  const ReplayScreen(
+      {super.key,
+      this.initialPeriod = ReplayPeriod.year,
+      this.initialYear,
+      this.now});
 
   final ReplayPeriod initialPeriod;
+
+  /// The year shown for [ReplayPeriod.year]; the running one when null.
+  final int? initialYear;
 
   /// Fixed clock for tests.
   final DateTime? now;
 
-  static Future<void> open(BuildContext context) => Navigator.of(context).push(
+  static Future<void> open(BuildContext context, {int? year}) =>
+      Navigator.of(context).push(
         PageRouteBuilder<void>(
           transitionDuration: const Duration(milliseconds: 420),
           reverseTransitionDuration: const Duration(milliseconds: 300),
-          pageBuilder: (_, __, ___) => const ReplayScreen(),
+          pageBuilder: (_, __, ___) => ReplayScreen(initialYear: year),
           transitionsBuilder: (context, animation, _, child) {
             final curved = CurvedAnimation(
                 parent: animation,
@@ -85,6 +93,7 @@ class ReplayScreen extends StatefulWidget {
 
 class _ReplayScreenState extends State<ReplayScreen> {
   late ReplayPeriod _period = widget.initialPeriod;
+  late int? _year = widget.initialYear;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -97,6 +106,15 @@ class _ReplayScreenState extends State<ReplayScreen> {
     if (p == _period) return;
     HapticFeedback.selectionClick();
     setState(() => _period = p);
+  }
+
+  void _setYear(int year) {
+    if (year == _year && _period == ReplayPeriod.year) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _year = year;
+      _period = ReplayPeriod.year;
+    });
   }
 
   /// Turns the period's top songs into a playlist the listener can keep.
@@ -133,6 +151,9 @@ class _ReplayScreenState extends State<ReplayScreen> {
     if (ok == true) await stats.clear();
   }
 
+  String _periodLabel(ReplayPeriod p, int year, int current) =>
+      p == ReplayPeriod.year && year != current ? '$year' : p.label;
+
   @override
   Widget build(BuildContext context) {
     final provider = context.read<MusicProvider>();
@@ -157,7 +178,13 @@ class _ReplayScreenState extends State<ReplayScreen> {
             ListenableBuilder(
               listenable: stats,
               builder: (context, _) {
-                final s = ReplaySummary.of(stats, _period, now: widget.now);
+                final current = (widget.now ?? DateTime.now()).year;
+                final year = _year ?? current;
+                final s = ReplaySummary.of(stats, _period,
+                    now: widget.now, year: year);
+                final years = _period == ReplayPeriod.year
+                    ? replayYearChoices(stats, current)
+                    : const <int>[];
                 return CustomScrollView(
                   controller: _scroll,
                   physics: const BouncingScrollPhysics(),
@@ -188,11 +215,12 @@ class _ReplayScreenState extends State<ReplayScreen> {
                                 segments: [
                                   for (final p in ReplayPeriod.values)
                                     GlassSegment(
-                                      semanticLabel: p.label,
+                                      semanticLabel:
+                                          _periodLabel(p, year, current),
                                       isActive: p == _period,
                                       onTap: () => _setPeriod(p),
                                       icon: Text(
-                                        p.label,
+                                        _periodLabel(p, year, current),
                                         maxLines: 1,
                                         style: AppFont.style(
                                           fontSize: 13.5,
@@ -206,6 +234,18 @@ class _ReplayScreenState extends State<ReplayScreen> {
                                 ],
                               ),
                             ),
+                            if (years.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _YearChips(
+                                  years: years,
+                                  selected: year,
+                                  onChanged: _setYear),
+                            ],
+                            if (s.recap?.sinceLine case final since?) ...[
+                              const SizedBox(height: 12),
+                              Text(since,
+                                  style: ReplayStyle.meta(size: 13, alpha: 0.6)),
+                            ],
                             const SizedBox(height: 18),
                           ],
                         ),
@@ -229,13 +269,12 @@ class _ReplayScreenState extends State<ReplayScreen> {
                           children: [...previous, if (current != null) current],
                         ),
                         child: _ReplayBody(
-                          key: ValueKey(_period),
+                          key: ValueKey((_period, year)),
                           summary: s,
                           holdAt: top + CollectionNavBar.height + 4,
                           onPlayStory: () => ReplayStoryScreen.open(context, s),
                           onSave: () => _saveTopSongs(s),
-                          onShare: () => SharePlus.instance
-                              .share(ShareParams(text: replayShareText(s))),
+                          onShare: () => ReplayShareScreen.open(context, s),
                         ),
                       ),
                     ),
@@ -248,7 +287,8 @@ class _ReplayScreenState extends State<ReplayScreen> {
                           children: [
                             Text('Built privately from your listening on this device.',
                                 style: ReplayStyle.meta(size: 12.5, alpha: 0.42)),
-                            if (stats.records.isNotEmpty)
+                            if (stats.records.isNotEmpty ||
+                                stats.years.isNotEmpty)
                               TextButton(
                                 style: TextButton.styleFrom(
                                     padding: EdgeInsets.zero,
@@ -308,6 +348,55 @@ class _ReplayScreenState extends State<ReplayScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One pill a year with something in it, newest first.
+class _YearChips extends StatelessWidget {
+  const _YearChips(
+      {required this.years, required this.selected, required this.onChanged});
+
+  final List<int> years;
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final y in years)
+          Semantics(
+            button: true,
+            selected: y == selected,
+            label: '$y',
+            excludeSemantics: true,
+            onTap: () => onChanged(y),
+            child: PressableScale(
+              onTap: () => onChanged(y),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 44, minWidth: 72),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: y == selected ? Colors.white : ReplayStyle.tile,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text('$y',
+                      style: AppFont.style(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: y == selected ? Colors.black : Colors.white,
+                      )),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
