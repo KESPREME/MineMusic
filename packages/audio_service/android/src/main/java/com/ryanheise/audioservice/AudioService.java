@@ -825,6 +825,15 @@ public class AudioService extends MediaBrowserServiceCompat {
         //return listener.onGetRoot(clientPackageName, clientUid, rootHints);
     }
 
+    /** Anyone may connect, as before; only trusted callers are shown anything. */
+    private boolean callerTrusted() {
+        try {
+            return BrowserCallers.trusted(this, getCurrentBrowserInfo().getPackageName());
+        } catch (IllegalStateException e) {
+            return false;
+        }
+    }
+
     @Override
     public void onLoadChildren(final String parentMediaId, final Result<List<MediaBrowserCompat.MediaItem>> result) {
         onLoadChildren(parentMediaId, result, null);
@@ -832,7 +841,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     @Override
     public void onLoadChildren(final String parentMediaId, final Result<List<MediaBrowserCompat.MediaItem>> result, Bundle options) {
-        if (listener == null) {
+        if (listener == null || !callerTrusted()) {
             result.sendResult(new ArrayList<>());
             return;
         }
@@ -841,7 +850,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     @Override
     public void onLoadItem(String itemId, Result<MediaBrowserCompat.MediaItem> result) {
-        if (listener == null) {
+        if (listener == null || !callerTrusted()) {
             result.sendResult(null);
             return;
         }
@@ -850,7 +859,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     @Override
     public void onSearch(String query, Bundle extras, Result<List<MediaBrowserCompat.MediaItem>> result) {
-        if (listener == null) {
+        if (listener == null || !callerTrusted()) {
             result.sendResult(new ArrayList<>());
             return;
         }
