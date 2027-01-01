@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../widgets/moments/moment_card_body.dart';
+import '../../../widgets/moments/moment_palette.dart';
 import '../../../widgets/moments/moment_slot.dart';
 import '../../components/m3_buttons.dart';
 import '../../components/m3_press.dart';
@@ -53,7 +54,9 @@ class M3MomentCard extends StatelessWidget {
                 RoundedRectangleBorder(borderRadius: shape),
             builder: (context, pressed, states) => DecoratedBox(
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
+                // The surface with a little of the occasion's colour in it.
+                color: Color.alphaBlend(MomentPalette.tint(data.moment.kind),
+                    scheme.surfaceContainerHigh),
                 borderRadius: shape,
               ),
               child: Padding(
@@ -61,10 +64,8 @@ class M3MomentCard extends StatelessWidget {
                 child: MomentCardBody(
                   kind: data.moment.kind,
                   artRadius: M3Corners.largeIncreased,
-                  title: Text(
+                  title: MomentTitle(
                     copy.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
                     style: type.emphasized.titleMedium!
                         .copyWith(height: 1.25, color: scheme.onSurface),
                   ),

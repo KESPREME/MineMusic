@@ -10,8 +10,10 @@ import 'package:music_streaming_app/services/moments/moment.dart';
 import 'package:music_streaming_app/services/moments/moment_player.dart';
 import 'package:music_streaming_app/services/moments/moments_controller.dart';
 import 'package:music_streaming_app/services/moments/year_in_review_hook.dart';
+import 'package:music_streaming_app/theme/glass_theme.dart';
 import 'package:music_streaming_app/widgets/moments/glass_moment_card.dart';
 import 'package:music_streaming_app/widgets/moments/moment_art.dart';
+import 'package:music_streaming_app/widgets/moments/moment_card_body.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -133,6 +135,54 @@ void main() {
 
   double top(WidgetTester tester, String text) =>
       tester.getTopLeft(find.text(text)).dy;
+
+  testWidgets('the glass button reads on any accent', (tester) async {
+    await controller();
+    for (final accent in const [
+      Color(0xFF6C8CFF),
+      Color(0xFFFF3B5C),
+      Color(0xFF1DB954),
+      Color(0xFF8A8A8A),
+      Color(0xFF101060),
+      Color(0xFFFFF0A0),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(ChangeNotifierProvider<MusicProvider>.value(
+        value: music,
+        child: MaterialApp(
+          theme: GlassTheme.build(accent),
+          home: const Material(
+              child: CustomScrollView(slivers: [GlassMomentSliver()])),
+        ),
+      ));
+      final ink =
+          tester.widget<Text>(find.text('Play festive songs')).style!.color!;
+      final a = accent.computeLuminance() + .05;
+      final b = ink.computeLuminance() + .05;
+      expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5),
+          reason: '$accent');
+    }
+  });
+
+  testWidgets('every title is one line on a 360 dp phone', (tester) async {
+    for (final look in MomentLook.values) {
+      for (final kind in MomentKind.values) {
+        await tester.pumpWidget(const SizedBox());
+        now = DateTime(2027, 12, 10);
+        final c = MomentsController(
+            clock: () => now, country: () => 'IN', preview: kind.name);
+        await c.load();
+        MomentsController.instance = c;
+        await pump(tester, look, reduced: true);
+        await tester.pump();
+        final title = find.descendant(
+            of: find.byType(MomentTitle), matching: find.byType(RichText));
+        // One line of 16 at 1.25.
+        expect(tester.getSize(title).height, lessThan(30),
+            reason: '${look.name} $kind');
+      }
+    }
+  });
 
   for (final look in MomentLook.values) {
     group(look.name, () {
