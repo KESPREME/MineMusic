@@ -8,6 +8,8 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 
+import java.io.DataInputStream;
+import java.io.FileInputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 
@@ -38,8 +40,20 @@ public final class MoveProvider extends ContentProvider {
                     || uri.getFragment() != null || !readable(mode, uri.getEncodedPath())) {
                 throw new FileNotFoundException();
             }
-            return ParcelFileDescriptor.open(new File(store.root, uri.getLastPathSegment()),
-                    ParcelFileDescriptor.MODE_READ_ONLY);
+            String name = uri.getLastPathSegment();
+            File file = new File(store.root, name);
+            if (name.matches("[0-9]{1,8}")) {
+                try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+                    File dir = new File(getContext().getFilesDir(), "offline_music").getCanonicalFile();
+                    File song = new File(dir, in.readUTF());
+                    if (!song.equals(song.getCanonicalFile()) || !dir.equals(song.getParentFile())
+                            || !song.isFile()) throw new FileNotFoundException();
+                    file = song;
+                } catch (java.io.IOException e) {
+                    throw new FileNotFoundException();
+                }
+            }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
         }
     }
 

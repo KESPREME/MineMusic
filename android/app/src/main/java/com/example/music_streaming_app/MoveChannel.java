@@ -7,7 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
 import android.os.Bundle;
-import android.system.Os;
+import java.io.DataOutputStream;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -85,7 +85,10 @@ final class MoveChannel {
                     case "moved":
                         return store.receipt() != null && store.trusted();
                     case "cancel":
-                        if (store.receipt() != null) throw new IOException();
+                        if (store.receipt() != null) {
+                            if (store.trusted()) throw new IOException();
+                            store.launch();
+                        }
                         store.clear();
                         return null;
                     case "begin":
@@ -95,13 +98,18 @@ final class MoveChannel {
                         String session = UUID.randomUUID().toString();
                         if (!new File(store.root, "session-" + session).createNewFile()) throw new IOException();
                         return session;
-                    case "link":
+                    case "register":
                         String name = call.argument("name");
                         File dir = new File(activity.getFilesDir(), "offline_music").getCanonicalFile();
                         File file = new File((String) call.argument("file")).getCanonicalFile();
                         if (!dir.equals(file.getParentFile()) || !file.isFile()
                                 || !name.matches("[0-9]{1,8}")) throw new IOException();
-                        Os.link(file.getPath(), new File(store.root, name).getPath());
+                        // Android can deny hard links even within our own data.
+                        // Store just the approved basename, never a caller path.
+                        try (DataOutputStream out = new DataOutputStream(
+                                new FileOutputStream(new File(store.root, name)))) {
+                            out.writeUTF(file.getName());
+                        }
                         return null;
                     case "seal":
                         store.seal(call.argument("signedIn"));

@@ -26,6 +26,7 @@ import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import 'update_sheets.dart';
 import 'move_sheet.dart';
+import '../../services/move/app_move.dart';
 import '../../services/app_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -108,8 +109,30 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     final s = _service;
     if (s == null || state != AppLifecycleState.resumed) return;
     // Back from the installer or from "install unknown apps" settings.
+    if (s.installed.packageName == AppPlatform.standard) {
+      unawaited(_checkIncoming());
+    }
     unawaited(s.refreshAfterResume());
     unawaited(s.check());
+  }
+
+  // The original may open a new app whose player is already running.
+  Future<void> _checkIncoming() async {
+    if (_showing || widget.hold) return;
+    try {
+      final move = AppMove();
+      if (!await move.trusted || await move.status() != 'ready') return;
+      final ctx = rootNavigatorKey.currentContext;
+      if (!mounted || ctx == null || _showing || _somethingElseIsOpen) return;
+      _showing = true;
+      try {
+        await showMoveSheet(ctx, incoming: true);
+      } finally {
+        _showing = false;
+      }
+    } catch (_) {
+      // The original is absent or no longer has an active offer.
+    }
   }
 
   /// A version not yet told about, and nothing already being done with it: a

@@ -59,7 +59,7 @@ class AuthService extends ChangeNotifier {
     try {
       await GoogleCookieCleaner(CookieManager.instance()).clear();
     } catch (e) {
-      debugPrint('AuthService: WebView cookies not cleared: $e');
+      debugPrint('AuthService: WebView cookies not cleared');
     }
   }
 
@@ -304,7 +304,7 @@ class AuthService extends ChangeNotifier {
     _activeProfileId = profileId ?? account.activeProfile?.profileId;
   }
 
-  /// The caller is still outside normal startup. Do not start any account
+  /// Do not start any account
   /// listeners or change the source until every account has worked online
   /// and the destination can read the encrypted write back.
   Future<void> acceptMove(Map<Object?, Object?> payload,
@@ -346,6 +346,10 @@ class AuthService extends ChangeNotifier {
           final value = payload[key] as String?;
           if (value != null && !await prefs.setString(key, value)) throw const FormatException();
         }
+      }
+      if (_restored) {
+        await _load();
+        notifyListeners();
       }
     } catch (_) {
       throw StateError('Could not verify the sign-in');
@@ -415,7 +419,7 @@ class AuthService extends ChangeNotifier {
         ),
       ];
     } catch (e) {
-      debugPrint('AuthService: legacy jar unreadable: $e');
+      debugPrint('AuthService: legacy jar unreadable');
       return const [];
     }
   }
@@ -428,7 +432,7 @@ class AuthService extends ChangeNotifier {
         await _secure.write(key: _accountKey, value: payload);
         if (await _secure.read(key: _accountKey) == payload) return true;
       } catch (e) {
-        debugPrint('AuthService: secure write failed: $e');
+        debugPrint('AuthService: secure write failed');
       }
     }
     return false;
@@ -445,7 +449,7 @@ class AuthService extends ChangeNotifier {
     try {
       await _secure.delete(key: _accountKey);
     } catch (e) {
-      debugPrint('AuthService: secure delete failed: $e');
+      debugPrint('AuthService: secure delete failed');
       try {
         await _secure.deleteAll();
       } catch (_) {}

@@ -630,7 +630,7 @@ class Successor {
     final asset = release?.asset;
     if (json['package'] != AppPlatform.standard || digest == null ||
         release == null || release.build < 110 || asset == null ||
-        asset.size <= 0 || asset.sha256.isEmpty ||
+        !asset.hasSafeName || asset.size <= 0 || asset.sha256.isEmpty ||
         !Uri.parse(asset.url).path.endsWith('/${asset.name}.bin')) {
       throw const FormatException('Invalid Mine Music release');
     }

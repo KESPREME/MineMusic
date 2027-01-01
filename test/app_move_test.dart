@@ -95,7 +95,7 @@ void main() {
         case 'folder':
           return (Directory(file(getSide(), ''))..createSync(recursive: true))
               .path;
-        case 'link':
+        case 'register':
           await File(args['file']).copy(file(old, name));
           return null;
         case 'seal':
@@ -221,6 +221,35 @@ void main() {
     corrupt = null;
     await move.receive(progress);
     await check();
+  });
+
+  test('an absent session needs no network and leaves local sign-in alone',
+      () async {
+    FlutterSecureStorage.setMockInitialValues({'accounts': blob});
+    await AuthService().acceptMove({}, (headers) async => fail('network'));
+    await AuthService().init();
+    expect(AuthService().activeAccountId, 'one');
+  });
+
+  test('the connection failed without logging the credential or saving it',
+      () async {
+    await expectLater(
+        AuthService().acceptMove({'accounts': blob}, (headers) async {
+          throw StateError(headers['Cookie']!);
+        }),
+        throwsA(isA<StateError>()
+            .having((e) => e.toString(), 'message', isNot(contains(secret)))));
+    expect(await const FlutterSecureStorage().read(key: 'accounts'), isNull);
+    expect(signedIn, true);
+  });
+
+  test('an existing encrypted account survives a move', () async {
+    FlutterSecureStorage.setMockInitialValues(
+        {'accounts': blob.replaceAll('one', 'two')});
+    await move.receive(progress);
+    await AuthService().init();
+    expect(AuthService().accounts.map((a) => a.accountId),
+        unorderedEquals(['one', 'two']));
   });
 
   test('merge preserves existing settings and liked songs', () async {

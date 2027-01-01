@@ -112,13 +112,17 @@ class AppPlatform {
   // A car can start the engine without an Activity or its method channel.
   static Future<void> loadIdentity() async {
     if (!Platform.isAndroid) return;
-    final files = await getApplicationSupportDirectory();
     try {
+      final files = await getApplicationSupportDirectory();
       final lines = await File('${files.path}/identity').readAsLines();
-      applicationId = lines.first;
+      final id = lines.first;
+      if (id != standard && id != bridge) throw const FormatException();
+      applicationId = id;
       launchMove = lines.length > 1 ? lines.last : '';
     } catch (_) {
-      applicationId = files.parent.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      // The Activity can answer if the startup marker could not be written.
+      final info = await _loadInfo();
+      if (info.packageName == bridge) applicationId = bridge;
     }
   }
 

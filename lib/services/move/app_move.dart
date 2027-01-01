@@ -173,8 +173,8 @@ class AppMove {
           }
           final name = '${number++}';
           await channel
-              .invokeMethod<void>('link', {'file': file.path, 'name': name});
-          row[field.key] = await _describe(File('${dir.path}/$name'), name);
+              .invokeMethod<void>('register', {'file': file.path, 'name': name});
+          row[field.key] = await _describe(file, name);
         }
       }
       if (before != prefs.getString(_downloads)) throw const FormatException();
@@ -213,7 +213,7 @@ class AppMove {
 
   Future<String?> status() => channel.invokeMethod<String>('status');
 
-  Future<void> receive(MoveProgress report) async {
+  Future<void> receive(MoveProgress report, {RestoreHooks? hooks}) async {
     final dir = await _folder;
     final pending = File('${dir.path}/pending');
     final state = await status();
@@ -239,6 +239,7 @@ class AppMove {
     final data = await backup.read(await library.readAsBytes());
     final prefs = await SharedPreferences.getInstance();
     final music = await _music;
+    final before = prefs.getString(_downloads);
     final local = _tracks(prefs);
     final existing = {for (final row in local) _id(row): row};
     final jobs = <(Map, File)>[];
@@ -264,14 +265,15 @@ class AppMove {
     }
     report('Restoring your library', null);
     final encoded = jsonEncode(local);
-    if (!await prefs.setString(_downloads, encoded)) {
+    if (prefs.getString(_downloads) != before ||
+        !await prefs.setString(_downloads, encoded)) {
       throw const FormatException();
     }
     await prefs.reload();
     if (prefs.getString(_downloads) != encoded) throw const FormatException();
     final merge = prefs.getKeys().any((k) => backupKeyFor(k) != null);
     await backup.restore(data, merge ? RestoreMode.add : RestoreMode.replace,
-        hooks: _BeforeStartup(), settings: !merge);
+        hooks: hooks ?? _BeforeStartup(), settings: !merge);
     report('Checking your sign-in', null);
     final payload =
         (await channel.invokeMapMethod<Object?, Object?>('accounts', params))!;

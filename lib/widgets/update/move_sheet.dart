@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../presentation/backup/app_restore_hooks.dart';
+import '../../providers/music_provider.dart';
 
 import '../../services/app_platform.dart';
 import '../../services/auth_service.dart';
@@ -8,7 +12,8 @@ import '../../services/move/app_move.dart';
 import '../../services/playback/mine_audio_handler.dart';
 import '../../services/update/update_repository.dart';
 
-Future<void> showMoveSheet(BuildContext context) => showModalBottomSheet<void>(
+Future<void> showMoveSheet(BuildContext context, {bool incoming = false}) =>
+    showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -18,8 +23,10 @@ Future<void> showMoveSheet(BuildContext context) => showModalBottomSheet<void>(
       sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
-      builder: (ctx) =>
-          _MovePanel(mode: 'bridge', finish: () => Navigator.pop(ctx)),
+      builder: (ctx) => _MovePanel(
+          mode: incoming ? 'offer' : 'bridge',
+          warm: incoming,
+          finish: () => Navigator.pop(ctx)),
     );
 
 class MoveEntry extends StatelessWidget {
@@ -56,8 +63,10 @@ Future<void> moveBeforeWelcome(String mode) {
 }
 
 class _MovePanel extends StatefulWidget {
-  const _MovePanel({required this.mode, required this.finish});
+  const _MovePanel(
+      {required this.mode, required this.finish, this.warm = false});
   final String mode;
+  final bool warm;
   final VoidCallback finish;
   @override
   State<_MovePanel> createState() => _MovePanelState();
@@ -107,9 +116,9 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
         setState(() => bytes = songs + 2 * (next?.release.asset?.size ?? 0));
       }
     } catch (_) {
-      if (mounted && !busy) {
+      if (mounted && !busy && bytes == null) {
         setState(() => error =
-            'Couldn’t check the space needed. Your original app still works.');
+            'Connect to the internet to check the download size. Your original app still works.');
       }
     }
   }
@@ -117,12 +126,24 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
   Future<void> _status() async {
     try {
       if (source || mode == 'moved') {
-        if (prepared && await move.trusted) mode = 'waiting';
+        final previouslyInstalled = installed;
         installed = await move.trusted;
+        if (prepared && installed) mode = 'waiting';
+        if (mode == 'bridge' && !previouslyInstalled && installed) {
+          error = null;
+          next = null;
+          await _estimate();
+        }
+        if (!installed && (mode == 'moved' || mode == 'waiting')) {
+          await move.action('cancel');
+          if (mounted) widget.finish();
+          return;
+        }
         if (await move.moved) {
+          prepared = false;
           AuthService().forgetMovedAccounts();
-          await MineAudioHandler.shared?.stop();
           mode = 'moved';
+          await MineAudioHandler.shared?.stop();
         }
       } else if (mode == 'offer' || mode == 'setup') {
         mode = await move.status() == null ? 'setup' : 'offer';
@@ -175,7 +196,15 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
       return;
     }
     if (mode == 'offer') {
-      await move.receive(_report);
+      final music = widget.warm ? context.read<MusicProvider>() : null;
+      final hooks = widget.warm ? AppRestoreHooks(context) : null;
+      if (music != null && music.currentlyDownloadingTracks.isNotEmpty) {
+        error =
+            'Wait for your downloads to finish. Your original app still works.';
+        return;
+      }
+      await move.receive(_report, hooks: hooks);
+      if (music != null) await music.downloads.loadMetadata();
       mode = 'done';
       return;
     }
@@ -208,7 +237,8 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
   }
 
   Future<void> _leave() async {
-    if (prepared || mode == 'waiting') await move.action('cancel');
+    if (mode != 'done' && (prepared || mode == 'waiting'))
+      await move.action('cancel');
     if (mounted) widget.finish();
   }
 
@@ -273,7 +303,7 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
                     Text(title, style: theme.textTheme.headlineSmall),
                     const SizedBox(height: 12),
                     Text(body, style: theme.textTheme.bodyLarge),
-                    if (mode == 'bridge')
+                    if (mode == 'bridge' && (bytes != null || error == null))
                       Padding(
                           padding: const EdgeInsets.only(top: 14),
                           child: Text(bytes == null
