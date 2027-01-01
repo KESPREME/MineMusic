@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'home_models.dart';
+import 'home_taste.dart';
 import 'ytm_home_source.dart' show HomeLoadTrace;
 
 /// Composes the final Home feed from a primary (curated) source plus local
@@ -33,6 +34,8 @@ class HomeComposer {
   HomeFeed? compose({
     required HomeFeed? primary,
     required HomeFeed? fallback,
+    HomeTaste? taste,
+    int day = 0,
   }) {
     final base = primary ?? fallback;
     if (base == null) return null;
@@ -144,6 +147,7 @@ class HomeComposer {
           renderer: section.renderer,
           sourceSubtitle: section.sourceSubtitle,
           provenance: section.provenance,
+          headerBrowseId: section.headerBrowseId,
         ));
       } else if (section.items.length >= 2 && kDebugMode) {
         debugPrint('HomeComposer: REMOVED "${section.title}" — '
@@ -186,12 +190,39 @@ class HomeComposer {
     }
 
     if (sections.isEmpty) return null;
+    if (taste != null) {
+      final filteredReleases = taste.selectNewReleases(
+        day: day,
+        nativeItems: [
+          for (final s in sections)
+            if (isNewReleasesShelf(s)) ...s.items,
+        ],
+      );
+      final filtered = taste.filterSections(
+        shelves: sections,
+        day: day,
+        quick: const [],
+        filteredNewReleases: filteredReleases,
+      );
+      if (filtered.isEmpty) return null;
+      return HomeFeed(
+        sections: filtered,
+        fetchedAt: base.fetchedAt,
+        source: base.source,
+        heroCandidate: base.heroCandidate,
+        continuationToken: base.continuationToken,
+        filtered: true,
+        country: base.country,
+      );
+    }
     return HomeFeed(
       sections: sections,
       fetchedAt: base.fetchedAt,
       source: base.source,
       heroCandidate: base.heroCandidate,
       continuationToken: base.continuationToken,
+      filtered: base.filtered,
+      country: base.country,
     );
   }
 

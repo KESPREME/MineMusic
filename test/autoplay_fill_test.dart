@@ -42,6 +42,12 @@ class _ScriptedInnerTube extends Fake implements InnerTubeService {
   Future<void> warmUp() async {}
 
   @override
+  String? get detectedCountry => null;
+
+  @override
+  Future<String?> connectionCountry() async => null;
+
+  @override
   Future<List<Track>> searchSongs(String query, {int limit = 20}) async => <Track>[];
 }
 

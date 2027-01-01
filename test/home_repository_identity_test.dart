@@ -245,4 +245,40 @@ void main() {
       expect(prefs.getKeys().where((k) => k.startsWith('home_')), isEmpty);
     });
   });
+
+  group('filtered snapshot stays separate from raw candidates (item 3)', () {
+    test('saveFilteredSnapshot keeps raw current feed and section memory intact',
+        () async {
+      HomeRepository.debugIdentity = 'user_a';
+      final source = _ScriptedSource();
+      final repo = _repo(source);
+      final refresh = repo.refresh();
+      source.calls.single.complete(_feed('a'));
+      await refresh;
+      await _settle();
+
+      expect(repo.current!.sections, hasLength(5));
+      expect(repo.memoryForTest, hasLength(5));
+
+      final filteredSubset = HomeFeed(
+        sections: [_shelf('Listen again', 'a'), _shelf('Your playlists', 'a')],
+        fetchedAt: DateTime.now(),
+        source: 'ytm_home',
+        filtered: true,
+      );
+      await repo.saveFilteredSnapshot(filteredSubset);
+
+      // Raw candidates & section memory must NOT be overwritten or cleared.
+      expect(repo.current!.sections, hasLength(5));
+      expect(repo.memoryForTest, hasLength(5));
+
+      // Warm start still reads the settled filtered snapshot from cache.
+      final restarted = _repo();
+      final cached = await restarted.load(online: false);
+      expect(cached, isNotNull);
+      expect(cached!.filtered, isTrue);
+      expect(cached.sections.map((s) => s.title),
+          ['Listen again', 'Your playlists']);
+    });
+  });
 }

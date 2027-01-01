@@ -136,6 +136,7 @@ class HomeConvergence {
               renderer: s.renderer,
               sourceSubtitle: s.sourceSubtitle,
               provenance: s.provenance,
+              headerBrowseId: s.headerBrowseId,
             ));
         if (kDebugMode) {
           debugPrint('HOME_MEMORY section="${s.title}" action=RETAIN '
@@ -163,6 +164,8 @@ class HomeConvergence {
       source: fresh.source,
       heroCandidate: fresh.heroCandidate,
       continuationToken: fresh.continuationToken,
+      filtered: fresh.filtered,
+      country: fresh.country,
     );
   }
 }

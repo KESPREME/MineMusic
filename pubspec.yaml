@@ -3,7 +3,7 @@ description: A new Flutter project.
 
 publish_to: 'none'
 
-version: 1.3.1+108
+version: 1.4.0+109
 
 environment:
   sdk: ">=3.0.0 <4.0.0" # Updated to support super-parameters
@@ -56,6 +56,9 @@ dependencies:
 dependency_overrides:
   just_audio:
     path: packages/just_audio
+  # Only trusted apps may browse the library (packages/audio_service/PATCHES.md).
+  audio_service:
+    path: packages/audio_service
 
 flutter:
   uses-material-design: true

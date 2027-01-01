@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:audio_service/audio_service.dart' as svc;
 import 'services/playback/mine_audio_handler.dart';
+import 'services/playback/car_browser.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -91,10 +92,27 @@ Future<void> _startupStep(
   }
 }
 
+// audio_service can start the shared engine before there is an Activity.
+// Wait only for the phone UI and plugins which require that Activity.
+Future<void> _phoneReady() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  final state = WidgetsBinding.instance.lifecycleState;
+  if (state != null && state != AppLifecycleState.detached) return;
+  final ready = Completer<void>();
+  final listener = AppLifecycleListener(onStateChange: (state) {
+    if (state != AppLifecycleState.detached && !ready.isCompleted) {
+      ready.complete();
+    }
+  });
+  await ready.future;
+  listener.dispose();
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Opt-in only (--dart-define=PERF_TRACE=true). No-op in every normal build.
   PerfTrace.install();
+  final phone = _phoneReady();
 
   // Who sees the welcome is read off preferences as they were at launch, so this
   // is asked first and answered before anything below may write to them.
@@ -113,12 +131,12 @@ void main() async {
   // initialize() is also what installs the package's accessibility bridge
   // (Reduce Motion / High Contrast). Without it, glass animates even when the
   // user has asked the OS for less motion.
-  final shaders = _startupStep(
+  final shaders = phone.then((_) => _startupStep(
     'mine_music/glass',
     // Non-fatal. Worst case the first glass surface compiles on first paint.
     'while pre-warming glass shaders',
     () => lgw.LiquidGlassWidgets.initialize(),
-  );
+  ));
 
   // Framework errors reach logcat through this hook. Without it a widget
   // assertion only ever appears in the on-screen banner, with no stack, which
@@ -134,7 +152,8 @@ void main() async {
   }
   
   // 120 Hz: requested natively in MainActivity.requestHighRefreshRate().
-  unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]));
+  unawaited(phone.then((_) => SystemChrome.setPreferredOrientations(
+      [DeviceOrientation.portraitUp])));
   
   final atLaunch = await preferencesAtLaunch;
   // A restore from a backup that was cut short is finished before anything
@@ -154,8 +173,9 @@ void main() async {
       // The media session. One handler over however many decks the engine runs
       // (a crossfade needs two; just_audio_background supports one).
       MineAudioHandler.shared = await svc.AudioService.init(
-        builder: () => MineAudioHandler(),
+        builder: () => MineAudioHandler(waitForPlayer: true),
         config: const svc.AudioServiceConfig(
+          androidBrowsableRootExtras: carRootExtras,
           androidNotificationChannelId:
               'com.example.music_streaming_app.channel.audio',
           androidNotificationChannelName: 'Music Playback',
@@ -167,7 +187,7 @@ void main() async {
 
   // Not waited for: the first frame does not show the equalizer, and it applies
   // itself to whatever is playing when its probe of the phone's effects is back.
-  unawaited(EqualizerService().initialize().catchError((Object e) {
+  unawaited(phone.then((_) => EqualizerService().initialize()).catchError((Object e) {
     debugPrint('EqualizerService init failed (non-fatal): $e');
   }));
 
@@ -175,13 +195,13 @@ void main() async {
   unawaited(repairImageCache());
 
   // Edge to edge, both system bars see-through (design/tokens/system_ui.dart).
-  setUpSystemBars();
+  unawaited(phone.then((_) => setUpSystemBars()));
   
   // Restore the saved session BEFORE the first MusicProvider is constructed.
   //
   // `MusicProvider`'s `AuthSessionReset` reads `AuthService().isLoggedIn` in its
-  // constructor to decide whether a later change is a real identity flip. That
-  // happens during `runApp`. If the cookies were still sitting unread in
+  // constructor to decide whether a later change is a real identity flip.
+  // If the cookies were still sitting unread in
   // preferences at that point, it would latch "anonymous", and the restore
   // would then register as a login: reset the InnerTube session, clear the
   // stream cache, and refetch the feed on every cold start.
@@ -207,27 +227,33 @@ void main() async {
   // later, by the provider, off the critical path.
   SessionStore.instance.enable();
   ExploreMemory.instance.enable();
-  final welcomeDecided = WelcomeController.forLaunch(
+  final welcomeDecided = phone.then((_) => WelcomeController.forLaunch(
     welcomeStore,
     atLaunch,
     openedByLink: () => DeepLinkService().openedByLink(),
-  );
+  ));
+  final appearance = phone.then((_) => themeProvider.initialize());
   await Future.wait<void>([
-    shaders,
     mediaSession,
     signIn,
-    themeProvider.initialize(),
     SessionStore.instance.preload(),
     LyricsHiding.instance.load(),
     MiniPlayerVisibility.instance.load(),
-    // Home's seasonal card is decided before Home is first drawn.
+  ]);
+
+  // A browser may be the only client. Start playback services independently
+  // of the first phone frame, then share the same provider with the widget tree.
+  final accent = AccentController();
+  final music = MusicProvider(accentController: accent, phoneReady: phone);
+  await phone;
+  await Future.wait<void>([
+    shaders,
+    appearance,
     MomentsController.instance.load(askYear: false),
     welcomeDecided,
   ]);
   MomentsController.instance.start();
-  // Made before runApp, which is what lets it take back first.
   final welcome = await welcomeDecided;
-
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context
     // from inside it, so the glass shader reads the app's Theme rather than the
@@ -237,12 +263,8 @@ void main() async {
       brightnessResolver: Theme.maybeBrightnessOf,
       child: MultiProvider(
         providers: [
-          ChangeNotifierProvider(create: (context) => AccentController()),
-          ChangeNotifierProvider(
-            create: (context) => MusicProvider(
-              accentController: context.read<AccentController>(),
-            ),
-          ),
+          ChangeNotifierProvider(create: (_) => accent, lazy: false),
+          ChangeNotifierProvider(create: (_) => music, lazy: false),
           // The player over the lock screen (off by default): tells the native
           // side its settings and the current lyrics.
           Provider<LockScreenService>(
