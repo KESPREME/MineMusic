@@ -8,6 +8,9 @@ dir="${1:?usage: draft.sh <folder>}"
 : "${NAME:?}" "${BUILD:?}" "${SHA:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 REF="${REF:-}"
 DRAFT_TITLE="Mine Music $NAME (draft test build)"
+# GitHub's POST /releases endpoint requires a non-empty tag_name field even for
+# drafts, but does NOT create a git tag ref while draft=true.
+DRAFT_TAG="draft-$NAME-test"
 
 files=()
 while IFS= read -r f; do files+=("$f"); done \
@@ -28,7 +31,7 @@ latest_before="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_nam
 # Delete any previous DRAFT with the same test-build title. Never touch
 # published releases or tags.
 old_ids="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-  --jq --arg t "$DRAFT_TITLE" '.[] | select(.draft == true and .name == $t) | .id')"
+  | jq -r --arg t "$DRAFT_TITLE" '.[] | select(.draft == true and .name == $t) | .id')"
 for id in $old_ids; do
   echo "Removing previous draft release id=$id"
   gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
@@ -46,12 +49,13 @@ body_file="$RUNNER_TEMP/draft-body.md"
   cat "$dir/notes.md"
 } > "$body_file"
 
-# Create a tagless draft release (tag_name: "", draft: true, prerelease: false).
+# Create a draft-only release (draft: true, prerelease: false; no git tag ref).
 created="$(jq -n \
+  --arg tag "$DRAFT_TAG" \
   --arg name "$DRAFT_TITLE" \
   --arg sha "$SHA" \
   --rawfile body "$body_file" \
-  '{tag_name: "", target_commitish: $sha, name: $name, body: $body, draft: true, prerelease: false}' \
+  '{tag_name: $tag, target_commitish: $sha, name: $name, body: $body, draft: true, prerelease: false}' \
   | gh api -X POST "repos/$GITHUB_REPOSITORY/releases" --input -)"
 
 draft_id="$(echo "$created" | jq -r .id)"
@@ -91,10 +95,12 @@ if ! diff expected.txt uploaded.txt; then
   exit 1
 fi
 
-if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$NAME+$BUILD" >/dev/null 2>&1; then
-  echo "::error::unexpected git tag v$NAME+$BUILD exists after draft creation"
-  exit 1
-fi
+for forbidden_tag in "v$NAME+$BUILD" "$DRAFT_TAG"; do
+  if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$forbidden_tag" >/dev/null 2>&1; then
+    echo "::error::unexpected git tag $forbidden_tag exists after draft creation"
+    exit 1
+  fi
+done
 
 latest_after="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || echo none)"
 if [ "$latest_before" != "$latest_after" ]; then
