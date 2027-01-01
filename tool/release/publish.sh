@@ -48,9 +48,9 @@ if [ "$BUILD" -ge 150 ]; then
   expected_apks=(
     "$dir/MineMusic-$NAME.apk"
     "$dir/MineMusic-$NAME-all-phones.apk"
-    "$dir/MineMusic-old-app-update-1.5.0-arm64-v8a.apk"
-    "$dir/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk"
-    "$dir/MineMusic-old-app-update-1.5.0-x86_64.apk"
+    "$dir/MineMusic-old-app-update-$NAME-arm64-v8a.apk"
+    "$dir/MineMusic-old-app-update-$NAME-armeabi-v7a.apk"
+    "$dir/MineMusic-old-app-update-$NAME-x86_64.apk"
   )
   if [ "${#visible[@]}" != "${#expected_apks[@]}" ]; then
     echo "::error::expected ${#expected_apks[@]} APKs, found ${#visible[@]}"
@@ -120,7 +120,7 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
   if [ "$BUILD" -ge 150 ]; then
     curl -fsSL "$base/update-app.json" > app.json || bad=1
     cmp -s app.json "$dir/update-app.json" || bad=1
-    [ "$build" = 150 ] || bad=1
+    [ "$build" = "$BUILD" ] || bad=1
     build="$(jq -r .successor.build public.json || true)"
   fi
   while read -r url size; do

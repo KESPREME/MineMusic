@@ -1,16 +1,21 @@
 """Exercise the real released UpdateRepository.fetchLatest implementations
 from v1.1.0+103, v1.2.0+105, v1.2.1+106, v1.3.0+107, v1.3.1+108, and v1.4.0+110
-with mock HTTP against the prepared release directory AND a simulated 1.6.0
-later release.
+with mock HTTP against the prepared release directory AND a simulated 1.6.0+151
+later release (built with its own 1.6.0 bridge APKs and versionCode 151).
 
 Matrix per legacy client:
   - ABIs: arm64, armv7-only, x86_64
   - update.json: present, missing, 404, broken
   - channels: stable, beta
   - asset orders: new-app first, bridge first, interleaved
-  - releases: current (1.5.0) and later (1.6.0 with frozen bridge APKs attached)
+  - releases: current (1.5.0+150) and later (1.6.0+151 with 1.6.0 bridge APKs)
 
-Also verifies the new app's strict update-app.json feed.
+Also verifies:
+  - On 1.4.0 after Later or Skip on 1.5.0+150, 1.6.0+151 is offered once and
+    selects the 1.6.0 bridge APK (never the new-ID APK).
+  - On 1.5.0+150 bridge after Not now, 1.6.0+151 triggers shouldPrompt once and
+    successor() points to the 1.6.0 new-ID APK.
+  - New app strict update-app.json feed rejects missing/404/broken manifests.
 """
 import io
 import json
@@ -26,6 +31,8 @@ manifest = json.loads((directory / 'update.json').read_text(encoding='utf-8'))
 app_manifest = json.loads(
     (directory / 'update-app.json').read_text(encoding='utf-8'))
 assert manifest['successor'] == app_manifest
+assert manifest['build'] == app_manifest['build']
+assert manifest['version'] == app_manifest['version']
 
 clients = [
     'v1.1.0+103',
@@ -81,18 +88,17 @@ with tempfile.TemporaryDirectory(dir='build') as scratch:
                 final asset = info!.asset;
                 expect(asset, isNotNull,
                     reason: '{tag} ${{rel.label}} $channel $manifestState $order ${{phone.label}}');
-                expect(asset!.name, 'MineMusic-old-app-update-1.5.0-${{phone.expectedAbi}}.apk',
+                final expectedBridge = 'MineMusic-old-app-update-${{rel.version}}-${{phone.expectedAbi}}.apk';
+                expect(asset!.name, expectedBridge,
                     reason: '{tag} ${{rel.label}} $channel $manifestState $order ${{phone.label}} got ${{asset.name}}');
-                expect(asset.name, isNot(equals('MineMusic-1.5.0.apk')));
-                expect(asset.name, isNot(equals('MineMusic-1.5.0-all-phones.apk')));
-                expect(asset.name, isNot(equals('MineMusic-1.6.0.apk')));
-                expect(asset.name, isNot(equals('MineMusic-1.6.0-all-phones.apk')));
-                expect(asset.sha256, bridgeShaByAbi[phone.expectedAbi],
+                expect(asset.name, isNot(equals('MineMusic-${{rel.version}}.apk')));
+                expect(asset.name, isNot(equals('MineMusic-${{rel.version}}-all-phones.apk')));
+                expect(asset.sha256, rel.bridgeShaByAbi[phone.expectedAbi],
                     reason: '{tag} checksum mismatch for ${{phone.expectedAbi}} ($manifestState)');
                 if (manifestState == 'present') {{
-                  expect(info.version, '1.5.0');
-                  expect(info.build, 150);
-                  expect(asset.url, contains('/v1.5.0%2B150/MineMusic-old-app-update-1.5.0-${{phone.expectedAbi}}.apk'));
+                  expect(info.version, rel.version);
+                  expect(info.build, rel.build);
+                  expect(asset.url, contains('/${{Uri.encodeComponent(rel.tag)}}/$expectedBridge'));
                 }}
                 cases++;
               }}
@@ -116,6 +122,8 @@ import 'package:http/testing.dart';
 import 'package:music_streaming_app/services/app_platform.dart';
 import 'package:music_streaming_app/services/update/update_models.dart' as cur_m;
 import 'package:music_streaming_app/services/update/update_repository.dart' as cur;
+import 'package:music_streaming_app/services/update/update_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 {chr(10).join(imports)}
 
 class _Phone {{
@@ -136,6 +144,7 @@ class _Scenario {{
     required this.updateAppJson,
     required this.restAssets,
     required this.shaByFile,
+    required this.bridgeShaByAbi,
   }});
   final String label;
   final String tag;
@@ -145,6 +154,7 @@ class _Scenario {{
   final String updateAppJson;
   final List<Map<String, dynamic>> restAssets;
   final Map<String, String> shaByFile;
+  final Map<String, String> bridgeShaByAbi;
 }}
 
 const _phones = [
@@ -154,16 +164,17 @@ const _phones = [
 ];
 
 void main() {{
+  TestWidgetsFlutterBinding.ensureInitialized();
   final dir = Directory(r'{directory.as_posix()}');
   final updateRaw = File('${{dir.path}}/update.json').readAsStringSync();
   final updateAppRaw = File('${{dir.path}}/update-app.json').readAsStringSync();
   final updateMap = jsonDecode(updateRaw) as Map<String, dynamic>;
   final updateAppMap = jsonDecode(updateAppRaw) as Map<String, dynamic>;
 
-  final bridgeShaByAbi = <String, String>{{}};
+  final curBridgeShaByAbi = <String, String>{{}};
   for (final raw in (updateMap['assets'] as List)) {{
     final a = raw as Map<String, dynamic>;
-    bridgeShaByAbi[a['abi'] as String] = a['sha256'] as String;
+    curBridgeShaByAbi[a['abi'] as String] = a['sha256'] as String;
   }}
 
   Map<String, dynamic> restEntry(String name, String tag, int size) => {{
@@ -186,12 +197,16 @@ void main() {{
     }}
   }}
 
-  // Build a realistic later 1.6.0+151 release that attaches the frozen bridge
-  // APKs and .sha256 siblings alongside MineMusic-1.6.0.apk and
-  // MineMusic-1.6.0-all-phones.apk.
+  // Build a realistic later 1.6.0+151 release with its own freshly built
+  // 1.6.0 bridge APKs at versionCode 151 (manifest build == APK versionCode).
   const nextTag = 'v1.6.0+151';
   const nextArmSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const nextUniSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const nextBrShas = <String, String>{{
+    'arm64-v8a': '1111111111111111111111111111111111111111111111111111111111111111',
+    'armeabi-v7a': '2222222222222222222222222222222222222222222222222222222222222222',
+    'x86_64': '3333333333333333333333333333333333333333333333333333333333333333',
+  }};
   final nextAppMap = Map<String, dynamic>.from(updateAppMap)
     ..['version'] = '1.6.0'
     ..['build'] = 151
@@ -214,21 +229,37 @@ void main() {{
       }},
     ];
   final nextUpdateMap = Map<String, dynamic>.from(updateMap)
+    ..['version'] = '1.6.0'
+    ..['build'] = 151
+    ..['tag'] = nextTag
+    ..['title'] = 'Mine Music 1.6.0'
+    ..['assets'] = [
+      for (final e in nextBrShas.entries)
+        {{
+          'name': 'MineMusic-old-app-update-1.6.0-${{e.key}}.apk',
+          'abi': e.key,
+          'url': 'https://github.com/KESPREME/MineMusic/releases/download/v1.6.0%2B151/MineMusic-old-app-update-1.6.0-${{e.key}}.apk',
+          'size': 46000000,
+          'sha256': e.value,
+        }},
+    ]
     ..['successor'] = nextAppMap;
   final nextShas = <String, String>{{
     'MineMusic-1.6.0.apk.sha256': '$nextArmSha  MineMusic-1.6.0.apk\\n',
     'MineMusic-1.6.0-all-phones.apk.sha256': '$nextUniSha  MineMusic-1.6.0-all-phones.apk\\n',
-    for (final e in currentShas.entries)
-      if (e.key.startsWith('MineMusic-old-app-update-1.5.0-')) e.key: e.value,
+    for (final e in nextBrShas.entries)
+      'MineMusic-old-app-update-1.6.0-${{e.key}}.apk.sha256':
+          '${{e.value}}  MineMusic-old-app-update-1.6.0-${{e.key}}.apk\\n',
   }};
   final nextRest = <Map<String, dynamic>>[
     restEntry('MineMusic-1.6.0.apk', nextTag, 45000000),
     restEntry('MineMusic-1.6.0.apk.sha256', nextTag, 90),
     restEntry('MineMusic-1.6.0-all-phones.apk', nextTag, 120000000),
     restEntry('MineMusic-1.6.0-all-phones.apk.sha256', nextTag, 100),
-    for (final a in currentRest)
-      if ((a['name'] as String).startsWith('MineMusic-old-app-update-1.5.0-'))
-        restEntry(a['name'] as String, nextTag, a['size'] as int),
+    for (final e in nextBrShas.entries) ...[
+      restEntry('MineMusic-old-app-update-1.6.0-${{e.key}}.apk', nextTag, 46000000),
+      restEntry('MineMusic-old-app-update-1.6.0-${{e.key}}.apk.sha256', nextTag, 110),
+    ],
     restEntry('update.json', nextTag, 2000),
     restEntry('update-app.json', nextTag, 2000),
   ];
@@ -243,6 +274,7 @@ void main() {{
       updateAppJson: updateAppRaw,
       restAssets: currentRest,
       shaByFile: currentShas,
+      bridgeShaByAbi: curBridgeShaByAbi,
     ),
     _Scenario(
       label: 'later-1.6.0',
@@ -253,6 +285,7 @@ void main() {{
       updateAppJson: jsonEncode(nextAppMap),
       restAssets: nextRest,
       shaByFile: nextShas,
+      bridgeShaByAbi: nextBrShas,
     ),
   ];
 
@@ -357,8 +390,8 @@ void main() {{
   final phones = _phones;
 {chr(10).join(client_runners)}
 
-  group('new app strict feed (io.github.kespreme.minemusic)', () {{
-    test('picks MineMusic-<ver>.apk for arm64 and MineMusic-<ver>-all-phones.apk for others, rejects broken/404 feed', () async {{
+  group('new app strict feed and 1.6.0 offer after Later/Skip/Not now', () {{
+    test('picks MineMusic-<ver>.apk for arm64 and MineMusic-<ver>-all-phones.apk for others, rejects missing/404/broken feed', () async {{
       for (final rel in scenarios) {{
         for (final phone in phones) {{
           final client = mockClientFor(
@@ -386,7 +419,6 @@ void main() {{
           expect(info.asset!.abi, phone.expectedNewAppAbi);
         }}
 
-        // Missing/broken update-app.json must NEVER fall back to REST assets.
         for (final bad in ['missing', '404', 'broken']) {{
           final client = mockClientFor(
             scenario: rel,
@@ -410,28 +442,76 @@ void main() {{
       }}
     }});
 
-    test('bridge successor() picks the exact new-ID APK from update.json', () async {{
-      for (final rel in scenarios) {{
-        for (final phone in phones) {{
-          final client = mockClientFor(
-            scenario: rel,
-            manifestState: 'present',
-            order: 'new_first',
-          );
-          final repo = cur.UpdateRepository(
+    test('after Later or Skip on 1.5.0, 1.4.0 and 1.5.0 bridge offer 1.6.0 once and lead to new ID', () async {{
+      final rel160 = scenarios[1];
+      // 1) 1.4.0 after Later (prompted) or Skip (skipped) on 1.5.0+150:
+      for (final prefKey in [UpdatePrefs.promptedVersion, UpdatePrefs.skippedVersion]) {{
+        SharedPreferences.setMockInitialValues({{prefKey: '1.5.0+150'}});
+        final client = mockClientFor(
+          scenario: rel160,
+          manifestState: 'present',
+          order: 'new_first',
+        );
+        final service = UpdateService(
+          repository: cur.UpdateRepository(
             client: client,
             repo: 'KESPREME/MineMusic',
             packageName: AppPlatform.bridge,
-          );
-          final next = await repo.successor(phone.abis);
-          expect(next.release.version, rel.version);
-          expect(next.release.build, rel.build);
-          final expectedName = phone.expectedNewAppAbi == 'arm64-v8a'
-              ? 'MineMusic-${{rel.version}}.apk'
-              : 'MineMusic-${{rel.version}}-all-phones.apk';
-          expect(next.release.asset!.name, expectedName);
-        }}
+          ),
+          appInfo: () async => const AppInfo(
+            packageName: AppPlatform.bridge,
+            versionName: '1.4.0',
+            versionCode: 110,
+            abis: ['arm64-v8a', 'armeabi-v7a'],
+            sdkInt: 34,
+          ),
+        );
+        await service.check(force: true);
+        expect(service.shouldPrompt, isTrue, reason: '1.6.0 offered after $prefKey on 1.5.0');
+        expect(service.release!.version, '1.6.0');
+        expect(service.release!.build, 151);
+        expect(service.release!.asset!.name, 'MineMusic-old-app-update-1.6.0-arm64-v8a.apk');
+        await service.markPrompted();
+        expect(service.shouldPrompt, isFalse, reason: '1.6.0 offered only once');
+        service.dispose();
       }}
+
+      // 2) 1.5.0+150 bridge after Not now: 1.6.0+151 triggers shouldPrompt once
+      // and successor() leads to the 1.6.0 new-ID APK.
+      SharedPreferences.setMockInitialValues({{
+        'move_offered': true,
+        UpdatePrefs.promptedVersion: '1.5.0+150',
+      }});
+      final client = mockClientFor(
+        scenario: rel160,
+        manifestState: 'present',
+        order: 'new_first',
+      );
+      final repo = cur.UpdateRepository(
+        client: client,
+        repo: 'KESPREME/MineMusic',
+        packageName: AppPlatform.bridge,
+      );
+      final bridgeService = UpdateService(
+        repository: repo,
+        appInfo: () async => const AppInfo(
+          packageName: AppPlatform.bridge,
+          versionName: '1.5.0',
+          versionCode: 150,
+          abis: ['arm64-v8a', 'armeabi-v7a'],
+          sdkInt: 34,
+        ),
+      );
+      await bridgeService.check(force: true);
+      expect(bridgeService.shouldPrompt, isTrue);
+      expect(bridgeService.release!.id, '1.6.0+151');
+      final next = await repo.successor(['arm64-v8a']);
+      expect(next.release.version, '1.6.0');
+      expect(next.release.build, 151);
+      expect(next.release.asset!.name, 'MineMusic-1.6.0.apk');
+      await bridgeService.markPrompted();
+      expect(bridgeService.shouldPrompt, isFalse);
+      bridgeService.dispose();
     }});
   }});
 }}

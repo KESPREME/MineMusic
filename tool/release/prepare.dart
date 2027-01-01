@@ -24,9 +24,7 @@ import 'src/commit_notes.dart';
 import 'src/manifest.dart';
 import 'src/version_plan.dart';
 
-const String kBridgeTag = 'v1.5.0+150';
-const String kBridgeVersion = '1.5.0';
-const int kBridgeBuild = 150;
+const int kMinSplitBuild = 150;
 const String kOldPackage = 'com.example.music_streaming_app';
 const String kNewPackage = 'io.github.kespreme.minemusic';
 
@@ -36,8 +34,8 @@ const List<(String abi, String optKey)> kBridgeAbis = [
   ('x86_64', 'bridge-x86_64'),
 ];
 
-String bridgeAssetName(String abi) =>
-    'MineMusic-old-app-update-$kBridgeVersion-$abi.apk';
+String bridgeAssetName(String version, String abi) =>
+    'MineMusic-old-app-update-$version-$abi.apk';
 
 final RegExp _abiTokenInName = RegExp(
   r'arm64|armeabi-v7a|armv7|x86_64|x86-64|(?:^|[-_.])x86(?:[-_.]|$)',
@@ -119,7 +117,8 @@ Future<void> _notes(Map<String, String> o) async {
   if (!apk.existsSync()) throw FormatException('APK not found: ${apk.path}');
 
   final hasBridgeOpts = o.containsKey('bridge-arm64') ||
-      o.containsKey('bridge-manifest');
+      o.containsKey('bridge-armv7') ||
+      o.containsKey('bridge-x86_64');
   final isLegacyLine = RegExp(r'^1\.[0-4]\.').hasMatch(name);
   final splitMode = hasBridgeOpts || !isLegacyLine;
   if (splitMode && !hasBridgeOpts) {
@@ -240,7 +239,7 @@ Future<void> _notes(Map<String, String> o) async {
     extraApks: extra,
   ));
   if (splitMode) {
-    await _split(o, out, manifest, repo, tag);
+    await _split(o, out, manifest, repo, name, build, tag);
   }
   final manifestText = encodeManifest(manifest);
   _refuseAsterisks('update.json', manifestText);
@@ -321,16 +320,21 @@ Future<List<String>> _commitSubjects(String? from, String to) async {
 }
 
 /// Prepares the dual feed (`update-app.json` for the permanent app ID,
-/// `update.json` for the legacy ID) and attaches the three exact-ABI bridge
-/// APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) + their `.sha256` siblings to
-/// 1.5.0 and every later release.
+/// `update.json` for the legacy ID) with freshly built exact-ABI bridge APKs
+/// (`arm64-v8a`, `armeabi-v7a`, `x86_64`) at this release's own version and
+/// build number, plus `.sha256` siblings.
 Future<void> _split(
   Map<String, String> o,
   Directory out,
   Map<String, Object?> manifest,
   String repo,
+  String version,
+  int build,
   String tag,
 ) async {
+  if (build < kMinSplitBuild) {
+    throw FormatException('Split release build must be >= $kMinSplitBuild (got $build)');
+  }
   final certificate =
       File('release/signing-certificate.sha256').readAsStringSync().trim();
   if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(certificate)) {
@@ -357,80 +361,26 @@ Future<void> _split(
   _refuseAsterisks('update-app.json', appText);
   File('${out.path}/update-app.json').writeAsStringSync(appText);
 
-  if (tag == kBridgeTag &&
-      manifest['version'] == kBridgeVersion &&
-      manifest['build'] == kBridgeBuild) {
-    final bridge = <Map<String, Object>>[];
-    for (final (abi, optKey) in kBridgeAbis) {
-      final src = File(_req(o, optKey));
-      if (!src.existsSync()) {
-        throw FormatException('Bridge APK not found for $abi: ${src.path}');
-      }
-      final name = bridgeAssetName(abi);
-      final file = src.copySync('${out.path}/$name');
-      final sha = (await sha256.bind(file.openRead()).first).toString();
-      File('${file.path}.sha256').writeAsStringSync('$sha  $name\n');
-      bridge.add({
-        'name': name,
-        'abi': abi,
-        'url': assetUrl(repo, kBridgeTag, name),
-        'size': file.lengthSync(),
-        'sha256': sha,
-      });
+  final bridge = <Map<String, Object>>[];
+  for (final (abi, optKey) in kBridgeAbis) {
+    final src = File(_req(o, optKey));
+    if (!src.existsSync()) {
+      throw FormatException('Bridge APK not found for $abi: ${src.path}');
     }
-    manifest['assets'] = bridge;
-    manifest['package'] = kOldPackage;
-    manifest['certificate'] = certificate;
-  } else {
-    final frozen = jsonDecode(
-            File(_req(o, 'bridge-manifest')).readAsStringSync())
-        as Map<String, dynamic>;
-    final frozenAssets = frozen['assets'];
-    if ((manifest['build'] as int) <= kBridgeBuild ||
-        frozen['tag'] != kBridgeTag ||
-        frozen['version'] != kBridgeVersion ||
-        frozen['package'] != kOldPackage ||
-        frozen['build'] != kBridgeBuild ||
-        frozen['certificate'] != certificate ||
-        frozenAssets is! List ||
-        frozenAssets.length != kBridgeAbis.length) {
-      throw const FormatException('Wrong bridge');
-    }
-    final byAbi = <String, Map<String, dynamic>>{};
-    for (final raw in frozenAssets) {
-      final asset = raw as Map<String, dynamic>;
-      final abi = asset['abi'] as String?;
-      if (abi == null ||
-          asset['name'] != bridgeAssetName(abi) ||
-          asset['url'] != assetUrl(repo, kBridgeTag, asset['name'] as String) ||
-          (asset['size'] as int) <= 0 ||
-          !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset['sha256'] as String)) {
-        throw const FormatException('Wrong bridge asset');
-      }
-      byAbi[abi] = asset;
-    }
-    // Attach the frozen bridge APKs + .sha256 siblings to every later release
-    // too, verifying every copied file against the frozen manifest.
-    for (final (abi, optKey) in kBridgeAbis) {
-      final expected = byAbi[abi];
-      if (expected == null) {
-        throw FormatException('Missing frozen bridge asset for $abi');
-      }
-      final src = File(_req(o, optKey));
-      if (!src.existsSync()) {
-        throw FormatException('Frozen bridge APK missing for $abi: ${src.path}');
-      }
-      final name = bridgeAssetName(abi);
-      final file = src.copySync('${out.path}/$name');
-      final sha = (await sha256.bind(file.openRead()).first).toString();
-      if (file.lengthSync() != expected['size'] || sha != expected['sha256']) {
-        throw FormatException('Frozen bridge APK mismatch for $abi');
-      }
-      File('${file.path}.sha256').writeAsStringSync('$sha  $name\n');
-    }
-    manifest
-      ..clear()
-      ..addAll(frozen);
+    final name = bridgeAssetName(version, abi);
+    final file = src.copySync('${out.path}/$name');
+    final sha = (await sha256.bind(file.openRead()).first).toString();
+    File('${file.path}.sha256').writeAsStringSync('$sha  $name\n');
+    bridge.add({
+      'name': name,
+      'abi': abi,
+      'url': assetUrl(repo, tag, name),
+      'size': file.lengthSync(),
+      'sha256': sha,
+    });
   }
+  manifest['assets'] = bridge;
+  manifest['package'] = kOldPackage;
+  manifest['certificate'] = certificate;
   manifest['successor'] = app;
 }

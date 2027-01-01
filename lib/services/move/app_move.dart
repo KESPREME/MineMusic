@@ -34,23 +34,52 @@ class _BeforeStartup implements RestoreHooks {
 /// The source owns consent and expiry. The destination keeps completed files
 /// across interruptions and records its receipt before asking for deletion.
 class AppMove {
-  AppMove(
-      {BackupService? backup,
-      this.channel = const MethodChannel('mine_music/move'),
-      this.free = AppPlatform.freeBytes,
-      this.support = getApplicationSupportDirectory,
-      this.validate = _validate})
-      : backup = backup ?? BackupService();
+  AppMove({
+    BackupService? backup,
+    this.channel = const MethodChannel('mine_music/move'),
+    this.free = AppPlatform.freeBytes,
+    this.support = getApplicationSupportDirectory,
+    this.validate = _validate,
+    Future<Directory> Function()? updatesDir,
+    UpdateRepository Function()? repository,
+    UpdateDownloader Function()? downloader,
+    Future<bool> Function()? canInstall,
+    Future<void> Function()? openInstallSettings,
+    Future<InstallResult> Function(String path)? installApk,
+  })  : backup = backup ?? BackupService(),
+        _updatesDir = updatesDir ?? _defaultUpdatesDir,
+        _repository = repository ?? (() => UpdateRepository()),
+        _downloader = downloader ?? (() => UpdateDownloader()),
+        _canInstall = canInstall ?? AppPlatform.canInstall,
+        _openInstallSettings =
+            openInstallSettings ?? AppPlatform.openInstallSettings,
+        _installApk = installApk ?? AppPlatform.installApk;
 
   final BackupService backup;
   final MethodChannel channel;
   final Future<int?> Function(String) free;
   final Future<Directory> Function() support;
   final Future<void> Function(Map<String, String>) validate;
+  final Future<Directory> Function() _updatesDir;
+  final UpdateRepository Function() _repository;
+  final UpdateDownloader Function() _downloader;
+  final Future<bool> Function() _canInstall;
+  final Future<void> Function() _openInstallSettings;
+  final Future<InstallResult> Function(String path) _installApk;
+
   /// Playlist pictures too large to come along. The playlists do.
   int coversLeft = 0;
   static const _downloads = 'downloadedTracks';
   static const _reserve = 16 * 1024 * 1024;
+
+  static Future<Directory> _defaultUpdatesDir() async =>
+      Directory('${(await getTemporaryDirectory()).path}/updates/move');
+
+  Future<bool> canInstall() => _canInstall();
+  Future<void> openInstallSettings() => _openInstallSettings();
+  Future<InstallResult> installApk(String path) => _installApk(path);
+
+  Future<int?> freeBytes() async => free((await support()).path);
 
   static Future<void> _validate(Map<String, String> headers) async {
     await InnerTubeService.instance
@@ -73,7 +102,7 @@ class AppMove {
   }
 
   Future<Successor> successor() async {
-    final repo = UpdateRepository();
+    final repo = _repository();
     try {
       return await repo.successor((await AppPlatform.info()).abis);
     } finally {
@@ -81,16 +110,55 @@ class AppMove {
     }
   }
 
+  Future<void> clearDownloads() async {
+    try {
+      final dir = await _updatesDir();
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
   Future<File> download(Successor next, MoveProgress report) async {
     final asset = next.release.asset!;
-    final downloader = UpdateDownloader();
+    final downloader = _downloader();
     try {
-      await _space(asset.size * 2);
-      final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
-      final result = await downloader.download(asset,
-          dir: dir,
-          onProgress: (p) => report('Downloading Mine Music', p.fraction),
-          onVerifying: () => report('Checking the installer', null));
+      // Stored in cache/updates/move/ so UpdateService._sweep() never wipes
+      // a verified APK or resumable .part file across restarts or kills, while
+      // remaining inside UpdateFileProvider's allowed cache/updates/ tree.
+      final dir = await _updatesDir();
+      await dir.create(recursive: true);
+      final target = File('${dir.path}/${asset.name}');
+      final alreadyVerified = await downloader.isVerified(target, asset);
+      if (!alreadyVerified) {
+        // Drop stale move APKs from older releases, keep only current target/part.
+        try {
+          await for (final entry in dir.list(followLinks: false)) {
+            if (entry is! File) continue;
+            final base = entry.uri.pathSegments.last;
+            if (base != asset.name && base != '${asset.name}.part') {
+              try {
+                await entry.delete();
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        final part = File('${target.path}.part');
+        final have = await part.exists() ? await part.length() : 0;
+        final remaining = asset.size > have ? asset.size - have : 0;
+        await _space(remaining + asset.size);
+      }
+      final result = alreadyVerified
+          ? DownloadOutcome.completed(target)
+          : await downloader.download(asset,
+              dir: dir,
+              onProgress: (p) => report(
+                  p.total > 0
+                      ? 'Downloading Mine Music · ${(p.fraction * 100).round()}%'
+                      : 'Downloading Mine Music',
+                  p.fraction),
+              onVerifying: () => report('Checking the installer', null));
+      if (alreadyVerified) {
+        report('Checking the installer', null);
+      }
       if (result is! DownloadCompleted ||
           await channel.invokeMethod<bool>('verify', {
                 'path': result.file.path,
@@ -98,6 +166,11 @@ class AppMove {
                 'certificate': next.certificate
               }) !=
               true) {
+        if (result is DownloadCompleted) {
+          try {
+            await result.file.delete();
+          } catch (_) {}
+        }
         throw const FormatException();
       }
       return result.file;
@@ -239,7 +312,11 @@ class AppMove {
 
   Future<String?> status() => channel.invokeMethod<String>('status');
 
-  Future<void> receive(MoveProgress report, {RestoreHooks? hooks}) async {
+  Future<void> receive(
+    MoveProgress report, {
+    RestoreHooks? hooks,
+    bool mergeOnly = false,
+  }) async {
     final dir = await _folder;
     final pending = File('${dir.path}/pending');
     final state = await status();
@@ -298,7 +375,7 @@ class AppMove {
     }
     await prefs.reload();
     if (prefs.getString(_downloads) != encoded) throw const FormatException();
-    final merge = prefs.getKeys().any((k) => backupKeyFor(k) != null);
+    final merge = mergeOnly || prefs.getKeys().any((k) => backupKeyFor(k) != null);
     await backup.restore(data, merge ? RestoreMode.add : RestoreMode.replace,
         hooks: hooks ?? _BeforeStartup(), settings: !merge);
     report('Checking your sign-in', null);

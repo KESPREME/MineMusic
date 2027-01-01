@@ -47,7 +47,7 @@ asks GitHub the same questions the app does. See `tool/release/publish.sh`.
 
 ## Moving to the permanent app ID
 
-1.5.0+150 is a one-time dual build. Pushes to `feat/1.5.0-app-id` (or running the
+1.5.0+150 starts the dual build. Pushes to `feat/1.5.0-app-id` (or running the
 release workflow without `phone_tested`) create or refresh a **draft** GitHub release
 with the signed test files and upload them as workflow artifacts — no tag is created,
 pre-release is off, and `/releases/latest` is unchanged. Test the exact commit on the
@@ -55,20 +55,20 @@ owner's phone before dispatching from `master` with `phone_tested` checked. Both
 use the same release key. Android reserves the main source set, so use `--flavor standard`
 (default) or `--flavor bridge`. Check the package and certificate of every build.
 
-Keep **v1.5.0+150**, its tag and all its assets permanently. Exclude it from
-all release cleanup. Only unfinished drafts may be discarded. Later releases
-build `standard` alone, download `v1.5.0+150`'s `update.json` and the three frozen
-bridge APKs, verify their sizes and SHA-256 checksums, attach them to the later
-release too, and refresh `update.json`'s `successor` with the new `update-app.json`.
-The workflow exercises the actual released `UpdateRepository.fetchLatest` code from
-`v1.1.0+103`, `v1.2.0+105`, `v1.2.1+106`, `v1.3.0+107`, `v1.3.1+108`, and `v1.4.0+110`
+Each release from `1.5.0` onward builds both `standard` (`io.github.kespreme.minemusic`)
+and `bridge` (`com.example.music_streaming_app`) at that release's own version and build
+number, so `update.json`'s build always equals the bridge APK's `versionCode`. That way,
+phones on 1.4.0 that tapped Later or Skip on 1.5.0, or bridge installs that tapped Not now,
+are offered the next release once (without looping or nagging) and move straight to the
+new app ID. The workflow exercises the actual released `UpdateRepository.fetchLatest` code
+from `v1.1.0+103`, `v1.2.0+105`, `v1.2.1+106`, `v1.3.0+107`, `v1.3.1+108`, and `v1.4.0+110`
 via `tool/release/check_clients.py`.
 
 Old installations use `update.json`. The new app (`io.github.kespreme.minemusic`) only
 uses `update-app.json` and never falls back to raw GitHub release assets.
 The new app APKs (`MineMusic-<version>.apk` for arm64 and
 `MineMusic-<version>-all-phones.apk` for universal) carry no ABI token in their
-filenames, while the three bridge APKs (`MineMusic-old-app-update-1.5.0-arm64-v8a.apk`,
+filenames, while the three bridge APKs (`MineMusic-old-app-update-<version>-arm64-v8a.apk`,
 `-armeabi-v7a.apk`, `-x86_64.apk`) carry their exact ABI tokens. That way new users
 download normal `.apk` files, and even when `update.json` is unavailable, every legacy
 updater matches its exact ABI bridge APK in any asset order and never picks the new-ID APK.
@@ -79,10 +79,10 @@ updater matches its exact ABI bridge APK in any asset order and never picks the 
 | --- | --- |
 | `MineMusic-<version>.apk` | new app arm64 APK (~45 MB); recommended for nearly all phones |
 | `MineMusic-<version>-all-phones.apk` | new app universal APK (~125 MB; runs on any CPU) |
-| `MineMusic-old-app-update-1.5.0-<abi>.apk` | frozen bridge APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for old installations |
+| `MineMusic-old-app-update-<version>-<abi>.apk` | bridge APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for old installations |
 | `...apk.sha256` | checksum for each APK (also inside `update.json` / `update-app.json`) |
 | `update-app.json` | permanent feed with explicit ABIs, version, notes, images, size and checksum |
-| `update.json` | legacy feed with the frozen bridge assets and `successor` |
+| `update.json` | legacy feed with the bridge assets and `successor` |
 | `...-banner.png`, `...-<screenshot>` | shown in the app's update screen and the release page |
 
 ### Versions

@@ -405,7 +405,8 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect((app150['assets'] as List).map((a) => (a as Map)['abi']),
           ['arm64-v8a', 'universal']);
 
-      // Simulate later 1.6.0+151 release attaching the frozen bridge APKs.
+      // Simulate later 1.6.0+151 release with its own freshly built 1.6.0
+      // bridge APKs at build 151 (manifest build == APK versionCode).
       final out160 = Directory('${tmp.path}/out160');
       final r160 = await Process.run('dart', [
         'run', 'tool/release/prepare.dart', 'notes',
@@ -413,10 +414,9 @@ A calmer, cleaner bottom bar and a real equalizer.
         '--name', '1.6.0', '--build', '151', '--tag', 'v1.6.0+151',
         '--apk', makeApk('std160-uni.apk', 11).path,
         '--apk-arm64', makeApk('std160-arm.apk', 12).path,
-        '--bridge-manifest', '${out150.path}/update.json',
-        '--bridge-arm64', '${out150.path}/MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
-        '--bridge-armv7', '${out150.path}/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
-        '--bridge-x86_64', '${out150.path}/MineMusic-old-app-update-1.5.0-x86_64.apk',
+        '--bridge-arm64', makeApk('br160-arm64.apk', 13).path,
+        '--bridge-armv7', makeApk('br160-armv7.apk', 14).path,
+        '--bridge-x86_64', makeApk('br160-x64.apk', 15).path,
         '--out', out160.path, '--images', '${tmp.path}/no_images',
       ]);
       expect(r160.exitCode, 0, reason: '${r160.stderr}');
@@ -429,16 +429,17 @@ A calmer, cleaner bottom bar and a real equalizer.
       for (final expected in [
         'MineMusic-1.6.0.apk',
         'MineMusic-1.6.0-all-phones.apk',
-        'MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
-        'MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
-        'MineMusic-old-app-update-1.5.0-x86_64.apk',
+        'MineMusic-old-app-update-1.6.0-arm64-v8a.apk',
+        'MineMusic-old-app-update-1.6.0-armeabi-v7a.apk',
+        'MineMusic-old-app-update-1.6.0-x86_64.apk',
       ]) {
         expect(names160, contains(expected));
         expect(names160, contains('$expected.sha256'));
       }
       final u160 = jsonDecode(File('${out160.path}/update.json').readAsStringSync())
           as Map<String, dynamic>;
-      expect(u160['build'], 150);
+      expect(u160['version'], '1.6.0');
+      expect(u160['build'], 151);
       expect((u160['successor'] as Map)['version'], '1.6.0');
       expect((u160['successor'] as Map)['build'], 151);
     }, timeout: const Timeout(Duration(minutes: 2)));

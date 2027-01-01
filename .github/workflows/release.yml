@@ -128,8 +128,8 @@ jobs:
           fi
 
       # New app: arm64 (~45 MB) and universal (~125 MB).
-      # Bridge (1.5.0+150): one per ABI (arm64-v8a, armeabi-v7a, x86_64) built
-      # separately so all three carry the exact versionCode 150.
+      # Bridge: one per ABI (arm64-v8a, armeabi-v7a, x86_64) built separately
+      # for every release so manifest build always matches APK versionCode.
       - name: Build the APKs
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
@@ -144,18 +144,16 @@ jobs:
               --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
             cp "build/app/outputs/flutter-apk/app-standard-release.apk" "build/standard-$abi.apk"
           done
-          if [[ "${{ steps.plan.outputs.tag }}" == v1.5.0+150 ]]; then
-            declare -A targets=(
-              [arm64-v8a]=android-arm64
-              [armeabi-v7a]=android-arm
-              [x86_64]=android-x64
-            )
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              flutter build apk --release --flavor bridge --target-platform "${targets[$abi]}" \
-                --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
-              cp "build/app/outputs/flutter-apk/app-bridge-release.apk" "build/bridge-$abi.apk"
-            done
-          fi
+          declare -A targets=(
+            [arm64-v8a]=android-arm64
+            [armeabi-v7a]=android-arm
+            [x86_64]=android-x64
+          )
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            flutter build apk --release --flavor bridge --target-platform "${targets[$abi]}" \
+              --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
+            cp "build/app/outputs/flutter-apk/app-bridge-release.apk" "build/bridge-$abi.apk"
+          done
 
       - name: Check the signature
         shell: bash
@@ -188,16 +186,7 @@ jobs:
           echo "previous release tag: ${prev:-none}"
           flags=""
           if [ "${{ steps.plan.outputs.prerelease }}" = "true" ]; then flags="--prerelease true"; fi
-          if [[ "$tag" == v1.5.0+150 ]]; then
-            flags="$flags --bridge-arm64 build/bridge-arm64-v8a.apk --bridge-armv7 build/bridge-armeabi-v7a.apk --bridge-x86_64 build/bridge-x86_64.apk"
-          else
-            bridge_base="https://github.com/$GITHUB_REPOSITORY/releases/download/v1.5.0%2B150"
-            curl -fsSL "$bridge_base/update.json" > build/bridge.json
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              curl -fsSL "$bridge_base/MineMusic-old-app-update-1.5.0-$abi.apk" > "build/bridge-$abi.apk"
-            done
-            flags="$flags --bridge-manifest build/bridge.json --bridge-arm64 build/bridge-arm64-v8a.apk --bridge-armv7 build/bridge-armeabi-v7a.apk --bridge-x86_64 build/bridge-x86_64.apk"
-          fi
+          flags="$flags --bridge-arm64 build/bridge-arm64-v8a.apk --bridge-armv7 build/bridge-armeabi-v7a.apk --bridge-x86_64 build/bridge-x86_64.apk"
           dart run tool/release/prepare.dart notes \
             --repo "$GITHUB_REPOSITORY" \
             --name "${{ steps.plan.outputs.name }}" \

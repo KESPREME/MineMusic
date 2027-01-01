@@ -40,23 +40,12 @@ void main() {
         'HEAD',
         '--images',
         '${dir.path}/none',
-        if (build == 150) ...[
-          '--bridge-arm64',
-          apk.path,
-          '--bridge-armv7',
-          apk.path,
-          '--bridge-x86_64',
-          apk.path,
-        ] else ...[
-          '--bridge-manifest',
-          '${dir.path}/150/update.json',
-          '--bridge-arm64',
-          '${dir.path}/150/MineMusic-old-app-update-1.5.0-arm64-v8a.apk',
-          '--bridge-armv7',
-          '${dir.path}/150/MineMusic-old-app-update-1.5.0-armeabi-v7a.apk',
-          '--bridge-x86_64',
-          '${dir.path}/150/MineMusic-old-app-update-1.5.0-x86_64.apk',
-        ],
+        '--bridge-arm64',
+        apk.path,
+        '--bridge-armv7',
+        apk.path,
+        '--bridge-x86_64',
+        apk.path,
       ]);
       expect(process.exitCode, 0, reason: process.stderr.toString());
       final files = Directory(out).listSync();
@@ -82,12 +71,12 @@ void main() {
         final repo = UpdateRepository(client: mock, packageName: id);
         final result = await repo.fetchLatest(
             channel: UpdateChannel.stable, abis: abis) as Fetched;
-        expect(result.release!.build, id == AppPlatform.bridge ? 150 : build);
+        expect(result.release!.build, build);
         expect(result.release!.asset!.url, endsWith('.apk'));
         expect(
             result.release!.asset!.name,
             id == AppPlatform.bridge
-                ? 'MineMusic-old-app-update-1.5.0-arm64-v8a.apk'
+                ? 'MineMusic-old-app-update-$version-arm64-v8a.apk'
                 : 'MineMusic-$version.apk');
         if (id == AppPlatform.bridge) {
           expect((await repo.successor(abis)).release.build, build);
