@@ -220,7 +220,12 @@ void main() {
       _play(s, c, _t('newer'), const Duration(minutes: 1));
       expect(s.records, hasLength(ListeningStats.maxRecords));
       expect(year(s, 2026).plays, ListeningStats.maxRecords + 2);
-      await _written();
+      // A log this long is written out on another isolate.
+      for (var i = 0; i < 200; i++) {
+        final raw = await _stored(ReplayArchive.storageKey);
+        if (raw!.contains('"p":${ListeningStats.maxRecords + 2},')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       final next = await _open(c);
       expect(year(next, 2026).plays, ListeningStats.maxRecords + 2);
       final r = ReplaySummary.of(next, ReplayPeriod.year, now: c.now);
