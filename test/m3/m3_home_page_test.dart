@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/m3/components/m3_chip.dart';
 import 'package:music_streaming_app/m3/components/m3_shaped_art.dart';
 import 'package:music_streaming_app/m3/components/m3_track_row.dart';
+import 'package:music_streaming_app/m3/pages/home/m3_cards.dart' show m3OpenOnce;
 import 'package:music_streaming_app/m3/pages/home/m3_home_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -180,4 +181,46 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+      'm3OpenOnce debounces one navigator and lets a fresh navigator open',
+      (tester) async {
+    late BuildContext navA;
+    late BuildContext navB;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Row(
+          children: [
+            Expanded(
+              child: Navigator(
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (ctx) {
+                    navA = ctx;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ),
+            Expanded(
+              child: Navigator(
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (ctx) {
+                    navB = ctx;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    var opensA = 0;
+    var opensB = 0;
+    m3OpenOnce(navA, () => opensA++);
+    m3OpenOnce(navA, () => opensA++);
+    m3OpenOnce(navB, () => opensB++);
+    expect(opensA, 1);
+    expect(opensB, 1);
+  });
 }

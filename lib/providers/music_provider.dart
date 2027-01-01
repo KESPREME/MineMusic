@@ -858,7 +858,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     }
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_disposed || request != _pickRequest) return;
+      if (_disposed || request != _pickRequest || key != _picksKey) return;
       await prefs.setString(key, result.encode());
     } catch (_) {} // A full device must not take down a good in-memory list.
   }

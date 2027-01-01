@@ -599,6 +599,7 @@ class AuthService extends ChangeNotifier {
 
     _activeAccountId = session.accountId;
     if (activeProfileId != null) _activeProfileId = activeProfileId;
+    notifyListeners();
 
     await _persist(
       accounts: _accounts,
@@ -606,8 +607,6 @@ class AuthService extends ChangeNotifier {
       activeProfileId: _activeProfileId,
       newSignIn: true,
     );
-
-    notifyListeners();
   }
 
   /// Back-compatible entry point for a bare cookie map.
@@ -648,13 +647,13 @@ class AuthService extends ChangeNotifier {
         else
           a,
     ];
+    notifyListeners();
 
     await _persist(
       accounts: _accounts,
       activeAccountId: _activeAccountId,
       activeProfileId: _activeProfileId,
     );
-    notifyListeners();
   }
 
   /// Record channels YouTube reported for the active account.
@@ -693,13 +692,13 @@ class AuthService extends ChangeNotifier {
           a,
     ];
     _activeProfileId = activeId;
+    notifyListeners();
 
     await _persist(
       accounts: _accounts,
       activeAccountId: _activeAccountId,
       activeProfileId: _activeProfileId,
     );
-    notifyListeners();
   }
 
   /// Remove one account, falling back to another if one remains.
@@ -715,6 +714,7 @@ class AuthService extends ChangeNotifier {
       _activeProfileId =
           remaining.isEmpty ? null : remaining.first.activeProfile?.profileId;
     }
+    notifyListeners();
 
     await _persist(
       accounts: _accounts,
@@ -723,7 +723,6 @@ class AuthService extends ChangeNotifier {
       removal: true,
     );
     unawaited(_clearWebCookies());
-    notifyListeners();
   }
 
   /// Clear everything (sign out).

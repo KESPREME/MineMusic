@@ -21,11 +21,18 @@ double m3CaptionHeight(BuildContext context) {
 }
 
 /// A second tap while a page is on its way must not open it twice.
-DateTime _lastOpen = DateTime.fromMillisecondsSinceEpoch(0);
-void m3OpenOnce(VoidCallback open) {
-  final now = DateTime.now();
-  if (now.difference(_lastOpen) < kDoubleTapTimeout) return;
-  _lastOpen = now;
+final Expando<Stopwatch> _m3OpenWatches = Expando<Stopwatch>('m3OpenWatch');
+void m3OpenOnce(BuildContext context, VoidCallback open) {
+  final navigator = Navigator.maybeOf(context);
+  if (navigator == null) {
+    open();
+    return;
+  }
+  final watch = _m3OpenWatches[navigator];
+  if (watch != null && watch.elapsed < kDoubleTapTimeout) return;
+  (_m3OpenWatches[navigator] = watch ?? Stopwatch())
+    ..reset()
+    ..start();
   open();
 }
 
@@ -123,7 +130,7 @@ class M3Card extends StatelessWidget {
             picture: cover == null && url.isEmpty ? null : _picture,
             corner: corner,
             builder: (context, open) =>
-                _body(context, () => m3OpenOnce(open)),
+                _body(context, () => m3OpenOnce(context, open)),
           );
     return SizedBox(
       width: width,
@@ -263,7 +270,7 @@ class M3ArtistPortrait extends StatelessWidget {
               cover: imageUrl,
               corner: size / 2,
               picture: m3ShapedPicture(image, size),
-              builder: (context, open) => body(() => m3OpenOnce(() {
+              builder: (context, open) => body(() => m3OpenOnce(context, () {
                     onOpen?.call();
                     open();
                   })),

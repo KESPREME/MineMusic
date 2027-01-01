@@ -605,5 +605,62 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 5));
     });
+
+    testWidgets('double tap on one navigator opens one page', (tester) async {
+      await home(tester, rail(HomePresentation.artworkRail, albums()));
+      await tester.tap(find.text('Record 0'));
+      await tester.tap(find.text('Record 0'), warnIfMissed: false);
+      await _frames(tester, 40);
+      expect(_page, findsOneWidget);
+      await _back(tester);
+      await _frames(tester, 40);
+      expect(_page, findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets(
+        'a fresh navigator right after a push opens its page immediately',
+        (tester) async {
+      tester.view
+        ..physicalSize = const Size(2400, 4200)
+        ..devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+
+      // Two independent Navigators mounted side by side so switching between
+      // them takes milliseconds (well under the 250ms debounce window).
+      final music = _music
+        ..setTestHomeFeed(rail(HomePresentation.artworkRail, albums()));
+      await tester.pumpWidget(
+        _app(
+          music,
+          home: Row(
+            children: [
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const HomeScreen(),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const HomeScreen(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap in the first navigator, then immediately tap in the second.
+      await tester.tap(find.text('Record 0').first);
+      await tester.tap(find.text('Record 0').last);
+      await _frames(tester, 40);
+      expect(_page, findsNWidgets(2));
+      await tester.pump(const Duration(seconds: 5));
+    });
   });
 }

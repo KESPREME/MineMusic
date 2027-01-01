@@ -100,7 +100,7 @@ class _M3ArtCard extends StatelessWidget {
       page: page,
       corner: M3Corners.extraLarge,
       builder: (context, open) => M3Press(
-        onTap: () => m3OpenOnce(open),
+        onTap: () => m3OpenOnce(context, open),
         semanticLabel: label,
         stateLayerColor: palette.ink,
         stateLayerShape: (pressed) =>
