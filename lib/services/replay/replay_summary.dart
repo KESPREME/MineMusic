@@ -1,6 +1,8 @@
 // lib/services/replay/replay_summary.dart
 //
-// REPLAY: your listening, summarised from the local play log (ListeningStats).
+// REPLAY: your listening, summarised from the local play log (ListeningStats)
+// for this month, and from the per-year totals (replay_archive.dart) for a year
+// and for all time, which the log is too short to hold.
 //
 // Pure: plays in, a summary out, so every number on the Replay surfaces is a
 // test and none is a property of a widget. Rules, stated once:
@@ -17,8 +19,13 @@
 //   * Genres appear only when the source said so (Track.genre). Nothing is
 //     guessed from an artist name.
 
+import 'dart:math' as math;
+
 import '../../models/track.dart';
 import '../listening_stats.dart';
+import 'replay_archive.dart' as store;
+import 'replay_archive.dart' show ArchiveItem, ArchiveYear;
+import 'replay_recap.dart';
 
 enum ReplayPeriod {
   month('This month'),
@@ -72,6 +79,7 @@ class ReplaySummary {
     required this.biggestDay,
     required this.biggestDayMs,
     required this.memberSince,
+    this.recap,
   });
 
   final ReplayPeriod period;
@@ -98,6 +106,9 @@ class ReplaySummary {
   /// The first play ever (not just in this period).
   final DateTime? memberSince;
 
+  /// A year's month arc, days and habit. Null for a month and for all time.
+  final YearRecap? recap;
+
   int get minutes => totalMs ~/ Duration.millisecondsPerMinute;
   bool get isEmpty => totalMs < Duration.millisecondsPerMinute && plays == 0;
 
@@ -109,15 +120,7 @@ class ReplaySummary {
   static String monthName(int month) => _monthNames[month - 1];
 
   /// Splits an artist credit into the artists it names.
-  static List<String> splitArtists(String credit) {
-    final parts = credit
-        .split(RegExp(r'\s*(?:,|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\s+x\s+)\s*',
-            caseSensitive: false))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    return parts.isEmpty ? const [] : parts;
-  }
+  static List<String> splitArtists(String credit) => store.splitArtists(credit);
 
   static bool _inPeriod(DateTime t, ReplayPeriod p, DateTime now) =>
       switch (p) {
@@ -289,28 +292,150 @@ class ReplaySummary {
     return copy;
   }
 
-  /// Convenience: a summary straight from the live log.
-  static ReplaySummary of(ListeningStats stats, ReplayPeriod period, {DateTime? now}) {
+  /// A summary straight from the live log. [year] picks a calendar year for
+  /// [ReplayPeriod.year]; this one when left out.
+  static ReplaySummary of(ListeningStats stats, ReplayPeriod period,
+      {DateTime? now, int? year}) {
     final clock = now ?? DateTime.now();
+    final wanted = year ?? clock.year;
     final opened = stats.openedAt;
     final current = stats.currentTrack;
-    return compute(
-      records: stats.records,
-      tracks: {
-        ...stats.tracks,
-        if (current != null) current.id: current,
-      },
-      untrackedMs: stats.untrackedMs,
-      // The session still running is shown live but is not yet a record.
-      open: opened == null
-          ? null
-          : PlayRecord(
-              startMs: opened.millisecondsSinceEpoch,
-              ms: stats.openSessionMs,
-              trackId: current?.id,
-            ),
+    // The session still running is shown live but is not yet a record.
+    PlayRecord? open;
+    if (opened != null) {
+      final newYear = DateTime(clock.year);
+      open = PlayRecord(
+        startMs: (opened.isBefore(newYear) ? newYear : opened)
+            .millisecondsSinceEpoch,
+        ms: stats.openSessionMs,
+        trackId: current?.id,
+      );
+    }
+    // Until the log is read the totals are not either.
+    if (period == ReplayPeriod.month || !stats.isLoaded) {
+      return compute(
+        records: stats.records,
+        tracks: {
+          ...stats.tracks,
+          if (current != null) current.id: current,
+        },
+        untrackedMs: stats.untrackedMs,
+        open: open,
+        period: period,
+        now: period == ReplayPeriod.year && wanted != clock.year
+            ? DateTime(wanted, 12, 31)
+            : clock,
+      );
+    }
+    return _fromYears(stats, period, clock, wanted, open);
+  }
+
+  static ReplaySummary _fromYears(ListeningStats stats, ReplayPeriod period,
+      DateTime now, int year, PlayRecord? open, {int limit = 5}) {
+    final whole = period == ReplayPeriod.allTime;
+    final archive = stats.archive;
+    final years = <int, ArchiveYear>{
+      for (final y in archive.years.values)
+        if (whole || y.year == year) y.year: y,
+    };
+    if (open != null && open.ms > 0 && (whole || open.start.year == year)) {
+      final at = open.start.year;
+      // A copy: the song still playing is not kept yet.
+      years[at] = (years[at]?.copy() ?? ArchiveYear(at))
+        ..add(open, stats.currentTrack);
+    }
+
+    final ArchiveYear all;
+    if (years.length == 1) {
+      all = years.values.first;
+    } else {
+      all = ArchiveYear(0);
+      years.values.forEach(all.merge);
+    }
+
+    var total = all.ms;
+    stats.untrackedMs.forEach((y, ms) {
+      if (whole || y == year) total += ms;
+    });
+
+    final counted = ListeningStats.countedPlay.inMilliseconds;
+    bool real(ArchiveItem e) => e.plays > 0 || e.ms >= counted;
+    List<ReplayEntry> rank(Map<String, ArchiveItem> items,
+        {bool song = false}) {
+      final list = items.entries.where((e) => real(e.value)).toList()
+        ..sort((a, b) {
+          var c = b.value.plays.compareTo(a.value.plays);
+          if (c == 0) c = b.value.ms.compareTo(a.value.ms);
+          return c != 0
+              ? c
+              : a.value.name.toLowerCase().compareTo(b.value.name.toLowerCase());
+        });
+      return [
+        for (final e in list.take(limit))
+          ReplayEntry(
+            key: e.key,
+            title: e.value.name,
+            subtitle: e.value.by,
+            artUrl: e.value.art,
+          )
+            ..plays = e.value.plays
+            ..ms = e.value.ms
+            ..track = !song
+                ? null
+                : ListenedTrack(
+                    id: e.key,
+                    title: e.value.name,
+                    artist: e.value.by,
+                    album: e.value.album,
+                    artUrl: e.value.art,
+                    genre: e.value.genre,
+                    source: e.value.source,
+                  ).toTrack(),
+      ];
+    }
+
+    int distinct(Set<int> seen, Map<String, ArchiveItem> items) =>
+        math.max(seen.length, items.values.where(real).length);
+
+    int? peakHour;
+    var peak = 0;
+    for (var h = 0; h < 24; h++) {
+      if (all.hourMs[h] > peak) {
+        peak = all.hourMs[h];
+        peakHour = h;
+      }
+    }
+    DateTime? bigDay;
+    var bigMs = 0;
+    for (final y in years.values) {
+      y.dayMs.forEach((day, ms) {
+        if (ms > bigMs) {
+          bigMs = ms;
+          bigDay = DateTime(y.year, 1, 1 + day);
+        }
+      });
+    }
+
+    final since = archive.since ?? open?.start;
+    final one = whole ? null : years[year];
+    return ReplaySummary._(
       period: period,
-      now: clock,
+      label: whole ? 'All time' : '$year',
+      totalMs: total,
+      plays: all.plays,
+      topSongs: rank(all.songs, song: true),
+      topArtists: rank(all.artists),
+      topAlbums: rank(all.albums),
+      topGenres: rank(all.genres),
+      distinctSongs: distinct(all.seenSongs, all.songs),
+      distinctArtists: distinct(all.seenArtists, all.artists),
+      distinctAlbums: distinct(all.seenAlbums, all.albums),
+      peakHour: peakHour,
+      biggestDay: bigDay,
+      biggestDayMs: bigMs,
+      memberSince: since,
+      recap:
+          one == null ? null : YearRecap.of(one, now: now, since: since),
     );
   }
 }
