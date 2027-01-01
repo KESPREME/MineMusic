@@ -833,6 +833,31 @@ void main() {
       expect(roundtrip.newReleases.length, greaterThanOrEqualTo(4));
     });
 
+    test('an unreadable country never lets unknown local uploads in', () {
+      HomeTaste taste(String? country) => HomeTaste(
+            signedIn: false,
+            familiar: westernHistory,
+            likes: const [],
+            regional: const HomeCharts(),
+            outside: outsideUs,
+            global: globalChart,
+            preferredLanguages: const {'en'},
+            preferredCountries: const {'US'},
+            connectionCountry: country,
+          );
+      final shelf = _shelf('New releases', [
+        _songItem(901, 'Ijaan Records', title: 'Dil Ke Tukde Tukde'),
+        _songItem(902, 'The Weeknd', title: 'New One'),
+      ]);
+      List<String> kept(String? country) => shelf.items
+          .where((i) => taste(country).matchesHomeItem(i))
+          .map((i) => i.id)
+          .toList();
+      expect(kept(null), [_vid(902)]);
+      expect(kept('IN'), [_vid(902)]);
+      expect(kept('US'), [_vid(901), _vid(902)]);
+    });
+
     test('FallbackHomeSource drops spam and HomeComposer enforces taste', () {
       final fallbackSection = FallbackHomeSource.sectionFromTracks(
         id: 'new_releases',

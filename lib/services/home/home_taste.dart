@@ -113,8 +113,9 @@ class HomeTaste {
             (_multiLanguageCountries.contains(conn) ||
                 (preferredCountries.isNotEmpty &&
                     !preferredCountries.contains(conn))));
-    foreignOrMultiMarket = isForeignOrMulti;
-    wholeChart = playsLocal && !foreignOrMultiMarket;
+    // A country we could not read is no evidence that local uploads fit.
+    foreignOrMultiMarket = isForeignOrMulti || conn == null;
+    wholeChart = playsLocal && !isForeignOrMulti;
 
     outsideArtists = [...outside.current, ...outside.preferred]
         .where((t) => isCleanSong(t) && matchesTrack(t))
@@ -846,9 +847,9 @@ class HomeTaste {
       if (fittingCount > 0 && fittingCount * 2 >= credited.length) {
         return true;
       }
-      if (!foreignOrMultiMarket &&
-          item.contentType != HomeContentType.playlist &&
-          (wholeChart || (!hasTaste && !signedIn)) &&
+      if (item.contentType != HomeContentType.playlist &&
+          (wholeChart ||
+              (!foreignOrMultiMarket && !hasTaste && !signedIn)) &&
           matchesAllowedScripts('${item.title} ${item.subtitle}')) {
         return true;
       }
@@ -862,7 +863,7 @@ class HomeTaste {
     }
 
     // One-language market normal music (when playing local or cold guest).
-    if (!foreignOrMultiMarket && (wholeChart || (!hasTaste && !signedIn))) {
+    if (wholeChart || (!foreignOrMultiMarket && !hasTaste && !signedIn)) {
       return true;
     }
 

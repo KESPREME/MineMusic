@@ -638,7 +638,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   Future<void> _updateHomePicksAndWait(HomeFeed feed) async {
     // The account feed can arrive after the guest-sized chart request, or
     // reveal the connection's real country (e.g. IN on an en-US phone).
-    final feedCountry = feed.country ?? _innerTubeService.detectedCountry;
+    final feedCountry = _innerTubeService.detectedCountry ?? feed.country;
     final wrongCountry = feedCountry != null &&
         _regionalCountry != null &&
         feedCountry != _regionalCountry;
@@ -689,7 +689,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         .where((c) => c.isNotEmpty)
         .toSet();
     final connectionCountry =
-        _homeFeed?.country ?? _innerTubeService.detectedCountry;
+        _innerTubeService.detectedCountry ?? _homeFeed?.country;
     final knownCollections = <String, List<Track>>{
       if (_mixId != null && _mix.isNotEmpty) _mixId!: _mix,
     };
@@ -8033,9 +8033,6 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final key = _picksKey;
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
     final localeCountry = dispatcher.locale.countryCode?.toUpperCase();
-    final country =
-        _homeFeed?.country ?? _innerTubeService.detectedCountry ?? localeCountry;
-    _regionalCountry = country;
     final names = dispatcher.locales.map((l) => switch (l.languageCode) {
       'bho' => 'Bhojpuri',
       'bgc' => 'Haryanvi',
@@ -8058,6 +8055,13 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final global = fresh && _global.isNotEmpty
         ? Future.value(HomeCharts(songs: _global))
         : _loadingGlobal ??= chart('ZZ');
+    final country = await _innerTubeService.connectionCountry() ??
+        _homeFeed?.country ??
+        localeCountry;
+    if (_disposed || request != _chartRequest || key != _picksKey) {
+      return _fullTrendingTracks;
+    }
+    _regionalCountry = country;
     final charts = await Future.wait([
       global,
       if (expand) chart(country, languages: names),

@@ -1008,7 +1008,50 @@ class InnerTubeService {
         return val;
       }
     }
+    // Charts names the picked country on its button, and the matching option
+    // carries the code inside an encoded key. Works in every language.
+    final picked = _collectRenderers(data, 'musicSortFilterButtonRenderer')
+        .map((b) => _runsText(b['title']))
+        .where((t) => t.isNotEmpty)
+        .toSet();
+    if (picked.isEmpty) return null;
+    for (final option
+        in _collectRenderers(data, 'musicMultiSelectMenuItemRenderer')) {
+      if (!picked.contains(_runsText(option['title']))) continue;
+      final val = _countryInKey(option['formItemEntityKey']);
+      if (val != null && val != 'ZZ') return val;
+    }
     return null;
+  }
+
+  static String _runsText(dynamic title) {
+    final runs = title is Map ? title['runs'] : null;
+    return runs is List
+        ? runs.map((r) => r is Map ? r['text'] ?? '' : '').join().trim()
+        : '';
+  }
+
+  static final RegExp _countryKey = RegExp(r'country_menu_\d+([A-Z]{2})');
+
+  static String? _countryInKey(dynamic key) {
+    if (key is! String) return null;
+    try {
+      final raw = base64Url.decode(
+          base64Url.normalize(Uri.decodeComponent(key)));
+      return _countryKey.firstMatch(latin1.decode(raw))?.group(1);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The country YouTube serves this connection, asked once per run.
+  /// Null when it cannot be read.
+  Future<String?> connectionCountry() async {
+    if (_detectedCountry != null) return _detectedCountry;
+    try {
+      await _fetchChartPage(null, null).timeout(const Duration(seconds: 6));
+    } catch (_) {} // Unknown is handled as unknown, never guessed.
+    return _detectedCountry;
   }
 
   void _captureCountry(Map<String, dynamic> data) {
