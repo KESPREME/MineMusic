@@ -112,7 +112,7 @@ class _WelcomeGateState extends State<WelcomeGate> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final covered = controller?.showing ?? false;
-    final app = covered && !controller!.revealed
+    final app = covered && !controller!.prepared
         // A replay keeps the running app; a fresh install has none yet.
         ? (controller.replaying ? _buildApp(covered) : null)
         : _buildApp(covered);

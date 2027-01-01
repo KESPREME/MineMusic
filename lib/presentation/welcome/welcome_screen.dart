@@ -300,14 +300,24 @@ class _WelcomeState extends State<_Welcome>
     unawaited(HapticFeedback.mediumImpact());
     widget.host.onRevealApp();
     if (!(_still ?? false)) {
-      // The app's first frames are its busiest: let them pass underneath.
-      await WidgetsBinding.instance.endOfFrame;
-      await WidgetsBinding.instance.endOfFrame;
-      await Future<void>.delayed(Motion.fast);
+      await _appDrawn();
       if (!mounted) return;
       await _land.forward().orCancel.catchError((Object _) {});
     }
     await widget.host.onDone(skipped: skipped);
+  }
+
+  /// The app's first frames are its slowest, and would swallow the landing: wait
+  /// until frames come on time again.
+  Future<void> _appDrawn() async {
+    final binding = WidgetsBinding.instance;
+    final since = Stopwatch()..start();
+    await binding.endOfFrame;
+    for (var calm = 0; calm < 3 && since.elapsed < Motion.welcomeLand;) {
+      final frame = Stopwatch()..start();
+      await binding.endOfFrame;
+      calm = frame.elapsed < Motion.lateFrame ? calm + 1 : 0;
+    }
   }
 
   void _pick(AppThemeMode mode, Offset from) {

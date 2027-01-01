@@ -173,6 +173,27 @@ void main() {
           findsNothing);
     });
 
+    testWidgets('builds the app unseen once the last page is at rest',
+        (tester) async {
+      final c = make();
+      await pump(tester, c, welcome: spy);
+      c.onPage(4);
+      await tester.pump(const Duration(milliseconds: 600));
+      c.onPage(3);
+      await tester.pump(const Duration(seconds: 2));
+      expect(_appsMade, 0, reason: 'went back');
+      c.onPage(4);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(_appsMade, 1);
+      expect(c.revealed, isFalse);
+      expect(find.text('the app'), findsNothing, reason: 'offstage');
+      await onDone(skipped: false);
+      await tester.pump();
+      expect(find.text('the app').hitTestable(), findsOneWidget);
+      expect(_appsMade, 1, reason: 'moved out, not made again');
+    });
+
     testWidgets('stores the answer before it goes, and keeps the app it built',
         (tester) async {
       final c = make();

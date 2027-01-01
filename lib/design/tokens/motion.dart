@@ -84,6 +84,12 @@ abstract final class Motion {
   static const Duration welcomeBreath = Duration(seconds: 9);
   static const Duration welcomeAwake = Duration(seconds: 18);
 
+  /// The last page of the welcome has come to rest; the app is built under it.
+  static const Duration welcomeAtRest = Duration(milliseconds: 1200);
+
+  /// A frame that took longer than this was not on time.
+  static const Duration lateFrame = Duration(milliseconds: 34);
+
   /// How long something taken away can be had back.
   static const Duration undo = Duration(seconds: 5);
   /// The one drawing on Home's moment card coming to life, once, then still.
