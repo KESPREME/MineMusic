@@ -20,13 +20,19 @@ const _titles = [
 /// The track ids of the fixture are `t0`..`t59`; `t0` to `t4` are heard most.
 String artOf(int track) => 'https://art.example.com/${track % 12}.jpg';
 
+/// Half at 11 PM, the rest through the day.
+int hourOf(int n) => n % 2 == 0 ? 23 : 9 + (n % 11);
+
 /// Writes a log for [year]: listening on most days from [from], mostly at night,
 /// a few favourite songs far above the rest.
 Future<void> seedYear(int year,
     {int fromMonth = 1,
     int fromDay = 1,
     int untilMonth = 12,
-    int artists = 15}) async {
+    int artists = 15,
+    String Function(int track) art = artOf,
+    List<String> genres = const ['Pop', 'Indie', 'Electronic'],
+    int Function(int n) hour = hourOf}) async {
   final plays = <List<Object>>[];
   final start = DateTime(year, fromMonth, fromDay);
   final end = DateTime(year, untilMonth + 1);
@@ -39,9 +45,8 @@ Future<void> seedYear(int year,
     final count = 3 + (day.month * 5 % 7) + (d % 3);
     for (var i = 0; i < count; i++, n++) {
       final track = n % 3 == 0 ? (n ~/ 3) % 5 : (n * 7) % 60;
-      final hour = n % 2 == 0 ? 23 : 9 + (n % 11);
       plays.add([
-        DateTime(day.year, day.month, day.day, hour, i % 60)
+        DateTime(day.year, day.month, day.day, hour(n), i % 60)
                 .millisecondsSinceEpoch ~/
             1000,
         200000 + (n % 5) * 10000,
@@ -64,8 +69,8 @@ Future<void> seedYear(int year,
               't': t < _titles.length ? _titles[t] : '${_titles[t % 15]} II',
               'a': _artists[t % artists],
               'l': 'Album ${t % 12}',
-              'u': artOf(t),
-              'g': ['Pop', 'Indie', 'Electronic'][t % 3],
+              'u': art(t),
+              if (genres.isNotEmpty) 'g': genres[t % genres.length],
             },
         },
         'plays': [...before, ...plays],
