@@ -240,14 +240,14 @@ class MoodArtPainter extends CustomPainter {
               .withValues(alpha: 0.85 - i * 0.18),
       );
     }
-    // Bold angled speed bars in upper-left background
+    // Bold angled speed bars kept clear of top-left badge zone
     final barPaint = Paint()
       ..strokeWidth = 3.0
       ..strokeCap = StrokeCap.round
       ..color = p.secondary.withValues(alpha: 0.65);
     for (var i = 0; i < 3; i++) {
-      final bx = w * 0.12 + i * u * 0.11 - c1 * u * 0.03;
-      c.drawLine(Offset(bx, h * 0.28), Offset(bx + u * 0.12, h * 0.14), barPaint);
+      final bx = w * 0.25 + i * u * 0.11 - c1 * u * 0.03;
+      c.drawLine(Offset(bx, h * 0.30), Offset(bx + u * 0.12, h * 0.15), barPaint);
     }
   }
 
@@ -312,53 +312,46 @@ class MoodArtPainter extends CustomPainter {
     );
   }
 
-  // ── 6. Sad: slanted rain lines over quiet crescent horizon ────────────────
+  // ── 6. Sad: soft raindrop curtain over quiet misty horizon ripples ────────
   void _paintSad(Canvas c, double w, double h, double u, MoodArtPalette p,
       double t, double s1) {
-    // Low muted half-moon
-    final arcRect = Rect.fromCenter(
-      center: Offset(w * 0.72, h * 0.56),
-      width: u * 0.58,
-      height: u * 0.58,
-    );
+    // Soft low horizon mist disc clipped cleanly to upper semicircle
+    final cx = w * 0.72;
+    final hy = h * 0.52;
     c.drawArc(
-      arcRect,
+      Rect.fromCenter(center: Offset(cx, hy), width: u * 0.52, height: u * 0.52),
       math.pi,
       math.pi,
       true,
-      Paint()..color = p.secondary.withValues(alpha: 0.62),
+      Paint()..color = p.secondary.withValues(alpha: 0.52),
     );
-    c.drawArc(
-      arcRect.inflate(u * 0.07),
-      math.pi,
-      math.pi,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..color = p.accent.withValues(alpha: 0.48),
-    );
-    // Gentle diagonal rainfall strokes
-    final dropPaint = Paint()
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 9; i++) {
-      final col = (i + 0.5) / 9;
-      final fall = ((t + i * 0.17) % 1.0);
-      final x = w * (0.28 + col * 0.72) - fall * u * 0.14;
-      final y = h * (-0.1 + fall * 0.85);
-      dropPaint.color =
-          (i.isEven ? p.accent : p.primary).withValues(alpha: 0.58);
-      c.drawLine(Offset(x, y), Offset(x - u * 0.04, y + u * 0.12), dropPaint);
+    // Concentric quiet water ripples below horizon
+    for (var i = 0; i < 3; i++) {
+      final rw = u * (0.48 - i * 0.12) + s1 * u * 0.025;
+      final ry = hy + u * (0.04 + i * 0.065);
+      c.drawLine(
+        Offset(cx - rw * 0.5, ry),
+        Offset(cx + rw * 0.5, ry),
+        Paint()
+          ..strokeWidth = 2.0 - i * 0.4
+          ..strokeCap = StrokeCap.round
+          ..color = p.accent.withValues(alpha: 0.58 - i * 0.14),
+      );
     }
-    // Calm reflection ripple
-    c.drawLine(
-      Offset(w * 0.52 + s1 * u * 0.03, h * 0.58),
-      Offset(w * 0.90 + s1 * u * 0.03, h * 0.58),
-      Paint()
-        ..strokeWidth = 1.5
-        ..color = p.accent.withValues(alpha: 0.5),
-    );
+    // Clean, poetic diagonal rainfall streaks
+    final dropPaint = Paint()
+      ..strokeWidth = 1.9
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 10; i++) {
+      final col = (i + 0.4) / 10;
+      final fall = (t + i * 0.19) % 1.0;
+      final x = w * (0.34 + col * 0.64) - fall * u * 0.14;
+      final y = h * (0.02 + fall * 0.58);
+      final len = u * (i.isEven ? 0.12 : 0.085);
+      dropPaint.color =
+          (i.isEven ? p.accent : p.primary).withValues(alpha: 0.68);
+      c.drawLine(Offset(x, y), Offset(x - len * 0.34, y + len), dropPaint);
+    }
   }
 
   // ── 7. Sleep: crescent moon + layered twilight arcs + 4-point stars ───────
@@ -652,47 +645,45 @@ class MoodArtPainter extends CustomPainter {
     }
   }
 
-  // ── 15. Indie: risograph arch + cassette reels collage ────────────────────
+  // ── 15. Indie: warm risograph sun + layered Bauhaus hill & offset frame ───
   void _paintIndie(Canvas c, double w, double h, double u, MoodArtPalette p,
       double s1, double c1) {
-    final archRect = Rect.fromCenter(
-      center: Offset(w * 0.72 + c1 * u * 0.025, h * 0.48),
-      width: u * 0.46,
-      height: u * 0.56,
+    // Warm terracotta sun disc rising behind rolling hillside
+    c.drawCircle(
+      Offset(w * 0.78 + c1 * u * 0.025, h * 0.30 + s1 * u * 0.02),
+      u * 0.17,
+      Paint()..color = p.secondary.withValues(alpha: 0.88),
     );
+    // Layered organic sage hillside waves
+    final hillBack = Path()
+      ..moveTo(w * 0.32, h * 0.72)
+      ..quadraticBezierTo(w * 0.56, h * 0.24, w * 0.86, h * 0.56)
+      ..lineTo(w * 1.05, h * 0.72)
+      ..close();
+    c.drawPath(hillBack, Paint()..color = p.primary.withValues(alpha: 0.74));
+
+    final hillFront = Path()
+      ..moveTo(w * 0.48 + s1 * u * 0.02, h * 0.74)
+      ..quadraticBezierTo(w * 0.76, h * 0.34, w * 1.04, h * 0.58)
+      ..lineTo(w * 1.04, h * 0.74)
+      ..close();
+    c.drawPath(hillFront, Paint()..color = p.accent.withValues(alpha: 0.34));
+
+    // Offset risograph hairline rectangle accent (indie zine sleeve)
     c.drawRRect(
-      RRect.fromRectAndCorners(
-        archRect,
-        topLeft: Radius.circular(u * 0.23),
-        topRight: Radius.circular(u * 0.23),
-      ),
-      Paint()..color = p.primary.withValues(alpha: 0.72),
-    );
-    // Offset risograph hairline outline
-    c.drawRRect(
-      RRect.fromRectAndCorners(
-        archRect.shift(Offset(-u * 0.06, -u * 0.05 + s1 * u * 0.02)),
-        topLeft: Radius.circular(u * 0.23),
-        topRight: Radius.circular(u * 0.23),
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.68 - c1 * u * 0.02, h * 0.42),
+          width: u * 0.44,
+          height: u * 0.44,
+        ),
+        Radius.circular(u * 0.04),
       ),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
-        ..color = p.accent.withValues(alpha: 0.82),
+        ..strokeWidth = 1.6
+        ..color = p.accent.withValues(alpha: 0.72),
     );
-    // Twin tape-reel circles
-    for (final dx in const [-0.11, 0.11]) {
-      c.drawCircle(
-        Offset(w * 0.72 + u * dx, h * 0.42),
-        u * 0.075,
-        Paint()..color = p.secondary.withValues(alpha: 0.88),
-      );
-      c.drawCircle(
-        Offset(w * 0.72 + u * dx, h * 0.42),
-        u * 0.026,
-        Paint()..color = p.accent,
-      );
-    }
   }
 
   // ── 16. R&B: velvet silk S-ribbons + luminous pearl orbs ──────────────────
@@ -908,38 +899,50 @@ class MoodArtPainter extends CustomPainter {
     );
   }
 
-  // ── 22. Punjabi: rhythmic dhol diamond lattice + festive corner arcs ──────
+  // ── 22. Punjabi: framed dhol drum medallion + rhythmic cross-lacing ───────
   void _paintPunjabi(Canvas c, double w, double h, double u, MoodArtPalette p,
       double s1, double c1) {
+    final center = Offset(w * 0.74, h * 0.40);
+    final r = u * 0.31;
+    // Circular drum medallion body
+    c.drawCircle(center, r, Paint()..color = p.secondary.withValues(alpha: 0.45));
+    c.drawCircle(
+      center,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..color = p.primary.withValues(alpha: 0.9),
+    );
+    // Clipped rhythmic dhol rope zig-zag lacing inside the medallion
+    c.save();
+    c.clipPath(Path()..addOval(Rect.fromCircle(center: center, radius: r - 2)));
     final shift = s1 * u * 0.03;
-    final lattice = Paint()
+    final rope = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
-      ..color = p.primary.withValues(alpha: 0.82);
-    for (var i = 0; i < 4; i++) {
-      final x = w * (0.46 + i * 0.14) + shift;
-      c.drawLine(Offset(x, h * 0.10), Offset(x + u * 0.22, h * 0.64), lattice);
-      c.drawLine(Offset(x + u * 0.22, h * 0.10), Offset(x, h * 0.64),
+      ..color = p.accent.withValues(alpha: 0.85);
+    for (var i = -2; i <= 2; i++) {
+      final x = center.dx + i * u * 0.14 + shift;
+      c.drawLine(Offset(x - u * 0.07, center.dy - r),
+          Offset(x + u * 0.07, center.dy + r), rope);
+      c.drawLine(Offset(x + u * 0.07, center.dy - r),
+          Offset(x - u * 0.07, center.dy + r),
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.0
-            ..color = p.secondary.withValues(alpha: 0.72));
+            ..strokeWidth = 1.8
+            ..color = p.primary.withValues(alpha: 0.75));
     }
-    // Festive corner rhythm arcs
-    for (var i = 0; i < 2; i++) {
-      c.drawArc(
-        Rect.fromCircle(
-            center: Offset(w * 0.96, h * 0.10),
-            radius: u * (0.24 + i * 0.12 + c1 * 0.015)),
-        math.pi / 2,
-        math.pi / 2,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.8
-          ..color = p.accent.withValues(alpha: 0.85 - i * 0.25),
-      );
-    }
+    c.restore();
+    // Outer celebratory pulse ring
+    c.drawCircle(
+      center,
+      r + u * (0.065 + 0.012 * c1),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = p.accent.withValues(alpha: 0.55),
+    );
   }
 
   // ── 23. Metal: forged gothic inverted triangles + steel shard ─────────────
