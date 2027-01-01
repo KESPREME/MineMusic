@@ -39,6 +39,16 @@ public final class CarProbe extends Activity {
                     return;
                 }
                 session = new MediaController(CarProbe.this, browser.getSessionToken());
+                // 1.4.0 keeps a loaded song playing on a voice-search miss.
+                // Observe the message when posted, before the next player tick.
+                session.registerCallback(new MediaController.Callback() {
+                    @Override public void onPlaybackStateChanged(PlaybackState state) {
+                        if (step == 3 && state != null && state.getErrorMessage() != null) {
+                            finishTest(state.getState() == PlaybackState.STATE_PLAYING
+                                    ? "PASS playback" : "FAIL search interrupted playback");
+                        }
+                    }
+                });
                 load(browser.getRoot());
             }
         }, null);
@@ -82,7 +92,7 @@ public final class CarProbe extends Activity {
         PlaybackState state = session.getPlaybackState();
         MediaMetadata meta = session.getMetadata();
         if (state != null && state.getState() == PlaybackState.STATE_ERROR) {
-            finishTest(step == 3 && state.getErrorMessage() != null ? "PASS playback" : "FAIL error");
+            finishTest("FAIL error");
             return;
         }
         if (state != null && meta != null && state.getState() == PlaybackState.STATE_PLAYING &&

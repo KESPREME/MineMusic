@@ -15,7 +15,10 @@ assert manifest['successor'] == json.loads(
 with tempfile.TemporaryDirectory(dir='build') as scratch:
     root = Path(scratch).resolve()
     imports, checks = [], []
-    for i, tag in enumerate(['v1.1.0+103', 'v1.2.0+105', 'v1.3.0+107', 'v1.3.1+108']):
+    # 1.4.0 landed before the move branch, without a release tag at the time.
+    clients = ['v1.1.0+103', 'v1.2.0+105', 'v1.3.0+107', 'v1.3.1+108',
+               '6f33a3bc11838303b9d3ebb645cdac22803d85dd']
+    for i, tag in enumerate(clients):
         archive = subprocess.check_output(
             ['git', 'archive', '--format=zip', tag, 'lib/services/update'])
         with zipfile.ZipFile(io.BytesIO(archive)) as files:

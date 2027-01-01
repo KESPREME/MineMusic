@@ -356,15 +356,15 @@ A calmer, cleaner bottom bar and a real equalizer.
       final r = await Process.run('dart', [
         'run', 'tool/release/prepare.dart', 'notes',
         '--repo', 'KESPREME/music_streaming_app',
-        '--name', '9.9.9', '--build', '777', '--tag', 'v9.9.9+777',
+        '--name', '1.4.9', '--build', '777', '--tag', 'v1.4.9+777',
         '--apk', apk.path, '--out', out.path, '--images', images.path,
         '--from', 'HEAD~3', '--to', 'HEAD',
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
 
-      expect(File('${out.path}/MineMusic-9.9.9-b777.apk').existsSync(), isTrue);
-      final sha = File('${out.path}/MineMusic-9.9.9-b777.apk.sha256').readAsStringSync();
-      expect(RegExp(r'^[0-9a-f]{64}  MineMusic-9\.9\.9-b777\.apk\n$').hasMatch(sha), isTrue);
+      expect(File('${out.path}/MineMusic-1.4.9-b777.apk').existsSync(), isTrue);
+      final sha = File('${out.path}/MineMusic-1.4.9-b777.apk.sha256').readAsStringSync();
+      expect(RegExp(r'^[0-9a-f]{64}  MineMusic-1\.4\.9-b777\.apk\n$').hasMatch(sha), isTrue);
 
       final m = jsonDecode(File('${out.path}/update.json').readAsStringSync())
           as Map<String, dynamic>;
@@ -377,10 +377,10 @@ A calmer, cleaner bottom bar and a real equalizer.
       expect((gallery.single as Map)['caption'], 'The new equalizer');
 
       final body = File('${out.path}/notes.md').readAsStringSync();
-      expect(body, startsWith('![Mine Music 9.9.9]('));
+      expect(body, startsWith('![Mine Music 1.4.9]('));
       expect(body, contains('![The new equalizer]('));
-      expect(File('${out.path}/MineMusic-9.9.9-b777-banner.png').existsSync(), isTrue);
-      expect(File('${out.path}/MineMusic-9.9.9-b777-screenshot-1-equalizer.jpg').existsSync(), isTrue);
+      expect(File('${out.path}/MineMusic-1.4.9-b777-banner.png').existsSync(), isTrue);
+      expect(File('${out.path}/MineMusic-1.4.9-b777-screenshot-1-equalizer.jpg').existsSync(), isTrue);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('notes fails loudly when the APK is missing', () async {
