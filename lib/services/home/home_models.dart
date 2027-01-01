@@ -451,6 +451,7 @@ class HomeSection {
     this.renderer,
     this.sourceSubtitle,
     this.provenance,
+    this.headerBrowseId,
   });
 
   /// Stable section identity: normalized source title + dominant type.
@@ -469,6 +470,11 @@ class HomeSection {
   /// 'new_release' | 'local'. Never fabricated labels — the enrichment
   /// layer stamps this and the composer preserves it.
   final String? provenance;
+
+  /// Source header endpoint browseId when provided by InnerTube (e.g.
+  /// `FEmusic_history`, `FEmusic_liked_playlists`, `FEmusic_new_releases`,
+  /// `FEmusic_charts`, or an artist `UC...` id). Language-independent.
+  final String? headerBrowseId;
 
   HomeContentType get dominantType {
     final counts = <HomeContentType, int>{};
@@ -494,6 +500,7 @@ class HomeSection {
         if (renderer != null) 'renderer': renderer,
         if (sourceSubtitle != null) 'sub': sourceSubtitle,
         if (provenance != null) 'prov': provenance,
+        if (headerBrowseId != null) 'hb': headerBrowseId,
         'items': items.map((i) => i.toJson()).toList(),
       };
 
@@ -509,6 +516,7 @@ class HomeSection {
         renderer: json['renderer'] as String?,
         sourceSubtitle: json['sub'] as String?,
         provenance: json['prov'] as String?,
+        headerBrowseId: json['hb'] as String?,
         items: ((json['items'] as List?) ?? [])
             .whereType<Map<String, dynamic>>()
             .map(HomeItem.fromJson)
@@ -524,6 +532,7 @@ class HomeFeed {
     this.heroCandidate,
     this.continuationToken,
     this.filtered = false,
+    this.country,
   });
 
   final List<HomeSection> sections;
@@ -543,6 +552,9 @@ class HomeFeed {
   /// Whether every shelf in [sections] has passed [HomeTaste] filtering.
   final bool filtered;
 
+  /// Connection country observed from the Home response (e.g. `IN`), when known.
+  final String? country;
+
   Map<String, dynamic> toJson() => {
         'schema': kHomeFeedSchemaVersion,
         'parser': kHomeParserVersion,
@@ -551,6 +563,7 @@ class HomeFeed {
         'source': source,
         if (continuationToken != null) 'cont': continuationToken,
         if (filtered) 'flt': true,
+        if (country != null) 'cc': country,
         'sections': sections.map((s) => s.toJson()).toList(),
       };
 
@@ -575,6 +588,7 @@ class HomeFeed {
       source: json['source'] as String? ?? 'unknown',
       continuationToken: json['cont'] as String?,
       filtered: json['flt'] == true,
+      country: json['cc'] as String?,
     );
   }
 }

@@ -608,7 +608,11 @@ class EditorialMoodTile extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                MoodCoverArt(spec: spec, brightness: brightness),
+                MoodCoverArt(
+                  spec: spec,
+                  brightness: brightness,
+                  labelProtectionScale: label.length > 12 ? 1.25 : 1.0,
+                ),
                 // Specular glass top-left sheen
                 IgnorePointer(
                   child: DecoratedBox(

@@ -38,8 +38,11 @@ Future<double> _minLabelZoneContrast({
   required MoodArtSpec spec,
   required Brightness brightness,
   required double phase,
-  int width = 180,
-  int height = 112,
+  int width = 160,
+  int height = 100,
+  double labelProtectionScale = 1.0,
+  double labelWidthFraction = 0.56,
+  double labelTopFraction = 0.64,
 }) async {
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
@@ -47,6 +50,7 @@ Future<double> _minLabelZoneContrast({
     spec: spec,
     brightness: brightness,
     staticPhase: phase,
+    labelProtectionScale: labelProtectionScale,
   );
   painter.paint(canvas, Size(width.toDouble(), height.toDouble()));
   final picture = recorder.endRecording();
@@ -58,11 +62,11 @@ Future<double> _minLabelZoneContrast({
   final data = bytes!.buffer.asUint8List();
   final ink = spec.paletteFor(brightness).ink;
 
-  // Label lives in the bottom-left zone: y in [62%..92%], x in [12..width-12].
-  final yStart = (height * 0.62).round();
+  // Lower-left typography zone (matches actual Text bounds, not right-side art).
+  final yStart = (height * labelTopFraction).round();
   final yEnd = (height * 0.92).round();
   final xStart = 12;
-  final xEnd = width - 12;
+  final xEnd = (width * labelWidthFraction).round();
 
   var minRatio = double.infinity;
   for (var y = yStart; y < yEnd; y += 2) {
@@ -86,7 +90,7 @@ void main() {
 
     for (final brightness in Brightness.values) {
       test(
-          'every motif maintains >= 4.5:1 contrast across all phases in ${brightness.name}',
+          'every motif maintains >= 4.5:1 in lower-left label zone at 160x100 (${brightness.name})',
           () async {
         for (final entry in MoodArtCatalog.specs.entries) {
           for (final phase in phases) {
@@ -100,6 +104,31 @@ void main() {
               greaterThanOrEqualTo(4.5),
               reason:
                   '${entry.key.name} (${brightness.name}) at phase=$phase dipped to ${minRatio.toStringAsFixed(2)}:1',
+            );
+          }
+        }
+      });
+
+      test(
+          'every motif maintains >= 4.5:1 with long names and 1.8x large text (${brightness.name})',
+          () async {
+        for (final entry in MoodArtCatalog.specs.entries) {
+          for (final phase in phases) {
+            final minRatio = await _minLabelZoneContrast(
+              spec: entry.value,
+              brightness: brightness,
+              phase: phase,
+              width: 170,
+              height: 134,
+              labelProtectionScale: 1.55,
+              labelWidthFraction: 0.72,
+              labelTopFraction: 0.52,
+            );
+            expect(
+              minRatio,
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  '${entry.key.name} large-text (${brightness.name}) at phase=$phase dipped to ${minRatio.toStringAsFixed(2)}:1',
             );
           }
         }

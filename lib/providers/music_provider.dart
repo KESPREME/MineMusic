@@ -344,15 +344,20 @@ class MusicProvider
 
   HomeFeed? _homeFeed;
   HomeFeed? _displayFeed;
+  bool _displayFromSnapshot = false;
+  String? _firstPageContinuationToken;
+  bool _homeSelectionPending = false;
   HomeFeed? get homeFeed => _displayFeed;
 
   /// Whether Home should render a loading placeholder.
   ///
-  /// True only on a cold start with nothing cached and a fetch in flight. A
-  /// background refresh over an existing feed is deliberately not loading: the
-  /// sections are already on screen, and replacing them with a shimmer would
-  /// throw away the work and read as a flash.
-  bool get isHomeLoading => _homeRepository.isColdStarting;
+  /// True on a cold start with nothing cached while either the first fetch or
+  /// the first taste selection is still in flight. A background refresh over
+  /// an existing feed is deliberately not loading: the sections are already on
+  /// screen, and replacing them with a shimmer would throw away the work.
+  bool get isHomeLoading =>
+      _homeRepository.isColdStarting ||
+      (_homeSelectionPending && !hasHomeContent);
 
 /// The first Home load finished and produced no feed at all.
 ///
@@ -416,7 +421,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final arrived = repository.current;
     if (arrived != null && !identical(feed, arrived)) {
       _publishHomeFeed(arrived);
-    } else if (arrived == null) {
+    } else if (arrived == null || (_homeFeed == null && !hasHomeContent)) {
       _homeLoadFailed = true;
       _bumpHomeContent();
       notifyListeners();
@@ -466,12 +471,17 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     );
     if (feed == null || identical(feed, _homeFeed)) return;
     _homeFeed = feed;
+    _firstPageContinuationToken = feed.continuationToken;
     _homeMoreExhausted = false;
     _homePagedIds.clear();
     // Only a previously filtered snapshot may paint before the background
     // taste pass finishes; raw YouTube shelves wait for _selectHomePicks.
     if (feed.filtered) {
       _displayFeed = feed;
+      _displayFromSnapshot = true;
+      _homeLoadFailed = false;
+    } else if (!hasHomeContent) {
+      _homeSelectionPending = true;
     }
     _updateHomePicks(feed);
     _bumpHomeContent();
@@ -551,10 +561,6 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       _homeFeed = merged;
       if (merged.continuationToken == null) _homeMoreExhausted = true;
       await _updateHomePicksAndWait(merged);
-      final surviving = {
-        for (final s in (_displayFeed?.sections ?? const <HomeSection>[])) s.id
-      };
-      _homePagedIds.retainWhere(surviving.contains);
     }
     _bumpHomeContent();
     notifyListeners();
@@ -574,6 +580,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   Future<HomeCharts>? _loadingGlobal;
   bool _expandedCharts = false;
   bool _checkingRegion = false;
+  String? _regionalCountry;
 
   bool get _hasPickEvidence =>
       _recentlyPlayed.take(20).any(isStreamableTrack) ||
@@ -615,6 +622,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
             source: 'snapshot',
             filtered: true,
           );
+          _displayFromSnapshot = true;
           _bumpHomeContent();
           notifyListeners();
         }
@@ -628,9 +636,14 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   }
 
   Future<void> _updateHomePicksAndWait(HomeFeed feed) async {
-    // The account feed can arrive after the guest-sized chart request.
-    if (!_expandedCharts && _hasPickEvidence && !_cutOff) {
-      unawaited(fetchTrendingTracks());
+    // The account feed can arrive after the guest-sized chart request, or
+    // reveal the connection's real country (e.g. IN on an en-US phone).
+    final feedCountry = feed.country ?? _innerTubeService.detectedCountry;
+    final wrongCountry = feedCountry != null &&
+        _regionalCountry != null &&
+        feedCountry != _regionalCountry;
+    if ((!_expandedCharts || wrongCountry) && _hasPickEvidence && !_cutOff) {
+      unawaited(fetchTrendingTracks(forceRefresh: wrongCountry));
     }
     final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
     if (id != _mixId) {
@@ -671,6 +684,12 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         .map((l) => l.languageCode.toLowerCase())
         .where((c) => c.isNotEmpty)
         .toSet();
+    final preferredCountries = WidgetsBinding.instance.platformDispatcher.locales
+        .map((l) => l.countryCode?.toUpperCase() ?? '')
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    final connectionCountry =
+        _homeFeed?.country ?? _innerTubeService.detectedCountry;
     final knownCollections = <String, List<Track>>{
       if (_mixId != null && _mix.isNotEmpty) _mixId!: _mix,
     };
@@ -684,13 +703,17 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       regional: _regional, global: _global, outside: _outside,
       checkingRegion: _checkingRegion, previous: _lastGood,
       preferredLanguages: preferredLanguages,
+      preferredCountries: preferredCountries,
+      connectionCountry: connectionCountry,
       knownCollectionTracks: knownCollections,
+      pagedSectionIds: Set.of(_homePagedIds),
     );
     if (_homeFeed == null && history.isEmpty && _likedSongs.isEmpty &&
         _global.isEmpty && _regional.isEmpty && _outside.isEmpty &&
         _rawNewReleases.isEmpty &&
         _lastGood.quick.isEmpty && _lastGood.trending.isEmpty &&
         _lastGood.sections.isEmpty) {
+      _homeSelectionPending = false;
       return;
     }
     final HomePicks result;
@@ -698,17 +721,55 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       result = await compute(HomePickSources.select, sources);
     } catch (e) {
       if (kDebugMode) debugPrint('Home selection failed: $e');
+      if (!_disposed && request == _pickRequest && _homeSelectionPending) {
+        _homeSelectionPending = false;
+        if (!hasHomeContent) _homeLoadFailed = true;
+        _bumpHomeContent();
+        notifyListeners();
+      }
       return;
     }
     if (_disposed || request != _pickRequest || key != _picksKey) return;
-    _lastGood = result;
+    _homeSelectionPending = false;
+    final rawFeed = _homeFeed;
+    final hasChartEvidence =
+        _global.isNotEmpty || !_regional.isEmpty || !_outside.isEmpty;
+    final evidenceSettled = !_checkingRegion && _loadingGlobal == null;
+    final lessEvidence = _cutOff || !hasChartEvidence || !evidenceSettled;
+    final savedDisplay = _displayFeed;
+    final hasSavedSnapshot = _displayFromSnapshot &&
+        savedDisplay != null &&
+        savedDisplay.filtered &&
+        savedDisplay.sections.isNotEmpty;
+    final keepSavedDisplay = hasSavedSnapshot &&
+        ((_cutOff && rawFeed != null && rawFeed.filtered) ||
+            (lessEvidence &&
+                _isThinnerFeed(result.sections, savedDisplay.sections)));
+
+    _lastGood = HomePicks(
+      quick: result.quick.isNotEmpty ? result.quick : _lastGood.quick,
+      trending:
+          result.trending.isNotEmpty ? result.trending : _lastGood.trending,
+      newReleases: result.newReleases.isNotEmpty
+          ? result.newReleases
+          : _lastGood.newReleases,
+      sections: keepSavedDisplay
+          ? savedDisplay.sections
+          : (result.sections.isNotEmpty
+              ? result.sections
+              : _lastGood.sections),
+    );
     _quickPickCandidates = result.quick;
     _quickPicks = result.quick.map((c) => c.track).toList();
     _fullTrendingTracks = result.trending;
     _trendingTracks = result.trending.take(5).toList();
     _newReleases = result.newReleases;
-    final rawFeed = _homeFeed;
-    if (result.sections.isNotEmpty) {
+
+    if (keepSavedDisplay) {
+      _homeLoadFailed = false;
+    } else if (result.sections.isNotEmpty) {
+      _homeLoadFailed = false;
+      _displayFromSnapshot = false;
       _displayFeed = HomeFeed(
         sections: result.sections,
         fetchedAt: rawFeed?.fetchedAt ?? now,
@@ -717,9 +778,14 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         continuationToken: rawFeed?.continuationToken,
         filtered: true,
       );
-      // Persist the filtered first-page snapshot (paged continuation shelves
-      // stay in memory only so refresh starts over cleanly).
-      if (rawFeed != null) {
+      // Persist the settled filtered first-page snapshot (paged continuation
+      // shelves stay in memory only, and the saved first page keeps page one's
+      // own continuation token so restarts never skip page two). Never
+      // overwrite a saved filtered snapshot when offline or missing charts.
+      if (rawFeed != null &&
+          evidenceSettled &&
+          !_cutOff &&
+          (!rawFeed.filtered || hasChartEvidence)) {
         final firstPageSections = result.sections
             .where((s) => !_homePagedIds.contains(s.id))
             .toList();
@@ -729,20 +795,35 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
             fetchedAt: rawFeed.fetchedAt,
             source: rawFeed.source,
             heroCandidate: rawFeed.heroCandidate,
-            continuationToken: rawFeed.continuationToken,
+            continuationToken: _firstPageContinuationToken,
             filtered: true,
           )));
         }
       }
-    } else if (rawFeed != null) {
-      _displayFeed = null;
+    } else if (rawFeed != null &&
+        _displayFeed == null &&
+        _lastGood.sections.isNotEmpty) {
+      _homeLoadFailed = false;
+      _displayFeed = HomeFeed(
+        sections: _lastGood.sections,
+        fetchedAt: rawFeed.fetchedAt,
+        source: rawFeed.source,
+        heroCandidate: rawFeed.heroCandidate,
+        continuationToken: rawFeed.continuationToken,
+        filtered: true,
+      );
+    } else if (rawFeed != null && !hasHomeContent) {
+      _homeLoadFailed = true;
     }
     _bumpHomeContent();
     notifyListeners();
-    if (result.quick.isEmpty &&
-        result.trending.isEmpty &&
-        result.newReleases.isEmpty &&
-        result.sections.isEmpty) {
+    if (!evidenceSettled ||
+        keepSavedDisplay ||
+        _cutOff ||
+        (result.quick.isEmpty &&
+            result.trending.isEmpty &&
+            result.newReleases.isEmpty &&
+            result.sections.isEmpty)) {
       return;
     }
     try {
@@ -750,6 +831,18 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       if (_disposed || request != _pickRequest) return;
       await prefs.setString(key, result.encode());
     } catch (_) {} // A full device must not take down a good in-memory list.
+  }
+
+  static bool _isThinnerFeed(
+    List<HomeSection> candidate,
+    List<HomeSection> saved,
+  ) {
+    if (candidate.isEmpty) return true;
+    if (candidate.length < saved.length) return true;
+    if (candidate.length > saved.length) return false;
+    final nextItems = candidate.fold<int>(0, (n, s) => n + s.items.length);
+    final savedItems = saved.fold<int>(0, (n, s) => n + s.items.length);
+    return nextItems < savedItems;
   }
 
   /// Explicit rich taste profile (spec #9) built from local signals,
@@ -2619,6 +2712,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _outside = const HomeCharts();
     _loadingGlobal = null;
     _expandedCharts = _checkingRegion = false;
+    _regionalCountry = null;
     _chartsAt = null;
     _lastGood = const HomePicks();
     _quickPicks = [];
@@ -2630,6 +2724,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _recommendedTracks = [];
     _cachedTracks.remove('popular_music');
     _homeFeed = _displayFeed = null;
+    _displayFromSnapshot = false;
+    _firstPageContinuationToken = null;
+    _homeSelectionPending = false;
     _homePagedIds.clear();
     _homeLoadFailed = false;
     _quickPicksGeneration = 0;
@@ -7935,7 +8032,10 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final request = ++_chartRequest;
     final key = _picksKey;
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
-    final country = dispatcher.locale.countryCode;
+    final localeCountry = dispatcher.locale.countryCode?.toUpperCase();
+    final country =
+        _homeFeed?.country ?? _innerTubeService.detectedCountry ?? localeCountry;
+    _regionalCountry = country;
     final names = dispatcher.locales.map((l) => switch (l.languageCode) {
       'bho' => 'Bhojpuri',
       'bgc' => 'Haryanvi',

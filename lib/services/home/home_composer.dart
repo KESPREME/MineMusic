@@ -147,6 +147,7 @@ class HomeComposer {
           renderer: section.renderer,
           sourceSubtitle: section.sourceSubtitle,
           provenance: section.provenance,
+          headerBrowseId: section.headerBrowseId,
         ));
       } else if (section.items.length >= 2 && kDebugMode) {
         debugPrint('HomeComposer: REMOVED "${section.title}" — '
@@ -211,6 +212,7 @@ class HomeComposer {
         heroCandidate: base.heroCandidate,
         continuationToken: base.continuationToken,
         filtered: true,
+        country: base.country,
       );
     }
     return HomeFeed(
@@ -220,6 +222,7 @@ class HomeComposer {
       heroCandidate: base.heroCandidate,
       continuationToken: base.continuationToken,
       filtered: base.filtered,
+      country: base.country,
     );
   }
 
