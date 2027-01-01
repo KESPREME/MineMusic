@@ -532,6 +532,7 @@ class HomeFeed {
     this.heroCandidate,
     this.continuationToken,
     this.filtered = false,
+    this.country,
   });
 
   final List<HomeSection> sections;
@@ -551,6 +552,9 @@ class HomeFeed {
   /// Whether every shelf in [sections] has passed [HomeTaste] filtering.
   final bool filtered;
 
+  /// Connection country observed from the Home response (e.g. `IN`), when known.
+  final String? country;
+
   Map<String, dynamic> toJson() => {
         'schema': kHomeFeedSchemaVersion,
         'parser': kHomeParserVersion,
@@ -559,6 +563,7 @@ class HomeFeed {
         'source': source,
         if (continuationToken != null) 'cont': continuationToken,
         if (filtered) 'flt': true,
+        if (country != null) 'cc': country,
         'sections': sections.map((s) => s.toJson()).toList(),
       };
 
@@ -583,6 +588,7 @@ class HomeFeed {
       source: json['source'] as String? ?? 'unknown',
       continuationToken: json['cont'] as String?,
       filtered: json['flt'] == true,
+      country: json['cc'] as String?,
     );
   }
 }

@@ -212,6 +212,7 @@ class HomeComposer {
         heroCandidate: base.heroCandidate,
         continuationToken: base.continuationToken,
         filtered: true,
+        country: base.country,
       );
     }
     return HomeFeed(
@@ -221,6 +222,7 @@ class HomeComposer {
       heroCandidate: base.heroCandidate,
       continuationToken: base.continuationToken,
       filtered: base.filtered,
+      country: base.country,
     );
   }
 

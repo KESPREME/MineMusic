@@ -275,7 +275,7 @@ class MusicQualityFilter {
     caseSensitive: false,
   );
   static final _packagingTail = RegExp(
-    r'\s*([|\-–]\s*(official|lyrics?|full (video|audio|song))\b.*'
+    r'\s*([|\-–]\s*(official|lyrics?|full (video|audio|song)|from\s+[\"\x27“‘]?\w)\b.*'
     r'|\s(feat|ft)\.\s.*)$',
     caseSensitive: false,
   );

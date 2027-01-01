@@ -164,6 +164,8 @@ class HomeConvergence {
       source: fresh.source,
       heroCandidate: fresh.heroCandidate,
       continuationToken: fresh.continuationToken,
+      filtered: fresh.filtered,
+      country: fresh.country,
     );
   }
 }

@@ -132,6 +132,8 @@ class HomePickSources {
     this.previous = const HomePicks(),
     this.skipped = const {},
     this.preferredLanguages = const {},
+    this.preferredCountries = const {},
+    this.connectionCountry,
     this.knownCollectionTracks = const {},
     this.pagedSectionIds = const {},
   });
@@ -145,6 +147,8 @@ class HomePickSources {
   final HomePicks previous;
   final Set<String> skipped;
   final Set<String> preferredLanguages;
+  final Set<String> preferredCountries;
+  final String? connectionCountry;
   final Map<String, List<Track>> knownCollectionTracks;
   final Set<String> pagedSectionIds;
 
@@ -177,6 +181,8 @@ class HomePickSources {
     final familiar = [...replay, ...local];
 
     // Single shared taste/regional/quality ruleset for every Home row.
+    final effectiveCountry =
+        connectionCountry ?? HomeTaste.countryFromShelves(shelves);
     final taste = HomeTaste(
       signedIn: signedIn,
       familiar: familiar,
@@ -187,6 +193,8 @@ class HomePickSources {
       checkingRegion: checkingRegion,
       skipped: skipped,
       preferredLanguages: preferredLanguages,
+      preferredCountries: preferredCountries,
+      connectionCountry: effectiveCountry,
       knownCollectionTracks: knownCollectionTracks,
     );
 

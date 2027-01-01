@@ -612,6 +612,38 @@ void main() {
       expect(diskAfter.sections[1].items, hasLength(12));
       offlineProvider.dispose();
     });
+
+    test(
+        'item C: detected connection country drives regional chart without extra requests',
+        () async {
+      final askedCountries = <String?>[];
+      final spy = _CountryChartSpyInnerTube(askedCountries, detected: 'IN');
+      SharedPreferences.setMockInitialValues({});
+      final provider = MusicProvider(
+        audioService: FakeAudio(),
+        innerTubeService: spy,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      provider.debugSetRecentlyPlayed([
+        Track(
+          id: vid('cc', 1),
+          trackName: 'Blinding Lights',
+          artistName: 'The Weeknd',
+          albumName: '',
+          previewUrl: '',
+          artistChannel: true,
+          videoType: 'MUSIC_VIDEO_TYPE_ATV',
+          duration: const Duration(minutes: 3),
+        ),
+      ]);
+      askedCountries.clear();
+
+      await provider.fetchTrendingTracks(forceRefresh: true);
+      expect(askedCountries, containsAll(['ZZ', 'IN', 'US']));
+      expect(askedCountries, hasLength(3),
+          reason: 'same 3 chart requests, using connection country IN');
+      provider.dispose();
+    });
   });
 }
 
@@ -626,4 +658,23 @@ class _GatedChartsInnerTube extends QuietInnerTube {
     bool includeCurrent = false,
   }) =>
       gate.future;
+}
+
+class _CountryChartSpyInnerTube extends QuietInnerTube {
+  _CountryChartSpyInnerTube(this.askedCountries, {this.detected});
+  final List<String?> askedCountries;
+  final String? detected;
+
+  @override
+  String? get detectedCountry => detected;
+
+  @override
+  Future<HomeCharts> getHomeChart({
+    required String? country,
+    List<String>? languages,
+    bool includeCurrent = false,
+  }) async {
+    askedCountries.add(country);
+    return const HomeCharts();
+  }
 }

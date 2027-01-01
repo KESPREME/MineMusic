@@ -14,6 +14,7 @@ import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
 import 'home_taste.dart';
+import 'home_taste.dart';
 
 /// Internal: a discovered shelf candidate before parsing.
 class _ShelfCandidate {
@@ -85,7 +86,20 @@ class YouTubeMusicHomeSource {
         );
         return null;
       }
-      return await _parseSectionList(root, perShelfLimit);
+      final parsed = await _parseSectionList(root, perShelfLimit);
+      if (parsed == null) return null;
+      final country = InnerTubeService.countryFromResponse(data) ??
+          HomeTaste.countryFromShelves(parsed.sections);
+      if (country == null) return parsed;
+      return HomeFeed(
+        sections: parsed.sections,
+        fetchedAt: parsed.fetchedAt,
+        source: parsed.source,
+        heroCandidate: parsed.heroCandidate,
+        continuationToken: parsed.continuationToken,
+        filtered: parsed.filtered,
+        country: country,
+      );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: parse error: $e');
       return null;
@@ -495,7 +509,20 @@ class YouTubeMusicHomeSource {
     if (root == null) return null;
     final firstPage = lastReport;
     try {
-      return await _parseSectionList(root, perShelfLimit);
+      final parsed = await _parseSectionList(root, perShelfLimit);
+      if (parsed == null) return null;
+      final country = InnerTubeService.countryFromResponse(data) ??
+          HomeTaste.countryFromShelves(parsed.sections);
+      if (country == null) return parsed;
+      return HomeFeed(
+        sections: parsed.sections,
+        fetchedAt: parsed.fetchedAt,
+        source: parsed.source,
+        heroCandidate: parsed.heroCandidate,
+        continuationToken: parsed.continuationToken,
+        filtered: parsed.filtered,
+        country: country,
+      );
     } finally {
       lastReport = firstPage;
     }
@@ -1447,6 +1474,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       source: 'native+enriched',
       heroCandidate: native.heroCandidate,
       continuationToken: native.continuationToken,
+      country: native.country,
     );
   }
 
@@ -1472,6 +1500,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       source: feed.source,
       heroCandidate: feed.heroCandidate,
       continuationToken: feed.continuationToken,
+      country: feed.country,
     );
   }
 

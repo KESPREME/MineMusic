@@ -402,6 +402,8 @@ class FakeResolver {
 /// An InnerTube that knows nothing, except what a test overrides.
 class QuietInnerTube extends Fake implements InnerTubeService {
   @override
+  String? get detectedCountry => null;
+  @override
   Future<void> warmUp() async {}
   @override
   void forgetPlaybackSession() {}

@@ -576,6 +576,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   Future<HomeCharts>? _loadingGlobal;
   bool _expandedCharts = false;
   bool _checkingRegion = false;
+  String? _regionalCountry;
 
   bool get _hasPickEvidence =>
       _recentlyPlayed.take(20).any(isStreamableTrack) ||
@@ -631,9 +632,14 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   }
 
   Future<void> _updateHomePicksAndWait(HomeFeed feed) async {
-    // The account feed can arrive after the guest-sized chart request.
-    if (!_expandedCharts && _hasPickEvidence && !_cutOff) {
-      unawaited(fetchTrendingTracks());
+    // The account feed can arrive after the guest-sized chart request, or
+    // reveal the connection's real country (e.g. IN on an en-US phone).
+    final feedCountry = feed.country ?? _innerTubeService.detectedCountry;
+    final wrongCountry = feedCountry != null &&
+        _regionalCountry != null &&
+        feedCountry != _regionalCountry;
+    if ((!_expandedCharts || wrongCountry) && _hasPickEvidence && !_cutOff) {
+      unawaited(fetchTrendingTracks(forceRefresh: wrongCountry));
     }
     final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
     if (id != _mixId) {
@@ -674,6 +680,12 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         .map((l) => l.languageCode.toLowerCase())
         .where((c) => c.isNotEmpty)
         .toSet();
+    final preferredCountries = WidgetsBinding.instance.platformDispatcher.locales
+        .map((l) => l.countryCode?.toUpperCase() ?? '')
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    final connectionCountry =
+        _homeFeed?.country ?? _innerTubeService.detectedCountry;
     final knownCollections = <String, List<Track>>{
       if (_mixId != null && _mix.isNotEmpty) _mixId!: _mix,
     };
@@ -687,6 +699,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       regional: _regional, global: _global, outside: _outside,
       checkingRegion: _checkingRegion, previous: _lastGood,
       preferredLanguages: preferredLanguages,
+      preferredCountries: preferredCountries,
+      connectionCountry: connectionCountry,
       knownCollectionTracks: knownCollections,
       pagedSectionIds: Set.of(_homePagedIds),
     );
@@ -2691,6 +2705,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _outside = const HomeCharts();
     _loadingGlobal = null;
     _expandedCharts = _checkingRegion = false;
+    _regionalCountry = null;
     _chartsAt = null;
     _lastGood = const HomePicks();
     _quickPicks = [];
@@ -8007,7 +8022,10 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final request = ++_chartRequest;
     final key = _picksKey;
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
-    final country = dispatcher.locale.countryCode;
+    final localeCountry = dispatcher.locale.countryCode?.toUpperCase();
+    final country =
+        _homeFeed?.country ?? _innerTubeService.detectedCountry ?? localeCountry;
+    _regionalCountry = country;
     final names = dispatcher.locales.map((l) => switch (l.languageCode) {
       'bho' => 'Bhojpuri',
       'bgc' => 'Haryanvi',

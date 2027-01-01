@@ -963,9 +963,63 @@ class InnerTubeService {
     }
   }
 
+  String? _detectedCountry;
+
+  /// Connection country passively observed from InnerTube browse/chart
+  /// responses (e.g. `IN` when an `en-US` phone connects from India). Zero
+  /// extra network requests.
+  String? get detectedCountry => _detectedCountry;
+
+  @visibleForTesting
+  set debugDetectedCountry(String? value) => _detectedCountry = value;
+
+  static final RegExp _isoCountry = RegExp(r'^[A-Z]{2}$');
+
+  /// Extract the server's observed 2-letter country code from an InnerTube
+  /// response (`responseContext.serviceTrackingParams` `gl`/`country` or
+  /// selected chart country picker option). Returns null for worldwide (`ZZ`).
+  static String? countryFromResponse(Map<String, dynamic> data) {
+    final ctx = data['responseContext'];
+    if (ctx is Map<String, dynamic>) {
+      final tracking = ctx['serviceTrackingParams'];
+      if (tracking is List) {
+        for (final entry in tracking) {
+          if (entry is! Map<String, dynamic>) continue;
+          final params = entry['params'];
+          if (params is! List) continue;
+          for (final p in params) {
+            if (p is! Map<String, dynamic>) continue;
+            final key = (p['key'] as String?)?.toLowerCase();
+            if (key == 'gl' || key == 'country' || key == 'c_country') {
+              final val = (p['value'] as String?)?.trim().toUpperCase();
+              if (val != null && val != 'ZZ' && _isoCountry.hasMatch(val)) {
+                return val;
+              }
+            }
+          }
+        }
+      }
+    }
+    for (final option
+        in _collectRenderers(data, 'musicMultiSelectMenuItemRenderer')) {
+      if (option['selected'] != true) continue;
+      final val = (option['formItemEntityKey'] as String?)?.trim().toUpperCase();
+      if (val != null && val != 'ZZ' && _isoCountry.hasMatch(val)) {
+        return val;
+      }
+    }
+    return null;
+  }
+
+  void _captureCountry(Map<String, dynamic> data) {
+    final found = countryFromResponse(data);
+    if (found != null) _detectedCountry = found;
+  }
+
   /// Capture visitorData from any InnerTube response's responseContext so
   /// PO-token player requests can bind to the same session.
   void _captureVisitorData(Map<String, dynamic> data) {
+    _captureCountry(data);
     if (visitorData != null) return;
     final ctx = data['responseContext'];
     if (ctx is Map<String, dynamic>) {
@@ -3516,7 +3570,7 @@ class InnerTubeService {
     if (response.statusCode != 200) {
       throw Exception('Charts browse failed: ${response.statusCode}');
     }
-    return compute(
+    final page = await compute(
       _readChart,
       (
         response.bodyBytes,
@@ -3525,6 +3579,10 @@ class InnerTubeService {
         _songLists[country]?.$2.toLowerCase(),
       ),
     );
+    if (country == null && page.country != null) {
+      _detectedCountry = page.country;
+    }
+    return page;
   }
 
   Future<HomeCharts> _chartLists(
@@ -3578,6 +3636,7 @@ class InnerTubeService {
         .any((option) => option['selected'] == true &&
             (option['formItemEntityKey'] == 'ZZ' ||
              worldwide.hasMatch(option['title']?.toString() ?? '')));
+    final detectedCountry = countryFromResponse(data);
     String? current, songList, videos;
     final languages = <String>{};
     var manyLanguages = false;
@@ -3629,9 +3688,15 @@ class InnerTubeService {
         }
       }
     }
-    return (current: current, songs: songList, videos: videos,
-        languages: languages.take(2).toList(), manyLanguages: manyLanguages,
-        rows: songs);
+    return (
+      current: current,
+      songs: songList,
+      videos: videos,
+      languages: languages.take(2).toList(),
+      manyLanguages: manyLanguages,
+      rows: songs,
+      country: detectedCountry,
+    );
   }
 
   void dispose() {
@@ -3705,6 +3770,7 @@ typedef _ChartPage = ({
   List<String> languages,
   bool manyLanguages,
   List<Track> rows,
+  String? country,
 });
 
 class _CachedBrowseEntry {

@@ -74,6 +74,8 @@ class HomeTaste {
     this.checkingRegion = false,
     this.skipped = const {},
     this.preferredLanguages = const {},
+    this.preferredCountries = const {},
+    this.connectionCountry,
     this.knownCollectionTracks = const {},
   })  : _familiar = familiar,
         _likes = likes {
@@ -91,6 +93,7 @@ class HomeTaste {
     languageArtists = langTracks.expand(artistsOfTrack).toSet();
 
     final plays = {for (final t in familiar) MusicQualityFilter.songKey(t): t};
+    distinctPlayedSongs = plays.length;
     final byArtist = <String, int>{};
     for (final t in plays.values) {
       for (final a in artistsOfTrack(t).toSet()) {
@@ -99,10 +102,19 @@ class HomeTaste {
     }
     songsBy = byArtist;
 
-    final localPlays =
-        plays.values.where((t) => artistsOfTrack(t).any(localArtists.contains)).length;
+    final localPlays = plays.values
+        .where((t) => artistsOfTrack(t).any(localArtists.contains))
+        .length;
     playsLocal = plays.isNotEmpty && localPlays * 5 >= plays.length;
-    wholeChart = playsLocal && !regional.manyLanguages;
+
+    final conn = connectionCountry?.trim().toUpperCase();
+    final isForeignOrMulti = regional.manyLanguages ||
+        (conn != null &&
+            (_multiLanguageCountries.contains(conn) ||
+                (preferredCountries.isNotEmpty &&
+                    !preferredCountries.contains(conn))));
+    foreignOrMultiMarket = isForeignOrMulti;
+    wholeChart = playsLocal && !foreignOrMultiMarket;
 
     outsideArtists = [...outside.current, ...outside.preferred]
         .where((t) => isCleanSong(t) && matchesTrack(t))
@@ -126,6 +138,10 @@ class HomeTaste {
     );
   }
 
+  static const Set<String> _multiLanguageCountries = {
+    'IN', 'PK', 'NG', 'ZA', 'PH', 'ID', 'MY', 'SG', 'BE', 'CH', 'CA',
+  };
+
   static const MusicQualityFilter quality =
       MusicQualityFilter(requireCover: false);
 
@@ -136,10 +152,13 @@ class HomeTaste {
   final List<Track> global;
   final Set<String> skipped;
   final Set<String> preferredLanguages;
+  final Set<String> preferredCountries;
+  final String? connectionCountry;
   final Map<String, List<Track>> knownCollectionTracks;
   final List<Track> _familiar;
   final List<Track> _likes;
 
+  late final int distinctPlayedSongs;
   late final Set<String> artists;
   late final Set<String> likedArtists;
   late final Map<String, int> songsBy;
@@ -153,6 +172,7 @@ class HomeTaste {
   late final Set<String> trustedChartArtists;
   late final Set<String> allowedScripts;
   late final bool playsLocal;
+  late final bool foreignOrMultiMarket;
   late final bool wholeChart;
 
   bool get hasTaste => artists.isNotEmpty || likedArtists.isNotEmpty;
@@ -263,16 +283,20 @@ class HomeTaste {
 
   bool knownArtist(String artist) => artists.contains(artist);
 
-  /// An artist the listener genuinely chose (not a single stray regional play).
+  /// An artist the listener genuinely chose (not a single stray play).
   bool chosenArtist(String artist) =>
       likedArtists.contains(artist) ||
       (songsBy[artist] ?? 0) >= 2 ||
-      (playsLocal && artists.contains(artist));
+      (playsLocal && localArtists.contains(artist) && artists.contains(artist));
 
-  /// An artist the listener plays and did not only touch via one stray local hit.
+  /// One song of an artist is never taste for YouTube rows: only [chosenArtist]
+  /// counts, except when total history has fewer than 8 distinct songs (where
+  /// every non-regional played artist counts).
   bool playedArtist(String artist) =>
       chosenArtist(artist) ||
-      (artists.contains(artist) && !localArtists.contains(artist));
+      (distinctPlayedSongs < 8 &&
+          artists.contains(artist) &&
+          !localArtists.contains(artist));
 
   bool knownTrack(Track t) => artistsOfTrack(t).any(knownArtist);
 
@@ -420,15 +444,287 @@ class HomeTaste {
     return _matchesCollection(item, isNewRelease: isNewRelease);
   }
 
+  // ── Regional title & country detection ─────────────────────────────────
+
+  static final List<_RegionalTagRule> _regionalTagRules = [
+    _RegionalTagRule(
+      RegExp(
+          r'\b(bollywood|hindi|filmi|hindustani|ghazal|bhajan|devotional)\b',
+          caseSensitive: false),
+      languages: const {'hi'},
+      countries: const {'IN'},
+      scripts: const {'devanagari'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(punjabi|bhangra)\b', caseSensitive: false),
+      languages: const {'pa'},
+      countries: const {'IN'},
+      scripts: const {'gurmukhi'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(tamil|kollywood|carnatic)\b', caseSensitive: false),
+      languages: const {'ta'},
+      countries: const {'IN'},
+      scripts: const {'tamil'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(telugu|tollywood)\b', caseSensitive: false),
+      languages: const {'te'},
+      countries: const {'IN'},
+      scripts: const {'telugu'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(kannada|sandalwood)\b', caseSensitive: false),
+      languages: const {'kn'},
+      countries: const {'IN'},
+      scripts: const {'kannada'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(malayalam|mollywood)\b', caseSensitive: false),
+      languages: const {'ml'},
+      countries: const {'IN'},
+      scripts: const {'malayalam'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(marathi)\b', caseSensitive: false),
+      languages: const {'mr'},
+      countries: const {'IN'},
+      scripts: const {'devanagari'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(bengali|bangla)\b', caseSensitive: false),
+      languages: const {'bn'},
+      countries: const {'IN'},
+      scripts: const {'bengali'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(gujarati)\b', caseSensitive: false),
+      languages: const {'gu'},
+      countries: const {'IN'},
+      scripts: const {'gujarati'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(bhojpuri)\b', caseSensitive: false),
+      languages: const {'bho'},
+      countries: const {'IN'},
+      scripts: const {'devanagari'},
+    ),
+    _RegionalTagRule(
+      RegExp(r'\b(haryanvi)\b', caseSensitive: false),
+      languages: const {'bgc'},
+      countries: const {'IN'},
+      scripts: const {'devanagari'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(india(?:'s|\u2019s)?|indian|desi|indipop|rajasthani|odia|assamese)\b",
+          caseSensitive: false),
+      languages: const {
+        'hi', 'pa', 'ta', 'te', 'kn', 'ml', 'mr', 'bn', 'gu', 'bho', 'bgc',
+        'or', 'as',
+      },
+      countries: const {'IN'},
+      scripts: const {
+        'devanagari', 'gurmukhi', 'tamil', 'telugu', 'kannada', 'malayalam',
+        'bengali', 'gujarati', 'odia',
+      },
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(k-?pop|korean|korea(?:'s|\u2019s)?)\b", caseSensitive: false),
+      languages: const {'ko'},
+      countries: const {'KR'},
+      scripts: const {'hangul'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(j-?pop|japanese|japan(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'ja'},
+      countries: const {'JP'},
+      scripts: const {'cjk'},
+    ),
+    _RegionalTagRule(
+      RegExp(
+          r"\b(cantopop|mandopop|chinese|china(?:'s|\u2019s)?|taiwan(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'zh'},
+      countries: const {'CN', 'TW'},
+      scripts: const {'cjk'},
+    ),
+    _RegionalTagRule(
+      RegExp(
+          r"\b(brazilian|sertanejo|pagode|brasil|brazil(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'pt'},
+      countries: const {'BR'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(
+          r"\b(reggaeton|corridos|bachata|mexican|mexico(?:'s|\u2019s)?|colombian|colombia(?:'s|\u2019s)?|argentin[ae]|spanish|spain(?:'s|\u2019s)?|españa)\b",
+          caseSensitive: false),
+      languages: const {'es'},
+      countries: const {'MX', 'CO', 'AR', 'ES'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(arabic|khaleeji|egypt(?:'s|\u2019s)?|saudi)\b",
+          caseSensitive: false),
+      languages: const {'ar'},
+      countries: const {'SA', 'EG'},
+      scripts: const {'arabic'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(turkish|türk|turkey(?:'s|\u2019s)?|türkiye)\b",
+          caseSensitive: false),
+      languages: const {'tr'},
+      countries: const {'TR'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(french|france(?:'s|\u2019s)?|français)\b",
+          caseSensitive: false),
+      languages: const {'fr'},
+      countries: const {'FR'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(german|deutsch|germany(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'de'},
+      countries: const {'DE'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(italian|italia|italy(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'it'},
+      countries: const {'IT'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(russian|russia(?:'s|\u2019s)?)\b", caseSensitive: false),
+      languages: const {'ru'},
+      countries: const {'RU'},
+      scripts: const {'cyrillic'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(thai|thailand(?:'s|\u2019s)?)\b", caseSensitive: false),
+      languages: const {'th'},
+      countries: const {'TH'},
+      scripts: const {'thai'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(vietnamese|vietnam(?:'s|\u2019s)?)\b", caseSensitive: false),
+      languages: const {'vi'},
+      countries: const {'VN'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(indonesian|dangdut|indonesia(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'id'},
+      countries: const {'ID'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(pinoy|opm|filipino|philippines(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {'tl', 'fil'},
+      countries: const {'PH'},
+      scripts: const {},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(pakistani|pakistan(?:'s|\u2019s)?|urdu)\b",
+          caseSensitive: false),
+      languages: const {'ur'},
+      countries: const {'PK'},
+      scripts: const {'arabic'},
+    ),
+    _RegionalTagRule(
+      RegExp(r"\b(afrobeats?|amapiano|nigerian|nigeria(?:'s|\u2019s)?)\b",
+          caseSensitive: false),
+      languages: const {},
+      countries: const {'NG', 'ZA'},
+      scripts: const {},
+    ),
+  ];
+
+  /// Infers a connection country passively from country-named shelves already
+  /// in the Home response (e.g. "India's biggest hits" -> `IN`).
+  static String? countryFromShelves(List<HomeSection> shelves) {
+    final countryShelfHint = RegExp(
+      r"\b(biggest\s+hits|top\s+hits|top\s+songs|trending|charts?|hotlist)\b",
+      caseSensitive: false,
+    );
+    for (final s in shelves) {
+      if (!countryShelfHint.hasMatch(s.title)) continue;
+      for (final rule in _regionalTagRules) {
+        if (rule.countries.length == 1 && rule.pattern.hasMatch(s.title)) {
+          return rule.countries.first;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Whether [title] is allowed under the regional-title rule: titles naming a
+  /// region/language/country (Bollywood, Hindi, Punjabi, Tamil, "India's ...")
+  /// only pass when the listener chose that language/region/music.
+  bool _allowsRegionalTitle(
+    String title, {
+    Set<String> credited = const {},
+    List<HomeItem> shelfItems = const [],
+  }) {
+    final matched = [
+      for (final rule in _regionalTagRules)
+        if (rule.pattern.hasMatch(title)) rule,
+    ];
+    if (matched.isEmpty) return true;
+
+    for (final rule in matched) {
+      final langOk = rule.languages.any(preferredLanguages.contains);
+      if (langOk) continue;
+      final scriptOk =
+          rule.scripts.isNotEmpty && rule.scripts.any(allowedScripts.contains);
+      if (scriptOk) continue;
+      final countryChartOk = wholeChart &&
+          connectionCountry != null &&
+          rule.countries.contains(connectionCountry!.toUpperCase());
+      if (countryChartOk) continue;
+
+      // Chosen-music override: at least half of credited artists (or shelf
+      // items) are genuinely chosen artists (not 1-song stray plays!).
+      if (credited.isNotEmpty) {
+        final chosenCount = credited.where(chosenArtist).length;
+        if (chosenCount > 0 && chosenCount * 2 >= credited.length) continue;
+      }
+      if (shelfItems.isNotEmpty) {
+        final chosenItems = shelfItems.where((i) {
+          final itemArtists = artistsOfItem(i);
+          return itemArtists.isNotEmpty && itemArtists.any(chosenArtist);
+        }).length;
+        if (chosenItems > 0 && chosenItems * 2 >= shelfItems.length) continue;
+      }
+
+      return false;
+    }
+    return true;
+  }
+
   bool _matchesNonPersonalSong(Track track, {required bool isNewRelease}) {
     if (!matchesTrack(track)) return false;
 
     final itemArtists = artistsOfTrack(track).toList();
+    if (!_allowsRegionalTitle(track.trackName, credited: itemArtists.toSet())) {
+      return false;
+    }
     if (checkingRegion && hasTaste) {
       return itemArtists.any(playedArtist);
     }
-    if (itemArtists.isNotEmpty &&
-        itemArtists.every(isRejectedRegionalArtist)) {
+    final rejectedCount = itemArtists.where(isRejectedRegionalArtist).length;
+    final positiveCount = itemArtists
+        .where((a) => playedArtist(a) || languageArtists.contains(a))
+        .length;
+    if (rejectedCount > 0 && rejectedCount >= positiveCount) {
       return false;
     }
 
@@ -439,7 +735,18 @@ class HomeTaste {
     final isTrustedChart = itemArtists.any(trustedChartArtists.contains);
 
     if (isPlayed || isLang) return true;
-    if (isTrustedChart) return true;
+    // For multi-artist tracks (e.g. regional collab with 1 global guest),
+    // require at least half of credited artists to be chosen/trusted.
+    if (isTrustedChart) {
+      if (itemArtists.length <= 1) return true;
+      final trustedCount = itemArtists
+          .where((a) =>
+              playedArtist(a) ||
+              languageArtists.contains(a) ||
+              trustedChartArtists.contains(a))
+          .length;
+      if (trustedCount * 2 >= itemArtists.length) return true;
+    }
 
     // Script guard for items not explicitly chosen or on a matching chart.
     final nonLatin =
@@ -452,27 +759,36 @@ class HomeTaste {
     // guest: normal official music of the market is welcome.
     if (wholeChart) return true;
     if (!hasTaste && !signedIn) {
-      if (regional.manyLanguages &&
+      if (foreignOrMultiMarket &&
           (trustedChartArtists.isNotEmpty || languageArtists.isNotEmpty)) {
-        // Multi-language market cold guest with charts loaded: stick to
-        // well-known current/language music rather than random regional uploads.
+        // Multi-language or foreign-connection cold guest with charts loaded:
+        // stick to well-known current/language music rather than random uploads.
         return isTrustedChart || isLang;
       }
       return true;
     }
 
-    // In a multi-language market (like India), an unrecognized artist not on
-    // played, language, or global/outside charts is likely a regional upload.
-    if (regional.manyLanguages) {
+    // In a multi-language market (like India) or when connected from a country
+    // outside the phone's locale, an unrecognized artist not on played,
+    // language, or global/outside charts is likely a regional upload.
+    if (foreignOrMultiMarket) {
       return false;
     }
 
-    // One-language market with taste (e.g. US listener): allow clean official
-    // releases/songs not on a rejected regional list, matching allowed scripts.
+    // One-language market with taste (e.g. US listener in US): allow clean
+    // official releases/songs not on a rejected regional list, matching scripts.
     return !isNewRelease || track.artistChannel == true || track.albumId != null;
   }
 
   bool _matchesCollection(HomeItem item, {required bool isNewRelease}) {
+    final credited = <String>{...artistsOfItem(item)};
+    _addTitleArtistMatches(item.title.toLowerCase(), credited);
+
+    // Regional title check applies to every non-personal album, playlist, mix.
+    if (!_allowsRegionalTitle(item.title, credited: credited)) {
+      return false;
+    }
+
     // 1. Judge by already-loaded tracks if available (zero network requests).
     final loaded = _loadedTracksFor(item);
     if (loaded != null && loaded.isNotEmpty) {
@@ -487,22 +803,20 @@ class HomeTaste {
       if (checkingRegion && hasTaste) {
         return fitting.any((t) => artistsOfTrack(t).any(playedArtist));
       }
-      if (hasTaste && regional.manyLanguages && !playsLocal) {
-        return fitting.any((t) =>
-            artistsOfTrack(t).any((a) =>
+      if (hasTaste && foreignOrMultiMarket && !playsLocal) {
+        final matchingCount = fitting
+            .where((t) => artistsOfTrack(t).any((a) =>
                 playedArtist(a) ||
                 languageArtists.contains(a) ||
-                trustedChartArtists.contains(a)));
+                trustedChartArtists.contains(a)))
+            .length;
+        return matchingCount * 2 >= clean.length;
       }
       return true;
     }
 
-    // 2. Judge by artist credits & title mentions (never guess without evidence).
-    final credited = <String>{...artistsOfItem(item)};
-    _addTitleArtistMatches(item.title.toLowerCase(), credited);
-
+    // 2. Judge by artist credits & explicit title mentions (never guess).
     if (credited.isEmpty) {
-      // Not enough evidence: leave it out over guessing.
       return false;
     }
 
@@ -514,22 +828,41 @@ class HomeTaste {
       return false;
     }
 
-    final hasPlayed = credited.any(playedArtist);
-    final hasLang = credited.any(languageArtists.contains);
-    final hasTrustedChart = credited.any(trustedChartArtists.contains);
-
     if (checkingRegion && hasTaste) {
-      return hasPlayed;
+      final playedCount = credited.where(playedArtist).length;
+      return playedCount > 0 && playedCount * 2 >= credited.length;
     }
-    if (hasPlayed || hasLang) return true;
-    if (hasTrustedChart) return true;
+
+    final fittingCount = credited
+        .where((a) =>
+            playedArtist(a) ||
+            languageArtists.contains(a) ||
+            trustedChartArtists.contains(a))
+        .length;
+
+    // A playlist/mix (or any multi-artist collection) passes ONLY when at
+    // least half of its credited artists are chosen or on a trusted chart.
+    if (item.contentType == HomeContentType.playlist || credited.length >= 2) {
+      if (fittingCount > 0 && fittingCount * 2 >= credited.length) {
+        return true;
+      }
+      if (!foreignOrMultiMarket &&
+          item.contentType != HomeContentType.playlist &&
+          (wholeChart || (!hasTaste && !signedIn)) &&
+          matchesAllowedScripts('${item.title} ${item.subtitle}')) {
+        return true;
+      }
+      return false;
+    }
+
+    if (fittingCount > 0) return true;
 
     if (!matchesAllowedScripts('${item.title} ${item.subtitle}')) {
       return false;
     }
 
     // One-language market normal music (when playing local or cold guest).
-    if (!regional.manyLanguages && (wholeChart || (!hasTaste && !signedIn))) {
+    if (!foreignOrMultiMarket && (wholeChart || (!hasTaste && !signedIn))) {
       return true;
     }
 
@@ -806,16 +1139,35 @@ class HomeTaste {
     );
   }
 
-  /// Key used to prevent duplicate songs across or within rows.
-  static String? itemSongKey(HomeItem item) {
+  static final RegExp _notWordChars = RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true);
+
+  /// Normalized title+artist keys used to dedupe the same song even when one
+  /// card is a single/album and another is a song, when punctuation differs
+  /// ("Sachin-Jigar" vs "Sachin Jigar"), when packaging differs ("Tu Mil Jaaye"
+  /// vs "Tu Mil Jaaye (From \"KING\")"), or when credited artists are reordered.
+  static Set<String> itemSongKeys(HomeItem item) {
+    final keys = <String>{};
     final t = homeItemToTrack(item);
-    if (t != null) return MusicQualityFilter.songKey(t);
-    final a = artistsOfItem(item).firstOrNull ?? '';
-    if (a.isEmpty) return null;
-    final clean = MusicQualityFilter.cleanTitle(item.title).toLowerCase().trim();
-    if (clean.isEmpty) return null;
-    return '$clean|$a';
+    if (t != null) {
+      final k = MusicQualityFilter.songKey(t);
+      if (k.isNotEmpty) keys.add(k);
+    }
+    final cleanTitle = MusicQualityFilter.cleanTitle(item.title)
+        .toLowerCase()
+        .replaceAll(_notWordChars, ' ')
+        .trim();
+    if (cleanTitle.isEmpty) return keys;
+    for (final rawArtist in artistsOfItem(item)) {
+      final normArtist =
+          rawArtist.toLowerCase().replaceAll(_notWordChars, ' ').trim();
+      if (normArtist.isEmpty) continue;
+      keys.add('$cleanTitle|$normArtist');
+    }
+    return keys;
   }
+
+  /// Primary key used to prevent duplicate songs across or within rows.
+  static String? itemSongKey(HomeItem item) => itemSongKeys(item).firstOrNull;
 
   static Iterable<T> dailyRotate<T>(List<T> items, int day) sync* {
     if (items.isEmpty) return;
@@ -1182,6 +1534,14 @@ class HomeTaste {
 
       final personal = isPersonalShelf(shelf);
 
+      // Non-personal shelf with an unchosen regional title (e.g.
+      // "India's biggest hits", "Bollywood ...") is dropped outright.
+      if (!personal &&
+          !_allowsRegionalTitle(shelf.title, shelfItems: shelf.items)) {
+        continue;
+      }
+
+      final originalCount = shelf.items.length;
       final kept = <HomeItem>[];
       final seenIds = <String>{};
       final seenKeys = <String>{};
@@ -1211,6 +1571,12 @@ class HomeTaste {
           continue;
         }
         kept.add(item);
+      }
+
+      // A non-personal row of which fewer than half of the original items
+      // survive is dropped outright — never refilled under its old title.
+      if (!personal && kept.length * 2 < originalCount) {
+        continue;
       }
 
       // Never leave a row with fewer than 4 items: refill ONLY with matching
@@ -1382,6 +1748,9 @@ class HomeTaste {
         }
         final norm = SectionIdentity.normalizedTitle(shelf.title);
         if (!includedTitles.add(norm)) continue;
+        if (!_allowsRegionalTitle(shelf.title, shelfItems: shelf.items)) {
+          continue;
+        }
 
         final kept = <HomeItem>[];
         final seenIds = <String>{};
@@ -1401,7 +1770,8 @@ class HomeTaste {
           }
           kept.add(item);
         }
-        if (kept.length >= kMinHomeRowItems) {
+        if (kept.length >= kMinHomeRowItems &&
+            kept.length * 2 >= shelf.items.length) {
           result.add(_copySection(shelf, kept));
         }
       }
@@ -1425,6 +1795,10 @@ class HomeTaste {
     if (skipped.contains(item.id)) return false;
     final played = localIds.contains(item.id);
     if (!isCleanItem(item, played: played, personalShelf: true)) return false;
+    if (!_allowsRegionalTitle(item.title,
+        credited: artistsOfItem(item).toSet())) {
+      return false;
+    }
 
     if (item.contentType == HomeContentType.song ||
         item.contentType == HomeContentType.video) {
@@ -1669,8 +2043,9 @@ class HomeTaste {
   ) {
     if (prevIds.contains(item.id)) return true;
     if (item.videoId != null && prevIds.contains(item.videoId)) return true;
-    final key = itemSongKey(item);
-    if (key != null && prevKeys.contains(key)) return true;
+    for (final key in itemSongKeys(item)) {
+      if (prevKeys.contains(key)) return true;
+    }
     return false;
   }
 
@@ -1680,8 +2055,7 @@ class HomeTaste {
     for (final item in items) {
       ids.add(item.id);
       if (item.videoId != null) ids.add(item.videoId!);
-      final key = itemSongKey(item);
-      if (key != null) keys.add(key);
+      keys.addAll(itemSongKeys(item));
     }
     return (ids, keys);
   }
@@ -1695,8 +2069,10 @@ class HomeTaste {
   }) {
     if (seenIds.contains(item.id)) return false;
     if (item.videoId != null && seenIds.contains(item.videoId)) return false;
-    final key = itemSongKey(item);
-    if (key != null && seenKeys.contains(key)) return false;
+    final keys = itemSongKeys(item);
+    for (final key in keys) {
+      if (seenKeys.contains(key)) return false;
+    }
     if (artistCounts != null && maxPerArtist != null) {
       final primary = artistsOfItem(item).firstOrNull;
       if (primary != null && (artistCounts[primary] ?? 0) >= maxPerArtist) {
@@ -1708,7 +2084,7 @@ class HomeTaste {
     }
     seenIds.add(item.id);
     if (item.videoId != null) seenIds.add(item.videoId!);
-    if (key != null) seenKeys.add(key);
+    seenKeys.addAll(keys);
     return true;
   }
 
@@ -1724,4 +2100,18 @@ class HomeTaste {
         provenance: shelf.provenance,
         headerBrowseId: shelf.headerBrowseId,
       );
+}
+
+class _RegionalTagRule {
+  const _RegionalTagRule(
+    this.pattern, {
+    required this.languages,
+    required this.countries,
+    required this.scripts,
+  });
+
+  final RegExp pattern;
+  final Set<String> languages;
+  final Set<String> countries;
+  final Set<String> scripts;
 }

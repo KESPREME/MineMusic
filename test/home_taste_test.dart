@@ -612,7 +612,7 @@ void main() {
 
   group('short rows, refill, neighbour dedupe, loaded mix tracks, stability & snapshots',
       () {
-    test('short song row (<4) refills from played artists (new releases first), else drops',
+    test('short song row (<4) refills when >=50% survive, drops when <50% survive',
         () {
       final playedRelease1 = _song(201, 'The Weeknd', title: 'New Drop 1');
       final playedRelease2 = _song(202, 'Dua Lipa', title: 'New Drop 2');
@@ -627,19 +627,42 @@ void main() {
         outside: outsideUs,
         shelves: [
           _shelf('Recommended songs', [
-            _songItem(200, 'The Weeknd', title: 'Keep Song'),
+            _songItem(200, 'The Weeknd', title: 'Keep Song 1'),
+            _songItem(204, 'Dua Lipa', title: 'Keep Song 2'),
             _songItem(30, 'Pawan Singh', title: 'लॉलीपॉप'),
-            _songItem(31, 'Khesari Lal', title: 'नया दिन'),
           ]),
         ],
       ));
       expect(refilled.sections.first.title, 'Recommended songs');
       final items = refilled.sections.first.items;
       expect(items.length, 4);
-      expect(items.first.id, _vid(200));
-      // Played artists' new releases filled slots 2..4.
-      expect(items.skip(1).map((i) => i.id),
-          unorderedEquals([playedRelease1.id, playedRelease2.id, playedRelease3.id]));
+      expect(items.take(2).map((i) => i.id), [_vid(200), _vid(204)]);
+      // Played artists' new releases filled slots 3..4.
+      expect(items.skip(2).every((i) =>
+              i.id == playedRelease1.id ||
+              i.id == playedRelease2.id ||
+              i.id == playedRelease3.id),
+          isTrue);
+
+      // Fewer than half of original items surviving (<50%) -> dropped, never refilled.
+      final droppedMajority = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        newReleases: [playedRelease1, playedRelease2, playedRelease3],
+        regional: regionalIndia,
+        outside: outsideUs,
+        shelves: [
+          _shelf('Mostly regional', [
+            _songItem(200, 'The Weeknd', title: 'Keep Song 1'),
+            _songItem(30, 'Pawan Singh', title: 'लॉलीपॉप'),
+            _songItem(31, 'Khesari Lal', title: 'नया दिन'),
+            _songItem(32, 'Sid Sriram', title: 'Vennela'),
+          ]),
+        ],
+      ));
+      expect(droppedMajority.sections.map((s) => s.title),
+          isNot(contains('Mostly regional')));
 
       // Without enough played-artist refill items, short row is dropped.
       final dropped = HomePickSources.select(HomePickSources(
@@ -1420,6 +1443,292 @@ void main() {
           .singleWhere((s) => s.title == 'Recommended songs');
       expect(decRow.items, hasLength(4));
       expect(decRow.items.map((i) => i.title), contains('Merry Christmas'));
+    });
+
+    test(
+        'item C: en-US phone in India with 1 stray play of Tu Mil Jaaye drops India/Bollywood shelves, Cosy season refill, and dedupes Tu Mil Jaaye variants',
+        () async {
+      // Exact device history: western-pop artists + ONE stray play of Tu Mil Jaaye.
+      final deviceHistory = [
+        _song(1001, 'The Weeknd', title: 'Blinding Lights'),
+        _song(1002, 'The Weeknd', title: 'São Paulo'),
+        _song(1003, 'David Guetta', title: 'Titanium'),
+        _song(1004, 'David Guetta', title: 'Play Hard'),
+        _song(1005, 'Eminem', title: 'Lose Yourself'),
+        _song(1006, 'Eminem', title: 'Mockingbird'),
+        _song(1007, 'Portugal. The Man', title: 'Feel It Still'),
+        _song(1008, 'Dua Lipa', title: 'One Kiss'),
+        _song(1009, 'Dua Lipa', title: 'Levitating'),
+        _song(
+          1010,
+          'Sachin-Jigar, Arijit Singh, Ed Sheeran, Madhubanti Bagchi',
+          title: 'Tu Mil Jaaye',
+        ),
+      ];
+
+      // Even with US chart as regional (before India chart arrives!), the
+      // Home response itself reveals connection country IN (via responseContext
+      // or India's shelf) and Rules 1-3 block all India/Bollywood leakage.
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: deviceHistory,
+        regional: outsideUs, // en-US phone initially got US chart, NOT India's
+        outside: outsideUs,
+        global: [
+          ...globalChart.skip(1),
+          _song(1050, 'Ed Sheeran', title: 'Shape of You'),
+        ],
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf("India's biggest hits", [
+            _mix('bh1', 'Bollywood Hitlist',
+                'Arijit Singh, Sachin-Jigar, Pritam'),
+            _mix('bh2', 'Bollywood Romance Hitlist',
+                'Arijit Singh, Shreya Ghoshal, Madhubanti Bagchi'),
+            _songItem(1020, 'KING', title: 'Daddy Cool - KING Version'),
+            _songItem(
+              1010,
+              'Sachin-Jigar, Arijit Singh, Ed Sheeran, Madhubanti Bagchi',
+              title: 'Tu Mil Jaaye',
+            ),
+          ]),
+          _shelf('Cosy season', [
+            _mix('cs1', 'Uncut Bollywood', 'Arijit Singh, Pritam, Vishal'),
+            _mix('cs2', 'Bollywood Romantic Moments',
+                'Arijit Singh, Shreya Ghoshal'),
+            _mix('cs3', 'Desi Rainy Evenings', 'Sachin-Jigar, Jubin Nautiyal'),
+            _songItem(1008, 'Dua Lipa', title: 'One Kiss'),
+          ]),
+          _shelf('New releases', [
+            _songItem(1020, 'KING', title: 'Daddy Cool - KING Version'),
+            _songItem(
+              1010,
+              'Sachin-Jigar, Arijit Singh, Ed Sheeran, Madhubanti Bagchi',
+              title: 'Tu Mil Jaaye',
+            ),
+            _album(
+              'tmj_king',
+              'Tu Mil Jaaye (From "KING")',
+              'Arijit Singh, Sachin-Jigar, Ed Sheeran, Madhubanti Bagchi',
+              artists: const [
+                'Arijit Singh',
+                'Sachin-Jigar',
+                'Ed Sheeran',
+                'Madhubanti Bagchi',
+              ],
+            ),
+            _album('nr1', 'Hurry Up Tomorrow', 'The Weeknd'),
+            _album('nr2', 'Radical Optimism', 'Dua Lipa'),
+            _album('nr3', 'The Death of Slim Shady', 'Eminem'),
+            _album('nr4', 'Forever', 'David Guetta'),
+          ], provenance: 'new_release'),
+        ],
+      ));
+
+      expect(result.sections.map((s) => s.title),
+          isNot(contains("India's biggest hits")));
+      expect(
+          result.sections.map((s) => s.title), isNot(contains('Cosy season')));
+
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      expect(newRel.items.map((i) => i.title),
+          isNot(contains('Daddy Cool - KING Version')));
+      expect(
+          newRel.items.map((i) => i.title), isNot(contains('Tu Mil Jaaye')));
+      expect(newRel.items.map((i) => i.title),
+          isNot(contains('Tu Mil Jaaye (From "KING")')));
+      expect(newRel.items.map((i) => i.id),
+          containsAll(['MPREb_nr1', 'MPREb_nr2', 'MPREb_nr3', 'MPREb_nr4']));
+
+      // Playlist with <50% credited artists chosen/trusted is rejected even
+      // without a regional title (1 of 4 artists is The Weeknd, 3 unknown).
+      final majorityCheck = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: deviceHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('Song mixes', [
+            _mix('low_ratio', 'Mixed Bag',
+                'The Weeknd, Unknown A, Unknown B, Unknown C'),
+            _mix('ok1', 'Pop Hits', 'The Weeknd, Dua Lipa, Unknown A'),
+            _mix('ok2', 'Dance Mix', 'David Guetta, Dua Lipa'),
+            _mix('ok3', 'Rap & Pop', 'Eminem, The Weeknd'),
+            _mix('ok4', 'Indie Pop', 'Portugal. The Man, Dua Lipa'),
+          ]),
+        ],
+      ));
+      final mixIds = majorityCheck.sections
+          .singleWhere((s) => s.title == 'Song mixes')
+          .items
+          .map((i) => i.id)
+          .toList();
+      expect(mixIds, isNot(contains('VLRD_low_ratio')));
+      expect(mixIds,
+          containsAll(['VLRD_ok1', 'VLRD_ok2', 'VLRD_ok3', 'VLRD_ok4']));
+
+      // Duplicate song under two titles ("Tu Mil Jaaye" song vs
+      // "Tu Mil Jaaye (From \"KING\")" single with reordered/hyphenated artists)
+      // appears only ONCE even for a Hindi listener who wants it!
+      final hindiDupCheck = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: hindiHistory,
+        regional: HomeCharts(
+          songs: regionalIndia.songs,
+          languages: [hindiChart],
+          manyLanguages: true,
+        ),
+        preferredLanguages: const {'hi', 'en'},
+        shelves: [
+          _shelf('New releases', [
+            _songItem(
+              1010,
+              'Sachin-Jigar, Arijit Singh, Ed Sheeran, Madhubanti Bagchi',
+              title: 'Tu Mil Jaaye',
+            ),
+            _album(
+              'tmj_king',
+              'Tu Mil Jaaye (From "KING")',
+              'Arijit Singh, Sachin-Jigar, Ed Sheeran, Madhubanti Bagchi',
+              artists: const [
+                'Arijit Singh',
+                'Sachin-Jigar',
+                'Ed Sheeran',
+                'Madhubanti Bagchi',
+              ],
+            ),
+            _album('hi_a', 'Soulful', 'Arijit Singh'),
+            _album('hi_b', 'Dunki OST', 'Pritam'),
+            _album('hi_c', 'Melodies', 'Shreya Ghoshal'),
+          ], provenance: 'new_release'),
+          _shelf("India's biggest hits", [
+            _mix('bh1', 'Bollywood Hitlist', 'Arijit Singh, Pritam'),
+            _mix('bh2', 'Bollywood Romance Hitlist',
+                'Arijit Singh, Shreya Ghoshal'),
+            _mix('bh3', 'Hindi Chill', 'Pritam, Vishal Mishra'),
+            _mix('bh4', 'Bollywood Acoustic', 'Shreya Ghoshal, Arijit Singh'),
+          ]),
+        ],
+      ));
+      // Hindi listener KEEPS India's biggest hits and Bollywood Hitlist!
+      expect(hindiDupCheck.sections.map((s) => s.title),
+          contains("India's biggest hits"));
+      final hindiNewRel =
+          hindiDupCheck.sections.singleWhere((s) => s.title == 'New releases');
+      final tmjMatches = hindiNewRel.items
+          .where((i) => i.title.toLowerCase().contains('tu mil jaaye'))
+          .toList();
+      expect(tmjMatches, hasLength(1),
+          reason:
+              'Tu Mil Jaaye and Tu Mil Jaaye (From "KING") must collapse to one');
+
+      // Connection country is extracted passively from FEmusic_home response
+      // without any extra network request.
+      final rawHomeIn = jsonDecode(jsonEncode({
+        'responseContext': {
+          'serviceTrackingParams': [
+            {
+              'service': 'GFEEDBACK',
+              'params': [
+                {'key': 'gl', 'value': 'IN'},
+              ],
+            },
+          ],
+        },
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCarouselShelfRenderer': {
+                            'header': {
+                              'musicCarouselShelfBasicHeaderRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': 'New releases'}
+                                  ]
+                                }
+                              }
+                            },
+                            'contents': [
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'Song 1'}
+                                    ]
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'The Weeknd'}
+                                    ]
+                                  },
+                                  'navigationEndpoint': {
+                                    'watchEndpoint': {'videoId': 'aaaaaaaaaa1'}
+                                  },
+                                  'thumbnailRenderer': {
+                                    'musicThumbnailRenderer': {
+                                      'thumbnail': {
+                                        'thumbnails': [
+                                          {'url': 'https://img/1.jpg'}
+                                        ]
+                                      }
+                                    }
+                                  },
+                                }
+                              },
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'Song 2'}
+                                    ]
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'Dua Lipa'}
+                                    ]
+                                  },
+                                  'navigationEndpoint': {
+                                    'watchEndpoint': {'videoId': 'aaaaaaaaaa2'}
+                                  },
+                                  'thumbnailRenderer': {
+                                    'musicThumbnailRenderer': {
+                                      'thumbnail': {
+                                        'thumbnails': [
+                                          {'url': 'https://img/2.jpg'}
+                                        ]
+                                      }
+                                    }
+                                  },
+                                }
+                              },
+                            ],
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      })) as Map<String, dynamic>;
+      final parsedHome =
+          await YouTubeMusicHomeSource(InnerTubeService.instance)
+              .parseResponse(rawHomeIn);
+      expect(parsedHome, isNotNull);
+      expect(InnerTubeService.countryFromResponse(rawHomeIn), 'IN');
     });
   });
 }
