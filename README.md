@@ -75,6 +75,12 @@ One app, two complete designs. Switch any time in **Settings, Appearance, Theme*
 | :---: | :---: | :---: | :---: |
 | <img src="docs/images/screens/glass-home.jpg" alt="Liquid Glass: Home" width="200" /> | <img src="docs/images/screens/glass-player.jpg" alt="Liquid Glass: the player" width="200" /> | <img src="docs/images/screens/glass-lyrics.jpg" alt="Liquid Glass: synced lyrics" width="200" /> | <img src="docs/images/screens/glass-album.jpg" alt="Liquid Glass: an album page" width="200" /> |
 
+### The introduction and your year
+
+| Introduction | Pick a look | Your year | Share it |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/images/screens/intro-automix.jpg" alt="The introduction: two songs becoming one" width="200" /> | <img src="docs/images/screens/intro-looks.jpg" alt="The introduction: picking Liquid Glass or Material You" width="200" /> | <img src="docs/images/screens/year-days.jpg" alt="Your year: a dot for every day with music" width="200" /> | <img src="docs/images/screens/lyric-share.jpg" alt="A lyric line as a picture to share" width="200" /> |
+
 ## Features
 
 <table>
@@ -100,7 +106,8 @@ One app, two complete designs. Switch any time in **Settings, Appearance, Theme*
 - Translation and romanization
 - A full player over the lock screen, off until you turn it on
 - Animated album art, limited to Wi-Fi if you like
-- Replay: your own listening, looked back on
+- Hold a line of the lyrics to share it as a picture
+- Replay: your months and years of listening, as a story you can share
 
     </td>
   </tr>
@@ -112,11 +119,14 @@ One app, two complete designs. Switch any time in **Settings, Appearance, Theme*
 - Several accounts and channel profiles
 - Playlists you can edit, with search, sort and multi-select
 - Import a public Spotify playlist from its link
+- Backup and restore: playlists, likes, listening and settings in one file you keep
 
     </td>
     <td width="50%" valign="top">
 
 #### Feel
+- An introduction you can play with, and see again in Settings
+- Small cards on Home for New Year, Holi, Diwali, Christmas and more, easy to turn off
 - Covers fly from the card you tap to the page it opens
 - The player follows your finger open and closed
 - Fine seeking: slide away from the bar for smaller steps
