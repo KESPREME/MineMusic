@@ -21,6 +21,7 @@ class AppInfo {
     this.abis = const [],
     this.sdkInt = 0,
     this.lastUpdateMs,
+    this.firstInstallMs,
   });
 
   /// What a host with no native side reports (tests, desktop). Never a real
@@ -38,6 +39,9 @@ class AppInfo {
   final int sdkInt;
   final int? lastUpdateMs;
 
+  /// Equal to [lastUpdateMs] until the app is first updated.
+  final int? firstInstallMs;
+
   bool get isKnown => this != unknown && versionName != '0.0.0';
 
   static AppInfo fromMap(Map<Object?, Object?> m) => AppInfo(
@@ -47,6 +51,7 @@ class AppInfo {
         abis: [for (final a in (m['abis'] as List?) ?? const []) a.toString()],
         sdkInt: (m['sdkInt'] as num?)?.toInt() ?? 0,
         lastUpdateMs: (m['lastUpdateTime'] as num?)?.toInt(),
+        firstInstallMs: (m['firstInstallTime'] as num?)?.toInt(),
       );
 
   @override

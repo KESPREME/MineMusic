@@ -137,6 +137,7 @@ final class AppChannel implements MethodChannel.MethodCallHandler {
         m.put("packageName", activity.getPackageName());
         m.put("sdkInt", Build.VERSION.SDK_INT);
         m.put("lastUpdateTime", info.lastUpdateTime);
+        m.put("firstInstallTime", info.firstInstallTime);
         List<String> abis = new ArrayList<>();
         for (String abi : Build.SUPPORTED_ABIS) {
             abis.add(abi);
