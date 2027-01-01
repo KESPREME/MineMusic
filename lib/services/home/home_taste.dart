@@ -824,6 +824,33 @@ class HomeTaste {
     yield* items.take(offset);
   }
 
+  /// Whether the UTC calendar date for [day] (days since epoch) is in December.
+  static bool isDecember(int day) =>
+      DateTime.fromMillisecondsSinceEpoch(
+        day * Duration.millisecondsPerDay,
+        isUtc: true,
+      ).month ==
+      DateTime.december;
+
+  static final RegExp _christmasTitle = RegExp(
+    r'\b('
+    r'christmas|x-?mas|merry\s+x-?mas|feliz\s+navidad|'
+    r'jingle\s+bells?|jingle\s+bell\s+rock|silent\s+night|'
+    r'santa\s+(?:claus|baby|tell\s+me)|mistletoe|sleigh\s+ride|'
+    r'winter\s+wonderland|deck\s+the\s+halls|frosty\s+the\s+snowman|'
+    r'rudolph|o\s+holy\s+night|let\s+it\s+snow|'
+    r'little\s+drummer\s+boy|silver\s+bells|holly\s+jolly|'
+    r'hark\s+the\s+herald|o\s+come\s+all\s+ye\s+faithful|'
+    r'we\s+wish\s+you\s+a\s+merry|carol\s+of\s+the\s+bells|'
+    r"rockin'?\s+around\s+the\s+christmas"
+    r')\b',
+    caseSensitive: false,
+  );
+
+  /// Whether [title] is a seasonal Christmas song.
+  static bool isChristmasTitle(String title) =>
+      _christmasTitle.hasMatch(title);
+
   // ── New releases & every Home row filtering ──────────────────────────────
 
   /// Selects taste-first New releases from actual release sources only
@@ -838,6 +865,7 @@ class HomeTaste {
     Set<String> localIds = const {},
     int limit = kMaxHomeRowItems,
   }) {
+    final allowChristmas = isDecember(day);
     final candidates = <HomeItem>[
       ...nativeItems,
       for (final t in rawNewReleases) itemFromTrack(t),
@@ -849,6 +877,7 @@ class HomeTaste {
     final globalTier = <HomeItem>[];
 
     for (final item in candidates) {
+      if (!allowChristmas && isChristmasTitle(item.title)) continue;
       if (!matchesHomeItem(item, isNewRelease: true, localIds: localIds)) {
         continue;
       }
@@ -917,6 +946,8 @@ class HomeTaste {
     List<Track> trending = const [],
     Set<String> pagedSectionIds = const {},
   }) {
+    final allowChristmas = isDecember(day);
+
     // Type-matched refill pools (played artists first).
     final playedNewReleases =
         filteredNewReleases.where(isByPlayedArtist).toList();
@@ -931,6 +962,7 @@ class HomeTaste {
         ..._familiar,
       ])
         if (!skipped.contains(t.id) &&
+            (allowChristmas || !isChristmasTitle(t.trackName)) &&
             isCleanSong(t, played: localIds.contains(t.id)) &&
             matchesTrack(t) &&
             artistsOfTrack(t).any(playedArtist))
@@ -1009,6 +1041,7 @@ class HomeTaste {
         if (t.videoType == MusicQualityFilter.omv &&
             t.artistChannel != false &&
             !skipped.contains(t.id) &&
+            (allowChristmas || !isChristmasTitle(t.trackName)) &&
             isCleanSong(t) &&
             matchesTrack(t) &&
             !artistsOfTrack(t).every(isRejectedRegionalArtist))
@@ -1089,6 +1122,7 @@ class HomeTaste {
             seenIds: seenIds,
             seenKeys: seenKeys,
             maxPerArtist: 2,
+            allowChristmas: allowChristmas,
           );
         }
         if (items.length >= kMinHomeRowItems) {
@@ -1135,6 +1169,7 @@ class HomeTaste {
             seenKeys: seenKeys,
             artistCounts: artistCounts,
             maxPerArtist: 2,
+            allowChristmas: allowChristmas,
           );
         }
         if (items.length >= kMinHomeRowItems) {
@@ -1193,6 +1228,7 @@ class HomeTaste {
             seenKeys: seenKeys,
             artistCounts: personal ? null : artistCounts,
             maxPerArtist: personal ? null : 2,
+            allowChristmas: allowChristmas,
           );
         }
       }
@@ -1378,6 +1414,7 @@ class HomeTaste {
       trending: trending,
       pagedSectionIds: pagedSectionIds,
       refillPoolFor: refillPoolFor,
+      allowChristmas: allowChristmas,
     );
   }
 
@@ -1438,6 +1475,7 @@ class HomeTaste {
     required List<Track> trending,
     required Set<String> pagedSectionIds,
     required List<HomeItem> Function(HomeSection) refillPoolFor,
+    required bool allowChristmas,
   }) {
     final visibleTrending = trending.take(5).toList();
     final trendingIds = visibleTrending.map((t) => t.id).toSet();
@@ -1485,6 +1523,7 @@ class HomeTaste {
               seenKeys: seenKeys,
               artistCounts: personal ? null : artistCounts,
               maxPerArtist: personal ? null : 2,
+              allowChristmas: allowChristmas,
             );
           }
         }
@@ -1547,6 +1586,7 @@ class HomeTaste {
               seenKeys: seenKeys,
               artistCounts: personal ? null : artistCounts,
               maxPerArtist: personal ? null : 2,
+              allowChristmas: allowChristmas,
             );
           }
         }
@@ -1603,9 +1643,11 @@ class HomeTaste {
     required Set<String> seenKeys,
     Map<String, int>? artistCounts,
     int? maxPerArtist,
+    bool allowChristmas = true,
   }) {
     for (final item in pool) {
       if (target.length >= kMinHomeRowItems) break;
+      if (!allowChristmas && isChristmasTitle(item.title)) continue;
       if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
       if (!_admitItem(
         item,

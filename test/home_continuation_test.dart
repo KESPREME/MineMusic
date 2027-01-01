@@ -508,6 +508,110 @@ void main() {
           reason: 'settled selection persists the filtered first-page snapshot');
       provider.dispose();
     });
+
+    test(
+        'item A: offline or no-chart start keeps saved filtered fallback snapshot intact (never empty or shrunk)',
+        () async {
+      // Guest with western-pop history and a saved filtered fallback snapshot
+      // on disk (New releases: 12, Music videos: 12) where 4 items are by
+      // played artists and 8 items came from global/US charts when saved.
+      final newRelItems = <HomeItem>[
+        for (var i = 1; i <= 4; i++)
+          item(vid('nr', i), artist: const ['The Weeknd', 'Dua Lipa', 'David Guetta', 'Tame Impala'][i - 1]),
+        for (var i = 5; i <= 12; i++)
+          item(vid('nr', i), artist: 'Chart Star $i'),
+      ];
+      final videoItems = <HomeItem>[
+        for (var i = 1; i <= 12; i++)
+          HomeItem(
+            id: vid('mv', i),
+            videoId: vid('mv', i),
+            title: 'Video $i',
+            subtitle: 'Video Star $i',
+            artworkUrl: 'https://x/mv$i.jpg',
+            contentType: HomeContentType.video,
+            artists: ['Video Star $i'],
+            videoType: 'MUSIC_VIDEO_TYPE_OMV',
+            artistChannel: true,
+            durationMs: 200000,
+          ),
+      ];
+      final savedSnapshot = HomeFeed(
+        sections: [
+          HomeSection(
+            id: 'new_releases:song',
+            title: 'New releases',
+            items: newRelItems,
+            presentation: HomePresentation.grid,
+            provenance: 'new_release',
+          ),
+          HomeSection(
+            id: 'curated_music_videos:video',
+            title: 'Music videos',
+            items: videoItems,
+            presentation: HomePresentation.videoRail,
+            provenance: 'curated_videos',
+          ),
+        ],
+        fetchedAt: DateTime.now(),
+        source: 'fallback',
+        filtered: true,
+      );
+
+      // 1) Pre-seed the saved filtered fallback snapshot on disk (as on a cold
+      // start when the network test times out / offline) and verify loadHomeFeed
+      // restores all 2x12 rows without showing "Couldn't load your Home".
+      final locale = PlatformDispatcher.instance.locale.toString();
+      final snapKey = 'home_feed_snapshot_v8_anon_primary_$locale';
+      SharedPreferences.setMockInitialValues({
+        snapKey: jsonEncode(savedSnapshot.toJson()),
+      });
+      final offlineProvider = MusicProvider(
+        audioService: FakeAudio(),
+        innerTubeService: QuietInnerTube(),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      offlineProvider.debugSetRecentlyPlayed([
+        for (final (i, a) in const [
+          'The Weeknd',
+          'Dua Lipa',
+          'David Guetta',
+          'Tame Impala',
+        ].indexed)
+          Track(
+            id: vid('wh', i + 1),
+            trackName: 'Played $i',
+            artistName: a,
+            albumName: '',
+            previewUrl: '',
+            artistChannel: true,
+            videoType: 'MUSIC_VIDEO_TYPE_ATV',
+            duration: const Duration(minutes: 3),
+          ),
+      ]);
+
+      await offlineProvider.loadHomeFeed();
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+
+      expect(offlineProvider.homeFeed, isNotNull);
+      expect(offlineProvider.isHomeLoadExhausted, isFalse);
+      // Must NOT wipe to empty AND must NOT shrink 2x12 down to 1x4!
+      expect(offlineProvider.homeFeed!.sections.map((s) => s.title),
+          ['New releases', 'Music videos']);
+      expect(offlineProvider.homeFeed!.sections[0].items, hasLength(12));
+      expect(offlineProvider.homeFeed!.sections[1].items, hasLength(12));
+
+      // Disk snapshot must remain intact (never overwritten with a thinner pass).
+      final prefs = await SharedPreferences.getInstance();
+      final diskAfter = HomeFeed.fromJson(
+        jsonDecode(prefs.getString(snapKey)!) as Map<String, dynamic>,
+      );
+      expect(diskAfter, isNotNull);
+      expect(diskAfter!.sections, hasLength(2));
+      expect(diskAfter.sections[0].items, hasLength(12));
+      expect(diskAfter.sections[1].items, hasLength(12));
+      offlineProvider.dispose();
+    });
   });
 }
 

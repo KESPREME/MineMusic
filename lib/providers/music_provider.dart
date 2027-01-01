@@ -340,6 +340,7 @@ class MusicProvider
 
   HomeFeed? _homeFeed;
   HomeFeed? _displayFeed;
+  bool _displayFromSnapshot = false;
   String? _firstPageContinuationToken;
   bool _homeSelectionPending = false;
   HomeFeed? get homeFeed => _displayFeed;
@@ -473,6 +474,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     // taste pass finishes; raw YouTube shelves wait for _selectHomePicks.
     if (feed.filtered) {
       _displayFeed = feed;
+      _displayFromSnapshot = true;
       _homeLoadFailed = false;
     } else if (!hasHomeContent) {
       _homeSelectionPending = true;
@@ -615,6 +617,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
             source: 'snapshot',
             filtered: true,
           );
+          _displayFromSnapshot = true;
           _bumpHomeContent();
           notifyListeners();
         }
@@ -710,6 +713,21 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     }
     if (_disposed || request != _pickRequest || key != _picksKey) return;
     _homeSelectionPending = false;
+    final rawFeed = _homeFeed;
+    final hasChartEvidence =
+        _global.isNotEmpty || !_regional.isEmpty || !_outside.isEmpty;
+    final evidenceSettled = !_checkingRegion && _loadingGlobal == null;
+    final lessEvidence = _cutOff || !hasChartEvidence || !evidenceSettled;
+    final savedDisplay = _displayFeed;
+    final hasSavedSnapshot = _displayFromSnapshot &&
+        savedDisplay != null &&
+        savedDisplay.filtered &&
+        savedDisplay.sections.isNotEmpty;
+    final keepSavedDisplay = hasSavedSnapshot &&
+        ((_cutOff && rawFeed != null && rawFeed.filtered) ||
+            (lessEvidence &&
+                _isThinnerFeed(result.sections, savedDisplay.sections)));
+
     _lastGood = HomePicks(
       quick: result.quick.isNotEmpty ? result.quick : _lastGood.quick,
       trending:
@@ -717,18 +735,23 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       newReleases: result.newReleases.isNotEmpty
           ? result.newReleases
           : _lastGood.newReleases,
-      sections:
-          result.sections.isNotEmpty ? result.sections : _lastGood.sections,
+      sections: keepSavedDisplay
+          ? savedDisplay.sections
+          : (result.sections.isNotEmpty
+              ? result.sections
+              : _lastGood.sections),
     );
     _quickPickCandidates = result.quick;
     _quickPicks = result.quick.map((c) => c.track).toList();
     _fullTrendingTracks = result.trending;
     _trendingTracks = result.trending.take(5).toList();
     _newReleases = result.newReleases;
-    final rawFeed = _homeFeed;
-    final evidenceSettled = !_checkingRegion && _loadingGlobal == null;
-    if (result.sections.isNotEmpty) {
+
+    if (keepSavedDisplay) {
       _homeLoadFailed = false;
+    } else if (result.sections.isNotEmpty) {
+      _homeLoadFailed = false;
+      _displayFromSnapshot = false;
       _displayFeed = HomeFeed(
         sections: result.sections,
         fetchedAt: rawFeed?.fetchedAt ?? now,
@@ -739,8 +762,12 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       );
       // Persist the settled filtered first-page snapshot (paged continuation
       // shelves stay in memory only, and the saved first page keeps page one's
-      // own continuation token so restarts never skip page two).
-      if (rawFeed != null && evidenceSettled) {
+      // own continuation token so restarts never skip page two). Never
+      // overwrite a saved filtered snapshot when offline or missing charts.
+      if (rawFeed != null &&
+          evidenceSettled &&
+          !_cutOff &&
+          (!rawFeed.filtered || hasChartEvidence)) {
         final firstPageSections = result.sections
             .where((s) => !_homePagedIds.contains(s.id))
             .toList();
@@ -755,7 +782,10 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
           )));
         }
       }
-    } else if (rawFeed != null && _displayFeed == null && _lastGood.sections.isNotEmpty) {
+    } else if (rawFeed != null &&
+        _displayFeed == null &&
+        _lastGood.sections.isNotEmpty) {
+      _homeLoadFailed = false;
       _displayFeed = HomeFeed(
         sections: _lastGood.sections,
         fetchedAt: rawFeed.fetchedAt,
@@ -770,6 +800,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _bumpHomeContent();
     notifyListeners();
     if (!evidenceSettled ||
+        keepSavedDisplay ||
+        _cutOff ||
         (result.quick.isEmpty &&
             result.trending.isEmpty &&
             result.newReleases.isEmpty &&
@@ -781,6 +813,18 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       if (_disposed || request != _pickRequest) return;
       await prefs.setString(key, result.encode());
     } catch (_) {} // A full device must not take down a good in-memory list.
+  }
+
+  static bool _isThinnerFeed(
+    List<HomeSection> candidate,
+    List<HomeSection> saved,
+  ) {
+    if (candidate.isEmpty) return true;
+    if (candidate.length < saved.length) return true;
+    if (candidate.length > saved.length) return false;
+    final nextItems = candidate.fold<int>(0, (n, s) => n + s.items.length);
+    final savedItems = saved.fold<int>(0, (n, s) => n + s.items.length);
+    return nextItems < savedItems;
   }
 
   /// Explicit rich taste profile (spec #9) built from local signals,
@@ -2658,6 +2702,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _recommendedTracks = [];
     _cachedTracks.remove('popular_music');
     _homeFeed = _displayFeed = null;
+    _displayFromSnapshot = false;
     _firstPageContinuationToken = null;
     _homeSelectionPending = false;
     _homePagedIds.clear();

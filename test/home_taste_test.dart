@@ -1309,5 +1309,117 @@ void main() {
         expect(resOverlap.sections.last.items.length, greaterThanOrEqualTo(4));
       }
     });
+
+    test(
+        'item B: chart songs (Training Season, Merry Christmas) never refill New releases, and no Christmas songs outside December in any refilled row',
+        () {
+      final aprilDay = DateTime.utc(2026, 4, 15).millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay;
+      final decDay = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay;
+
+      final history = [
+        _song(960, 'Dua Lipa', title: 'Levitating'),
+        _song(961, 'Dua Lipa', title: 'Houdini'),
+        _song(962, 'Ed Sheeran', title: 'Shivers'),
+        _song(963, 'Ed Sheeran', title: 'Bad Habits'),
+      ];
+      final oldChartHits = [
+        _song(970, 'Dua Lipa', title: 'Training Season'),
+        _song(971, 'Ed Sheeran & Elton John', title: 'Merry Christmas'),
+        _song(972, 'Wham!', title: 'Last Christmas'),
+        _song(973, 'Mariah Carey', title: 'All I Want for Christmas Is You'),
+      ];
+
+      // 1) Too few real releases -> New releases row is dropped; Training Season
+      // and Merry Christmas from charts never enter New releases.
+      final noNewRel = HomePickSources.select(HomePickSources(
+        day: aprilDay,
+        signedIn: false,
+        history: history,
+        global: oldChartHits,
+        outside: HomeCharts(songs: oldChartHits, manyLanguages: false),
+        shelves: [
+          _shelf('New releases', [
+            _album('real1', 'Fresh EP', 'Dua Lipa'),
+          ], provenance: 'new_release'),
+        ],
+      ));
+      expect(noNewRel.sections.map((s) => s.title),
+          isNot(contains('New releases')));
+      expect(noNewRel.newReleases.map((t) => t.trackName),
+          isNot(contains('Training Season')));
+      expect(noNewRel.newReleases.map((t) => t.trackName),
+          isNot(contains('Merry Christmas')));
+
+      // 2) Short song row refilled in April: Christmas songs by played artists
+      // must NOT be used to refill outside December.
+      final xmasPool = [
+        _song(980, 'Ed Sheeran & Elton John', title: 'Merry Christmas'),
+        _song(981, 'Ed Sheeran', title: 'Jingle Bell Rock'),
+        _song(982, 'Dua Lipa', title: 'Fresh Spring Single'),
+        _song(983, 'Ed Sheeran', title: 'Autumn Leaves'),
+        _song(984, 'Dua Lipa', title: 'Midnight Dance'),
+      ];
+      final aprilRefill = HomePickSources.select(HomePickSources(
+        day: aprilDay,
+        signedIn: false,
+        history: history,
+        newReleases: xmasPool,
+        shelves: [
+          _shelf('Recommended songs', [
+            _songItem(985, 'Dua Lipa', title: 'Keep One'),
+          ]),
+        ],
+      ));
+      final aprilRow = aprilRefill.sections
+          .singleWhere((s) => s.title == 'Recommended songs');
+      expect(aprilRow.items, hasLength(4));
+      expect(aprilRow.items.map((i) => i.title),
+          isNot(contains('Merry Christmas')));
+      expect(aprilRow.items.map((i) => i.title),
+          isNot(contains('Jingle Bell Rock')));
+
+      // 3) In December, Christmas songs ARE allowed to refill.
+      final decOnlyPool = [
+        _song(990, 'Ed Sheeran & Elton John', title: 'Merry Christmas'),
+        _song(991, 'Ed Sheeran', title: 'Jingle Bell Rock'),
+        _song(992, 'Dua Lipa', title: 'Silent Night'),
+      ];
+      final aprilDrops = HomePickSources.select(HomePickSources(
+        day: aprilDay,
+        signedIn: false,
+        history: [
+          _song(960, 'Dua Lipa', title: 'Levitating'),
+        ],
+        newReleases: decOnlyPool,
+        shelves: [
+          _shelf('Recommended songs', [
+            _songItem(960, 'Dua Lipa', title: 'Levitating'),
+          ]),
+        ],
+      ));
+      expect(aprilDrops.sections.map((s) => s.title),
+          isNot(contains('Recommended songs')));
+
+      final decAllows = HomePickSources.select(HomePickSources(
+        day: decDay,
+        signedIn: false,
+        history: [
+          _song(960, 'Dua Lipa', title: 'Levitating'),
+          _song(962, 'Ed Sheeran', title: 'Shivers'),
+        ],
+        newReleases: decOnlyPool,
+        shelves: [
+          _shelf('Recommended songs', [
+            _songItem(960, 'Dua Lipa', title: 'Levitating'),
+          ]),
+        ],
+      ));
+      final decRow = decAllows.sections
+          .singleWhere((s) => s.title == 'Recommended songs');
+      expect(decRow.items, hasLength(4));
+      expect(decRow.items.map((i) => i.title), contains('Merry Christmas'));
+    });
   });
 }
