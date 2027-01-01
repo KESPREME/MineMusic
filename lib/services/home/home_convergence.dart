@@ -136,6 +136,7 @@ class HomeConvergence {
               renderer: s.renderer,
               sourceSubtitle: s.sourceSubtitle,
               provenance: s.provenance,
+              headerBrowseId: s.headerBrowseId,
             ));
         if (kDebugMode) {
           debugPrint('HOME_MEMORY section="${s.title}" action=RETAIN '

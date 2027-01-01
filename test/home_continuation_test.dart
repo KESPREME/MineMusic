@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/models/track.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
+import 'package:music_streaming_app/services/home/home_charts.dart';
 import 'package:music_streaming_app/services/home/home_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:music_streaming_app/services/home/ytm_home_source.dart';
@@ -286,7 +287,7 @@ void main() {
           ], null);
       await p.loadMoreHome();
       expect(p.homeFeed!.sections.map((s) => s.title), ['New releases', 'Indie']);
-      expect(p.homePagedSectionIds, {'indie:song'});
+      expect(p.homePagedSectionIds, contains('indie:song'));
     });
 
     test('a page that adds nothing stops paging for this feed', () async {
@@ -349,5 +350,176 @@ void main() {
       expect(p.homeFeed!.sections.map((s) => s.title), ['New releases']);
       expect(p.isLoadingMoreHome, isFalse);
     });
+
+    test(
+        'item 2: page two keeps first page token in saved snapshot and preserves raw paged ids',
+        () async {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys().where((k) => k.startsWith('home_feed_snapshot_v8_')).toList()) {
+        await prefs.remove(k);
+      }
+      p.debugPublishHomeFeed(feed([
+        section('New releases', [vid('p1', 1), vid('p1', 2), vid('p1', 3), vid('p1', 4)]),
+      ], 'T2'));
+      await waitForFeed((f) => f != null && f.sections.any((s) => s.title == 'New releases'));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      p.debugFetchMoreHome = (t) async => feed([
+            section('Indie', [vid('p2', 1), vid('p2', 2), vid('p2', 3), vid('p2', 4)]),
+            section('Filtered out now', [vid('fx', 1), vid('fx', 2)],
+                artists: const ['Unknown Regional', 'Unknown Regional 2']),
+          ], 'T3');
+      await p.loadMoreHome();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // Raw paged id must stay tracked even if initially filtered out.
+      expect(p.homePagedSectionIds, contains('filtered out now:song'));
+      expect(p.homePagedSectionIds, contains('indie:song'));
+
+      // Persisted first-page snapshot must carry page 1's token 'T2', not 'T3'.
+      final snapKeys = prefs
+          .getKeys()
+          .where((k) => k.startsWith('home_feed_snapshot_v8_'))
+          .toList();
+      expect(snapKeys, isNotEmpty);
+      final saved = HomeFeed.fromJson(
+        jsonDecode(prefs.getString(snapKeys.first)!) as Map<String, dynamic>,
+      );
+      expect(saved, isNotNull);
+      expect(saved!.continuationToken, 'T2');
+    });
+
+    test(
+        'item 1: keeps last good rows when a refresh selection empties, and marks empty cold start exhausted',
+        () async {
+      // 1) Provider already showing good rows keeps them if a new selection yields 0 rows.
+      p.debugPublishHomeFeed(feed([
+        section('New releases', [vid('kg', 1), vid('kg', 2), vid('kg', 3), vid('kg', 4)]),
+      ], 'T2'));
+      await waitForFeed((f) => f != null && f.sections.any((s) => s.title == 'New releases'));
+      final beforeIds = p.homeFeed!.sections.map((s) => s.id).toList();
+
+      p.debugPublishHomeFeed(feed([
+        HomeSection(
+          id: 'all_spam:song',
+          title: 'All spam',
+          presentation: HomePresentation.artworkRail,
+          items: [
+            item(vid('s1', 1), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('s1', 2), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('s1', 3), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('s1', 4), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+          ],
+        ),
+      ], null));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(p.homeFeed, isNotNull,
+          reason: 'must keep last good rows when refresh selection is empty');
+      expect(p.homeFeed!.sections.map((s) => s.id), beforeIds);
+
+      // 2) Fresh cold-start provider with no other content: raw feed starts
+      // isHomeLoading=true until selection settles, then sets isHomeLoadExhausted=true
+      // if zero rows survive.
+      SharedPreferences.setMockInitialValues({});
+      final cold = MusicProvider(
+        audioService: FakeAudio(),
+        innerTubeService: QuietInnerTube(),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      cold.debugPublishHomeFeed(feed([
+        HomeSection(
+          id: 'cold_spam:song',
+          title: 'All spam',
+          presentation: HomePresentation.artworkRail,
+          items: [
+            item(vid('cs', 1), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('cs', 2), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('cs', 3), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+            item(vid('cs', 4), videoType: 'MUSIC_VIDEO_TYPE_UGC', linked: false),
+          ],
+        ),
+      ], null));
+      expect(cold.isHomeLoading, isTrue,
+          reason: 'skeleton must stay visible until first selection settles');
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (cold.isHomeLoading && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(cold.isHomeLoading, isFalse);
+      expect(cold.isHomeLoadExhausted, isTrue,
+          reason: 'empty feed after selection must surface Retry');
+      cold.dispose();
+    });
+
+    test(
+        'item 3: preliminary selection while charts are loading does not overwrite saved snapshot',
+        () async {
+      final chartGate = Completer<HomeCharts>();
+      final gatedInnerTube = _GatedChartsInnerTube(chartGate);
+      SharedPreferences.setMockInitialValues({});
+      final provider = MusicProvider(
+        audioService: FakeAudio(),
+        innerTubeService: gatedInnerTube,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      provider.debugSetRecentlyPlayed([
+        for (final (i, a) in const [
+          'The Weeknd',
+          'Dua Lipa',
+          'David Guetta',
+          'Tame Impala',
+        ].indexed)
+          Track(
+            id: vid('g3', i + 1),
+            trackName: 'Played $i',
+            artistName: a,
+            albumName: '',
+            previewUrl: '',
+            artistChannel: true,
+            videoType: 'MUSIC_VIDEO_TYPE_ATV',
+            duration: const Duration(minutes: 3),
+          ),
+      ]);
+
+      // Start chart fetch (stays in flight -> checkingRegion / _loadingGlobal active).
+      final chartFetch = provider.fetchTrendingTracks(forceRefresh: true);
+      provider.debugPublishHomeFeed(feed([
+        section('New releases', [vid('pr', 1), vid('pr', 2), vid('pr', 3), vid('pr', 4)]),
+      ], 'T2'));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      final prefs = await SharedPreferences.getInstance();
+      final beforeSettle = prefs
+          .getKeys()
+          .where((k) => k.startsWith('home_feed_snapshot_v8_'))
+          .toList();
+      expect(beforeSettle, isEmpty,
+          reason: 'preliminary selection must not persist before charts settle');
+
+      chartGate.complete(const HomeCharts());
+      await chartFetch;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      final afterSettle = prefs
+          .getKeys()
+          .where((k) => k.startsWith('home_feed_snapshot_v8_'))
+          .toList();
+      expect(afterSettle, isNotEmpty,
+          reason: 'settled selection persists the filtered first-page snapshot');
+      provider.dispose();
+    });
   });
+}
+
+class _GatedChartsInnerTube extends QuietInnerTube {
+  _GatedChartsInnerTube(this.gate);
+  final Completer<HomeCharts> gate;
+
+  @override
+  Future<HomeCharts> getHomeChart({
+    required String? country,
+    List<String>? languages,
+    bool includeCurrent = false,
+  }) =>
+      gate.future;
 }

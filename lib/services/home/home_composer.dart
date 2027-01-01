@@ -147,6 +147,7 @@ class HomeComposer {
           renderer: section.renderer,
           sourceSubtitle: section.sourceSubtitle,
           provenance: section.provenance,
+          headerBrowseId: section.headerBrowseId,
         ));
       } else if (section.items.length >= 2 && kDebugMode) {
         debugPrint('HomeComposer: REMOVED "${section.title}" — '

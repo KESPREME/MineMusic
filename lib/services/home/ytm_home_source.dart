@@ -289,6 +289,7 @@ class YouTubeMusicHomeSource {
             sourcePath: candidate.path,
             renderer: candidate.renderer,
             sourceSubtitle: _straplineOf(shelf['header']),
+            headerBrowseId: _headerBrowseIdOf(shelf),
           );
           sections.add(section);
 
@@ -425,6 +426,49 @@ class YouTubeMusicHomeSource {
     if (r is! Map<String, dynamic>) return null;
     final text = _runsText(r['strapline']).trim();
     return text.isEmpty ? null : text;
+  }
+
+  /// Language-independent browseId attached to the shelf header (more button,
+  /// title link, strapline link, or shelf bottomEndpoint).
+  static String? _headerBrowseIdOf(Map<String, dynamic> shelf) {
+    String? fromEndpoint(dynamic ep) {
+      if (ep is! Map<String, dynamic>) return null;
+      final id = ep['browseEndpoint']?['browseId'];
+      return (id is String && id.isNotEmpty) ? id : null;
+    }
+
+    String? fromRuns(dynamic node) {
+      if (node is! Map<String, dynamic>) return null;
+      final runs = node['runs'];
+      if (runs is! List) return null;
+      for (final run in runs) {
+        if (run is Map<String, dynamic>) {
+          final id = fromEndpoint(run['navigationEndpoint']);
+          if (id != null) return id;
+        }
+      }
+      return null;
+    }
+
+    final header = shelf['header'];
+    if (header is Map<String, dynamic>) {
+      for (final key in const [
+        'musicCarouselShelfBasicHeaderRenderer',
+        'musicResponsiveHeaderRenderer',
+      ]) {
+        final r = header[key];
+        if (r is! Map<String, dynamic>) continue;
+        final more = fromEndpoint(
+          r['moreContentButton']?['buttonRenderer']?['navigationEndpoint'],
+        );
+        if (more != null) return more;
+        final titleId = fromRuns(r['title']);
+        if (titleId != null) return titleId;
+        final strapId = fromRuns(r['strapline']);
+        if (strapId != null) return strapId;
+      }
+    }
+    return fromEndpoint(shelf['bottomEndpoint']);
   }
 
   /// Next page of Home shelves after [token] (the section list's
@@ -1421,6 +1465,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
                 renderer: s.renderer,
                 sourceSubtitle: s.sourceSubtitle,
                 provenance: s.provenance ?? provenance,
+                headerBrowseId: s.headerBrowseId,
               ))
           .toList(),
       fetchedAt: feed.fetchedAt,
@@ -1478,13 +1523,11 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     }
   }
 
-  /// Overwrite the saved snapshot and section memory with the taste-filtered
-  /// feed so offline restarts and warm starts follow the exact same rules.
+  /// Save the settled taste-filtered display snapshot to disk without
+  /// replacing the raw candidate feed ([_current]) or clearing [_sectionMemory],
+  /// so convergence and failed refreshes keep the full raw candidate shelves.
   Future<void> saveFilteredSnapshot(HomeFeed filtered) async {
     if (!filtered.filtered || filtered.sections.isEmpty) return;
-    _current = filtered;
-    _sectionMemory.clear();
-    _rememberSections(filtered);
     await _writeCache(filtered, filtered.source);
   }
 

@@ -62,6 +62,10 @@ enum HomeShelfRole { quickPicks, history }
 
 /// The job [section] does, or null when it is just a shelf.
 HomeShelfRole? shelfRoleOf(HomeSection section) {
+  final hb = section.headerBrowseId;
+  if (hb == 'FEmusic_history' || hb == 'FEmusic_listen_again') {
+    return HomeShelfRole.history;
+  }
   if (SectionIdentity.semanticSlug(section) == 'recent') {
     return HomeShelfRole.history;
   }
@@ -146,6 +150,7 @@ HomeSection mergeHistory(HomeSection native, List<Track> mine) {
     renderer: native.renderer,
     sourceSubtitle: native.sourceSubtitle,
     provenance: native.provenance,
+    headerBrowseId: native.headerBrowseId,
   );
 }
 
@@ -173,6 +178,7 @@ HomeSection suggestionsOnly(HomeSection section, Set<String> mine) {
     renderer: section.renderer,
     sourceSubtitle: section.sourceSubtitle,
     provenance: section.provenance,
+    headerBrowseId: section.headerBrowseId,
   );
 }
 

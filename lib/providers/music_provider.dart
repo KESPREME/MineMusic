@@ -340,15 +340,19 @@ class MusicProvider
 
   HomeFeed? _homeFeed;
   HomeFeed? _displayFeed;
+  String? _firstPageContinuationToken;
+  bool _homeSelectionPending = false;
   HomeFeed? get homeFeed => _displayFeed;
 
   /// Whether Home should render a loading placeholder.
   ///
-  /// True only on a cold start with nothing cached and a fetch in flight. A
-  /// background refresh over an existing feed is deliberately not loading: the
-  /// sections are already on screen, and replacing them with a shimmer would
-  /// throw away the work and read as a flash.
-  bool get isHomeLoading => _homeRepository.isColdStarting;
+  /// True on a cold start with nothing cached while either the first fetch or
+  /// the first taste selection is still in flight. A background refresh over
+  /// an existing feed is deliberately not loading: the sections are already on
+  /// screen, and replacing them with a shimmer would throw away the work.
+  bool get isHomeLoading =>
+      _homeRepository.isColdStarting ||
+      (_homeSelectionPending && !hasHomeContent);
 
 /// The first Home load finished and produced no feed at all.
 ///
@@ -412,7 +416,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final arrived = repository.current;
     if (arrived != null && !identical(feed, arrived)) {
       _publishHomeFeed(arrived);
-    } else if (arrived == null) {
+    } else if (arrived == null || (_homeFeed == null && !hasHomeContent)) {
       _homeLoadFailed = true;
       _bumpHomeContent();
       notifyListeners();
@@ -462,12 +466,16 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     );
     if (feed == null || identical(feed, _homeFeed)) return;
     _homeFeed = feed;
+    _firstPageContinuationToken = feed.continuationToken;
     _homeMoreExhausted = false;
     _homePagedIds.clear();
     // Only a previously filtered snapshot may paint before the background
     // taste pass finishes; raw YouTube shelves wait for _selectHomePicks.
     if (feed.filtered) {
       _displayFeed = feed;
+      _homeLoadFailed = false;
+    } else if (!hasHomeContent) {
+      _homeSelectionPending = true;
     }
     _updateHomePicks(feed);
     _bumpHomeContent();
@@ -547,10 +555,6 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       _homeFeed = merged;
       if (merged.continuationToken == null) _homeMoreExhausted = true;
       await _updateHomePicksAndWait(merged);
-      final surviving = {
-        for (final s in (_displayFeed?.sections ?? const <HomeSection>[])) s.id
-      };
-      _homePagedIds.retainWhere(surviving.contains);
     }
     _bumpHomeContent();
     notifyListeners();
@@ -681,12 +685,14 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       checkingRegion: _checkingRegion, previous: _lastGood,
       preferredLanguages: preferredLanguages,
       knownCollectionTracks: knownCollections,
+      pagedSectionIds: Set.of(_homePagedIds),
     );
     if (_homeFeed == null && history.isEmpty && _likedSongs.isEmpty &&
         _global.isEmpty && _regional.isEmpty && _outside.isEmpty &&
         _rawNewReleases.isEmpty &&
         _lastGood.quick.isEmpty && _lastGood.trending.isEmpty &&
         _lastGood.sections.isEmpty) {
+      _homeSelectionPending = false;
       return;
     }
     final HomePicks result;
@@ -694,17 +700,35 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       result = await compute(HomePickSources.select, sources);
     } catch (e) {
       if (kDebugMode) debugPrint('Home selection failed: $e');
+      if (!_disposed && request == _pickRequest && _homeSelectionPending) {
+        _homeSelectionPending = false;
+        if (!hasHomeContent) _homeLoadFailed = true;
+        _bumpHomeContent();
+        notifyListeners();
+      }
       return;
     }
     if (_disposed || request != _pickRequest || key != _picksKey) return;
-    _lastGood = result;
+    _homeSelectionPending = false;
+    _lastGood = HomePicks(
+      quick: result.quick.isNotEmpty ? result.quick : _lastGood.quick,
+      trending:
+          result.trending.isNotEmpty ? result.trending : _lastGood.trending,
+      newReleases: result.newReleases.isNotEmpty
+          ? result.newReleases
+          : _lastGood.newReleases,
+      sections:
+          result.sections.isNotEmpty ? result.sections : _lastGood.sections,
+    );
     _quickPickCandidates = result.quick;
     _quickPicks = result.quick.map((c) => c.track).toList();
     _fullTrendingTracks = result.trending;
     _trendingTracks = result.trending.take(5).toList();
     _newReleases = result.newReleases;
     final rawFeed = _homeFeed;
+    final evidenceSettled = !_checkingRegion && _loadingGlobal == null;
     if (result.sections.isNotEmpty) {
+      _homeLoadFailed = false;
       _displayFeed = HomeFeed(
         sections: result.sections,
         fetchedAt: rawFeed?.fetchedAt ?? now,
@@ -713,9 +737,10 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         continuationToken: rawFeed?.continuationToken,
         filtered: true,
       );
-      // Persist the filtered first-page snapshot (paged continuation shelves
-      // stay in memory only so refresh starts over cleanly).
-      if (rawFeed != null) {
+      // Persist the settled filtered first-page snapshot (paged continuation
+      // shelves stay in memory only, and the saved first page keeps page one's
+      // own continuation token so restarts never skip page two).
+      if (rawFeed != null && evidenceSettled) {
         final firstPageSections = result.sections
             .where((s) => !_homePagedIds.contains(s.id))
             .toList();
@@ -725,20 +750,30 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
             fetchedAt: rawFeed.fetchedAt,
             source: rawFeed.source,
             heroCandidate: rawFeed.heroCandidate,
-            continuationToken: rawFeed.continuationToken,
+            continuationToken: _firstPageContinuationToken,
             filtered: true,
           )));
         }
       }
-    } else if (rawFeed != null) {
-      _displayFeed = null;
+    } else if (rawFeed != null && _displayFeed == null && _lastGood.sections.isNotEmpty) {
+      _displayFeed = HomeFeed(
+        sections: _lastGood.sections,
+        fetchedAt: rawFeed.fetchedAt,
+        source: rawFeed.source,
+        heroCandidate: rawFeed.heroCandidate,
+        continuationToken: rawFeed.continuationToken,
+        filtered: true,
+      );
+    } else if (rawFeed != null && !hasHomeContent) {
+      _homeLoadFailed = true;
     }
     _bumpHomeContent();
     notifyListeners();
-    if (result.quick.isEmpty &&
-        result.trending.isEmpty &&
-        result.newReleases.isEmpty &&
-        result.sections.isEmpty) {
+    if (!evidenceSettled ||
+        (result.quick.isEmpty &&
+            result.trending.isEmpty &&
+            result.newReleases.isEmpty &&
+            result.sections.isEmpty)) {
       return;
     }
     try {
@@ -2623,6 +2658,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _recommendedTracks = [];
     _cachedTracks.remove('popular_music');
     _homeFeed = _displayFeed = null;
+    _firstPageContinuationToken = null;
+    _homeSelectionPending = false;
     _homePagedIds.clear();
     _homeLoadFailed = false;
     _quickPicksGeneration = 0;

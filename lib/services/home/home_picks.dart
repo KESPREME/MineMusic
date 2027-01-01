@@ -49,6 +49,7 @@ HomeFeed displayHome(HomeFeed feed, List<Track> quick) => HomeFeed(
                 title: shelf.title,
                 presentation: shelf.presentation,
                 provenance: shelf.provenance,
+                headerBrowseId: shelf.headerBrowseId,
                 items: [
                   for (final t in quick) HomeTaste.itemFromTrack(t),
                 ],
@@ -132,6 +133,7 @@ class HomePickSources {
     this.skipped = const {},
     this.preferredLanguages = const {},
     this.knownCollectionTracks = const {},
+    this.pagedSectionIds = const {},
   });
 
   final int day;
@@ -144,6 +146,7 @@ class HomePickSources {
   final Set<String> skipped;
   final Set<String> preferredLanguages;
   final Map<String, List<Track>> knownCollectionTracks;
+  final Set<String> pagedSectionIds;
 
   Iterable<Track> _daily(List<Track> tracks) =>
       HomeTaste.dailyRotate(tracks, day);
@@ -371,6 +374,7 @@ class HomePickSources {
       mixSongs: mix,
       localIds: localIds,
       trending: chart,
+      pagedSectionIds: pagedSectionIds,
     );
     if (sections.isEmpty && shelves.isEmpty && previous.sections.isNotEmpty) {
       sections = taste.filterSections(
@@ -383,6 +387,7 @@ class HomePickSources {
         mixSongs: mix,
         localIds: localIds,
         trending: chart,
+        pagedSectionIds: pagedSectionIds,
       );
     }
 
