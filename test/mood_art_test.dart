@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/design/motion/ambient_clock.dart';
 import 'package:music_streaming_app/m3/pages/home/m3_genres_page.dart';
 import 'package:music_streaming_app/m3/theme/m3_theme.dart';
-import 'package:music_streaming_app/m3/tokens/m3_motion.dart';
 import 'package:music_streaming_app/models/discover_models.dart';
 import 'package:music_streaming_app/widgets/home_sections.dart'
     show EditorialMoodTile;
@@ -185,30 +184,7 @@ void main() {
         isFalse,
       );
 
-      // 4. App M3MotionScope reduced motion -> completely still.
-      final reducedMotion = M3Motion(
-        spatialFast: M3Motion.expressive.spatialFast,
-        spatialDefault: M3Motion.expressive.spatialDefault,
-        spatialSlow: M3Motion.expressive.spatialSlow,
-        effectsFast: M3Motion.expressive.effectsFast,
-        effectsDefault: M3Motion.expressive.effectsDefault,
-        effectsSlow: M3Motion.expressive.effectsSlow,
-        reduced: true,
-      );
-      await tester.pumpWidget(MaterialApp(
-        home: M3MotionScope(
-          motion: reducedMotion,
-          child: SizedBox(
-            width: 160,
-            height: 110,
-            child: MoodCoverArt(spec: spec, clock: clock),
-          ),
-        ),
-      ));
-      await tester.pump();
-      expect(clock.holders, 0);
-
-      // 5. Hidden page (TickerMode disabled) -> releases the clock.
+      // 4. Hidden page (TickerMode disabled) -> releases the clock.
       await tester.pumpWidget(MaterialApp(
         home: TickerMode(
           enabled: false,

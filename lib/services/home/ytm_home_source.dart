@@ -14,7 +14,6 @@ import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
 import 'home_taste.dart';
-import 'home_taste.dart';
 
 /// Internal: a discovered shelf candidate before parsing.
 class _ShelfCandidate {
