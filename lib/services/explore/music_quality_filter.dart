@@ -84,6 +84,30 @@ class MusicQualityFilter {
     return null;
   }
 
+  /// Whether a collection (album, playlist, mix) or untyped item's title /
+  /// subtitle carries spam, non-music video, spoken-word, podcast, or variant
+  /// upload signals. Reuses the exact same patterns as [rejection].
+  static bool isSpamOrNonMusicText(String title, {String artist = ''}) {
+    final t = title.trim();
+    if (t.isEmpty || t == 'Unknown') return true;
+    final a = artist.trim();
+    if (_variants.hasMatch(t) ||
+        _variantArtists.hasMatch(a) ||
+        _collectionKaraoke.hasMatch(t)) {
+      return true;
+    }
+    if (_ambiguousVariants.hasMatch(t) ||
+        _ambiguousVariantArtists.hasMatch(a)) {
+      return true;
+    }
+    if (_spokenWords.hasMatch(t)) return true;
+    if (_videoWords.hasMatch(t)) return true;
+    if (_episodeWords.hasMatch(t)) return true;
+    if (_lyricVideo.hasMatch(t)) return true;
+    if (a.isNotEmpty && _junkArtists.hasMatch(a)) return true;
+    return false;
+  }
+
   /// Audio from a release: its title is the label's, not an uploader's.
   bool _isRelease(Track track) =>
       track.videoType == officialSource ||
@@ -143,6 +167,10 @@ class MusicQualityFilter {
   );
 
   static final _variantArtists = RegExp(r'karaoke', caseSensitive: false);
+  static final _collectionKaraoke = RegExp(
+    r'\bkaraoke\s+(hits|mix|playlist|collection|party|club|night|sing[\s-]*along)\b',
+    caseSensitive: false,
+  );
 
   /// Also the names of real songs and acts (100 gecs' "ringtone").
   static final _ambiguousVariants = RegExp(

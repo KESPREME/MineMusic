@@ -13,6 +13,7 @@ import '../innertube/music_video_kind.dart';
 import 'home_convergence.dart';
 import 'home_diagnostics.dart';
 import 'home_models.dart';
+import 'home_taste.dart';
 
 /// Internal: a discovered shelf candidate before parsing.
 class _ShelfCandidate {
@@ -883,35 +884,9 @@ class FallbackHomeSource {
       if (t.id.isEmpty || !seen.add(t.id)) continue;
       if (t.trackName.isEmpty) continue;
 
-      // LIVE-RUN FIX: getNewReleases returns Track objects whose ids are
-      // frequently MPREb album browse ids (or VL playlists). Classifying
-      // them as songs with videoId=MPREb… produced the "Skipping
-      // non-playable track" failures on every hero/grid tap. Identity
-      // prefix decides the type here — exactly the parser discipline.
-      final isAlbum = t.id.startsWith('MPREb') || t.id.startsWith('OLAK');
-      final isPlaylist = t.id.startsWith('VL') || t.id.startsWith('PL');
-      final isArtist = t.id.startsWith('UC');
-      final isSong = !isAlbum && !isPlaylist && !isArtist && t.id.length == 11;
-
-      items.add(HomeItem(
-        id: t.id,
-        videoId: isSong ? t.id : null,
-        browseId: isSong ? null : t.id,
-        title: t.trackName,
-        subtitle: t.artistName,
-        artworkUrl: t.albumArtUrl,
-        contentType: isAlbum
-            ? HomeContentType.album
-            : isPlaylist
-                ? HomeContentType.playlist
-                : isArtist
-                    ? HomeContentType.artist
-                    : HomeContentType.song,
-        supportLevel: t.albumArtUrl.isEmpty
-            ? SupportLevel.partiallySupported
-            : SupportLevel.fullySupported,
-        playability: isSong ? Playability.playable : Playability.unknown,
-      ));
+      final item = HomeTaste.itemFromTrack(t);
+      if (!HomeTaste.isCleanItem(item)) continue;
+      items.add(item);
       if (items.length >= 12) break;
     }
     return HomeSection(
@@ -944,7 +919,7 @@ class HomeRepository {
   final YouTubeMusicHomeSource _primary;
   final FallbackHomeSource _fallback;
 
-  static const _cachePrefix = 'home_feed_snapshot_v7';
+  static const _cachePrefix = 'home_feed_snapshot_v8';
   static const _freshTtl = Duration(minutes: 45);
   static const _maxBackoff = Duration(hours: 2);
 
@@ -992,13 +967,13 @@ class HomeRepository {
   /// restored from disk and merged into the new account's feed - Quick picks and
   /// Listen again from somebody else's history, standing in for shelves the new
   /// feed had not sent. The unscoped v1 key is deleted on first load.
-  /// 3: require the current song evidence (see [kHomeFeedSchemaVersion]).
-  static const _memorySchema = 3;
+  /// 4: taste-filtered rows only; invalidates unfiltered 1.3.1 memory.
+  static const _memorySchema = 4;
   static const _memoryPrefix = 'home_section_memory';
   static const _legacyMemoryKey = 'home_section_memory_v1';
 
   static String memoryKeyFor(String identity) =>
-      '${_memoryPrefix}_v3_$identity';
+      '${_memoryPrefix}_v4_$identity';
 
   Future<void> _persistMemory() async {
     final identity = _identityTag();
@@ -1501,6 +1476,16 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     } catch (e) {
       if (kDebugMode) debugPrint('HomeRepository: cache write failed: $e');
     }
+  }
+
+  /// Overwrite the saved snapshot and section memory with the taste-filtered
+  /// feed so offline restarts and warm starts follow the exact same rules.
+  Future<void> saveFilteredSnapshot(HomeFeed filtered) async {
+    if (!filtered.filtered || filtered.sections.isEmpty) return;
+    _current = filtered;
+    _sectionMemory.clear();
+    _rememberSections(filtered);
+    await _writeCache(filtered, filtered.source);
   }
 
   /// Dev-only: clear Home cache without touching anything else.

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -5,9 +7,12 @@ import 'package:flutter/material.dart';
 import '../design/tokens/motion.dart';
 import 'package:flutter/physics.dart' show SpringSimulation;
 import '../presentation/home/home_tokens.dart' as t;
+import '../theme/glass_tokens.dart';
 import 'glass_surface.dart';
 import 'jelly_press.dart';
 import 'art_placeholder.dart';
+import 'mood_art/mood_art_spec.dart';
+import 'mood_art/mood_cover_art.dart';
 import 'picture_flight.dart';
 
 /// Shared Home section pieces (spec #67). Geometry comes from
@@ -546,26 +551,118 @@ class ParallaxArtwork extends StatelessWidget {
   }
 }
 
-/// Editorial mood tile: text-led tonal surface, width follows the label.
-/// No icon soup, no saturated color coding — typography does the work.
+/// Glass album-cover-style mood/genre card: original procedural art with
+/// specular glass rim, subtle diagonal sheen, and guaranteed label contrast.
 class EditorialMoodTile extends StatelessWidget {
-  const EditorialMoodTile(
-      {super.key, required this.label, required this.onTap});
+  const EditorialMoodTile({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.width,
+    this.height,
+  });
 
   final String label;
   final VoidCallback onTap;
+  final double? width;
+  final double? height;
+
+  /// Scales card height cleanly with system text scale so 2-line labels never
+  /// clip or overflow.
+  static double cardHeight(BuildContext context, {double base = 108}) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return math.max(base, 54.0 + scaler.scale(20.0) * 2.2);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.055),
-          borderRadius: BorderRadius.circular(16),
+    final brightness = Theme.of(context).brightness;
+    final dark = brightness == Brightness.dark;
+    final spec = MoodArtCatalog.resolve(label);
+    final palette = spec.paletteFor(brightness);
+    final radius = BorderRadius.circular(GlassTokens.radiusCard);
+    final effectiveHeight = height ?? cardHeight(context);
+
+    return Semantics(
+      button: true,
+      label: label,
+      child: PressableScale(
+        onTap: onTap,
+        child: Container(
+          width: width,
+          height: effectiveHeight,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: [
+              dark
+                  ? GlassTokens.shadowCard
+                  : BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.10),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                MoodCoverArt(spec: spec, brightness: brightness),
+                // Specular glass top-left sheen
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        stops: const [0.0, 0.42, 1.0],
+                        colors: [
+                          Colors.white.withValues(alpha: dark ? 0.14 : 0.30),
+                          Colors.white.withValues(alpha: 0.0),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // Specular glass rim
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      border: Border.all(
+                        width: 1.0,
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ),
+                ),
+                // Bottom-left typography inside the guaranteed-contrast zone
+                ExcludeSemantics(
+                  child: Align(
+                    alignment: AlignmentDirectional.bottomStart,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                      child: Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.HomeTokens.cardTitle(context).copyWith(
+                          color: palette.ink,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        child: Text(label, style: t.HomeTokens.cardTitle(context)),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,9 +8,12 @@ import '../../../models/discover_models.dart';
 import '../../../models/track.dart';
 import '../../../providers/music_provider.dart';
 import '../../../screens/all_genres_screen.dart' show AllGenresScreen;
+import '../../../widgets/mood_art/mood_art_spec.dart';
+import '../../../widgets/mood_art/mood_cover_art.dart';
 import '../../../widgets/themed_genre_songs_screen.dart';
 import '../../components/m3_empty.dart';
 import '../../components/m3_press.dart';
+import '../../shapes/m3_shapes.dart';
 import '../../tokens/m3_corners.dart';
 import '../../tokens/m3_type.dart';
 import '../m3_open.dart';
@@ -21,97 +25,164 @@ import 'm3_home_items.dart' show m3CollectionPage;
 import 'm3_home_page.dart' show M3MoodsLoader, m3LoadMoods;
 import 'm3_home_parts.dart';
 
-/// Moods as tonal tiles that wrap, each growing into its songs.
+/// Expressive Material You mood cards in a responsive grid, each opening its
+/// mood page via container transform.
 class M3MoodTiles extends StatelessWidget {
   const M3MoodTiles({super.key, required this.moods});
 
   final List<DiscoverMood> moods;
 
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (i, mood) in moods.indexed)
-              _Tile(
-                key: ValueKey(mood.params),
-                label: mood.title,
-                tone: i,
-                page: (_) =>
-                    M3MoodSongsPage(title: mood.title, params: mood.params),
-              ),
-          ],
-        ),
-      );
-}
-
-/// A name on a tonal ground, in turn one of three.
-class _Tile extends StatelessWidget {
-  const _Tile({
-    super.key,
-    required this.label,
-    required this.tone,
-    required this.page,
-    this.icon,
-    this.width,
-  });
-
-  final String label;
-  final int tone;
-  final WidgetBuilder page;
-  final IconData? icon;
-  final double? width;
+  static double cardHeight(BuildContext context, {double base = 108}) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return math.max(base, 54.0 + scaler.scale(20.0) * 2.2);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final height = cardHeight(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: kM3PageSide),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth > 600 ? 3 : 2;
+          final width =
+              (constraints.maxWidth - 10 * (columns - 1)) / columns;
+          return Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final (i, mood) in moods.indexed)
+                _M3ArtCard(
+                  key: ValueKey(mood.params),
+                  label: mood.title,
+                  index: i,
+                  width: width,
+                  height: height,
+                  page: (_) =>
+                      M3MoodSongsPage(title: mood.title, params: mood.params),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Material 3 Expressive mood/genre card sharing the procedural cover art,
+/// styled with M3 Expressive corners, shape-squeeze press, expressive badge,
+/// and Google Sans Flex typography.
+class _M3ArtCard extends StatelessWidget {
+  const _M3ArtCard({
+    super.key,
+    required this.label,
+    required this.index,
+    required this.page,
+    required this.width,
+    required this.height,
+  });
+
+  final String label;
+  final int index;
+  final WidgetBuilder page;
+  final double width;
+  final double height;
+
+  static final _badgeShapes = [
+    M3Shapes.softBurst,
+    M3Shapes.cookie4Sided,
+    M3Shapes.clover4Leaf,
+    M3Shapes.sunny,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final brightness = theme.brightness;
     final type = M3Type.of(context);
-    final (fill, ink) = switch (tone % 3) {
-      0 => (scheme.primaryContainer, scheme.onPrimaryContainer),
-      1 => (scheme.secondaryContainer, scheme.onSecondaryContainer),
-      _ => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
-    };
+    final spec = MoodArtCatalog.resolve(label);
+    final palette = spec.paletteFor(brightness);
+    final badgeShape = _badgeShapes[index % _badgeShapes.length];
+
     BorderRadius radius(double pressed) => BorderRadius.circular(
-        M3Corners.largeIncreased - 12 * pressed.clamp(0.0, 1.0));
+        M3Corners.extraLarge - 10 * pressed.clamp(0.0, 1.0));
+
     return M3Open(
       page: page,
-      corner: M3Corners.largeIncreased,
+      corner: M3Corners.extraLarge,
       builder: (context, open) => M3Press(
         onTap: () => m3OpenOnce(open),
-        stateLayerColor: ink,
+        semanticLabel: label,
+        stateLayerColor: palette.ink,
         stateLayerShape: (pressed) =>
             RoundedRectangleBorder(borderRadius: radius(pressed)),
-        builder: (context, pressed, states) => DecoratedBox(
-          decoration:
-              BoxDecoration(color: fill, borderRadius: radius(pressed)),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-                minHeight: width == null ? 48 : 72,
-                minWidth: width ?? 0,
-                maxWidth: width ?? double.infinity),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+        builder: (context, pressed, states) {
+          final r = radius(pressed);
+          return SizedBox(
+            width: width,
+            height: height,
+            child: ClipRRect(
+              borderRadius: r,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  if (icon != null) ...[
-                    Icon(icon, color: ink),
-                    const SizedBox(width: 12),
-                  ],
-                  Flexible(
-                    child: Text(label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style:
-                            type.emphasized.titleSmall!.copyWith(color: ink)),
+                  MoodCoverArt(spec: spec, brightness: brightness),
+                  // Subtle M3 Expressive tonal outline
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: r,
+                        border: Border.all(
+                          width: 1.0,
+                          color: scheme.outlineVariant.withValues(
+                            alpha: brightness == Brightness.dark ? 0.32 : 0.42,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Expressive M3 corner shape accent
+                  ExcludeSemantics(
+                    child: Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: DecoratedBox(
+                          decoration: ShapeDecoration(
+                            color: palette.primary.withValues(
+                              alpha: brightness == Brightness.dark ? 0.30 : 0.22,
+                            ),
+                            shape: M3ShapeBorder(badgeShape),
+                          ),
+                          child: const SizedBox.square(dimension: 14),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Bottom-left Google Sans Flex label inside protected contrast zone
+                  ExcludeSemantics(
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.emphasized.titleMedium!.copyWith(
+                            color: palette.ink,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -162,18 +233,19 @@ class _M3GenresPageState extends State<M3GenresPage> {
           sliver: SliverLayoutBuilder(builder: (context, constraints) {
             final columns = constraints.crossAxisExtent > 600 ? 3 : 2;
             final width =
-                (constraints.crossAxisExtent - 8 * (columns - 1)) / columns;
+                (constraints.crossAxisExtent - 10 * (columns - 1)) / columns;
+            final height = M3MoodTiles.cardHeight(context);
             return SliverToBoxAdapter(
               child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 10,
+                runSpacing: 10,
                 children: [
                   for (final (i, genre) in genres.indexed)
-                    _Tile(
+                    _M3ArtCard(
                       label: genre['name'] as String,
-                      icon: genre['icon'] as IconData?,
-                      tone: i,
+                      index: i,
                       width: width,
+                      height: height,
                       page: (_) => ThemedGenreSongsScreen(
                           genre: genre['name'] as String),
                     ),
