@@ -17,6 +17,8 @@
 //     what happened, in a sentence, and keeps whatever it already knew.
 
 import 'package:flutter/material.dart';
+import '../services/app_platform.dart';
+import '../widgets/update/move_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -187,7 +189,8 @@ class _SoftwareUpdateScreenState extends State<SoftwareUpdateScreen>
               padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
               child: Column(
                 children: [
-                  UpdateAnnouncer(
+                  if (service.installed.packageName == AppPlatform.bridge) const MoveEntry(),
+                    UpdateAnnouncer(
                     service: service,
                     now: _clock,
                     child: UpdateHero(

@@ -5,6 +5,7 @@ import 'package:audio_service/audio_service.dart' as svc;
 import 'services/playback/mine_audio_handler.dart';
 import 'services/playback/car_browser.dart';
 import 'dart:async';
+import 'widgets/update/move_sheet.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -156,10 +157,15 @@ void main() async {
   unawaited(phone.then((_) => SystemChrome.setPreferredOrientations(
       [DeviceOrientation.portraitUp])));
   
-  final atLaunch = await preferencesAtLaunch;
+  var atLaunch = await preferencesAtLaunch;
   // A restore from a backup that was cut short is finished before anything
   // else reads preferences.
   await BackupService().recover();
+  if (AppPlatform.launchMove.isNotEmpty) {
+    await phone;
+    await moveBeforeWelcome(AppPlatform.launchMove);
+    atLaunch = await welcomeStore.readLaunch();
+  }
 
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,

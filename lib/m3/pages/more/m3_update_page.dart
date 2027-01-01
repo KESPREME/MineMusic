@@ -2,6 +2,8 @@
 // and the few settings that govern it.
 
 import 'package:flutter/material.dart';
+import '../../../services/app_platform.dart';
+import '../../../widgets/update/move_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -103,6 +105,7 @@ class _M3UpdatePageState extends State<M3UpdatePage>
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
                 child: Column(
                   children: [
+                    if (service.installed.packageName == AppPlatform.bridge) const MoveEntry(),
                     UpdateAnnouncer(
                       service: service,
                       now: _clock,

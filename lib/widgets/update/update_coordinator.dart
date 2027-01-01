@@ -25,6 +25,9 @@ import '../../providers/music_provider.dart';
 import '../../services/update/update_models.dart';
 import '../../services/update/update_service.dart';
 import 'update_sheets.dart';
+import 'move_sheet.dart';
+import '../../services/app_platform.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class UpdateCoordinator extends StatefulWidget {
   const UpdateCoordinator({
@@ -57,6 +60,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
   UpdateService? _service;
   Timer? _timer;
   bool _showing = false;
+  bool _offerMove = false;
   int _retries = 0;
   bool _started = false;
 
@@ -77,6 +81,10 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     }
     final s = _service!;
     await s.initialize();
+    if (s.installed.packageName == AppPlatform.bridge) {
+      final prefs = await SharedPreferences.getInstance();
+      _offerMove = prefs.getBool('move_offered') != true;
+    }
     if (!mounted) return;
     s.addListener(_onChanged);
     unawaited(s.check());
@@ -139,7 +147,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     if (!mounted || s == null || _showing || widget.hold) return;
     final wantsWhatsNew = s.whatsNew != null;
     final wantsPrompt = !wantsWhatsNew && _worthPrompting(s);
-    if (!wantsWhatsNew && !wantsPrompt) return;
+    if (!wantsWhatsNew && !wantsPrompt && !_offerMove) return;
 
     final ctx = rootNavigatorKey.currentContext;
     if (ctx == null || _somethingElseIsOpen) {
@@ -151,6 +159,11 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     try {
       if (wantsWhatsNew) {
         await showWhatsNewSheet(ctx, s);
+        if (mounted && _offerMove) _schedule(widget.retryDelay ~/ 2);
+      } else if (_offerMove) {
+        _offerMove = false;
+        await (await SharedPreferences.getInstance()).setBool('move_offered', true);
+        if (ctx.mounted) await showMoveSheet(ctx);
       } else {
         await showUpdatePromptSheet(ctx, s);
       }
