@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' hide AndroidOptions;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_models.dart';
@@ -31,6 +33,11 @@ import 'google_cookie_cleaner.dart';
 /// registry, and before that one flat `name -> value` map under
 /// `youtube_cookies`. A copy is removed only once the keystore gives the same
 /// thing back, so an app update never signs anyone out; until then it is read.
+/// YouTube answered, and did not accept the sign-in being moved.
+class MovedSignInRefused implements Exception {
+  const MovedSignInRefused();
+}
+
 class AuthService extends ChangeNotifier {
   AuthService._internal();
 
@@ -331,9 +338,19 @@ class AuthService extends ChangeNotifier {
       for (final account in incoming) {
         final local = merged[account.accountId];
         final candidate = local != null && local.isUsable ? local : account;
-        if (!candidate.isUsable) throw const FormatException();
+        if (!candidate.isUsable) throw const MovedSignInRefused();
         final probe = AuthService._internal().._accounts = [candidate];
-        await validate(probe.getHeaders());
+        try {
+          await validate(probe.getHeaders());
+        } on TimeoutException {
+          rethrow;
+        } on SocketException {
+          rethrow;
+        } on http.ClientException {
+          rethrow;
+        } on Exception {
+          throw const MovedSignInRefused();
+        }
         merged[candidate.accountId] = candidate;
       }
       final encoded = _encode(merged.values.toList());
@@ -351,6 +368,8 @@ class AuthService extends ChangeNotifier {
         await _load();
         notifyListeners();
       }
+    } on MovedSignInRefused {
+      rethrow;
     } catch (_) {
       throw StateError('Could not verify the sign-in');
     }

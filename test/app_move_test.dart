@@ -76,7 +76,9 @@ void main() {
       'autoplayEnabled': false,
       'downloadedTracks': jsonEncode([
         for (final id in ['a', 'b'])
-          {'id': id, 'filePath': '${music.path}/$id.mp3', 'track': song(id)}
+          {'id': id, 'filePath': '${music.path}/$id.mp3', 'track': song(id)},
+        // Its file is gone: it must not block the rest.
+        {'id': 'c', 'filePath': '${music.path}/c.mp3', 'track': song('c')}
       ]),
     });
     FlutterSecureStorage.setMockInitialValues({'accounts': blob});
@@ -241,6 +243,53 @@ void main() {
             .having((e) => e.toString(), 'message', isNot(contains(secret)))));
     expect(await const FlutterSecureStorage().read(key: 'accounts'), isNull);
     expect(signedIn, true);
+  });
+
+  test('a refused sign-in is told apart from a lost connection', () async {
+    await expectLater(
+        AuthService().acceptMove({'accounts': blob},
+            (_) async => throw Exception('account_menu failed: 401')),
+        throwsA(isA<MovedSignInRefused>()));
+    await expectLater(
+        AuthService().acceptMove({'accounts': blob},
+            (_) async => throw const SocketException('offline')),
+        throwsStateError);
+    expect(await const FlutterSecureStorage().read(key: 'accounts'), isNull);
+  });
+
+  test('a picture too large to copy does not hold the move back', () async {
+    final kept = await SharedPreferences.getInstance();
+    await kept.clear();
+    SharedPreferences.setMockInitialValues({
+      'userPlaylists': jsonEncode([
+        playlist('list', ['one'], image: '${old.path}/covers/cover_1.png')
+      ]),
+      'downloadedTracks': '[]',
+    });
+    File('${old.path}/covers/cover_1.png')
+        .writeAsBytesSync(Uint8List(4 * 1024 * 1024));
+    bridge = true;
+    Directory(file(old, '')).deleteSync(recursive: true);
+    FlutterSecureStorage.setMockInitialValues({'accounts': blob});
+    AuthService().debugResetRestoreFlag();
+    await AuthService().init();
+    await move.prepare(progress);
+    bridge = false;
+    AuthService().debugResetRestoreFlag();
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    await move.receive(progress);
+    expect(move.coversLeft, 1);
+    final prefs = await SharedPreferences.getInstance();
+    expect(jsonDecode(prefs.getString('userPlaylists')!), hasLength(1));
+  });
+
+  test('not now is remembered until the original starts a move', () async {
+    expect(await move.shouldOffer, isTrue);
+    await move.later();
+    expect(await move.shouldOffer, isTrue, reason: 'a move is waiting');
+    ready = false;
+    expect(await move.shouldOffer, isFalse);
   });
 
   test('an existing encrypted account survives a move', () async {

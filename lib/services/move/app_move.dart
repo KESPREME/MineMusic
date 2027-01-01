@@ -47,6 +47,8 @@ class AppMove {
   final Future<int?> Function(String) free;
   final Future<Directory> Function() support;
   final Future<void> Function(Map<String, String>) validate;
+  /// Playlist pictures too large to come along. The playlists do.
+  int coversLeft = 0;
   static const _downloads = 'downloadedTracks';
   static const _reserve = 16 * 1024 * 1024;
 
@@ -153,9 +155,17 @@ class AppMove {
       final prefs = await SharedPreferences.getInstance();
       final music = await _music;
       final before = prefs.getString(_downloads);
-      final tracks = _tracks(prefs);
+      // A song whose file is already gone cannot be copied, and must not hold
+      // everything else back.
+      final tracks = <Map<String, dynamic>>[];
+      for (final row in _tracks(prefs)) {
+        if (await File('${music.path}/${_id(row)}.mp3').exists() ||
+            await File('${row['filePath']}').exists()) {
+          tracks.add(row);
+        }
+      }
       final built = (await backup.export()).built;
-      if (built.data.unreadable.isNotEmpty || built.data.skippedCovers != 0) {
+      if (built.data.unreadable.isNotEmpty) {
         throw const FormatException();
       }
       await _space(built.bytes.length * 2);
@@ -181,6 +191,7 @@ class AppMove {
       await File('${dir.path}/index').writeAsString(
           jsonEncode({
             'session': session,
+            'coversLeft': built.data.skippedCovers,
             'library': await _describe(library, 'library'),
             'tracks': tracks,
           }),
@@ -211,6 +222,21 @@ class AppMove {
     await part.rename(target.path);
   }
 
+  /// Whether a launch should ask. After "Not now" only a move started in the
+  /// original asks again.
+  Future<bool> get shouldOffer async {
+    try {
+      final later = File('${(await _folder).path}/later');
+      return !await later.exists() || await status() == 'ready';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> later() async {
+    await File('${(await _folder).path}/later').create();
+  }
+
   Future<String?> status() => channel.invokeMethod<String>('status');
 
   Future<void> receive(MoveProgress report, {RestoreHooks? hooks}) async {
@@ -233,6 +259,7 @@ class AppMove {
     await part.delete();
     final session = index['session'] as String;
     final params = {'session': session};
+    coversLeft = (index['coversLeft'] as num?)?.toInt() ?? 0;
     final tracks = (index['tracks'] as List).cast<Map<String, dynamic>>();
     final library = File('${dir.path}/library');
     await _receive(dir, index['library'], library);

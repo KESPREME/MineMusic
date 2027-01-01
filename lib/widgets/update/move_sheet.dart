@@ -178,6 +178,9 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
     } on LowSpace catch (e) {
       error =
           'Free up ${_size(e.bytes)} and try again. Your original app still works.';
+    } on MovedSignInRefused {
+      error =
+          'YouTube didn’t accept the sign-in from the original app. Try again, or sign in again there (or sign out) and start the move once more. Your original app still works.';
     } catch (_) {
       error =
           'The move couldn’t finish. Your music is safe in the original app. Check your connection or start the move there again.';
@@ -240,6 +243,11 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
     if (mode != 'done' && (prepared || mode == 'waiting')) {
       await move.action('cancel');
     }
+    if (mode == 'offer' || mode == 'setup') {
+      try {
+        await move.later();
+      } catch (_) {} // Asked once more, then.
+    }
     if (mounted) widget.finish();
   }
 
@@ -249,7 +257,7 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
     final (title, body, button) = switch (mode) {
       'done' => (
           'Your music is here',
-          'Your library, settings and downloads have been checked. You can now remove Mine Music (original). Android will ask you first.',
+          'Your library, settings and downloads have been checked. ${move.coversLeft == 0 ? '' : 'Playlist pictures too large to copy: ${move.coversLeft}. You can set them again here. '}You can now remove Mine Music (original). Android will ask you first.',
           'Remove original app'
         ),
       'moved' => (

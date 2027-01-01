@@ -89,6 +89,9 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     if (!mounted) return;
     s.addListener(_onChanged);
     unawaited(s.check());
+    if (s.installed.packageName == AppPlatform.standard) {
+      unawaited(_checkIncoming());
+    }
     _schedule(widget.settleDelay);
   }
 

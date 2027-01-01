@@ -5,6 +5,7 @@ import 'package:audio_service/audio_service.dart' as svc;
 import 'services/playback/mine_audio_handler.dart';
 import 'services/playback/car_browser.dart';
 import 'dart:async';
+import 'services/move/app_move.dart';
 import 'widgets/update/move_sheet.dart';
 
 import 'package:flutter/foundation.dart';
@@ -161,7 +162,15 @@ void main() async {
   // A restore from a backup that was cut short is finished before anything
   // else reads preferences.
   await BackupService().recover();
-  if (AppPlatform.launchMove.isNotEmpty) {
+  // A car or a headset can start the new app with no screen to ask on. It
+  // plays, and the question waits for the phone.
+  final asks = AppPlatform.launchMove == 'offer'
+      ? await phone
+              .then((_) => true)
+              .timeout(const Duration(seconds: 3), onTimeout: () => false) &&
+          await AppMove().shouldOffer
+      : AppPlatform.launchMove.isNotEmpty;
+  if (asks) {
     await phone;
     await moveBeforeWelcome(AppPlatform.launchMove);
     atLaunch = await welcomeStore.readLaunch();
