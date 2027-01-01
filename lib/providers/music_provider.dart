@@ -587,7 +587,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   bool get _chartsPending =>
       _checkingRegion ||
       _loadingGlobal != null ||
-      (!_chartsTried && !_cutOff);
+      (!_chartsTried &&
+          !_cutOff &&
+          _currentMusicSource != MusicSource.local);
 
   String? _regionalCountry;
 
@@ -653,6 +655,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         feedCountry != _regionalCountry;
     if ((!_expandedCharts || wrongCountry) && _hasPickEvidence && !_cutOff) {
       unawaited(fetchTrendingTracks(forceRefresh: wrongCountry));
+    } else if (_chartsPending && !_checkingRegion && _loadingGlobal == null) {
+      // A start without a connection never asked for the charts.
+      unawaited(fetchTrendingTracks());
     }
     final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
     if (id != _mixId) {
@@ -742,12 +747,16 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     if (_disposed || request != _pickRequest || key != _picksKey) return;
     _homeSelectionPending = false;
     final rawFeed = _homeFeed;
+    // The charts that vouch for unfamiliar artists. With one missing, a
+    // thinner page says nothing about the rows already saved.
+    final chartsVouch = _global.isNotEmpty &&
+        (!_hasPickEvidence || !_outside.isEmpty);
     final hasChartEvidence =
         _global.isNotEmpty || !_regional.isEmpty || !_outside.isEmpty;
     final evidenceSettled = !_checkingRegion &&
         _loadingGlobal == null &&
         (_hasPickEvidence || !_chartsPending);
-    final lessEvidence = _cutOff || !hasChartEvidence || !evidenceSettled;
+    final lessEvidence = _cutOff || !chartsVouch || !evidenceSettled;
     final savedDisplay = _displayFeed;
     final hasSavedSnapshot = _displayFromSnapshot &&
         savedDisplay != null &&
@@ -788,7 +797,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     if (keepSavedDisplay) {
       _homeLoadFailed = false;
     } else if (result.sections.isNotEmpty || nothingFits) {
-      _homeLoadFailed = nothingFits && !hasHomeContent;
+      _homeLoadFailed = false;
       _displayFromSnapshot = false;
       _displayFeed = HomeFeed(
         sections: result.sections,
@@ -832,8 +841,11 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         continuationToken: rawFeed.continuationToken,
         filtered: true,
       );
-    } else if (rawFeed != null && !hasHomeContent) {
-      _homeLoadFailed = true;
+    }
+    if (rawFeed != null && !hasHomeContent) {
+      // Still loading until the charts answer; a retry is for after that.
+      _homeSelectionPending = !_cutOff && _chartsPending;
+      _homeLoadFailed = !_homeSelectionPending;
     }
     _bumpHomeContent();
     notifyListeners();
@@ -8070,6 +8082,13 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       }
     }
 
+    // The answer belongs to an earlier language or listener: ask again.
+    Future<List<Track>> restart() {
+      _checkingRegion = false;
+      _loadingGlobal = null;
+      return fetchTrendingTracks(forceRefresh: true);
+    }
+
     _expandedCharts = _checkingRegion = expand;
     if (forceRefresh) _loadingGlobal = null;
     final global = fresh && _global.isNotEmpty
@@ -8078,18 +8097,16 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final country = await _innerTubeService.connectionCountry() ??
         _homeFeed?.country ??
         localeCountry;
-    if (_disposed || request != _chartRequest || key != _picksKey) {
-      return _fullTrendingTracks;
-    }
+    if (_disposed || request != _chartRequest) return _fullTrendingTracks;
+    if (key != _picksKey) return restart();
     _regionalCountry = country;
     final charts = await Future.wait([
       global,
       if (expand) chart(country, languages: names),
       if (expand) chart(country == 'US' ? 'GB' : 'US', includeCurrent: true),
     ]);
-    if (_disposed || request != _chartRequest || key != _picksKey) {
-      return _fullTrendingTracks;
-    }
+    if (_disposed || request != _chartRequest) return _fullTrendingTracks;
+    if (key != _picksKey) return restart();
     _loadingGlobal = null;
     _checkingRegion = false;
     _chartsTried = true;

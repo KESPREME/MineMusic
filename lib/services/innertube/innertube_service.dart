@@ -1044,13 +1044,27 @@ class InnerTubeService {
     }
   }
 
-  /// The country YouTube serves this connection, asked once per run.
-  /// Null when it cannot be read.
-  Future<String?> connectionCountry() async {
-    if (_detectedCountry != null) return _detectedCountry;
+  Future<String?>? _countryRequest;
+  DateTime? _countryFailedAt;
+
+  /// The country YouTube serves this connection, or null when it cannot be
+  /// read. Asked once per run; a failure is not repeated for ten minutes.
+  Future<String?> connectionCountry() {
+    final failed = _countryFailedAt;
+    if (_detectedCountry != null ||
+        (failed != null &&
+            DateTime.now().difference(failed) < const Duration(minutes: 10))) {
+      return Future.value(_detectedCountry);
+    }
+    return _countryRequest ??=
+        _askCountry().whenComplete(() => _countryRequest = null);
+  }
+
+  Future<String?> _askCountry() async {
     try {
       await _fetchChartPage(null, null).timeout(const Duration(seconds: 6));
     } catch (_) {} // Unknown is handled as unknown, never guessed.
+    if (_detectedCountry == null) _countryFailedAt = DateTime.now();
     return _detectedCountry;
   }
 
