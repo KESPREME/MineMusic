@@ -96,7 +96,7 @@ void _icon(Canvas canvas, IconData icon, Offset center, double size, Color c) {
 }
 
 /// The cover of a song that does not exist: the sun over water.
-void _cover(Canvas canvas, Rect r) {
+void paintSampleCover(Canvas canvas, Rect r) {
   canvas.drawRect(
       r,
       Paint()
@@ -159,7 +159,7 @@ class _GlassPhone extends CustomPainter {
         canvas.save();
         canvas.clipRRect(
             RRect.fromRectAndRadius(art, const Radius.circular(18)));
-        _cover(canvas, art);
+        paintSampleCover(canvas, art);
         canvas.restore();
         final x = s.left + 20, w = s.width - 40;
         var y = art.bottom + 22;
@@ -241,7 +241,7 @@ class _MaterialPhone extends CustomPainter {
             height: s.width - 30);
         canvas.save();
         canvas.clipPath(_cookie(art));
-        _cover(canvas, art);
+        paintSampleCover(canvas, art);
         canvas.restore();
         final x = s.left + 20, w = s.width - 40;
         var y = s.top + 44 + (s.width - 36) + 22;
@@ -298,7 +298,7 @@ class _MaterialPhone extends CustomPainter {
                     width: 38,
                     height: 30),
                 const Radius.circular(15)),
-            Paint()..color = scheme.tertiaryContainer);
+            Paint()..color = scheme.primaryContainer);
         for (final (i, icon) in const [
           Icons.lyrics_rounded,
           Icons.shuffle_rounded,
@@ -310,7 +310,7 @@ class _MaterialPhone extends CustomPainter {
               icon,
               Offset(bar.left + bar.width * (i + .5) / 4, bar.center.dy),
               19,
-              i == 0 ? scheme.onTertiaryContainer : scheme.onSurfaceVariant);
+              i == 0 ? scheme.onPrimaryContainer : scheme.onSurfaceVariant);
         }
       });
 

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'ribbon.dart';
 import 'welcome_look.dart';
+import 'welcome_phones.dart' show paintSampleCover;
 
 /// The pages, in order.
 abstract final class WelcomePage {
@@ -264,12 +265,12 @@ class WelcomeStage extends CustomPainter {
         final head = -.05 + motion.song.value * 3 % 1.0001 * 1.1;
         out.trace((t, side) {
           final near = math.exp(-math.pow((t - head) / .13, 2));
-          final y = math.sin((t - head) * 46) * near * h * .055 +
+          final y = math.sin((t - head) * 46) * near * h * .088 +
               math.sin(t * 7 + turn) * h * .010;
-          final wide = h * (.012 + .022 * near);
+          final wide = h * (.012 + .030 * near);
           return Offset(
             stage.left - 10 + t * (w + 20),
-            stage.bottom - h * .09 + y + (side == 0 ? -wide : wide),
+            stage.bottom - h * .12 + y + (side == 0 ? -wide : wide),
           );
         });
       case WelcomePage.look:
@@ -285,9 +286,9 @@ class WelcomeStage extends CustomPainter {
             ));
       default:
         final home = Rect.fromCenter(
-            center: Offset(c.dx, c.dy + h * .10 + _sway * 2),
+            center: Offset(c.dx, c.dy + h * .16 + _sway * 2),
             width: math.min(w * .84, 420),
-            height: 64);
+            height: 68);
         _capsule(out, Rect.lerp(home, navBar, _landed)!);
     }
   }
@@ -373,7 +374,9 @@ class WelcomeStage extends CustomPainter {
     final ink = two > 0
         ? RibbonInk.lerp(look.ribbon, look.songA, _smooth(0, 1, two))
             .faded(1 - two * .74 * _smooth(.5, 1, m))
-        : look.ribbon;
+        // Behind the phones it is only the light between them.
+        : look.ribbon.faded(
+            1 - .45 * (1 - (p - WelcomePage.look).abs()).clamp(0.0, 1.0));
     _brush.paint(
       canvas,
       _main,
@@ -401,25 +404,25 @@ class WelcomeStage extends CustomPainter {
         final fade = 1 - _smooth(.34, .5, (x - stage.center.dx).abs() / w);
         if (fade <= 0) continue;
         dot.color = ink.body.withValues(alpha: a * fade * (.35 + .65 * loud));
-        canvas.drawCircle(Offset(x, y + dy), k % 4 == 0 ? 4.5 : 3, dot);
+        canvas.drawCircle(Offset(x, y + dy), k % 4 == 0 ? 5.5 : 3.8, dot);
       }
     }
 
     final together = _smooth(.9, 1, lock);
     if (together > 0) {
       final link = Paint()
-        ..strokeWidth = 1.5
-        ..color = look.ink.withValues(alpha: .45 * a * together);
+        ..strokeWidth = 2
+        ..color = look.ink.withValues(alpha: .70 * a * together);
       for (var k = -4; k <= 4; k++) {
         final x = stage.center.dx + k * gapA;
         final fade = 1 - _smooth(.34, .5, (x - stage.center.dx).abs() / w);
         if (fade > .1) {
-          canvas.drawLine(Offset(x, y - 4), Offset(x, y + 4), link);
+          canvas.drawLine(Offset(x, y - 5), Offset(x, y + 5), link);
         }
       }
     }
-    row(look.songA, gapA, 0, -9, math.cos(m * math.pi / 2));
-    row(look.songB, gapB, shift, 9, math.sin(m * math.pi / 2));
+    row(look.songA, gapA, 0, -11, math.cos(m * math.pi / 2));
+    row(look.songB, gapB, shift, 11, math.sin(m * math.pi / 2));
   }
 
   /// What is in the bar the ribbon has become.
@@ -432,6 +435,20 @@ class WelcomeStage extends CustomPainter {
       Icons.library_music_rounded,
       Icons.search_rounded,
     ];
+    // Still water inside the glass, so that what is on it can be read.
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(r.deflate(1.5), Radius.circular(r.height / 2)),
+        Paint()..color = look.ground.withValues(alpha: a * .62));
+    final slot = r.width / icons.length;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromCenter(
+                center: Offset(r.left + slot * .5 + 4, r.center.dy),
+                width: math.min(slot - 14, 72),
+                height: r.height - 20),
+            Radius.circular(r.height / 2)),
+        Paint()..color = look.accent.withValues(alpha: a * .22));
+    _miniPlayer(canvas, r, a);
     for (var i = 0; i < icons.length; i++) {
       final text = TextPainter(
         text: TextSpan(
@@ -439,17 +456,71 @@ class WelcomeStage extends CustomPainter {
           style: TextStyle(
             fontFamily: icons[i].fontFamily,
             fontSize: 26,
-            color: (look.materialYou ? look.onAccent : look.ink)
-                .withValues(alpha: a),
+            color: look.ink.withValues(alpha: a * (i == 0 ? 1 : .78)),
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final x = r.left + r.width * (i + .5) / icons.length;
+      final x = r.left + slot * (i + .5) + (i == 0 ? 4 : 0);
       text
         ..paint(canvas, Offset(x - text.width / 2, r.center.dy - text.height / 2))
         ..dispose();
     }
+  }
+
+  /// The song that was playing all along, waiting above the bar.
+  void _miniPlayer(Canvas canvas, Rect bar, double a) {
+    final rise = 14 * (1 - a);
+    final r = Rect.fromLTWH(bar.left, bar.top - 84 + rise, bar.width, 68);
+    final shape = RRect.fromRectAndRadius(
+        r, Radius.circular(look.materialYou ? 24 : 34));
+    canvas
+      ..drawRRect(shape, Paint()..color = look.panel.withValues(alpha: look.panel.a * a))
+      ..drawRRect(
+          shape.deflate(.5),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = look.edge.withValues(alpha: look.edge.a * 1.6 * a));
+    final art = Rect.fromLTWH(r.left + 12, r.top + 11, 46, 46);
+    canvas.saveLayer(art, Paint()..color = Color.fromRGBO(0, 0, 0, a));
+    canvas.clipRRect(RRect.fromRectAndRadius(
+        art, Radius.circular(look.materialYou ? 14 : 23)));
+    paintSampleCover(canvas, art);
+    canvas.restore();
+    void words(String text, double dy, TextStyle style, Color c) {
+      final t = TextPainter(
+        text: TextSpan(
+            text: text, style: style.copyWith(color: c.withValues(alpha: a))),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: math.max(20, r.width - 130));
+      t
+        ..paint(canvas, Offset(art.right + 12, r.top + dy))
+        ..dispose();
+    }
+
+    words('Slow Tide', 14, look.label, look.ink);
+    words('Harbour Lights', 36, look.body.copyWith(fontSize: 13, height: 1.2),
+        look.soft);
+    final play = Path();
+    final c = Offset(r.right - 34, r.center.dy);
+    play
+      ..moveTo(c.dx - 6, c.dy - 9)
+      ..lineTo(c.dx + 9, c.dy)
+      ..lineTo(c.dx - 6, c.dy + 9)
+      ..close();
+    canvas.drawPath(
+        play,
+        Paint()
+          ..style = PaintingStyle.fill
+          ..color = look.ink.withValues(alpha: a));
+    canvas.drawPath(
+        play,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeJoin = StrokeJoin.round
+          ..color = look.ink.withValues(alpha: a));
   }
 
   double get _minY => _main.ay.reduce(math.min);

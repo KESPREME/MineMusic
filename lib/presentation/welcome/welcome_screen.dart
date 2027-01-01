@@ -354,12 +354,12 @@ class _WelcomeState extends State<_Welcome>
     final room = size.height - media.viewPadding.top - bar - foot;
     // Large words need the room more than the picture does.
     final stages = [
-      for (final share in const [.68, .54, .58, .62, .40])
+      for (final share in const [.60, .56, .58, .60, .55])
         Rect.fromLTWH(
           0,
           media.viewPadding.top + bar,
           size.width,
-          (room * (scale > 1.3 ? math.min(share, .46) : share))
+          (room * (scale > 1.25 || size.height < 640 ? .44 : share))
               .clamp(136.0, 600.0),
         ),
     ];
@@ -474,7 +474,7 @@ class _WelcomeState extends State<_Welcome>
         WelcomePage.hello => 'Mine Music',
         WelcomePage.mix => 'Every song flows into the next',
         WelcomePage.lyrics => 'Lyrics that move with the voice',
-        WelcomePage.look => 'Two looks. Pick yours.',
+        WelcomePage.look => 'Two looks. Pick yours',
         _ => 'Ready when you are',
       };
 
@@ -482,11 +482,11 @@ class _WelcomeState extends State<_Welcome>
         WelcomePage.hello =>
           'Your music, shaped by you. Go on, pluck the ribbon.',
         WelcomePage.mix =>
-          'AutoMix finds the beat of both songs and brings them into step. Drag to blend them yourself.',
+          'AutoMix brings both songs into step. Drag to blend them yourself.',
         WelcomePage.lyrics =>
           'Word by word, in time with the singer. Tap a line to sing it again.',
         WelcomePage.look => 'You can change it any time in Settings.',
-        _ => 'No account needed. Everything here is optional.',
+        _ => 'No account needed. Sign in now, later or never.',
       };
 
   Widget? _picture(int page, WelcomeLook look, Rect stage, ThemeProvider themes) =>
@@ -526,7 +526,7 @@ class _WelcomeState extends State<_Welcome>
             alignment: AlignmentDirectional.centerStart,
             child: _Chip(
               look: look,
-              label: 'Translation',
+              label: _translated ? 'Hide translation' : 'Show translation',
               icon: Icons.translate_rounded,
               on: _translated,
               onTap: () => setState(() => _translated = !_translated),
@@ -608,8 +608,9 @@ class _PageFrame extends StatelessWidget {
               child: picture == null ? null : _late(0, picture!),
             ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              child: _SoftFoot(
+                child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -635,13 +636,60 @@ class _PageFrame extends StatelessWidget {
                     ],
                   ],
                 ),
-              ),
+              )),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Words that do not fit fade out above the button, which says there is more.
+/// Costs nothing when everything fits.
+class _SoftFoot extends StatefulWidget {
+  const _SoftFoot({required this.child});
+  final Widget child;
+
+  @override
+  State<_SoftFoot> createState() => _SoftFootState();
+}
+
+class _SoftFootState extends State<_SoftFoot> {
+  bool _more = false;
+
+  bool _see(ScrollMetrics m) {
+    final more = m.extentAfter > 4;
+    if (more != _more) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _more = more);
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) => _see(n.metrics),
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: (n) => _see(n.metrics),
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                const Color(0xFFFFFFFF),
+                const Color(0xFFFFFFFF),
+                _more ? const Color(0x00FFFFFF) : const Color(0xFFFFFFFF),
+              ],
+              stops: [0, 1 - (28 / math.max(r.height, 56)), 1],
+            ).createShader(r),
+            child: widget.child,
+          ),
+        ),
+      );
 }
 
 /// Where you are, and the way out.
@@ -709,7 +757,7 @@ class _Dots extends CustomPainter {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
             Rect.fromLTWH(x, 0, w, 8), const Radius.circular(4)),
-        Paint()..color = ink.withValues(alpha: .28 + .72 * on),
+        Paint()..color = ink.withValues(alpha: .46 + .54 * on),
       );
       x += w + 7;
     }
@@ -857,16 +905,20 @@ class _Fader extends CustomPainter {
     final thick = look.materialYou ? 16.0 : 8.0;
     final x = 24 + (size.width - 48) * mix.value;
     final gap = look.materialYou ? 8.0 : 0.0;
-    void part(double from, double to, Color c) {
+    // One song at each end, both in between.
+    final paint = Paint()
+      ..shader = LinearGradient(colors: [look.songA.body, look.songB.body])
+          .createShader(Rect.fromLTWH(24, 0, size.width - 48, size.height));
+    void part(double from, double to) {
       if (to - from < 2) return;
       canvas.drawRRect(
           RRect.fromLTRBR(from, y - thick / 2, to, y + thick / 2,
               Radius.circular(thick / 2)),
-          Paint()..color = c);
+          paint);
     }
 
-    part(4, x - gap, look.songA.body);
-    part(x + gap, size.width - 4, look.songB.body);
+    part(4, x - gap);
+    part(x + gap, size.width - 4);
     if (look.materialYou) {
       canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -948,7 +1000,7 @@ class _SungLines extends StatelessWidget {
             child: SizedBox(
               width: box.maxWidth,
               child: Padding(
-                padding: EdgeInsets.only(bottom: box.maxHeight * .16),
+                padding: EdgeInsets.only(bottom: box.maxHeight * .27),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1126,7 +1178,8 @@ class _Phones extends StatelessWidget {
                     curve:
                         look.materialYou ? Motion.springCurve : Motion.standard,
                     builder: (context, t, child) => Transform(
-                      alignment: Alignment.center,
+                      // Both stand on the same line.
+                      alignment: Alignment.bottomCenter,
                       transform: Matrix4.identity()
                         ..rotateZ(side * .05 * (1 - t))
                         ..scaleByDouble(
@@ -1224,7 +1277,7 @@ class _Shades extends StatelessWidget {
           M3Segment(
               value: M3Appearance.black,
               label: 'Black',
-              icon: Icons.circle),
+              icon: Icons.contrast_rounded),
         ],
         selected: {themes.m3Appearance},
         onChanged: (v) {
@@ -1251,7 +1304,7 @@ class _Shades extends StatelessWidget {
         _Chip(
           look: look,
           label: 'Pure black',
-          icon: Icons.dark_mode_rounded,
+          icon: Icons.contrast_rounded,
           on: themes.isAmoled,
           onTap: () {
             if (themes.isAmoled) return;
@@ -1286,11 +1339,23 @@ class _ReadyRows extends StatelessWidget {
               : 'Brings your YouTube Music playlists and likes.',
           onTap: signedIn ? null : () => unawaited(LoginScreen.open(context)),
         ),
-        const SizedBox(height: 10),
-        _row(
-          icon: Icons.system_update_rounded,
-          title: 'New versions come to you',
-          text: 'The app tells you when one is ready.',
+        const SizedBox(height: 16),
+        MergeSemantics(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(width: 18),
+              Icon(Icons.system_update_rounded, size: 20, color: look.soft),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'New versions come to you. The app says when one is ready '
+                  'and fetches it when you agree.',
+                  style: look.body.copyWith(fontSize: 13.5, height: 1.4),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );

@@ -28,7 +28,7 @@ const Size _size = Size(1600, 800);
 
 const RibbonInk _dusk = RibbonInk(
   deep: Color(0xFF10284B),
-  body: Color(0xFF4F86D8),
+  body: Color(0xFF6C97DE),
   lit: Color(0xFFE6F1FF),
   rim: Color(0xFFF4F9FF),
 );
@@ -69,12 +69,8 @@ class _Ground extends CustomPainter {
   bool shouldRepaint(_Ground old) => false;
 }
 
-/// The ribbon across the picture. [front] draws only the part that passes over
-/// the phones.
+/// The ribbon across the picture, behind both phones.
 class _Sweep extends CustomPainter {
-  _Sweep({required this.front});
-  final bool front;
-
   @override
   void paint(Canvas canvas, Size size) {
     final pose = RibbonPose.blank()
@@ -90,10 +86,6 @@ class _Sweep extends CustomPainter {
               side * 24,
         );
       });
-    // Behind the first phone, in front of the second.
-    canvas.clipRect(front
-        ? const Rect.fromLTRB(1060, 0, 1600, 800)
-        : const Rect.fromLTRB(0, 0, 1060, 800));
     RibbonBrush().paint(canvas, pose, _dusk, light: .32, rimWidth: 2.2);
   }
 
@@ -134,25 +126,24 @@ void main() {
               fit: StackFit.expand,
               children: [
                 CustomPaint(painter: _Ground()),
-                CustomPaint(painter: _Sweep(front: false)),
+                CustomPaint(painter: _Sweep()),
                 _phone(
-                    const Offset(1398, 424),
-                    640,
+                    const Offset(1358, 420),
+                    600,
                     .07,
                     WelcomePhone(
                         scheme: scheme, materialYou: true, black: false)),
-                CustomPaint(painter: _Sweep(front: true)),
                 _phone(
-                    const Offset(1052, 398),
-                    700,
+                    const Offset(1040, 400),
+                    668,
                     -.05,
                     WelcomePhone(
                         scheme: scheme, materialYou: false, black: false)),
                 const Positioned(
-                    left: 88, top: 130, child: RibbonMark(width: 300)),
+                    left: 88, top: 182, child: RibbonMark(width: 262)),
                 Positioned(
                   left: 88,
-                  top: 356,
+                  top: 384,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -160,7 +151,8 @@ void main() {
                           style: AppFont.style(
                               fontSize: 104,
                               height: 1.1,
-                              letterSpacing: -4,
+                              letterSpacing: -2.4,
+                              wordSpacing: 4,
                               fontWeight: FontWeight.w800,
                               color: const Color(0xFFF7F9FF))),
                       const SizedBox(height: 14),
@@ -169,7 +161,7 @@ void main() {
                               fontSize: 36,
                               letterSpacing: -.6,
                               fontWeight: FontWeight.w500,
-                              color: const Color(0xFFB9C4DA))),
+                              color: const Color(0xFFC2CCE0))),
                     ],
                   ),
                 ),
@@ -200,24 +192,26 @@ void main() {
         final canvas = Canvas(recorder);
         final pose = RibbonPose.blank()
           ..copyFrom(RibbonPose.mark)
-          ..place(side * .50, Offset(side / 2, side / 2));
+          ..place(side * .58, Offset(side * .512, side * .492));
         const white = Color(0xFFFFFFFF);
         final line = Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = side * .012
+          ..strokeWidth = side * .026
           ..strokeJoin = StrokeJoin.round
           ..strokeCap = StrokeCap.round
           ..color = white;
+        // A clear line round each leg, so one solid colour still shows folds.
+        final gap = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = side * .066
+          ..strokeJoin = StrokeJoin.round
+          ..blendMode = BlendMode.clear;
         canvas.saveLayer(null, Paint());
         // The far leg first, each one covering what is behind it.
         for (var part = kRibbonParts - 1; part >= 0; part--) {
           final from = part * kRibbonStep, to = from + kRibbonStep;
-          final a = Path()..moveTo(pose.ax[from], pose.ay[from]);
-          final b = Path()..moveTo(pose.bx[from], pose.by[from]);
           final leg = Path()..moveTo(pose.ax[from], pose.ay[from]);
           for (var i = from + 1; i <= to; i++) {
-            a.lineTo(pose.ax[i], pose.ay[i]);
-            b.lineTo(pose.bx[i], pose.by[i]);
             leg.lineTo(pose.ax[i], pose.ay[i]);
           }
           for (var i = to; i >= from; i--) {
@@ -225,17 +219,9 @@ void main() {
           }
           leg.close();
           canvas
-            ..drawPath(leg, Paint()..blendMode = BlendMode.clear)
-            ..drawPath(
-                leg,
-                Paint()
-                  ..color = white.withValues(alpha: part.isEven ? .72 : .46))
-            ..drawPath(a, line)
-            ..drawPath(b, line);
-          if (part == 0) {
-            canvas.drawLine(Offset(pose.ax[0], pose.ay[0]),
-                Offset(pose.bx[0], pose.by[0]), line);
-          }
+            ..drawPath(leg, gap)
+            ..drawPath(leg, Paint()..color = white)
+            ..drawPath(leg, line);
         }
         canvas.restore();
         final image = await recorder.endRecording().toImage(side, side);

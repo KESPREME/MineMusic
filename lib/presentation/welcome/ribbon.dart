@@ -139,6 +139,7 @@ class RibbonInk {
     required this.lit,
     required this.rim,
     this.solid = 1,
+    this.density = 1,
   });
 
   /// Clear glass on a dark page: the logo.
@@ -154,8 +155,17 @@ class RibbonInk {
   /// 0 to 1: how much of the ribbon there is.
   final double solid;
 
+  /// 0 to 1: how much of the page its body hides; the edges stay crisp.
+  final double density;
+
   RibbonInk faded(double by) =>
-      RibbonInk(deep: deep, body: body, lit: lit, rim: rim, solid: solid * by);
+      RibbonInk(
+          deep: deep,
+          body: body,
+          lit: lit,
+          rim: rim,
+          solid: solid * by,
+          density: density);
 
   static RibbonInk lerp(RibbonInk a, RibbonInk b, double t) => RibbonInk(
         deep: Color.lerp(a.deep, b.deep, t)!,
@@ -163,6 +173,7 @@ class RibbonInk {
         lit: Color.lerp(a.lit, b.lit, t)!,
         rim: Color.lerp(a.rim, b.rim, t)!,
         solid: a.solid + (b.solid - a.solid) * t,
+        density: a.density + (b.density - a.density) * t,
       );
 }
 
@@ -307,7 +318,7 @@ class RibbonBrush {
     final Color c = l < .5
         ? Color.lerp(ink.deep, ink.body, l * 2)!
         : Color.lerp(ink.body, ink.lit, (l - .5) * 2)!;
-    final a = (.80 + .20 * math.min(1, l * 1.5)) * ink.solid;
+    final a = (.80 + .20 * math.min(1, l * 1.5)) * ink.solid * ink.density;
     return c.withValues(alpha: a).toARGB32();
   }
 

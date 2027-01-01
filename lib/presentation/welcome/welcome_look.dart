@@ -92,6 +92,22 @@ class WelcomeLook {
     );
   }
 
+  /// The other song's colour: across the wheel from the theme's own, so that
+  /// the two are told apart whatever the wallpaper.
+  static RibbonInk _other(
+      ColorScheme scheme, RibbonInk Function(Color, Color) from) {
+    Color across(Color c, double least) {
+      final h = HSLColor.fromColor(c);
+      return h
+          .withHue((h.hue + 130) % 360)
+          .withSaturation(h.saturation.clamp(least, .8))
+          .toColor();
+    }
+
+    return from(
+        across(scheme.primary, .55), across(scheme.primaryContainer, .45));
+  }
+
   static WelcomeLook _material(BuildContext context, {required bool black}) {
     final scheme = Theme.of(context).colorScheme;
     final type = M3Type.of(context);
@@ -103,7 +119,8 @@ class WelcomeLook {
             deep: mix(c, const Color(0xFF000000), .10),
             body: mix(c, container, .30),
             lit: mix(container, white, .70),
-            rim: mix(container, white, .60),
+            rim: mix(c, white, .10),
+            density: .74,
           )
         : RibbonInk(
             deep: mix(container, scheme.surface, .10),
@@ -123,7 +140,7 @@ class WelcomeLook {
       panel: scheme.surfaceContainerHigh,
       edge: const Color(0x00000000),
       ribbon: from(scheme.primary, scheme.primaryContainer),
-      songA: from(scheme.tertiary, scheme.tertiaryContainer),
+      songA: _other(scheme, from),
       songB: from(scheme.primary, scheme.primaryContainer),
       title: type.emphasized.displaySmall!
           .copyWith(fontSize: 34, height: 1.12, color: scheme.onSurface),
