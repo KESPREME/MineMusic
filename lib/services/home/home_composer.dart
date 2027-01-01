@@ -216,6 +216,8 @@ class HomeComposer {
         thumbnails: item.thumbnails,
         videoType: item.videoType,
         artistChannel: item.artistChannel,
+        durationMs: item.durationMs,
+        albumId: item.albumId,
       );
     }
     return item;

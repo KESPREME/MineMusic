@@ -275,6 +275,8 @@ Track? homeItemToTrack(HomeItem item) {
     source: 'youtube',
     videoType: item.videoType,
     artistChannel: item.artistChannel,
+    durationMs: item.durationMs,
+    albumId: item.albumId,
   );
 }
 
