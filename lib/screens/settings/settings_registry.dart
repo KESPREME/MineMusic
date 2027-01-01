@@ -222,6 +222,17 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     ],
     builder: () => const MiniPlayerItem(),
   ),
+  SettingItem(
+    'prefs.moments',
+    page: SettingsPageId.appearance,
+    group: 5,
+    title: 'Seasonal moments',
+    keywords: [
+      'home', 'festival', 'holiday', 'celebration', 'Diwali', 'Holi',
+      'Christmas', 'New Year', 'year in review', 'card', //
+    ],
+    builder: () => const SeasonalMomentsItem(),
+  ),
 
   // ── Playback ──────────────────────────────────────────────────────────
   SettingItem(

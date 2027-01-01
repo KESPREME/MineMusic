@@ -24,6 +24,7 @@ import 'core/navigation/tab_scroll.dart';
 import 'core/perf_trace.dart';
 import 'providers/lyrics_hiding.dart';
 import 'providers/mini_player_visibility.dart';
+import 'services/moments/moments_controller.dart';
 import 'providers/music_provider.dart';
 import 'providers/theme_provider.dart';
 import 'm3/components/m3_nav_bar.dart';
@@ -201,7 +202,10 @@ void main() async {
     SessionStore.instance.preload(),
     LyricsHiding.instance.load(),
     MiniPlayerVisibility.instance.load(),
+    // Home's seasonal card is decided before Home is first drawn.
+    MomentsController.instance.load(),
   ]);
+  MomentsController.instance.start();
 
   runApp(
     // Wrap outside MaterialApp: `brightnessResolver` is invoked with a context

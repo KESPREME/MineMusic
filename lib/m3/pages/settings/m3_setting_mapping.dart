@@ -19,6 +19,7 @@ import '../../../services/app_platform.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/equalizer_service.dart';
 import '../../../services/lock_screen/lock_screen_settings.dart';
+import '../../../services/moments/moments_controller.dart';
 import '../../../services/session/session_store.dart';
 import '../../../widgets/settings/identity_row.dart' show describeIdentity;
 import '../../../widgets/settings/items/appearance_items.dart'
@@ -94,6 +95,15 @@ final Map<String, Widget Function()> kM3SettingRows = {
             options: kMiniPlayerChoices,
             onChanged: MiniPlayerVisibility.instance.setMode,
           ),
+        ),
+      ),
+  'prefs.moments': () => ListenableBuilder(
+        listenable: MomentsController.instance,
+        builder: (context, _) => M3SettingSwitch(
+          title: 'Seasonal moments',
+          subtitle: 'A small card on Home for festivals and your year',
+          value: MomentsController.instance.enabled,
+          onChanged: MomentsController.instance.setEnabled,
         ),
       ),
   'playback.autoQueue': () => _switch(
