@@ -38,6 +38,7 @@ import '../design/tokens/motion.dart';
 import '../theme/app_font.dart';
 import '../models/lyrics_entry.dart';
 import '../models/track.dart';
+import '../presentation/share_card/lyric_share.dart';
 import '../providers/music_provider.dart';
 import '../services/lyrics/lyric_clock.dart';
 import '../services/lyrics/lyric_clock_feed.dart';
@@ -56,6 +57,7 @@ import '../widgets/lyric_line/lyric_typography.dart';
 import '../widgets/lyric_line/lyrics_skeleton.dart';
 import '../widgets/lyrics_mode_discs.dart';
 import '../widgets/lyrics_standalone_chrome.dart';
+import 'replay_share_screen.dart' show SharePictureScreen;
 
 /// Real-time kinetic lyrics.
 class LyricsScreen extends StatefulWidget {
@@ -597,6 +599,15 @@ class _LyricsScreenState extends State<LyricsScreen>
         if (mounted) _scrollToCurrentLine();
       });
     }
+  }
+
+  /// The line as a picture to share.
+  void _shareLine(int index, List<LyricsEntry> lyrics) {
+    final track = context.read<MusicProvider>().currentTrack;
+    final picture = track == null ? null : lyricPicture(track, lyrics, index);
+    if (picture == null) return;
+    HapticFeedback.mediumImpact();
+    SharePictureScreen.open(context, picture);
   }
 
   void _onLineTap(int index, List<LyricsEntry> lyrics) {
@@ -1258,6 +1269,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     final row = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: isSynced ? () => _onLineTap(index, lyrics) : null,
+      onLongPress: () => _shareLine(index, lyrics),
       child: Padding(
         // 6 here + 8 inside the row = the 14dp each side the rows always had. The
         // 8 inside is paint headroom: a lifted word, a swelling letter and a blur

@@ -316,6 +316,8 @@ void main() {
         hasTapAction: true,
         hasSelectedState: true,
         onTapHint: 'seek to this line',
+        hasLongPressAction: true,
+        onLongPressHint: 'share this line',
       ),
     );
     handle.dispose();

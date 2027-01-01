@@ -10,9 +10,12 @@ typedef SharePictureBuilder = Widget Function(
 
 class SharePictureView extends StatefulWidget {
   const SharePictureView(
-      {super.key, required this.render, required this.builder});
+      {super.key, required this.render, required this.builder, this.version});
 
   final Future<Uint8List> Function() render;
+
+  /// Another one draws the picture again; the last stays until it is there.
+  final Object? version;
   final SharePictureBuilder builder;
 
   @override
@@ -29,13 +32,24 @@ class _SharePictureViewState extends State<SharePictureView> {
     _draw();
   }
 
+  @override
+  void didUpdateWidget(SharePictureView old) {
+    super.didUpdateWidget(old);
+    if (old.version != widget.version) {
+      _failed = false;
+      _draw();
+    }
+  }
+
   Future<void> _draw() async {
+    final version = widget.version;
+    bool wanted() => mounted && widget.version == version;
     try {
       final png = await widget.render();
-      if (mounted) setState(() => _png = png);
+      if (wanted()) setState(() => _png = png);
     } catch (e) {
       debugPrint('SharePictureView: render failed: $e');
-      if (mounted) setState(() => _failed = true);
+      if (wanted()) setState(() => _failed = true);
     }
   }
 
