@@ -18,7 +18,7 @@ const String kBackupOpenDetail =
 const String kBackupFound = 'In this backup';
 const String kBackupAlsoSettings = 'Also use its settings';
 const String kBackupAlsoSettingsDetail =
-    'For "Add". "Replace" always takes the settings.';
+    'When you add. Replacing always uses them.';
 const String kBackupAdd = 'Add to what is here';
 const String kBackupAddDetail =
     'Nothing here is removed. History keeps its 20 latest songs.';
@@ -51,10 +51,11 @@ String madeOn(BackupData data) => data.appVersion.isEmpty
 List<String> backupContents(BackupData data) {
   final s = data.summary;
   return [
-    _count(s.playlists, 'playlist', 'playlists'),
-    _count(s.liked, 'liked song', 'liked songs'),
-    _count(s.history, 'song in history', 'songs in history'),
-    _count(s.plays, 'play in the listening record',
+    if (s.playlists > 0) _count(s.playlists, 'playlist', 'playlists'),
+    if (s.liked > 0) _count(s.liked, 'liked song', 'liked songs'),
+    if (s.history > 0) _count(s.history, 'song in history', 'songs in history'),
+    if (s.plays > 0)
+      _count(s.plays, 'play in the listening record',
         'plays in the listening record'),
     s.settings == 0 ? 'No settings' : 'Your settings',
   ];
