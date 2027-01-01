@@ -219,8 +219,9 @@ class HomePickSources {
         (songsBy[a] ?? 0) >= 2 ||
         (playsLocal && artists.contains(a)));
 
+    final wholeChart = playsLocal && plays.isNotEmpty && !regional.manyLanguages;
     bool matches(Track t) {
-      if (languageIds.contains(t.id)) return true;
+      if (wholeChart || languageIds.contains(t.id)) return true;
       final key = MusicQualityFilter.songKey(t);
       return languageKeys.contains(key) ||
           (!regionalIds.contains(t.id) && !regionalKeys.contains(key)) ||
@@ -299,9 +300,9 @@ class HomePickSources {
       if (before == quick.length) break;
     }
 
-    // Score complete charts by distinct artists, not by how often one
-    // artist appears. When none match, prefer the list with a smaller share
-    // of rows outside the listener's taste (charts can differ in length).
+    // Familiar artists lead from every chart. What fills the rest comes
+    // first from the chart with the smallest share of rows outside the
+    // listener's taste, then from the one with more of their artists.
     // Preserve source order on an exact tie.
     counts.clear();
     final charts = [
@@ -341,9 +342,9 @@ class HomePickSources {
       }
     }
     ranked.sort((a, b) {
-      if (a.score != b.score) return b.score.compareTo(a.score);
       final overlap = (a.rejected * b.total).compareTo(b.rejected * a.total);
       if (overlap != 0) return overlap;
+      if (a.score != b.score) return b.score.compareTo(a.score);
       return a.index.compareTo(b.index);
     });
 

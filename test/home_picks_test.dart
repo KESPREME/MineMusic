@@ -229,6 +229,31 @@ void main() {
       expect(trending([...western.take(4), stray]).first, bhojpuri);
     });
 
+    test('a market of one language keeps its whole chart for who plays it', () {
+      final current = _song(77, 'Abroad');
+      HomePicks pick({required bool manyLanguages}) =>
+          HomePickSources.select(HomePickSources(
+            day: 0, signedIn: false,
+            history: [_song(75, 'Valley'), ...history],
+            regional: HomeCharts(songs: [bhojpuri, hit],
+                manyLanguages: manyLanguages),
+            outside: HomeCharts(current: [current]),
+          ));
+      expect(pick(manyLanguages: false).trending, containsAll([bhojpuri, hit]));
+      expect(pick(manyLanguages: true).trending, isNot(contains(hit)));
+    });
+
+    test('current songs abroad fill before a world chart full of local hits', () {
+      final current = _song(78, 'Abroad');
+      final trending = HomePickSources.select(HomePickSources(
+        day: 0, signedIn: false, history: history, regional: india,
+        // The world chart has the familiar artist, and the local hits.
+        global: [hit, video, dance, ...world],
+        outside: HomeCharts(current: [current]),
+      )).trending;
+      expect(trending, [dance, current, ...world]);
+    });
+
     test('the guest chart keeps its official order and drops episodes', () {
       final picks = HomePickSources.select(HomePickSources(
         day: 3, signedIn: false,

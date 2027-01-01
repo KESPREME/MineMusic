@@ -3443,6 +3443,7 @@ class InnerTubeService {
       songs: songs.isEmpty ? fallback.songs : songs,
       videos: fallback.videos,
       languages: fallback.languages,
+      manyLanguages: fallback.manyLanguages,
     );
   }
 
@@ -3549,6 +3550,7 @@ class InnerTubeService {
       songs: lists.first,
       videos: lists[1].isNotEmpty ? lists[1] : page.rows,
       languages: lists.skip(2).toList(),
+      manyLanguages: page.manyLanguages,
     );
   }
 
@@ -3578,6 +3580,7 @@ class InnerTubeService {
              worldwide.hasMatch(option['title']?.toString() ?? '')));
     String? current, songList, videos;
     final languages = <String>{};
+    var manyLanguages = false;
     var best = 0;
     final labels = input.$2.map((name) =>
         RegExp('\\b${RegExp.escape(name)}\\b', caseSensitive: false)).toList();
@@ -3598,6 +3601,8 @@ class InnerTubeService {
         if (track.id.startsWith('VL')) {
           final title = track.trackName.toLowerCase();
           if (input.$3 && !globalShelf && !worldwide.hasMatch(title)) continue;
+          // "Top Weekly Videos Tamil": only a market with several has these.
+          if (title.startsWith('top weekly videos ')) manyLanguages = true;
           if (labels.any((label) => label.hasMatch(title)) &&
               title.startsWith('top ')) {
             languages.add(track.id);
@@ -3625,7 +3630,8 @@ class InnerTubeService {
       }
     }
     return (current: current, songs: songList, videos: videos,
-        languages: languages.take(2).toList(), rows: songs);
+        languages: languages.take(2).toList(), manyLanguages: manyLanguages,
+        rows: songs);
   }
 
   void dispose() {
@@ -3697,6 +3703,7 @@ typedef _ChartPage = ({
   String? songs,
   String? videos,
   List<String> languages,
+  bool manyLanguages,
   List<Track> rows,
 });
 
