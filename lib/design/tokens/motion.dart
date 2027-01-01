@@ -86,6 +86,11 @@ abstract final class Motion {
 
   /// How long something taken away can be had back.
   static const Duration undo = Duration(seconds: 5);
+  /// The one drawing on Home's moment card coming to life, once, then still.
+  static const Duration momentArt = Duration(milliseconds: 900);
+
+  /// How long the card's first answer waits for the year in review.
+  static const Duration momentPatience = Duration(milliseconds: 200);
 
   // --- Curves ----------------------------------------------------------------
   /// Content movement entering: decelerate strongly.

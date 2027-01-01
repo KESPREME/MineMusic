@@ -38,6 +38,7 @@ import '../widgets/home_layout_switch.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_sign_in_prompt.dart';
 import '../widgets/build_ahead.dart';
+import '../widgets/moments/glass_moment_card.dart';
 import '../widgets/home_skeleton.dart';
 import '../widgets/track_list_column.dart';
 import '../widgets/themed_all_genres_screen.dart';
@@ -163,6 +164,8 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                   ),
                 ),
+              // The one card for a festival or the year, when there is one.
+              const GlassMomentSliver(),
               // One placeholder for the whole body: the hero, the lower
               // sections, or the retry. Keeping them in one sliver is what lets
               // the placeholder reserve exactly the space the real content will,
