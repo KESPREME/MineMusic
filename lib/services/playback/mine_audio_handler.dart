@@ -37,7 +37,9 @@ class MineAudioHandler extends svc.BaseAudioHandler
 
   @override
   Future<void> play() async {
-    if (waitForPlayer && onPlay == null) return playFromSearch('');
+    if (waitForPlayer && (onPlay == null || carActive)) {
+      return playFromSearch('');
+    }
     cancelCarRequest();
     await onPlay?.call();
   }
@@ -56,10 +58,16 @@ class MineAudioHandler extends svc.BaseAudioHandler
   }
 
   @override
-  Future<void> skipToNext() async => await onSkipToNext?.call();
+  Future<void> skipToNext() async {
+    cancelCarRequest();
+    await onSkipToNext?.call();
+  }
 
   @override
-  Future<void> skipToPrevious() async => await onSkipToPrevious?.call();
+  Future<void> skipToPrevious() async {
+    cancelCarRequest();
+    await onSkipToPrevious?.call();
+  }
 
   @override
   Future<void> seek(Duration position) async => await onSeek?.call(position);

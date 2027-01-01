@@ -55,7 +55,7 @@ mixin CarSession on BaseAudioHandler {
   }
 
   Future<CarPlayer> _connect() async {
-    await _ready.future.timeout(const Duration(seconds: 6));
+    await _ready.future.timeout(const Duration(seconds: 10));
     final player = _player!;
     if (!carActive) {
       carActive = true;
@@ -142,6 +142,7 @@ mixin CarSession on BaseAudioHandler {
 
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    await _connect();
     if ((shuffleMode != AudioServiceShuffleMode.none) !=
         (playbackState.value.shuffleMode != AudioServiceShuffleMode.none)) {
       _player?.action('shuffle');
@@ -153,7 +154,12 @@ mixin CarSession on BaseAudioHandler {
     _player?.action('repeat.${repeatMode.name}');
   }
 
-  List<MediaControl> get carControls => [
+  List<MediaControl> get carControls => _controls(
+      playbackState.value.shuffleMode, playbackState.value.repeatMode);
+
+  List<MediaControl> _controls(
+          AudioServiceShuffleMode shuffle, AudioServiceRepeatMode repeat) =>
+      [
         if (carActive && carIndex != null) ...[
           MediaControl.custom(
               name: 'like',
@@ -162,14 +168,13 @@ mixin CarSession on BaseAudioHandler {
                   _liked ? 'drawable/car_liked' : 'drawable/car_likes'),
           MediaControl.custom(
               name: 'shuffle',
-              label: playbackState.value.shuffleMode ==
-                      AudioServiceShuffleMode.none
+              label: shuffle == AudioServiceShuffleMode.none
                   ? 'Shuffle'
                   : 'Turn shuffle off',
               androidIcon: 'drawable/car_shuffle'),
           MediaControl.custom(
               name: 'repeat',
-              label: 'Repeat: ${playbackState.value.repeatMode.name}',
+              label: 'Repeat ${repeat.name}',
               androidIcon: 'drawable/car_repeat'),
         ],
       ];
@@ -202,7 +207,10 @@ mixin CarSession on BaseAudioHandler {
       queueIndex: index,
       shuffleMode: mode,
       repeatMode: loop,
-      controls: [...previous.controls.take(3), ...carControls],
+      controls: [
+        ...previous.controls.where((c) => c.customAction == null),
+        ..._controls(mode, loop),
+      ],
     ));
   }
 }

@@ -180,6 +180,38 @@ void main() {
     expect(selected!.tracks, [songs.first, songs.last]);
   });
 
+  test('missing content has a message, rejected playback has a session error',
+      () async {
+    library = CarLibrary(
+        downloads: [],
+        offline: true,
+        signedIn: false,
+        search: (_) async => [],
+        mix: (_) async => []);
+    handler.attachCar(player);
+    final message = (await handler.getChildren('downloads')).single;
+    expect(message.playable, isFalse);
+    expect(message.title, contains('Download'));
+    await handler.playFromSearch('unavailable');
+    expect(handler.playbackState.value.processingState,
+        AudioProcessingState.error);
+    expect(handler.playbackState.value.errorMessage, contains('Downloads'));
+    expect(selected, isNull);
+  });
+
+  test('queued pages are bounded even for a very large library', () async {
+    songs = List.generate(1200, song);
+    library = source();
+    final page = await browser.children('likes', {
+      'android.media.browse.extra.PAGE': 9,
+      'android.media.browse.extra.PAGE_SIZE': 100,
+    });
+    expect(page.length, 100);
+    final last = browser.select(page.last.id)!;
+    expect(last.index, 999);
+    expect(last.tracks.length, 1000);
+  });
+
   test('pause cancels a pending voice result', () async {
     final pending = Completer<List<Track>>();
     library = CarLibrary(

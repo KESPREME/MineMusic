@@ -23,15 +23,12 @@ import java.io.InputStream;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.HttpsURLConnection;
 
 /** Only small, re-encoded thumbnails are public. The private references are
  * written by CarArt, and are never interpreted as general file paths. */
 public final class CarArtProvider extends ContentProvider {
-    private final AtomicInteger requests = new AtomicInteger();
-
     @Override public boolean onCreate() {
         // A car can connect before Dart has ever configured audio_service.
         // Set the first synchronous BrowserRoot and notification tap target.
@@ -82,18 +79,10 @@ public final class CarArtProvider extends ContentProvider {
                     tmp.delete();
                 }
             }
-            if (requests.incrementAndGet() % 64 == 0) trim(dir);
             return ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY);
         } catch (Exception ignored) {
             throw new FileNotFoundException();
         }
-    }
-
-    private static void trim(File dir) {
-        File[] files = dir.listFiles();
-        if (files == null || files.length <= 512) return;
-        java.util.Arrays.sort(files, java.util.Comparator.comparingLong(File::lastModified));
-        for (int i = 0; i < files.length - 512; i++) files[i].delete();
     }
 
     private byte[] source(String id, String link) throws Exception {

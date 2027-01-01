@@ -161,14 +161,14 @@ class CarBrowser {
         page < 0 ||
         page >= _limit ||
         size < 1 ||
-        size > pageSize ||
+        size > 100 ||
         page * size >= _limit) {
       return [];
     }
     final paged = options?['android.media.browse.extra.PAGE'] != null;
     try {
       return await _children(parent, page * size, size, paged)
-          .timeout(const Duration(seconds: 7));
+          .timeout(const Duration(seconds: 12));
     } catch (_) {
       return _message('Couldn’t load this list. Try again.');
     }
@@ -353,7 +353,7 @@ class CarBrowser {
     final query = carQuery(raw, extras);
     if (query == null) return [];
     try {
-      final tracks = await find(query).timeout(const Duration(seconds: 7));
+      final tracks = await find(query).timeout(const Duration(seconds: 12));
       return await _tracks('Search results', tracks, 0, pageSize, true,
           empty: 'No matching songs.');
     } catch (_) {

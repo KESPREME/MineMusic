@@ -2124,6 +2124,7 @@ for (final track in releases)
   // --- Initialization & Setup ---
   MusicProvider({
     AccentController? accentController,
+    Future<void>? phoneReady,
     @visibleForTesting LyricsService? lyricsService,
     @visibleForTesting TransitionSettings? transitionSettings,
     @visibleForTesting SessionStore? sessionStore,
@@ -2151,7 +2152,7 @@ for (final track in releases)
     _authNotices = AuthService().notices.listen(_tell);
     _bindMediaSession();
     _bindTransitions();
-    _initialize();
+    _initialize(phoneReady);
   }
 
   // ── Song transitions (crossfade / AutoMix) ────────────────────────────────
@@ -2598,7 +2599,7 @@ for (final track in releases)
     }
   }
 
-  Future<void> _initialize() async {
+  Future<void> _initialize(Future<void>? phoneReady) async {
     if (kDebugMode) debugPrint('MusicProvider: Initializing...');
 
     // Settings come first: the session is restored in their shuffle order, and
@@ -2669,7 +2670,9 @@ for (final track in releases)
           : 'No internet connection.';
     }
 
-    unawaited(loadLocalMusicFiles());
+    // The MediaStore plugin needs a phone Activity. Downloads do not.
+    if (phoneReady != null) await phoneReady;
+    if (!_disposed) unawaited(loadLocalMusicFiles());
     if (kDebugMode) debugPrint('MusicProvider: Initialization complete.');
   }
 
