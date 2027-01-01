@@ -8,6 +8,7 @@ import 'package:music_streaming_app/services/backup/backup_service.dart'
     show BackupService;
 import 'package:music_streaming_app/services/backup/backup_merge.dart';
 import 'package:music_streaming_app/services/backup/restore_journal.dart';
+import 'package:music_streaming_app/services/backup/restore_signal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backup_fixtures.dart';
@@ -529,7 +530,12 @@ void main() {
               RestoreMode.replace,
               hooks: hooks),
           throwsA(isA<BackupProblem>()));
+      expect(restoreUnfinished, isTrue);
+      // A start that cannot either says so, and the one after is through.
+      await other.service.recover();
+      expect(restoreUnfinished, isTrue);
       await phone.service.recover();
+      expect(restoreUnfinished, isFalse);
       expect(await everything(), before);
     });
   });
@@ -610,6 +616,54 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await phone.service.restore(backup, RestoreMode.replace, hooks: hooks);
       expect(imageOf((await everything())['userPlaylists']), '');
+    });
+
+    test('a path in a file is never kept, nor read into the next one',
+        () async {
+      final secret = File('${temp.path}${Platform.pathSeparator}secret.jpg')
+        ..writeAsStringSync('private');
+      for (final image in [
+        secret.path,
+        Uri.file(secret.path).toString(),
+        'FILE://${secret.path}',
+        'content://x/1',
+      ]) {
+        final backup = BackupData(
+          values: {
+            'userPlaylists': jsonEncode([playlist('pl_1', [], image: image)]),
+          },
+          createdAt: DateTime(2027),
+          appVersion: '1',
+        );
+        await phone.service.restore(backup, RestoreMode.replace, hooks: hooks);
+        expect(imageOf((await everything())['userPlaylists']), '');
+      }
+      // Nor one that is already here.
+      SharedPreferences.setMockInitialValues({
+        'userPlaylists': jsonEncode([playlist('pl_1', [], image: secret.path)]),
+      });
+      final saved = await phone.service.export();
+      expect(saved.built.data.covers, isEmpty);
+      expect(utf8.decode(saved.built.bytes), isNot(contains('secret')));
+    });
+
+    test('go first when the file would be too large to restore', () {
+      final file = cover('cover_3.png', Uint8List(4000));
+      final request = BackupRequest(
+        stored: {
+          'userPlaylists':
+              jsonEncode([playlist('pl_1', ['a'], image: file.path)]),
+        },
+        createdAt: DateTime(2027),
+        appVersion: '1',
+        coversPath: phone.covers.path,
+      );
+      expect(buildBackup(request).data.covers, hasLength(1));
+      final bare = buildBackup(request, most: 2000);
+      expect(bare.data.covers, isEmpty);
+      expect(bare.data.skippedCovers, 1);
+      expect(() => buildBackup(request, most: 100),
+          throwsA(BackupProblem.tooMuch));
     });
 
     test('a made-up name cannot leave the covers folder', () async {

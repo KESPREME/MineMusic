@@ -138,7 +138,26 @@ class StoredList<T> {
 
   /// Writes the list on screen, after any read in progress. A list that was
   /// never read is read first, and left alone on disk if that fails.
-  Future<void> save() async {
+  Future<void> save() {
+    final saving = _save();
+    _saving.add(saving);
+    return saving.whenComplete(() => _saving.remove(saving));
+  }
+
+  final Set<Future<void>> _saving = {};
+
+  /// Every save asked for so far is on disk, or has failed.
+  Future<void> settled() async {
+    while (_saving.isNotEmpty) {
+      try {
+        await Future.wait(_saving.toList());
+      } catch (_) {}
+      // Lets those that are done leave the set.
+      await Future<void>.value();
+    }
+  }
+
+  Future<void> _save() async {
     _edits++;
     final reading = _reading ?? (_read ? null : load());
     if (reading != null) await reading;

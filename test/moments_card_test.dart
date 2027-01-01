@@ -11,6 +11,7 @@ import 'package:music_streaming_app/services/moments/moment_player.dart';
 import 'package:music_streaming_app/services/moments/moments_controller.dart';
 import 'package:music_streaming_app/services/moments/year_in_review_hook.dart';
 import 'package:music_streaming_app/theme/glass_theme.dart';
+import 'package:music_streaming_app/widgets/moments/moment_palette.dart';
 import 'package:music_streaming_app/widgets/moments/glass_moment_card.dart';
 import 'package:music_streaming_app/widgets/moments/moment_art.dart';
 import 'package:music_streaming_app/widgets/moments/moment_card_body.dart';
@@ -136,31 +137,29 @@ void main() {
   double top(WidgetTester tester, String text) =>
       tester.getTopLeft(find.text(text)).dy;
 
-  testWidgets('the glass button reads on any accent', (tester) async {
+  testWidgets('the glass button reads on every occasion, whatever the accent',
+      (tester) async {
     await controller();
-    for (final accent in const [
-      Color(0xFF6C8CFF),
-      Color(0xFFFF3B5C),
-      Color(0xFF1DB954),
-      Color(0xFF8A8A8A),
-      Color(0xFF101060),
-      Color(0xFFFFF0A0),
-    ]) {
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(ChangeNotifierProvider<MusicProvider>.value(
-        value: music,
-        child: MaterialApp(
-          theme: GlassTheme.build(accent),
-          home: const Material(
-              child: CustomScrollView(slivers: [GlassMomentSliver()])),
-        ),
-      ));
-      final ink =
-          tester.widget<Text>(find.text('Play festive songs')).style!.color!;
-      final a = accent.computeLuminance() + .05;
-      final b = ink.computeLuminance() + .05;
-      expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5),
-          reason: '$accent');
+    await tester.pumpWidget(ChangeNotifierProvider<MusicProvider>.value(
+      value: music,
+      child: MaterialApp(
+        theme: GlassTheme.build(const Color(0xFFFFF0A0)),
+        home: const Material(
+            child: CustomScrollView(slivers: [GlassMomentSliver()])),
+      ),
+    ));
+    final words = find.text('Play festive songs');
+    final ink = tester.widget<Text>(words).style!.color!;
+    final pill = tester
+        .widget<DecoratedBox>(
+            find.ancestor(of: words, matching: find.byType(DecoratedBox)).first)
+        .decoration as ShapeDecoration;
+    for (final kind in MomentKind.values) {
+      final ground = Color.alphaBlend(pill.color!,
+          Color.alphaBlend(MomentPalette.tint(kind), const Color(0xFF26262A)));
+      final a = ink.computeLuminance() + .05;
+      final b = ground.computeLuminance() + .05;
+      expect(a / b, greaterThanOrEqualTo(4.5), reason: '$kind');
     }
   });
 

@@ -335,7 +335,7 @@ class WelcomeStage extends CustomPainter {
       );
 
   double get _landed {
-    final x = (motion.land.value / .46).clamp(0.0, 1.0);
+    final x = ((motion.land.value - .07) / .41).clamp(0.0, 1.0);
     return 1 - math.pow(1 - x, 3).toDouble();
   }
 
@@ -424,10 +424,14 @@ class WelcomeStage extends CustomPainter {
         // Behind the phones it is only the light between them.
         : look.ribbon.faded(
             1 - .45 * (1 - (p - WelcomePage.look).abs()).clamp(0.0, 1.0));
+    // Material You's bar is a plain surface, as the app's own one is.
+    final flat = look.scheme == null
+        ? 1.0
+        : 1 - _smooth(.7, 1, (1 - (p - WelcomePage.ready).abs()).clamp(0.0, 1.0));
     _brush.paint(
       canvas,
       _main,
-      ink.faded(solid * done),
+      ink.faded(solid * done * flat),
       drawn: motion.arriving ? 1 : motion.draw.value,
       light: light,
       rimWidth: 1.5,
@@ -540,10 +544,10 @@ class WelcomeStage extends CustomPainter {
     final k = _landed;
     canvas.drawRRect(
         RRect.fromRectAndRadius(
-            bar.deflate(1.2 * (1 - k)), Radius.circular(28 * (1 - k))),
+            bar, Radius.circular(28 * (1 - k))),
         Paint()
           ..color = scheme.surfaceContainer
-              .withValues(alpha: a * lerpDouble(.84, 1, k)!));
+              .withValues(alpha: a));
     final slot = (bar.width - 64) / 3;
     canvas.drawRRect(
         RRect.fromRectAndRadius(

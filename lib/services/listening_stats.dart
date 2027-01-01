@@ -35,6 +35,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
+import 'backup/restore_signal.dart';
 import 'replay/replay_archive.dart';
 
 /// What the log remembers about a track: enough to draw it, nothing more.
@@ -363,12 +364,22 @@ class ListeningStats extends ChangeNotifier {
   /// the next start catches up.
   ///
   /// One at a time: what changes while it is written goes in the next, once.
-  Future<void> _store() async {
+  Future<void> _store() {
     if (_storing) {
       _storeAgain = true;
-      return;
+      return _stored;
     }
     _storing = true;
+    return _stored = _storeNow();
+  }
+
+  /// The last write, done or not.
+  Future<void> _stored = Future.value();
+
+  /// What was counted so far is on disk, or could not be written.
+  Future<void> settled() => _stored;
+
+  Future<void> _storeNow() async {
     try {
       do {
         _storeAgain = false;
@@ -565,6 +576,7 @@ class ListeningStats extends ChangeNotifier {
   }
 
   Future<void> reloadAfterRestore() async {
+    if (restoreUnfinished) return;
     await load();
     notifyListeners();
   }

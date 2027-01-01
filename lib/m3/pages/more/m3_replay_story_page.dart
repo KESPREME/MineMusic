@@ -9,6 +9,7 @@ import '../../../presentation/replay/without_mini_player.dart';
 import '../../../screens/replay_story_screen.dart' show ReplayStoryScreen;
 import '../../../services/replay/replay_summary.dart';
 import '../../../widgets/replay/habit_emblem.dart';
+import '../../../widgets/replay/held_growth.dart';
 import '../../../widgets/replay/recap_charts.dart';
 import '../../../widgets/replay/whole_words.dart';
 import '../../components/m3_buttons.dart';
@@ -214,7 +215,11 @@ class _M3ReplayStoryPageState extends State<M3ReplayStoryPage>
                                   fit: BoxFit.scaleDown,
                                   child: SizedBox(
                                     width: box.maxWidth,
-                                    child: _body(context, page, tone, grow),
+                                    child: HeldGrowth(
+                                      follow: grow,
+                                      builder: (context, grow) =>
+                                          _body(context, page, tone, grow),
+                                    ),
                                   ),
                                 ),
                               ),

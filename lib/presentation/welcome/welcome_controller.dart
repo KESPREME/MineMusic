@@ -27,6 +27,14 @@ class WelcomeController extends ChangeNotifier with WidgetsBindingObserver {
         _page = page,
         _startPage = page {
     WidgetsBinding.instance.addObserver(this);
+    // Taken up again where it was left.
+    if (due) _waitAtRest();
+  }
+
+  void _waitAtRest() {
+    if (_page == WelcomePage.ready) {
+      _atRest = Timer(Motion.welcomeAtRest, _prepare);
+    }
   }
 
   /// Never throws. A launch by deep link ([openedByLink]) leaves a due welcome
@@ -105,9 +113,7 @@ class WelcomeController extends ChangeNotifier with WidgetsBindingObserver {
     _page = page;
     _atRest?.cancel();
     if (_firstRun) {
-      if (page == WelcomePage.ready) {
-        _atRest = Timer(Motion.welcomeAtRest, _prepare);
-      }
+      _waitAtRest();
       unawaited(_store.save(WelcomeState(WelcomeStatus.inProgress, page)));
     }
   }

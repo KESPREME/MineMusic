@@ -579,6 +579,7 @@ class _WelcomeState extends State<_Welcome>
 }
 
 /// The words leave as the welcome does.
+/// The words are gone before the bar comes down through them.
 class _Leaving extends StatelessWidget {
   const _Leaving({required this.land, required this.child, this.come});
   final Animation<double> land;
@@ -590,7 +591,7 @@ class _Leaving extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FadeTransition(
         opacity: ReverseAnimation(
-            CurvedAnimation(parent: land, curve: const Interval(0, .30))),
+            CurvedAnimation(parent: land, curve: const Interval(0, .10))),
         child: come == null
             ? child
             : FadeTransition(

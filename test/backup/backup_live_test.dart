@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_streaming_app/providers/music_provider.dart';
 import 'package:music_streaming_app/services/backup/backup_service.dart';
+import 'package:music_streaming_app/services/backup/restore_signal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_lyrics_world.dart';
@@ -19,7 +20,7 @@ class _Hooks implements RestoreHooks {
   final MusicProvider music;
 
   @override
-  Future<void> hold() async => music.holdStoredData();
+  Future<void> hold() => music.holdStoredData();
 
   @override
   Future<void> reload() => music.reloadStoredData();
@@ -110,16 +111,36 @@ void main() {
   });
 
   // Either save would otherwise land on top of the values a restore writes.
-  test('held, a save already on its way is dropped', () async {
+  test('held, a save already on its way is done first', () async {
     music.likeSong(song('B'));
-    music.holdStoredData();
+    await music.holdStoredData();
+    expect(await storedLikes(), [song('B').id, 'here1']);
     await settle(400);
+    expect(await storedLikes(), [song('B').id, 'here1']);
+  });
 
+  test('a like just before a restore is added to, and comes back with Undo',
+      () async {
+    final hooks = _Hooks(music);
+    music.likeSong(song('B'));
+    await phone.service.restore(file, RestoreMode.replace, hooks: hooks);
+    expect(liked(), isNot(contains(song('B').id)));
+    await phone.service.undo(hooks: hooks);
+    await settle(200);
+    expect(liked(), [song('B').id, 'here1']);
+  });
+
+  test('with a restore left unfinished nothing is written over it', () async {
+    restoreUnfinished = true;
+    addTearDown(() => restoreUnfinished = false);
+    await music.reloadStoredData();
+    music.likeSong(song('B'));
+    await settle(400);
     expect(await storedLikes(), ['here1']);
   });
 
   test('held, a like tapped meanwhile is not written', () async {
-    music.holdStoredData();
+    await music.holdStoredData();
     music.likeSong(song('B'));
     await settle(400);
 

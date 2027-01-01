@@ -173,6 +173,15 @@ void main() {
           findsNothing);
     });
 
+    testWidgets('builds it too when taken up again on the last page',
+        (tester) async {
+      await pump(tester, make(page: 4), welcome: spy);
+      expect(_appsMade, 0);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(_appsMade, 1);
+    });
+
     testWidgets('builds the app unseen once the last page is at rest',
         (tester) async {
       final c = make();

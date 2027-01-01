@@ -15,6 +15,7 @@ import 'backup_file.dart';
 import 'backup_keys.dart';
 import 'backup_merge.dart';
 import 'restore_journal.dart';
+import 'restore_signal.dart';
 
 export 'backup_file.dart'
     show BackupData, BackupProblem, BackupSummary, BuiltBackup, kMaxBackupBytes;
@@ -86,6 +87,7 @@ class BackupService {
         stored: _stored(await _prefs()),
         createdAt: now,
         appVersion: info.isKnown ? info.versionName : '',
+        coversPath: (await _covers()).path,
       ),
     );
     return (name: backupFileName(now), built: built);
@@ -183,6 +185,7 @@ class BackupService {
       try {
         await RestoreJournal.apply(prefs, changes);
         await journal.finish(dropSafety: dropSafety);
+        restoreUnfinished = false;
       } catch (e) {
         debugPrint('BackupService: restore failed, going back: $e');
         await _goBack(prefs, journal, {
@@ -204,8 +207,10 @@ class BackupService {
       }
       await RestoreJournal.apply(prefs, before);
       await journal.finish();
+      restoreUnfinished = false;
     } catch (e) {
       debugPrint('BackupService: going back is left for the next start: $e');
+      restoreUnfinished = true;
       throw const BackupProblem(
           'The restore failed part way. Close Mine Music and open it again to '
           'put things back.');
@@ -216,14 +221,23 @@ class BackupService {
   }
 
   /// Finishes a restore the last run did not. Before anything reads
-  /// preferences.
+  /// preferences. Sets [restoreUnfinished] when it cannot.
   Future<void> recover() async {
-    try {
-      final journal = await _journal();
-      if (!await journal.folder.exists()) return;
-      await journal.recover(await _prefs());
-    } catch (e) {
-      debugPrint('BackupService: recovery failed: $e');
+    restoreUnfinished = false;
+    for (var tries = 0; tries < 2; tries++) {
+      try {
+        final journal = await _journal();
+        if (!await journal.folder.exists()) return;
+        await journal.recover(await _prefs());
+        restoreUnfinished = false;
+        return;
+      } catch (e) {
+        debugPrint('BackupService: recovery failed: $e');
+        // With no journal there is nothing a later start would write.
+        try {
+          restoreUnfinished = await (await _journal()).journal.exists();
+        } catch (_) {}
+      }
     }
   }
 }

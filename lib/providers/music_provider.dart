@@ -9,6 +9,7 @@ import 'dart:math';
 
 // Flutter Foundation & Material
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter/material.dart'
     hide RepeatMode; // Added for NetworkImage
 
@@ -58,6 +59,7 @@ import '../services/transition/provider_hooks.dart';
 import '../services/transition/transition_engine.dart';
 import '../services/playback/playback_recovery.dart';
 import '../services/transition/transition_settings.dart';
+import '../services/backup/restore_signal.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/explore/music_quality_filter.dart';
 import '../presentation/home/home_presentation.dart' show homeItemToTrack;
@@ -2530,7 +2532,13 @@ for (final track in releases)
     final settings = _loadSettings();
     // The mini player needs nothing else, so it waits for nothing else.
     final restored = settings.then((_) => _restoreSession());
-    unawaited(listeningStats.load());
+    if (restoreUnfinished) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _tell(
+          'A restore is not finished, so changes are not saved. Free some space '
+          'on the phone, then close Mine Music and open it again.'));
+    } else {
+      unawaited(listeningStats.load());
+    }
     // None of these reads what another loads. All are in before the player is
     // listened to and the feeds are asked for.
     await Future.wait([
@@ -2892,11 +2900,19 @@ for (final track in releases)
 
   /// True while a restore rewrites what is stored: nothing of what is in
   /// memory may be written over it.
-  bool _restoring = false;
+  bool _restoring = restoreUnfinished;
 
-  void holdStoredData() {
+  /// What was changed up to now is saved first: a restore adds to it, and keeps
+  /// it for Undo.
+  Future<void> holdStoredData() async {
+    await Future.wait([
+      _likes.settled(),
+      _history.settled(),
+      _playlists.settled(),
+      listeningStats.settled(),
+    ]);
     _restoring = true;
-    // A save already being encoded is of the old state.
+    // One that began since is of the old state.
     for (final key in _librarySaves.keys.toList()) {
       _librarySaves[key] = _librarySaves[key]! + 1;
     }
@@ -2931,7 +2947,7 @@ for (final track in releases)
       await _lyricsService.reloadProviderChoices();
       await listeningStats.reloadAfterRestore();
     } finally {
-      _restoring = false;
+      _restoring = restoreUnfinished;
       _bumpHomeContent();
       notifyListeners();
     }

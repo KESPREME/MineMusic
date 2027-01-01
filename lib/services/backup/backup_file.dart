@@ -38,6 +38,8 @@ class BackupProblem implements Exception {
       BackupProblem('This is not a Mine Music backup. Nothing was changed.');
   static const tooLarge = BackupProblem(
       'This file is too large to be a Mine Music backup. Nothing was changed.');
+  static const tooMuch = BackupProblem(
+      'There is too much here for one backup file, so none was made.');
   static const newer = BackupProblem(
       'This backup was made by a newer version of Mine Music. Update the app, '
       'then restore it. Nothing was changed.');
@@ -166,12 +168,16 @@ class BackupRequest {
     required this.stored,
     required this.createdAt,
     required this.appVersion,
+    required this.coversPath,
   });
 
   /// The stored values, of which only the allow list's are used.
   final Map<String, Object> stored;
   final DateTime createdAt;
   final String appVersion;
+
+  /// The app's own folder of playlist covers. No other file is ever read.
+  final String coversPath;
 }
 
 class BuiltBackup {
@@ -183,10 +189,20 @@ class BuiltBackup {
 
 /// Makes the file: picks what may be in it, takes in the picked covers and
 /// writes it out. Reads cover files, so run it off the UI isolate.
-BuiltBackup buildBackup(BackupRequest request) {
+///
+/// Never one that [readBackup] would refuse for its size: the covers go first,
+/// and if that is not enough it throws [BackupProblem.tooMuch].
+BuiltBackup buildBackup(BackupRequest request, {int most = kMaxBackupBytes}) {
+  final whole = _build(request, _CoverPacker(request.coversPath));
+  if (whole.bytes.length <= most) return whole;
+  final bare = _build(request, _CoverPacker(request.coversPath, room: 0));
+  if (bare.bytes.length <= most) return bare;
+  throw BackupProblem.tooMuch;
+}
+
+BuiltBackup _build(BackupRequest request, _CoverPacker covers) {
   final values = <String, Object>{};
   final unreadable = <String>[];
-  final covers = _CoverPacker();
   for (final key in request.stored.keys.toList()..sort()) {
     final spec = backupKeyFor(key);
     if (spec == null) continue;
@@ -284,6 +300,13 @@ final RegExp coverBaseName =
     RegExp(r'^[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|gif|bmp|heic)$');
 
 class _CoverPacker {
+  _CoverPacker(String folder, {this.room = kMaxCoversBytes})
+      : _folder = Directory(folder);
+
+  final Directory _folder;
+
+  /// For all covers together.
+  final int room;
   final Map<String, String> packed = {};
   int skipped = 0;
   int _bytes = 0;
@@ -291,15 +314,18 @@ class _CoverPacker {
   /// What stands for the picture at [path] in the file.
   String pack(String path) {
     try {
-      final file = path.startsWith('file:')
+      final named = path.startsWith('file:')
           ? File.fromUri(Uri.parse(path))
           : File(path);
+      final base = named.uri.pathSegments.last;
+      // By name, and only out of the app's own folder, whatever the path says.
+      if (!coverBaseName.hasMatch(base)) return '';
+      final file = File('${_folder.path}${Platform.pathSeparator}$base');
       if (!file.existsSync()) return '';
-      final base = file.uri.pathSegments.last;
       final length = file.lengthSync();
-      if (length > kMaxCoverBytes || _bytes + length > kMaxCoversBytes) {
+      if (length > kMaxCoverBytes || _bytes + length > room) {
         skipped++;
-        return coverBaseName.hasMatch(base) ? '$kCoverOnPhone$base' : '';
+        return '$kCoverOnPhone$base';
       }
       final bytes = file.readAsBytesSync();
       final dot = base.lastIndexOf('.');

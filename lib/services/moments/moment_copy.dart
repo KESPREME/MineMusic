@@ -23,7 +23,7 @@ class MomentCopy {
             'Play Holi songs', 'holi songs'),
         MomentKind.worldMusicDay => const MomentCopy(
             'Happy World Music\u00a0Day', 'Play a world mix', 'world music mix'),
-        MomentKind.independenceDay => const MomentCopy('Happy Independence\u00a0Day',
+        MomentKind.independenceDay => const MomentCopy('Independence\u00a0Day',
             'Play patriotic songs', 'desh bhakti songs'),
         MomentKind.diwali => MomentCopy(
             m.eve ? 'Diwali is tomorrow' : 'Happy Diwali',

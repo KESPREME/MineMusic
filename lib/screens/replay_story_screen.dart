@@ -28,6 +28,7 @@ import '../services/replay/replay_summary.dart';
 import '../utils/app_image_cache.dart';
 import '../widgets/fallback_network_image.dart';
 import '../widgets/replay/habit_emblem.dart';
+import '../widgets/replay/held_growth.dart';
 import '../widgets/replay/recap_charts.dart';
 import '../widgets/replay/whole_words.dart';
 import '../widgets/replay/replay_card.dart';
@@ -304,11 +305,14 @@ class _ReplayStoryScreenState extends State<ReplayStoryScreen>
                           transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
                           child: KeyedSubtree(
                             key: ValueKey(_index),
-                            child: _PageBody(
-                              page: page,
-                              summary: s,
-                              drift: still ? kAlwaysDismissedAnimation : _progress,
-                              grow: still ? kAlwaysCompleteAnimation : _grow,
+                            child: HeldGrowth(
+                              follow: still ? kAlwaysCompleteAnimation : _grow,
+                              builder: (context, grow) => _PageBody(
+                                page: page,
+                                summary: s,
+                                drift: still ? kAlwaysDismissedAnimation : _progress,
+                                grow: grow,
+                              ),
                             ),
                           ),
                         )),
@@ -837,7 +841,15 @@ class _PageBody extends StatelessWidget {
             ('Plays', groupThousands(s.plays)),
           ].where((f) => f.$2.isNotEmpty).toList();
           Widget fact((String, String) f) => MergeSemantics(
-                child: Column(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white.withValues(alpha: .14)),
+                  ),
+                  child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(f.$1, style: ReplayStyle.meta(size: 13, alpha: 0.6)),
@@ -852,6 +864,8 @@ class _PageBody extends StatelessWidget {
                               box.maxWidth)),
                     ),
                   ],
+                  ),
+                  ),
                 ),
               );
           return Column(
@@ -882,12 +896,12 @@ class _PageBody extends StatelessWidget {
                 _Reveal(
                   order: i ~/ 2 + 2,
                   child: Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.only(bottom: 10),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(child: fact(facts[i])),
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 10),
                         Expanded(
                             child: i + 1 < facts.length ? fact(facts[i + 1]) : const SizedBox()),
                       ],

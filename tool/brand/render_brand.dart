@@ -192,7 +192,7 @@ void main() {
         final canvas = Canvas(recorder);
         final pose = RibbonPose.blank()
           ..copyFrom(RibbonPose.mark)
-          ..place(side * .58, Offset(side * .524, side * .492));
+          ..place(side * .58, Offset(side * .54, side * .492));
         // The system tints it by its opacity, so the legs behind are a lighter
         // tone of the same colour: a folded ribbon without one cut in it.
         Path leg(int from, int to) {
@@ -207,9 +207,9 @@ void main() {
         }
 
         const k = kRibbonStep;
-        // (from, to, tone), the far ones first. The tip goes with its leg.
+        // (from, to, tone), the far ones first.
         for (final (from, to, tone) in const [
-          (3 * k, 5 * k, .58),
+          (3 * k, 4 * k, .58),
           (2 * k, 3 * k, 1.0),
           (k, 2 * k, .58),
           (0, k, 1.0),
@@ -229,6 +229,37 @@ void main() {
                   ..blendMode = BlendMode.src
                   ..color = Color.fromRGBO(255, 255, 255, tone));
         }
+        // The tip turns forward and runs out to a point: drawn along its middle,
+        // as the strip itself twists shut there.
+        Offset mid(int i) => Offset((pose.ax[i] + pose.bx[i]) / 2,
+            (pose.ay[i] + pose.by[i]) / 2);
+        const first = 4 * k - k ~/ 4, last = 5 * k;
+        final wide = (Offset(pose.ax[first], pose.ay[first]) -
+                Offset(pose.bx[first], pose.by[first]))
+            .distance;
+        final over = <Offset>[], under = <Offset>[];
+        for (var i = first; i <= last; i++) {
+          final t = (i - first) / (last - first);
+          final along = mid(math.min(i + 1, last)) - mid(math.max(i - 1, first));
+          final out = Offset(-along.dy, along.dx) / along.distance;
+          // Grows out of the leg, widest as it turns, then runs out.
+          final half = wide *
+              .36 *
+              math.min(1, t * 2.6) *
+              math.pow(1 - t, .7);
+          over.add(mid(i) + out * half);
+          under.add(mid(i) - out * half);
+        }
+        final tip = Path()..addPolygon([...over, ...under.reversed], true);
+        final ink = Paint()..color = const Color(0xFFFFFFFF);
+        canvas
+          ..drawPath(tip, ink)
+          ..drawPath(
+              tip,
+              ink
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = side * .010
+                ..strokeJoin = StrokeJoin.round);
         final image = await recorder.endRecording().toImage(side, side);
         File('android/app/src/main/res/drawable-${name}dpi/'
                 'ic_launcher_monochrome.png')

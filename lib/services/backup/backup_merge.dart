@@ -342,6 +342,8 @@ Map<Object?, Object?> _joinTotals(Map mine, Map theirs) {
   };
 }
 
+final RegExp _link = RegExp('https?://', caseSensitive: false);
+
 /// Writes the file's covers into [folder] and points the playlists at them.
 String _unpackCovers(
     String stored, Map<String, String> covers, String folder) {
@@ -373,8 +375,9 @@ String _unpackCovers(
       playlist['imageUrl'] =
           coverBaseName.hasMatch(name) && file.existsSync() ? file.path : '';
       changed = true;
-    } else if (isFileImage(image) && !File(image).existsSync()) {
-      // A path from somewhere else.
+    } else if (!image.startsWith(_link) && image.isNotEmpty) {
+      // Never a path out of a file: this app would read it, and put it in the
+      // next backup.
       playlist['imageUrl'] = '';
       changed = true;
     }

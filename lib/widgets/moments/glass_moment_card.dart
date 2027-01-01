@@ -110,21 +110,15 @@ class _Pill extends StatelessWidget {
   final String label;
   final bool busy;
 
-  /// Black or white, whichever reads on [ground]: one of the two is 4.5:1 or
-  /// better on any accent.
-  static Color _inkOn(Color ground) =>
-      1.05 / (ground.computeLuminance() + .05) >= 4.5
-          ? Colors.white
-          : Colors.black;
-
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ink = _inkOn(scheme.primary);
+    // Frosted, and so at home on every occasion's colour.
+    const ink = Colors.white;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: scheme.primary,
-        shape: const StadiumBorder(),
+        color: Colors.white.withValues(alpha: .16),
+        shape: StadiumBorder(
+            side: BorderSide(color: Colors.white.withValues(alpha: .18))),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 32),

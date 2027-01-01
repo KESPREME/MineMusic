@@ -51,7 +51,7 @@ class AppRestoreHooks implements RestoreHooks {
 
   @override
   Future<void> hold() async {
-    _music.holdStoredData();
+    await _music.holdStoredData();
     EqualizerService().holdForRestore();
   }
 
