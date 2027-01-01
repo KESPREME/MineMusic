@@ -1479,11 +1479,9 @@ const _LowerSections({
       ));
     }
 
-    // Quick Picks (spec #2A/#61): deterministic personalized picks, high
-    // on the page - when the feed did not send its own (cold start uses
-    // chart/trending as popularity prior).
+    // The same selection fills a native Quick picks slot when present.
     if (plan.localQuickPicks.isNotEmpty) {
-      final picks = plan.localQuickPicks.take(6).toList(growable: false);
+      final picks = plan.localQuickPicks.take(8).toList(growable: false);
       sections.add(_QuickPicksSection(
         title: 'Quick picks',
         tracks: picks,
@@ -1528,14 +1526,12 @@ const _LowerSections({
       final recs = provider.recommendedTracks;
       final mfy =
           (recs.length > 5 ? recs.skip(5).take(6) : recs.take(6)).toList();
-      final mfyFallback =
-          mfy.isEmpty ? provider.trendingTracks.take(6).toList() : mfy;
-      if (mfyFallback.isNotEmpty) {
+      if (mfy.isNotEmpty) {
         sections.add(_MadeForYouSection(
-          tracks: mfyFallback,
+          tracks: mfy,
           isPlaying: (t) =>
               provider.currentTrack?.id == t.id && provider.isPlaying,
-          onPlay: (track) => _play(context, track, mfyFallback),
+          onPlay: (track) => _play(context, track, mfy),
           onOptions: (track) => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
         ));
       }
@@ -1566,19 +1562,6 @@ const _LowerSections({
         ));
       }
 
-      final trending = provider.trendingTracks;
-      if (trending.isNotEmpty) {
-        sections.add(_WhatsHotSection(
-          tracks: trending,
-          onPlay: (track) => _play(context, track, trending),
-          onOptions: (track) => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
-          onSeeAll: () => _pushGuarded(
-            context,
-            (_) => const ThemedTrendingNowScreen(),
-          ),
-        ));
-      }
-
       final artists = _dedupeArtists(provider);
       if (artists.isNotEmpty) {
         sections.add(_ArtistsSection(
@@ -1587,6 +1570,19 @@ const _LowerSections({
               _openArtist(context, artist, source: source),
         ));
       }
+    }
+
+    final trending = provider.trendingTracks;
+    if (trending.isNotEmpty) {
+      sections.add(_WhatsHotSection(
+        tracks: trending,
+        onPlay: (track) => _play(context, track, trending),
+        onOptions: (track) => ThemedOptionsSheet.show(context, origin: SongSheetOrigin.home, track: track),
+        onSeeAll: () => _pushGuarded(
+          context,
+          (_) => const ThemedTrendingNowScreen(),
+        ),
+      ));
     }
 
     // COLLECTIONS — user playlists (distinct from external recommendations).
