@@ -419,6 +419,14 @@ final List<SettingItem> settingsRegistry = List<SettingItem>.unmodifiable([
     builder: () => const SoftwareUpdateItem(),
   ),
   SettingItem(
+    'about.introduction',
+    page: SettingsPageId.about,
+    title: 'See the introduction again',
+    keywords: ['welcome', 'intro', 'tour', 'onboarding', 'first run'],
+    inline: false,
+    builder: () => const IntroductionItem(),
+  ),
+  SettingItem(
     'source',
     page: SettingsPageId.about,
     group: 1,

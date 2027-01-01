@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/music_source.dart';
+import '../../../presentation/welcome/welcome_gate.dart';
 import '../../../providers/accent_controller.dart';
 import '../../../providers/lyrics_hiding.dart';
 import '../../../providers/mini_player_visibility.dart';
@@ -187,6 +188,7 @@ final Map<String, Widget Function()> kM3SettingRows = {
   'data.cache': () => const _ClearCache(),
   'version': () => const _Version(),
   'about.update': () => const _SoftwareUpdate(),
+  'about.introduction': () => const _Introduction(),
   'source': () => const M3SettingRow(title: 'Source', value: 'InnerTube'),
   'about.credit': () => const M3SettingRow(
         title: 'Made by',
@@ -619,6 +621,17 @@ class _ClearCache extends StatelessWidget {
           await StorageMeter.instance.refresh();
           if (context.mounted) showM3Snack(context, message: 'Cache cleared');
         },
+      );
+}
+
+class _Introduction extends StatelessWidget {
+  const _Introduction();
+
+  @override
+  Widget build(BuildContext context) => M3SettingRow(
+        title: 'See the introduction again',
+        trailing: _chevron,
+        onTap: () => WelcomeGate.maybeOf(context)?.replay(),
       );
 }
 

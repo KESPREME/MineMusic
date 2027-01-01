@@ -30,6 +30,7 @@ class UpdateCoordinator extends StatefulWidget {
   const UpdateCoordinator({
     super.key,
     required this.child,
+    this.hold = false,
     this.service,
     this.settleDelay = const Duration(milliseconds: 2500),
     this.retryDelay = const Duration(seconds: 4),
@@ -37,6 +38,9 @@ class UpdateCoordinator extends StatefulWidget {
   });
 
   final Widget child;
+
+  /// Say nothing, and look for nothing, for now (the welcome is over the app).
+  final bool hold;
 
   /// The updater; defaults to the one in Provider.
   final UpdateService? service;
@@ -64,7 +68,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
   }
 
   Future<void> _start() async {
-    if (!mounted || _started) return;
+    if (!mounted || _started || widget.hold) return;
     _started = true;
     try {
       _service = widget.service ?? context.read<UpdateService>();
@@ -77,6 +81,18 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
     s.addListener(_onChanged);
     unawaited(s.check());
     _schedule(widget.settleDelay);
+  }
+
+  @override
+  void didUpdateWidget(UpdateCoordinator old) {
+    super.didUpdateWidget(old);
+    if (!old.hold || widget.hold) return;
+    if (!_started) {
+      _start();
+    } else if (_service != null) {
+      _retries = 0;
+      _schedule(widget.settleDelay);
+    }
   }
 
   @override
@@ -120,7 +136,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
 
   Future<void> _maybeShow() async {
     final s = _service;
-    if (!mounted || s == null || _showing) return;
+    if (!mounted || s == null || _showing || widget.hold) return;
     final wantsWhatsNew = s.whatsNew != null;
     final wantsPrompt = !wantsWhatsNew && _worthPrompting(s);
     if (!wantsWhatsNew && !wantsPrompt) return;

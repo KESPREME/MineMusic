@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../presentation/welcome/welcome_gate.dart';
 import '../../../screens/software_update_screen.dart';
 import '../../../services/app_platform.dart';
 import '../../update/update_actions.dart';
@@ -85,6 +86,17 @@ class SoftwareUpdateItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The welcome again, over the running app.
+class IntroductionItem extends StatelessWidget {
+  const IntroductionItem({super.key});
+
+  @override
+  Widget build(BuildContext context) => SettingsNavRow(
+        title: 'See the introduction again',
+        onTap: () => WelcomeGate.maybeOf(context)?.replay(),
+      );
 }
 
 class SourceItem extends StatelessWidget {
