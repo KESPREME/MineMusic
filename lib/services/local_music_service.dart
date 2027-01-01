@@ -4,9 +4,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:on_audio_query/on_audio_query.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:device_info_plus/device_info_plus.dart'; // Import device_info_plus
 import '../models/track.dart';
+import 'local_music_access.dart';
 
 /// A file's album as its tags give it. For a file with no album tag MediaStore
 /// answers with the name of its folder, so a folder of loose songs ("Music",
@@ -71,61 +70,15 @@ class LocalMusicService {
     return _idByPath[path];
   }
 
-  Future<bool> _requestPermissions() async {
-    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) {
-      // Permissions likely not applicable or handled differently on web/desktop
-      return true;
-    }
-
-    PermissionStatus status;
-    List<Permission> permissionsToRequest = [];
-
-    if (Platform.isAndroid) {
-      final androidInfo = await DeviceInfoPlugin().androidInfo;
-      if (androidInfo.version.sdkInt >= 33) { // Android 13+
-        status = await Permission.audio.status;
-        if (!status.isGranted) permissionsToRequest.add(Permission.audio);
-      } else { // Android < 13
-        status = await Permission.storage.status; // READ_EXTERNAL_STORAGE is implied
-        if (!status.isGranted) permissionsToRequest.add(Permission.storage);
-      }
-    } else if (Platform.isIOS) {
-      // For iOS, accessing media library (if needed beyond app's sandbox)
-      status = await Permission.mediaLibrary.status;
-      if(!status.isGranted) permissionsToRequest.add(Permission.mediaLibrary);
-    }
-
-    if (permissionsToRequest.isEmpty) {
-      debugPrint("LocalMusicService: All necessary permissions already granted.");
-      return true; // Already granted
-    }
-
-    debugPrint("LocalMusicService: Requesting permissions: ${permissionsToRequest.map((p) => p.toString()).toList()}");
-    Map<Permission, PermissionStatus> statuses = await permissionsToRequest.request();
-
-    // Check if all requested permissions were granted
-    bool allGranted = statuses.values.every((status) => status.isGranted);
-
-    if (!allGranted) {
-      debugPrint("LocalMusicService: Permissions not granted. Statuses: $statuses");
-      // Optionally open app settings if permanently denied
-      statuses.forEach((permission, status) {
-        if (status.isPermanentlyDenied) {
-          // openAppSettings(); // Consider prompting user
-          debugPrint("LocalMusicService: Permission ${permission.toString()} permanently denied.");
-        }
-      });
-    } else {
-      debugPrint("LocalMusicService: Permissions granted successfully.");
-    }
-
-    return allGranted;
-  }
+  /// Asks, when the listener has just asked for something that needs it.
+  Future<bool> _requestPermissions() async =>
+      await LocalMusicAccess.instance.request() == LocalAccess.granted;
 
   // Fetch all local music using on_audio_query
+  /// Reads only what may already be read: it never asks.
   Future<List<Track>> fetchLocalMusicFromMediaStore() async {
-    if (!await _requestPermissions()) {
-      throw Exception('Storage/Media permission denied');
+    if (!await LocalMusicAccess.instance.granted()) {
+      throw const LocalAccessNeeded();
     }
 
     try {
@@ -367,6 +320,8 @@ class LocalMusicService {
   /// pixels: 200 for a row, more for the player and the lock screen.
   Future<Uint8List?> getTrackArtwork(String path, {int size = 200}) async {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return null;
+    // A song restored from history may be asked about before access is given.
+    if (!await LocalMusicAccess.instance.granted()) return null;
     try {
       final id = await _idFor(path);
       if (id == null) return null;

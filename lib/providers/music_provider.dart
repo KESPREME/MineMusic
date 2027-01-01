@@ -37,6 +37,7 @@ import '../models/bitchord_page_models.dart';
 import '../services/audio_service.dart'; // Your audio player wrapper
 import '../services/thermal_service.dart';
 import '../services/spotify_service.dart';
+import '../services/local_music_access.dart';
 import '../services/local_music_service.dart';
 import '../services/network_service.dart';
 import '../services/innertube/innertube_service.dart';
@@ -2626,6 +2627,8 @@ for (final track in releases)
         // App returning to foreground - resume normal operation
         _startRetryTimer();
         _downloads.processQueue(); // the listener may have made room
+        // Access to the phone's music may have been given in Settings.
+        if (_localPermissionDenied) unawaited(_recheckLocalAccess());
         // Force refresh palette if track changed while in background
         if (_currentTrack != null &&
             _paletteService.trackId != _currentTrack!.id) {
@@ -6764,9 +6767,9 @@ for (final track in releases)
 
       // OPTIMIZED RELOAD LOGIC
       if (source == MusicSource.local) {
-        // Immediately load local files if empty
+        // The listener chose this: ask for access if it is not there yet.
         if (_localTracks.isEmpty) {
-          loadLocalMusicFiles();
+          unawaited(requestLocalMusicAccess(openSettingsIfBlocked: false));
         }
       } else if (_networkService.isConnected && !_isOfflineMode) {
         // Only fetch if online
@@ -6801,10 +6804,14 @@ for (final track in releases)
       } while (criteria != _localTracksSortCriteria);
       _localTracks = sorted;
       _errorMessage = null;
+      if (_localPermissionDenied) _forgetMissingArt();
       _localPermissionDenied = false;
       _localLoadedOnce = true;
     } catch (e) {
-      _errorMessage = 'Failed to load local files: ${e.toString()}';
+      // Not allowed yet is a state of the on-device screen, not a failure.
+      if (e is! LocalAccessNeeded) {
+        _errorMessage = 'Failed to load local files: ${e.toString()}';
+      }
       _localTracks = [];
       _localPermissionDenied = e.toString().toLowerCase().contains('permission');
       _localLoadedOnce = true;
@@ -6812,6 +6819,31 @@ for (final track in releases)
       _isLoadingLocal = false;
       notifyListeners();
     }
+  }
+
+  /// "Allow access": the system's question, then a scan. Refused for good, the
+  /// app's settings open instead.
+  Future<void> requestLocalMusicAccess({bool openSettingsIfBlocked = true}) async {
+    final access = LocalMusicAccess.instance;
+    switch (await access.request()) {
+      case LocalAccess.granted:
+        await loadLocalMusicFiles(forceRescan: true);
+      case LocalAccess.blocked:
+        if (openSettingsIfBlocked) await access.openSettings();
+      case LocalAccess.denied:
+        break;
+    }
+  }
+
+  Future<void> _recheckLocalAccess() async {
+    if (await LocalMusicAccess.instance.granted()) await loadLocalMusicFiles();
+  }
+
+  /// Covers asked for without access came back empty: ask again.
+  void _forgetMissingArt() {
+    _localArt.removeWhere((_, bytes) => bytes == null);
+    _localArtFiles.clear();
+    _localArtFor = null;
   }
 
   bool _localPermissionDenied = false;
