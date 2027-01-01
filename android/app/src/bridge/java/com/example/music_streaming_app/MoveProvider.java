@@ -57,6 +57,10 @@ public final class MoveProvider extends ContentProvider {
                         || !new File(store.root, "session-" + session).isFile()) return null;
                 if ("accounts".equals(method)) {
                     result.putString("accounts", store.accounts());
+                    for (String key : new String[]{"active_google_account_id_v2", "active_youtube_profile_id_v2"}) {
+                        result.putString(key, getContext().getSharedPreferences("FlutterSharedPreferences", 0)
+                                .getString("flutter." + key, null));
+                    }
                     return result;
                 }
                 if ("confirm".equals(method)) {

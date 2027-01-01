@@ -1621,7 +1621,7 @@ class InnerTubeService {
   /// will not describe is a session that will not work, and finding out here
   /// beats persisting a broken account the user has to sign out of.
   Future<AccountIdentity> fetchAccountIdentity(
-      {Map<String, String>? authHeaders}) async {
+      {Map<String, String>? authHeaders, bool diagnostics = true}) async {
     final response = await _httpClient
         .post(
           Uri.parse('$_apiUrl/account/account_menu?prettyPrint=false&hl=$_hl'),
@@ -1646,7 +1646,7 @@ class InnerTubeService {
       // Say what we actually got. A bare "no account header" gave a live log
       // nothing to work with, and this is the failure that decides whether a
       // sign-in is committed.
-      debugPrint(_describeEnvelope('account_menu', response.body));
+      if (diagnostics) debugPrint(_describeEnvelope('account_menu', response.body));
       throw Exception('account_menu returned no account header');
     }
     return identity;

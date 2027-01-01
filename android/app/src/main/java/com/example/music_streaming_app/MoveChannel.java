@@ -23,7 +23,15 @@ import static com.example.music_streaming_app.MoveRules.*;
 
 final class MoveChannel {
     private static final Uri SOURCE = Uri.parse("content://" + AUTHORITY);
+    private static java.lang.ref.WeakReference<MethodChannel> active;
     private final MoveStore store;
+
+    static void retired() {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            MethodChannel channel = active == null ? null : active.get();
+            if (channel != null) channel.invokeMethod("retired", null);
+        });
+    }
     private final Activity activity;
 
     static void register(Activity activity, BinaryMessenger messenger) {
@@ -35,6 +43,7 @@ final class MoveChannel {
         store = new MoveStore(activity.getApplicationContext());
         MethodChannel channel = new MethodChannel(messenger, "mine_music/move",
                 io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue());
+        active = new java.lang.ref.WeakReference<>(channel);
         channel.setMethodCallHandler((call, result) -> {
             try {
                 result.success(handle(call));
@@ -103,6 +112,12 @@ final class MoveChannel {
             }
         }
         source();
+        if ("confirm".equals(call.method)) {
+            // Flush any asynchronous secure-store writes before source deletion.
+            if (!store.secure.edit().putString("mine.move.saved", call.argument("session")).commit()) {
+                throw new IOException();
+            }
+        }
         if ("copy".equals(call.method)) {
             String name = call.argument("name");
             if (!readable("r", "/" + name)) throw new IOException();
@@ -122,7 +137,11 @@ final class MoveChannel {
         Bundle reply = activity.getContentResolver().call(SOURCE, call.method,
                 call.argument("session"), null);
         if (reply == null) throw new IOException();
-        if ("accounts".equals(call.method)) return reply.getString("accounts");
+        if ("accounts".equals(call.method)) {
+            java.util.Map<String, String> values = new java.util.HashMap<>();
+            for (String key : reply.keySet()) values.put(key, reply.getString(key));
+            return values;
+        }
         if ("status".equals(call.method) && reply.getBoolean("ready")) return "ready";
         return reply.getString("receipt");
     }

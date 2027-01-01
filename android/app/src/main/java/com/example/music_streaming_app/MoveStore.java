@@ -166,5 +166,6 @@ final class MoveStore {
         }
         clear();
         browser(false);
+        MoveChannel.retired();
     }
 }

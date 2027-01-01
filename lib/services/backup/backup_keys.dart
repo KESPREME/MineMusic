@@ -206,6 +206,7 @@ const Map<String, String> kBackupDenied = {
   'downloadQueue': _download,
   'update_last_check_ms': _updater,
   'update_etag': _updater,
+  'move_offered': _updater,
   'update_cached_release': _updater,
   'update_skipped_version': _updater,
   'update_prompted_version': _updater,

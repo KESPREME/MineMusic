@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' hide AndroidOptions;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -232,7 +232,7 @@ class AuthService extends ChangeNotifier {
     } catch (e) {
       // A corrupt or unreadable store must leave the app anonymous, never crash
       // it on launch. The next successful sign-in overwrites the keys.
-      debugPrint('AuthService: could not restore saved session: $e');
+      debugPrint('AuthService: could not restore saved session');
     }
   }
 
@@ -243,7 +243,7 @@ class AuthService extends ChangeNotifier {
     try {
       secured = await _secure.read(key: _accountKey);
     } catch (e) {
-      debugPrint('AuthService: secure store unreadable: $e');
+      debugPrint('AuthService: secure store unreadable');
     }
     final stored = _tryDecode(secured);
 
@@ -304,13 +304,67 @@ class AuthService extends ChangeNotifier {
     _activeProfileId = profileId ?? account.activeProfile?.profileId;
   }
 
+  /// The caller is still outside normal startup. Do not start any account
+  /// listeners or change the source until every account has worked online
+  /// and the destination can read the encrypted write back.
+  Future<void> acceptMove(Map<Object?, Object?> payload,
+      Future<void> Function(Map<String, String>) validate) async {
+    const options = AndroidOptions(resetOnError: false);
+    try {
+      List<GoogleAccountSession> decode(String? raw) {
+        if (raw == null) return [];
+        final list = _decodeAccounts(raw);
+        if (list.isEmpty || list.length != (jsonDecode(raw) as List).length) {
+          throw const FormatException();
+        }
+        return list;
+      }
+
+      final incoming = decode(payload['accounts'] as String?);
+      if (incoming.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.containsKey(_prefKeyAccounts) || prefs.containsKey(_prefKeyLegacyCookies)) {
+        throw const FormatException();
+      }
+      final existing = decode(await _secure.read(key: _accountKey, aOptions: options));
+      final merged = {for (final a in existing) a.accountId: a};
+      for (final account in incoming) {
+        final local = merged[account.accountId];
+        final candidate = local != null && local.isUsable ? local : account;
+        if (!candidate.isUsable) throw const FormatException();
+        final probe = AuthService._internal().._accounts = [candidate];
+        await validate(probe.getHeaders());
+        merged[candidate.accountId] = candidate;
+      }
+      final encoded = _encode(merged.values.toList());
+      await _secure.write(key: _accountKey, value: encoded, aOptions: options);
+      if (await _secure.read(key: _accountKey, aOptions: options) != encoded) {
+        throw const FormatException();
+      }
+      if (!prefs.containsKey(_prefKeyActiveAccount)) {
+        for (final key in [_prefKeyActiveProfile, _prefKeyActiveAccount]) {
+          final value = payload[key] as String?;
+          if (value != null && !await prefs.setString(key, value)) throw const FormatException();
+        }
+      }
+    } catch (_) {
+      throw StateError('Could not verify the sign-in');
+    }
+  }
+
+  void forgetMovedAccounts() {
+    _accounts = const [];
+    _activeAccountId = null;
+    _activeProfileId = null;
+  }
+
   /// Empty for nothing stored, or nothing that can be read.
   List<GoogleAccountSession> _tryDecode(String? raw) {
     if (raw == null || raw.isEmpty) return const [];
     try {
       return _decodeAccounts(raw);
     } catch (e) {
-      debugPrint('AuthService: stored session unreadable: $e');
+      debugPrint('AuthService: stored session unreadable');
       return const [];
     }
   }

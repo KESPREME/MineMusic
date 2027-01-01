@@ -1,5 +1,3 @@
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
 // lib/services/app_platform.dart
 //
 // The few things only the host can answer: which version is installed, which
@@ -9,6 +7,9 @@ import 'package:path_provider/path_provider.dart';
 // degrades instead of throwing.
 
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
