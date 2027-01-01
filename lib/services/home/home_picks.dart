@@ -199,11 +199,32 @@ class HomePickSources {
     final regionalIds = localCharts.map((t) => t.id).toSet();
     final languageKeys = languages.map(MusicQualityFilter.songKey).toSet();
     final languageIds = languages.map((t) => t.id).toSet();
+
+    // One play of a viral song is not a taste. A local hit needs an artist
+    // who is liked or played twice, or local music as a fair share of it all.
+    final plays = {for (final t in familiar) MusicQualityFilter.songKey(t): t};
+    final songsBy = <String, int>{};
+    for (final t in plays.values) {
+      for (final a in _artists(t).toSet()) {
+        songsBy[a] = (songsBy[a] ?? 0) + 1;
+      }
+    }
+    final liked = likes.expand(_artists).toSet();
+    final localArtists = localCharts.expand(_artists).toSet();
+    final localPlays =
+        plays.values.where((t) => _artists(t).any(localArtists.contains)).length;
+    final playsLocal = localPlays * 5 >= plays.length;
+    bool chosen(Track t) => _artists(t).any((a) =>
+        liked.contains(a) ||
+        (songsBy[a] ?? 0) >= 2 ||
+        (playsLocal && artists.contains(a)));
+
     bool matches(Track t) {
-      if (known(t) || languageIds.contains(t.id)) return true;
+      if (languageIds.contains(t.id)) return true;
       final key = MusicQualityFilter.songKey(t);
       return languageKeys.contains(key) ||
-          (!regionalIds.contains(t.id) && !regionalKeys.contains(key));
+          (!regionalIds.contains(t.id) && !regionalKeys.contains(key)) ||
+          chosen(t);
     }
 
     final discoveries = [

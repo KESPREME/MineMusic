@@ -214,6 +214,21 @@ void main() {
       expect(picks.trending.skip(3), world);
     });
 
+    test('one stray play of a local hit is not a taste for it', () {
+      final western = [for (var n = 80; n < 89; n++) _song(n, 'Artist $n')];
+      List<Track> trending(List<Track> history, [List<Track> likes = const []]) =>
+          HomePickSources.select(HomePickSources(
+            day: 0, signedIn: false, history: history, likes: likes,
+            regional: india, global: global,
+          )).trending;
+      final stray = _song(75, 'Valley');
+      expect(trending([...western, stray]), [world.first, dance, world.last]);
+      // Two songs by the artist, a like, or a fair share of it is.
+      expect(trending([...western, stray, _song(76, 'Valley')]).first, bhojpuri);
+      expect(trending([...western, stray], [stray]).first, bhojpuri);
+      expect(trending([...western.take(4), stray]).first, bhojpuri);
+    });
+
     test('the guest chart keeps its official order and drops episodes', () {
       final picks = HomePickSources.select(HomePickSources(
         day: 3, signedIn: false,
