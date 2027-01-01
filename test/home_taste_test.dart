@@ -1,0 +1,770 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/services/explore/music_quality_filter.dart';
+import 'package:music_streaming_app/services/home/home_charts.dart';
+import 'package:music_streaming_app/services/home/home_composer.dart';
+import 'package:music_streaming_app/services/home/home_models.dart';
+import 'package:music_streaming_app/services/home/home_picks.dart';
+import 'package:music_streaming_app/services/home/home_taste.dart';
+import 'package:music_streaming_app/services/home/ytm_home_source.dart';
+
+String _vid(int n) => 'trk${n.toString().padLeft(8, '0')}';
+
+Track _song(
+  int n,
+  String artist, {
+  String? title,
+  String? type = MusicQualityFilter.atv,
+  bool? linked = true,
+  int seconds = 195,
+}) =>
+    Track(
+      id: _vid(n),
+      trackName: title ?? 'Track $n',
+      artistName: artist,
+      albumName: 'Album $n',
+      previewUrl: '',
+      artistChannel: linked,
+      videoType: type,
+      duration: Duration(seconds: seconds),
+    );
+
+HomeItem _songItem(
+  int n,
+  String artist, {
+  String? title,
+  String? type = MusicQualityFilter.atv,
+  bool? linked = true,
+  int seconds = 195,
+}) =>
+    HomeItem(
+      id: _vid(n),
+      videoId: _vid(n),
+      title: title ?? 'Track $n',
+      subtitle: artist,
+      artworkUrl: 'https://img/$n.jpg',
+      contentType: HomeContentType.song,
+      artists: [artist],
+      videoType: type,
+      artistChannel: linked,
+      durationMs: seconds * 1000,
+    );
+
+HomeItem _album(
+  String id,
+  String title,
+  String artist, {
+  List<String>? artists,
+  bool? linked = true,
+}) =>
+    HomeItem(
+      id: 'MPREb_$id',
+      browseId: 'MPREb_$id',
+      title: title,
+      subtitle: artist.isEmpty ? 'Album' : 'Album • $artist',
+      artworkUrl: 'https://img/$id.jpg',
+      contentType: HomeContentType.album,
+      artists: artists ?? (artist.isEmpty ? const [] : [artist]),
+      artistChannel: linked,
+    );
+
+HomeItem _mix(
+  String id,
+  String title,
+  String subtitle, {
+  List<String> artists = const [],
+  bool? linked = true,
+}) =>
+    HomeItem(
+      id: 'VLRD_$id',
+      browseId: 'VLRD_$id',
+      title: title,
+      subtitle: subtitle,
+      artworkUrl: 'https://img/$id.jpg',
+      contentType: HomeContentType.playlist,
+      artists: artists,
+      artistChannel: linked,
+    );
+
+HomeSection _shelf(
+  String title,
+  List<HomeItem> items, {
+  String? strapline,
+  String provenance = 'native',
+}) =>
+    HomeSection(
+      id: '${title.toLowerCase()}:shelf',
+      title: title,
+      items: items,
+      presentation: HomePresentation.artworkRail,
+      sourceSubtitle: strapline,
+      provenance: provenance,
+    );
+
+void main() {
+  final westernHistory = [
+    _song(1, 'The Weeknd', title: 'Blinding Lights'),
+    _song(2, 'The Weeknd', title: 'Starboy'),
+    _song(3, 'Dua Lipa', title: 'Levitating'),
+    _song(4, 'Dua Lipa', title: 'Houdini'),
+    _song(5, 'David Guetta', title: 'Titanium'),
+    _song(6, 'David Guetta', title: 'Play Hard'),
+  ];
+
+  final hindiHistory = [
+    _song(10, 'Arijit Singh', title: 'Kesariya'),
+    _song(11, 'Arijit Singh', title: 'Tum Hi Ho'),
+    _song(12, 'Pritam', title: 'Chaleya'),
+    _song(13, 'Shreya Ghoshal', title: 'नया सवेरा'),
+  ];
+
+  final hindiChart = [
+    _song(20, 'Arijit Singh', title: 'O Maahi'),
+    _song(21, 'Pritam', title: 'Lutt Putt Gaya'),
+    _song(22, 'Shreya Ghoshal', title: 'Ve Kamleya'),
+    _song(23, 'Vishal Mishra', title: 'Pehle Bhi Main'),
+  ];
+
+  final regionalIndia = HomeCharts(
+    songs: [
+      ...hindiChart,
+      _song(30, 'Pawan Singh', title: 'लॉलीपॉप'),
+      _song(31, 'Khesari Lal', title: 'नया दिन'),
+      _song(32, 'Sid Sriram', title: 'Vennela'),
+    ],
+    videos: [
+      _song(33, 'Regional Star', title: 'Bangaaru Ravanamma',
+          type: MusicQualityFilter.omv),
+    ],
+    manyLanguages: true,
+  );
+
+  final outsideUs = HomeCharts(
+    current: [
+      _song(40, 'SZA', title: 'Saturn', type: MusicQualityFilter.omv),
+      _song(41, 'Sabrina Carpenter', title: 'Espresso',
+          type: MusicQualityFilter.omv),
+      _song(42, 'Billie Eilish', title: 'Lunch', type: MusicQualityFilter.omv),
+      _song(43, 'Charli XCX', title: '360', type: MusicQualityFilter.omv),
+    ],
+    songs: [
+      _song(44, 'The Weeknd', title: 'Timeless'),
+      _song(45, 'Dua Lipa', title: 'Training Season'),
+      _song(46, 'Taylor Swift', title: 'Fortnight'),
+      _song(47, 'Post Malone', title: 'Circles'),
+    ],
+    manyLanguages: false,
+  );
+
+  final globalChart = [
+    _song(30, 'Pawan Singh', title: 'लॉलीपॉप'), // regional hit on global
+    _song(50, 'Bruno Mars', title: 'Die With A Smile'),
+    _song(51, 'Lady Gaga', title: 'Disease'),
+    _song(52, 'Coldplay', title: 'Feelslikeimfallinginlove'),
+    _song(53, 'Kendrick Lamar', title: 'Not Like Us'),
+  ];
+
+  group('western-pop listener in India', () {
+    test('drops regional uploads, spam, and unverified mixes across every row',
+        () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: westernHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('New releases', [
+            _album('reg1', 'Bhojpuri Beats', 'Pawan Singh'),
+            _album('reg2', 'नया एल्बम', 'Unknown Local'),
+            _album('spam1', 'Hits (slowed + reverb)', 'The Weeknd'),
+            _album('wk1', 'Hurry Up Tomorrow', 'The Weeknd'),
+            _album('dl1', 'Radical Optimism', 'Dua Lipa'),
+            _album('sz1', 'LANA', 'SZA'),
+            _album('bm1', 'Romantic', 'Bruno Mars'),
+          ], provenance: 'new_release'),
+          _shelf('Song mixes', [
+            _mix('m1', 'The Weeknd Mix', 'The Weeknd, Dua Lipa and more'),
+            _mix('m2', 'SZA Mix', 'SZA, Billie Eilish and more'),
+            _mix('m3', 'Bollywood Party Mix', 'Arijit Singh, Pritam and more'),
+            _mix('m4', 'Bhojpuri Dance', 'Pawan Singh, Khesari Lal'),
+            _mix('m5', 'Workout Energy', 'YouTube Music'), // no evidence
+            _mix('m6', 'Karaoke Hits', 'The Weeknd'), // spam
+            _mix('m7', 'Dua Lipa Mix', 'Dua Lipa, Sabrina Carpenter and more'),
+            _mix('m8', 'Bruno Mars Mix', 'Bruno Mars, Coldplay and more'),
+          ]),
+          _shelf('Regional hits', [
+            _songItem(30, 'Pawan Singh', title: 'लॉलीपॉप'),
+            _songItem(31, 'Khesari Lal', title: 'नया दिन'),
+            _songItem(32, 'Sid Sriram', title: 'Vennela'),
+            _songItem(33, 'Regional Star', title: 'Bangaaru Ravanamma',
+                type: MusicQualityFilter.omv),
+          ]),
+        ],
+      ));
+
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      // Played artists lead ahead of global releases; regional & spam dropped.
+      expect(newRel.items.take(2).map((i) => i.id),
+          unorderedEquals(['MPREb_wk1', 'MPREb_dl1']));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_reg1')));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_reg2')));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_spam1')));
+      expect(newRel.items.length, greaterThanOrEqualTo(4));
+
+      final mixes = result.sections.singleWhere((s) => s.title == 'Song mixes');
+      expect(
+        mixes.items.map((i) => i.id),
+        containsAll(['VLRD_m1', 'VLRD_m2', 'VLRD_m7', 'VLRD_m8']),
+      );
+      expect(mixes.items.map((i) => i.id), isNot(contains('VLRD_m3')));
+      expect(mixes.items.map((i) => i.id), isNot(contains('VLRD_m4')));
+      expect(mixes.items.map((i) => i.id), isNot(contains('VLRD_m5')));
+      expect(mixes.items.map((i) => i.id), isNot(contains('VLRD_m6')));
+
+      // Off-taste regional shelf with 0 surviving items is dropped completely.
+      expect(result.sections.map((s) => s.title),
+          isNot(contains('Regional hits')));
+    });
+
+    test('one stray play of a regional artist does not unlock regional rows',
+        () {
+      final strayHistory = [
+        ...westernHistory,
+        _song(99, 'Pawan Singh', title: 'One Stray Hit'),
+      ];
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: strayHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('New releases', [
+            _album('ps1', 'Pawan New', 'Pawan Singh'),
+            _album('wk1', 'Hurry Up Tomorrow', 'The Weeknd'),
+            _album('dl1', 'Radical Optimism', 'Dua Lipa'),
+            _album('sz1', 'LANA', 'SZA'),
+            _album('bm1', 'Romantic', 'Bruno Mars'),
+          ], provenance: 'new_release'),
+          _shelf('Pawan Singh', [
+            _songItem(30, 'Pawan Singh', title: 'लॉलीपॉप'),
+            _songItem(31, 'Khesari Lal', title: 'नया दिन'),
+            _songItem(32, 'Sid Sriram', title: 'Vennela'),
+            _songItem(33, 'Regional Star', title: 'Bangaaru Ravanamma',
+                type: MusicQualityFilter.omv),
+          ], strapline: 'Similar to'),
+        ],
+      ));
+
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_ps1')));
+      // "Similar to Pawan Singh" is NOT exempt from 1 stray play.
+      expect(result.sections.map((s) => s.title), isNot(contains('Pawan Singh')));
+    });
+  });
+
+  group('Hindi listener in India', () {
+    test('keeps Hindi music and drops unchosen other-language & spam rows', () {
+      final hindiRegional = HomeCharts(
+        songs: regionalIndia.songs,
+        videos: regionalIndia.videos,
+        languages: [hindiChart],
+        manyLanguages: true,
+      );
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: hindiHistory,
+        regional: hindiRegional,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'hi', 'en'},
+        shelves: [
+          _shelf('New releases', [
+            _album('hi1', 'Soulful', 'Arijit Singh'),
+            _album('hi2', 'Dunki OST', 'Pritam'),
+            _album('hi3', 'Melodies', 'Shreya Ghoshal'),
+            _album('hi4', 'Vishal Single', 'Vishal Mishra'),
+            _album('bh1', 'Bhojpuri Blast', 'Pawan Singh'),
+            _album('te1', 'Telugu Hits', 'Sid Sriram'),
+            _album('sp1', 'Arijit (8D Audio)', 'Arijit Singh'),
+          ], provenance: 'new_release'),
+          _shelf('Song mixes', [
+            _mix('hm1', 'Arijit Singh Mix', 'Arijit Singh, Pritam and more'),
+            _mix('hm2', 'Hindi Romance', 'Shreya Ghoshal, Vishal Mishra'),
+            _mix('hm3', 'Pritam Mix', 'Pritam, Arijit Singh'),
+            _mix('hm4', 'Bollywood Chill', 'Vishal Mishra, Shreya Ghoshal'),
+            _mix('tm1', 'Telugu Mix', 'Sid Sriram, Regional Star'),
+          ]),
+        ],
+      ));
+
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      expect(newRel.items.map((i) => i.id),
+          containsAll(['MPREb_hi1', 'MPREb_hi2', 'MPREb_hi3', 'MPREb_hi4']));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_bh1')));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_te1')));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_sp1')));
+
+      final mixes = result.sections.singleWhere((s) => s.title == 'Song mixes');
+      expect(mixes.items.map((i) => i.id),
+          containsAll(['VLRD_hm1', 'VLRD_hm2', 'VLRD_hm3', 'VLRD_hm4']));
+      expect(mixes.items.map((i) => i.id), isNot(contains('VLRD_tm1')));
+    });
+  });
+
+  group('account-own shelves when signed in vs signed out', () {
+    test('signed-in keeps personal shelves and drops only spam', () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: westernHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        shelves: [
+          _shelf('Listen again', [
+            _songItem(101, 'Obscure Indie', title: 'Hidden Gem 1'),
+            _songItem(102, 'Obscure Indie 2', title: 'Hidden Gem 2'),
+            _songItem(103, 'Obscure Indie 3', title: 'Hidden Gem 3'),
+            _songItem(104, 'Obscure Indie 4', title: 'Hidden Gem 4'),
+            _songItem(105, 'Uploader', title: 'Clip',
+                type: MusicQualityFilter.ugc, linked: false),
+            _songItem(106, 'Podcast Host', title: 'Ep 1',
+                type: MusicQualityFilter.podcast, linked: false),
+          ]),
+          _shelf('From your library', [
+            _album('lib1', 'Saved Album 1', 'Indie Act 1'),
+            _album('lib2', 'Saved Album 2', 'Indie Act 2'),
+            _album('lib3', 'Saved Album 3', 'Indie Act 3'),
+            _album('lib4', 'Saved Album 4', 'Indie Act 4'),
+            _album('lib5', 'Karaoke Version', 'Karaoke Band'),
+          ]),
+          _shelf('The Weeknd', [
+            _songItem(110, 'Frank Ocean', title: 'Nights'),
+            _songItem(111, 'Brent Faiyaz', title: 'Clouded'),
+            _songItem(112, 'Bryson Tiller', title: 'Exchange'),
+            _songItem(113, 'PARTYNEXTDOOR', title: 'Recognize'),
+            _songItem(114, 'Spammer', title: 'Reaction Video',
+                type: MusicQualityFilter.omv, linked: false),
+          ], strapline: 'Similar to'),
+        ],
+      ));
+
+      expect(result.sections.map((s) => s.title),
+          ['Listen again', 'From your library', 'The Weeknd']);
+      final listen =
+          result.sections.singleWhere((s) => s.title == 'Listen again');
+      expect(listen.items.map((i) => i.id),
+          [_vid(101), _vid(102), _vid(103), _vid(104)]);
+      final library =
+          result.sections.singleWhere((s) => s.title == 'From your library');
+      expect(library.items.map((i) => i.id),
+          ['MPREb_lib1', 'MPREb_lib2', 'MPREb_lib3', 'MPREb_lib4']);
+      final sim = result.sections.singleWhere((s) => s.title == 'The Weeknd');
+      expect(sim.items.map((i) => i.id),
+          [_vid(110), _vid(111), _vid(112), _vid(113)]);
+    });
+
+    test('signed-out does not treat YouTube shelves as personal', () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        shelves: [
+          _shelf('Mixed for you', [
+            _mix('x1', 'Bhojpuri Mix', 'Pawan Singh, Khesari Lal'),
+            _mix('x2', 'Telugu Mix', 'Sid Sriram'),
+            _mix('x3', 'Generic Mix', 'YouTube Music'),
+            _mix('x4', 'Another Regional', 'Regional Star'),
+          ]),
+        ],
+      ));
+      expect(result.sections, isEmpty);
+    });
+  });
+
+  group('signed out with no history (cold guest)', () {
+    test('provides sensible current music for phone language/region, never empty',
+        () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        global: globalChart,
+        regional: HomeCharts(
+          songs: regionalIndia.songs,
+          languages: [hindiChart],
+          manyLanguages: true,
+        ),
+        preferredLanguages: const {'hi'},
+        shelves: [
+          _shelf('New releases', [
+            _album('spam', 'Song (slowed + reverb)', 'Someone'),
+            _album('hi1', 'Soulful', 'Arijit Singh'),
+          ], provenance: 'new_release'),
+        ],
+      ));
+
+      expect(result.trending, isNotEmpty);
+      expect(result.newReleases.length, greaterThanOrEqualTo(4));
+      expect(result.sections, hasLength(1));
+      expect(result.sections.single.title, 'New releases');
+      expect(result.sections.single.items.length, greaterThanOrEqualTo(4));
+      expect(result.sections.single.items.map((i) => i.id),
+          isNot(contains('MPREb_spam')));
+    });
+
+    test('signed out cold guest with global chart only still gets New releases',
+        () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        global: globalChart.skip(1).toList(),
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('New releases', [
+            _album('g1', 'Global EP', 'Bruno Mars'),
+          ], provenance: 'new_release'),
+        ],
+      ));
+      expect(result.trending, hasLength(4));
+      expect(result.newReleases.length, greaterThanOrEqualTo(4));
+      expect(result.sections.single.items.length, greaterThanOrEqualTo(4));
+    });
+  });
+
+  group('US listener and one-language market', () {
+    test('US listener keeps US & global music, leads with played artists', () {
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: westernHistory,
+        regional: outsideUs, // manyLanguages: false
+        outside: HomeCharts(
+          current: [_song(60, 'Dua Lipa', title: 'Illusion')],
+          songs: [_song(61, 'Raye', title: 'Escapism')],
+          manyLanguages: false,
+        ),
+        global: globalChart,
+        preferredLanguages: const {'en'},
+        shelves: [
+          _shelf('New releases', [
+            _album('us1', 'Fresh Indie', 'Indie US Band'),
+            _album('us2', 'Hurry Up Tomorrow', 'The Weeknd'),
+            _album('us3', 'Radical Optimism', 'Dua Lipa'),
+            _album('us4', 'Short n Sweet', 'Sabrina Carpenter'),
+            _album('us5', 'नया एल्बम', 'Unknown Hindi'),
+          ], provenance: 'new_release'),
+        ],
+      ));
+
+      final newRel =
+          result.sections.singleWhere((s) => s.title == 'New releases');
+      // Played artists first.
+      expect(newRel.items.take(2).map((i) => i.id),
+          unorderedEquals(['MPREb_us2', 'MPREb_us3']));
+      // Normal US album stays, foreign script upload drops.
+      expect(newRel.items.map((i) => i.id), contains('MPREb_us1'));
+      expect(newRel.items.map((i) => i.id), isNot(contains('MPREb_us5')));
+    });
+
+    test('one-language market keeps local market music only when listener plays it',
+        () {
+      final jpChart = HomeCharts(
+        songs: [
+          _song(70, 'YOASOBI', title: 'アイドル'),
+          _song(71, 'Ado', title: '唱'),
+          _song(72, 'Kenshi Yonezu', title: 'Kick Back'),
+          _song(73, 'Fujii Kaze', title: '死ぬのがいいわ'),
+        ],
+        manyLanguages: false,
+      );
+      final jpShelf = _shelf('Recommended albums', [
+        _album('jp1', 'THE BOOK 3', 'YOASOBI'),
+        _album('jp2', 'Zanmu', 'Ado'),
+        _album('jp3', 'LOST CORNER', 'Kenshi Yonezu'),
+        _album('jp4', 'LOVE ALL SERVE ALL', 'Fujii Kaze'),
+      ]);
+
+      // Listener in Japan who plays Japanese music -> keeps the whole shelf.
+      final localListener = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: [_song(74, 'YOASOBI', title: '夜に駆ける'), ...westernHistory.take(2)],
+        regional: jpChart,
+        global: globalChart,
+        preferredLanguages: const {'ja'},
+        shelves: [jpShelf],
+      ));
+      expect(localListener.sections.single.items.length, 4);
+
+      // Western-pop listener in Japan who does NOT play Japanese music -> dropped.
+      final expatListener = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        regional: jpChart,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'en'},
+        shelves: [jpShelf],
+      ));
+      expect(expatListener.sections, isEmpty);
+    });
+  });
+
+  group('short rows, refill, neighbour dedupe, loaded mix tracks, stability & snapshots',
+      () {
+    test('short row (<4) refills from played artists (new releases first), else drops',
+        () {
+      final playedRelease1 = _song(201, 'The Weeknd', title: 'New Drop 1');
+      final playedRelease2 = _song(202, 'Dua Lipa', title: 'New Drop 2');
+      final playedRelease3 = _song(203, 'David Guetta', title: 'New Drop 3');
+
+      final refilled = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        newReleases: [playedRelease1, playedRelease2, playedRelease3],
+        regional: regionalIndia,
+        outside: outsideUs,
+        shelves: [
+          _shelf('Song mixes', [
+            _mix('keep1', 'The Weeknd Mix', 'The Weeknd and more'),
+            _mix('drop1', 'Random', 'YouTube Music'),
+            _mix('drop2', 'Regional', 'Pawan Singh'),
+          ]),
+        ],
+      ));
+      expect(refilled.sections, hasLength(1));
+      final items = refilled.sections.single.items;
+      expect(items.length, 4);
+      expect(items.first.id, 'VLRD_keep1');
+      // Played artists' new releases filled slots 2..4.
+      expect(items.skip(1).map((i) => i.id),
+          unorderedEquals([playedRelease1.id, playedRelease2.id, playedRelease3.id]));
+
+      // Without enough played-artist refill items, short row is dropped.
+      final dropped = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: [_song(1, 'The Weeknd')],
+        regional: regionalIndia,
+        shelves: [
+          _shelf('Song mixes', [
+            _mix('keep1', 'The Weeknd Mix', 'The Weeknd and more'),
+          ]),
+        ],
+      ));
+      expect(dropped.sections, isEmpty);
+    });
+
+    test('already-loaded mix tracks judge a creditless mix without network', () {
+      final loadedGood = [
+        _song(210, 'The Weeknd', title: 'A'),
+        _song(211, 'Dua Lipa', title: 'B'),
+      ];
+      final loadedRegional = [
+        _song(30, 'Pawan Singh', title: 'लॉलीपॉप'),
+        _song(31, 'Khesari Lal', title: 'नया दिन'),
+      ];
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        regional: regionalIndia,
+        outside: outsideUs,
+        knownCollectionTracks: {
+          'RD_good1': loadedGood,
+          'RD_good2': loadedGood,
+          'RD_good3': loadedGood,
+          'RD_good4': loadedGood,
+          'RD_bad': loadedRegional,
+        },
+        shelves: [
+          _shelf('Song mixes', [
+            _mix('good1', 'Chill Drive', 'YouTube Music'),
+            _mix('good2', 'Night Pop', 'YouTube Music'),
+            _mix('good3', 'Late Shift', 'YouTube Music'),
+            _mix('good4', 'Neon Pulse', 'YouTube Music'),
+            _mix('bad', 'Party Night', 'YouTube Music'),
+          ]),
+        ],
+      ));
+      final ids = result.sections.single.items.map((i) => i.id).toList();
+      expect(ids, ['VLRD_good1', 'VLRD_good2', 'VLRD_good3', 'VLRD_good4']);
+    });
+
+    test('no item is repeated across neighbouring rows', () {
+      final shared = _songItem(1, 'The Weeknd', title: 'Blinding Lights');
+      final result = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: true,
+        history: westernHistory,
+        outside: outsideUs,
+        global: globalChart,
+        shelves: [
+          _shelf('Listen again', [
+            shared,
+            _songItem(2, 'The Weeknd', title: 'Starboy'),
+            _songItem(3, 'Dua Lipa', title: 'Levitating'),
+            _songItem(4, 'Dua Lipa', title: 'Houdini'),
+          ]),
+          _shelf('Recommended songs', [
+            shared, // duplicate of preceding row -> must be removed
+            _songItem(40, 'SZA', title: 'Saturn', type: MusicQualityFilter.omv),
+            _songItem(41, 'Sabrina Carpenter', title: 'Espresso',
+                type: MusicQualityFilter.omv),
+            _songItem(42, 'Billie Eilish', title: 'Lunch',
+                type: MusicQualityFilter.omv),
+            _songItem(43, 'Charli XCX', title: '360',
+                type: MusicQualityFilter.omv),
+          ]),
+        ],
+      ));
+      expect(result.sections, hasLength(2));
+      final row0 = result.sections[0].items.map((i) => i.id).toSet();
+      final row1 = result.sections[1].items.map((i) => i.id).toSet();
+      expect(row0.intersection(row1), isEmpty);
+    });
+
+    test('stable within a day and rotates on a new day', () {
+      HomePicks run(int day) => HomePickSources.select(HomePickSources(
+            day: day,
+            signedIn: false,
+            history: westernHistory,
+            outside: outsideUs,
+            global: globalChart,
+            newReleases: [
+              for (var i = 300; i < 308; i++) _song(i, 'Artist $i'),
+              _song(310, 'The Weeknd', title: 'W1'),
+              _song(311, 'Dua Lipa', title: 'D1'),
+              _song(312, 'David Guetta', title: 'G1'),
+            ],
+            shelves: [
+              _shelf('New releases', [
+                _album('a1', 'One', 'The Weeknd'),
+                _album('a2', 'Two', 'Dua Lipa'),
+                _album('a3', 'Three', 'David Guetta'),
+                _album('a4', 'Four', 'SZA'),
+                _album('a5', 'Five', 'Sabrina Carpenter'),
+              ], provenance: 'new_release'),
+            ],
+          ));
+
+      final day1a = run(5);
+      final day1b = run(5);
+      final day2 = run(6);
+      expect(day1a.sections.single.items.map((i) => i.id).toList(),
+          day1b.sections.single.items.map((i) => i.id).toList());
+      expect(day1a.sections.single.items.map((i) => i.id).toList(),
+          isNot(day2.sections.single.items.map((i) => i.id).toList()));
+    });
+
+    test('1.3.1 snapshots (schema v7 and legacy HomePicks) are rejected', () {
+      final feed = HomeFeed(
+        sections: [
+          _shelf('New releases', [
+            _album('a1', 'One', 'The Weeknd'),
+            _album('a2', 'Two', 'Dua Lipa'),
+            _album('a3', 'Three', 'SZA'),
+            _album('a4', 'Four', 'Bruno Mars'),
+          ]),
+        ],
+        fetchedAt: DateTime(2026),
+        source: 'ytm_home',
+        filtered: true,
+      );
+      final v7Json = feed.toJson()..['schema'] = 7;
+      expect(HomeFeed.fromJson(v7Json), isNull);
+
+      final restoredFeed = HomeFeed.fromJson(feed.toJson());
+      expect(restoredFeed, isNotNull);
+      expect(restoredFeed!.filtered, isTrue);
+
+      // Legacy 1.3.1 HomePicks (no version field 'v') decodes empty.
+      final legacyPicks = jsonEncode({
+        'quick': [_song(1, 'The Weeknd').toJson()],
+        'trending': [_song(2, 'Dua Lipa').toJson()],
+      });
+      final decodedLegacy = HomePicks.decode(legacyPicks);
+      expect(decodedLegacy.quick, isEmpty);
+      expect(decodedLegacy.trending, isEmpty);
+      expect(decodedLegacy.sections, isEmpty);
+
+      // Current HomePicks preserves filtered sections & newReleases.
+      final picks = HomePickSources.select(HomePickSources(
+        day: 0,
+        signedIn: false,
+        history: westernHistory,
+        outside: outsideUs,
+        shelves: feed.sections,
+      ));
+      final roundtrip = HomePicks.decode(picks.encode());
+      expect(roundtrip.sections.map((s) => s.title), ['New releases']);
+      expect(roundtrip.newReleases.length, greaterThanOrEqualTo(4));
+    });
+
+    test('FallbackHomeSource drops spam and HomeComposer enforces taste', () {
+      final fallbackSection = FallbackHomeSource.sectionFromTracks(
+        id: 'new_releases',
+        title: 'New releases',
+        tracks: [
+          _song(401, 'The Weeknd', title: 'Clean Single'),
+          _song(402, 'Spammer', title: 'Track (slowed + reverb)'),
+          _song(403, 'Uploader', title: 'Fan Video',
+              type: MusicQualityFilter.ugc, linked: false),
+          _song(404, 'Dua Lipa', title: 'Clean Single 2'),
+        ],
+        presentation: HomePresentation.grid,
+        provenance: 'new_release',
+      );
+      expect(fallbackSection.items.map((i) => i.id), [_vid(401), _vid(404)]);
+
+      final taste = HomeTaste(
+        signedIn: false,
+        familiar: westernHistory,
+        likes: const [],
+        regional: regionalIndia,
+        outside: outsideUs,
+        global: globalChart,
+        preferredLanguages: const {'en'},
+      );
+      final composed = const HomeComposer().compose(
+        primary: HomeFeed(
+          sections: [
+            _shelf('New releases', [
+              _album('r1', 'Regional', 'Pawan Singh'),
+              _album('w1', 'One', 'The Weeknd'),
+              _album('w2', 'Two', 'Dua Lipa'),
+              _album('w3', 'Three', 'SZA'),
+              _album('w4', 'Four', 'Sabrina Carpenter'),
+            ], provenance: 'new_release'),
+          ],
+          fetchedAt: DateTime(2026),
+          source: 'ytm_home',
+        ),
+        fallback: null,
+        taste: taste,
+        day: 0,
+      );
+      expect(composed, isNotNull);
+      expect(composed!.filtered, isTrue);
+      expect(composed.sections.single.items.map((i) => i.id),
+          isNot(contains('MPREb_r1')));
+    });
+  });
+}

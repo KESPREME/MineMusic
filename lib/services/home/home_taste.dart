@@ -1,0 +1,1156 @@
+import '../../models/track.dart';
+import '../../presentation/home/home_presentation.dart' show homeItemToTrack;
+import '../../presentation/home/home_shelf_plan.dart';
+import '../explore/music_quality_filter.dart';
+import 'home_charts.dart';
+import 'home_models.dart';
+
+/// Minimum number of items a surviving Home shelf may display.
+const int kMinHomeRowItems = 4;
+
+/// Maximum number of items a Home shelf keeps (matches HomeComposer budget).
+const int kMaxHomeRowItems = 12;
+
+/// Only these two jobs are replaced by dedicated sections.
+bool isHomeChartShelf(HomeSection shelf) =>
+    shelf.provenance == 'chart' ||
+    SectionIdentity.semanticSlug(shelf) == 'trending' ||
+    SectionIdentity.normalizedTitle(shelf.title).startsWith('trending ');
+
+/// Account-generated personal mixes (NOT generic YouTube "Song mixes").
+bool isPersonalMixShelf(HomeSection shelf) {
+  final name = SectionIdentity.normalizedTitle(shelf.title);
+  return name == 'mixed for you' ||
+      name == 'mixes for you' ||
+      name == 'made for you' ||
+      name == 'your mixes' ||
+      name == 'replay mix' ||
+      name == 'my mix' ||
+      name == 'my supermix' ||
+      name == 'supermix' ||
+      name == 'archive mix' ||
+      name == 'discover mix' ||
+      name == 'new release mix';
+}
+
+bool isNewReleasesShelf(HomeSection shelf) {
+  if (shelf.provenance == 'new_release') return true;
+  if (SectionIdentity.semanticSlug(shelf) == 'new_releases') return true;
+  final name = SectionIdentity.normalizedTitle(shelf.title);
+  return name == 'new releases' ||
+      name == 'new release' ||
+      name == 'new albums & singles' ||
+      name == 'new albums and singles' ||
+      name.startsWith('new releases ');
+}
+
+/// Shared taste, language, regional, and quality rules used by every Home row
+/// (Quick picks, Trending, New releases, Song mixes, fallback, continuations).
+///
+/// Pure and isolate-safe: takes only plain models, no services or widgets.
+class HomeTaste {
+  HomeTaste({
+    required this.signedIn,
+    required List<Track> familiar,
+    required List<Track> likes,
+    required this.regional,
+    required this.outside,
+    required this.global,
+    this.checkingRegion = false,
+    this.skipped = const {},
+    this.preferredLanguages = const {},
+    this.knownCollectionTracks = const {},
+  }) : _familiar = familiar {
+    artists = familiar.expand(artistsOfTrack).toSet();
+    likedArtists = likes.expand(artistsOfTrack).toSet();
+
+    final localCharts = [...regional.songs, ...regional.videos];
+    localArtists = localCharts.expand(artistsOfTrack).toSet();
+    regionalIds = localCharts.map((t) => t.id).toSet();
+    regionalKeys = localCharts.map(MusicQualityFilter.songKey).toSet();
+
+    final langTracks = regional.languages.expand((list) => list).toList();
+    languageIds = langTracks.map((t) => t.id).toSet();
+    languageKeys = langTracks.map(MusicQualityFilter.songKey).toSet();
+    languageArtists = langTracks.expand(artistsOfTrack).toSet();
+
+    final plays = {for (final t in familiar) MusicQualityFilter.songKey(t): t};
+    final byArtist = <String, int>{};
+    for (final t in plays.values) {
+      for (final a in artistsOfTrack(t).toSet()) {
+        byArtist[a] = (byArtist[a] ?? 0) + 1;
+      }
+    }
+    songsBy = byArtist;
+
+    final localPlays =
+        plays.values.where((t) => artistsOfTrack(t).any(localArtists.contains)).length;
+    playsLocal = plays.isNotEmpty && localPlays * 5 >= plays.length;
+    wholeChart = playsLocal && !regional.manyLanguages;
+
+    outsideArtists = [...outside.current, ...outside.preferred]
+        .where((t) => isCleanSong(t) && matchesTrack(t))
+        .expand(artistsOfTrack)
+        .toSet();
+
+    trustedChartArtists = {
+      ...outsideArtists,
+      ...languageArtists,
+      if (wholeChart) ...localArtists,
+      ...global
+          .where((t) => isCleanSong(t) && matchesTrack(t))
+          .expand(artistsOfTrack),
+    };
+
+    allowedScripts = _computeAllowedScripts(
+      preferredLanguages: preferredLanguages,
+      familiar: familiar,
+      langTracks: langTracks,
+      localCharts: localCharts,
+    );
+  }
+
+  static const MusicQualityFilter quality =
+      MusicQualityFilter(requireCover: false);
+
+  final bool signedIn;
+  final bool checkingRegion;
+  final HomeCharts regional;
+  final HomeCharts outside;
+  final List<Track> global;
+  final Set<String> skipped;
+  final Set<String> preferredLanguages;
+  final Map<String, List<Track>> knownCollectionTracks;
+  final List<Track> _familiar;
+
+  late final Set<String> artists;
+  late final Set<String> likedArtists;
+  late final Map<String, int> songsBy;
+  late final Set<String> localArtists;
+  late final Set<String> regionalIds;
+  late final Set<String> regionalKeys;
+  late final Set<String> languageIds;
+  late final Set<String> languageKeys;
+  late final Set<String> languageArtists;
+  late final Set<String> outsideArtists;
+  late final Set<String> trustedChartArtists;
+  late final Set<String> allowedScripts;
+  late final bool playsLocal;
+  late final bool wholeChart;
+
+  bool get hasTaste => artists.isNotEmpty || likedArtists.isNotEmpty;
+
+  /// Whether [t] is a clean, playable song (same gate as HomePickSources).
+  static bool isCleanSong(Track t, {bool played = false}) {
+    if (!isStreamableTrack(t) ||
+        !quality.accepts(t) ||
+        t.artistChannel == false) {
+      return false;
+    }
+    return switch (t.videoType) {
+      MusicQualityFilter.atv ||
+      MusicQualityFilter.officialSource ||
+      MusicQualityFilter.omv =>
+        true,
+      null => played || t.artistChannel == true || t.albumId != null,
+      _ => false,
+    };
+  }
+
+  /// Normalised lowercase artist tokens for a [Track].
+  static Iterable<String> artistsOfTrack(Track t) =>
+      splitArtists(t.artistName);
+
+  static final RegExp _artistSplit =
+      RegExp(r',|\s&\s|\s+feat\.?\s+|\s+ft\.?\s+', caseSensitive: false);
+  static final RegExp _andMore =
+      RegExp(r'\s+and\s+more$', caseSensitive: false);
+  static final RegExp _nonArtistSegment = RegExp(
+    r'^(album|single|ep|playlist|mix|song|video|artist|youtube\s+music|'
+    r'auto-generated|various\s+artists|'
+    r'(19|20)\d{2}|'
+    r'\d{1,3}:\d{2}(:\d{2})?|'
+    r'[\d,.]+\s*[kmb]?\s*(songs?|tracks?|plays?|views?|streams?|listeners?|subscribers?))$',
+    caseSensitive: false,
+  );
+
+  static Iterable<String> splitArtists(String raw) {
+    final cleaned = raw.replaceAll(_andMore, '').trim();
+    if (cleaned.isEmpty) return const [];
+    return cleaned
+        .split(_artistSplit)
+        .map((a) => MusicQualityFilter.primaryArtist(a).toLowerCase())
+        .where((a) => a.isNotEmpty && !_nonArtistSegment.hasMatch(a));
+  }
+
+  /// Artist credits extracted from a [HomeItem] without network calls.
+  static List<String> artistsOfItem(HomeItem item) {
+    final out = <String>[];
+    final seen = <String>{};
+    void addAll(String raw) {
+      for (final seg in raw.split(RegExp(r'\s*[•·|]\s*'))) {
+        final trimmed = seg.trim();
+        if (trimmed.isEmpty || _nonArtistSegment.hasMatch(trimmed)) continue;
+        for (final a in splitArtists(trimmed)) {
+          if (seen.add(a)) out.add(a);
+        }
+      }
+    }
+
+    if (item.artists.isNotEmpty) {
+      for (final a in item.artists) {
+        addAll(a);
+      }
+    }
+    if (out.isEmpty && item.subtitle.isNotEmpty) {
+      addAll(item.subtitle);
+    }
+    return out;
+  }
+
+  /// Whether an album, playlist, or mix item passes spam and non-music checks.
+  static bool isCleanCollection(HomeItem item) {
+    if (item.id.isEmpty || item.title.trim().isEmpty) return false;
+    if (item.contentType == HomeContentType.unknown) return false;
+    if (item.artistChannel == false) return false;
+    if (item.videoType == MusicQualityFilter.ugc ||
+        item.videoType == MusicQualityFilter.podcast) {
+      return false;
+    }
+    final artistHint =
+        item.artists.isNotEmpty ? item.artists.join(', ') : item.subtitle;
+    if (MusicQualityFilter.isSpamOrNonMusicText(item.title,
+        artist: artistHint)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Whether any [HomeItem] passes quality / spam / non-music checks.
+  static bool isCleanItem(
+    HomeItem item, {
+    bool played = false,
+    bool personalShelf = false,
+  }) {
+    if (item.id.isEmpty || item.title.trim().isEmpty) return false;
+    if (item.contentType == HomeContentType.song ||
+        item.contentType == HomeContentType.video) {
+      final track = homeItemToTrack(item);
+      if (track == null) return false;
+      final allowUnannotated =
+          played || (personalShelf && item.videoType == null && item.artistChannel != false);
+      return isCleanSong(track, played: allowUnannotated);
+    }
+    return isCleanCollection(item);
+  }
+
+  bool knownArtist(String artist) => artists.contains(artist);
+
+  /// An artist the listener genuinely chose (not a single stray regional play).
+  bool chosenArtist(String artist) =>
+      likedArtists.contains(artist) ||
+      (songsBy[artist] ?? 0) >= 2 ||
+      (playsLocal && artists.contains(artist));
+
+  /// An artist the listener plays and did not only touch via one stray local hit.
+  bool playedArtist(String artist) =>
+      chosenArtist(artist) ||
+      (artists.contains(artist) && !localArtists.contains(artist));
+
+  bool knownTrack(Track t) => artistsOfTrack(t).any(knownArtist);
+
+  bool chosenTrack(Track t) => artistsOfTrack(t).any(chosenArtist);
+
+  /// Core track taste boundary shared with Quick picks and Trending.
+  bool matchesTrack(Track t) {
+    if (wholeChart || languageIds.contains(t.id)) return true;
+    final key = MusicQualityFilter.songKey(t);
+    return languageKeys.contains(key) ||
+        (!regionalIds.contains(t.id) && !regionalKeys.contains(key)) ||
+        chosenTrack(t);
+  }
+
+  /// Whether [artist] belongs to a regional chart the listener has NOT chosen.
+  bool isRejectedRegionalArtist(String artist) =>
+      localArtists.contains(artist) &&
+      !wholeChart &&
+      !chosenArtist(artist) &&
+      !languageArtists.contains(artist) &&
+      !outsideArtists.contains(artist);
+
+  /// Whether [shelf] is genuinely the signed-in account's own shelf:
+  /// Listen again, its personal mixes, From your library, or Similar to an
+  /// artist the listener actually plays.
+  bool isPersonalShelf(HomeSection shelf) {
+    if (!signedIn) return false;
+    if (isHomeChartShelf(shelf) || isNewReleasesShelf(shelf)) return false;
+
+    final role = shelfRoleOf(shelf);
+    if (role == HomeShelfRole.history) return true;
+    if (isPersonalMixShelf(shelf)) return true;
+
+    final name = SectionIdentity.normalizedTitle(shelf.title);
+    final sub = shelf.sourceSubtitle == null
+        ? ''
+        : SectionIdentity.normalizedTitle(shelf.sourceSubtitle!);
+
+    if (_libraryTitles.contains(name) || sub == 'from your library') {
+      return true;
+    }
+
+    // "Similar to [Artist]" / "Because you listened to [Artist]" / "More from [Artist]"
+    final refArtist = _referencedArtist(name, sub);
+    if (refArtist != null) {
+      return playedArtist(refArtist);
+    }
+
+    return false;
+  }
+
+  static const Set<String> _libraryTitles = {
+    'from your library',
+    'your library',
+    'your playlists',
+    'your favorites',
+    'your favourites',
+    'your albums',
+    'your artists',
+    'your likes',
+    'liked music',
+    'forgotten favorites',
+    'forgotten favourites',
+    'from your favorites',
+    'from your favourites',
+  };
+
+  static String? _referencedArtist(String normalizedTitle, String normalizedSub) {
+    if (normalizedSub == 'similar to' ||
+        normalizedSub == 'because you listened to' ||
+        normalizedSub == 'more from' ||
+        normalizedSub == 'fans of') {
+      final a = MusicQualityFilter.primaryArtist(normalizedTitle).toLowerCase();
+      return a.isEmpty ? null : a;
+    }
+    for (final prefix in const [
+      'similar to ',
+      'because you listened to ',
+      'more from ',
+      'fans of ',
+    ]) {
+      if (normalizedTitle.startsWith(prefix)) {
+        final a = MusicQualityFilter.primaryArtist(
+          normalizedTitle.substring(prefix.length),
+        ).toLowerCase();
+        return a.isEmpty ? null : a;
+      }
+    }
+    return null;
+  }
+
+  /// Whether [item] fits the listener's taste on a non-personal Home shelf.
+  bool matchesHomeItem(
+    HomeItem item, {
+    bool isNewRelease = false,
+    Set<String> localIds = const {},
+  }) {
+    if (skipped.contains(item.id)) return false;
+    final played = localIds.contains(item.id);
+    if (!isCleanItem(item, played: played)) return false;
+
+    if (item.contentType == HomeContentType.song ||
+        item.contentType == HomeContentType.video) {
+      final track = homeItemToTrack(item);
+      if (track == null) return false;
+      return _matchesNonPersonalSong(track, isNewRelease: isNewRelease);
+    }
+    return _matchesCollection(item, isNewRelease: isNewRelease);
+  }
+
+  bool _matchesNonPersonalSong(Track track, {required bool isNewRelease}) {
+    if (!matchesTrack(track)) return false;
+
+    final itemArtists = artistsOfTrack(track).toList();
+    if (checkingRegion && hasTaste) {
+      return itemArtists.any(playedArtist);
+    }
+    if (itemArtists.isNotEmpty &&
+        itemArtists.every(isRejectedRegionalArtist)) {
+      return false;
+    }
+
+    final isPlayed = itemArtists.any(playedArtist);
+    final isLang = languageIds.contains(track.id) ||
+        languageKeys.contains(MusicQualityFilter.songKey(track)) ||
+        itemArtists.any(languageArtists.contains);
+    final isTrustedChart = itemArtists.any(trustedChartArtists.contains);
+
+    if (isPlayed || isLang) return true;
+    if (isTrustedChart) return true;
+
+    // Script guard for items not explicitly chosen or on a matching chart.
+    final nonLatin =
+        detectNonLatinScripts('${track.trackName} ${track.artistName}');
+    if (nonLatin.isNotEmpty) {
+      return nonLatin.every(allowedScripts.contains);
+    }
+
+    // One-language market where listener plays local music, or signed-out cold
+    // guest: normal official music of the market is welcome.
+    if (wholeChart) return true;
+    if (!hasTaste && !signedIn) {
+      if (regional.manyLanguages &&
+          (trustedChartArtists.isNotEmpty || languageArtists.isNotEmpty)) {
+        // Multi-language market cold guest with charts loaded: stick to
+        // well-known current/language music rather than random regional uploads.
+        return isTrustedChart || isLang;
+      }
+      return true;
+    }
+
+    // In a multi-language market (like India), an unrecognized artist not on
+    // played, language, or global/outside charts is likely a regional upload.
+    if (regional.manyLanguages) {
+      return false;
+    }
+
+    // One-language market with taste (e.g. US listener): allow clean official
+    // releases/songs not on a rejected regional list, matching allowed scripts.
+    return !isNewRelease || track.artistChannel == true || track.albumId != null;
+  }
+
+  bool _matchesCollection(HomeItem item, {required bool isNewRelease}) {
+    // 1. Judge by already-loaded tracks if available (zero network requests).
+    final loaded = _loadedTracksFor(item);
+    if (loaded != null && loaded.isNotEmpty) {
+      final clean = loaded.where((t) => isCleanSong(t)).toList();
+      if (clean.isEmpty) return false;
+      final fitting = clean
+          .where((t) =>
+              matchesTrack(t) &&
+              !artistsOfTrack(t).every(isRejectedRegionalArtist))
+          .toList();
+      if (fitting.length * 2 < clean.length) return false;
+      if (checkingRegion && hasTaste) {
+        return fitting.any((t) => artistsOfTrack(t).any(playedArtist));
+      }
+      if (hasTaste && regional.manyLanguages && !playsLocal) {
+        return fitting.any((t) =>
+            artistsOfTrack(t).any((a) =>
+                playedArtist(a) ||
+                languageArtists.contains(a) ||
+                trustedChartArtists.contains(a)));
+      }
+      return true;
+    }
+
+    // 2. Judge by artist credits & title mentions (never guess without evidence).
+    final credited = <String>{...artistsOfItem(item)};
+    _addTitleArtistMatches(item.title.toLowerCase(), credited);
+
+    if (credited.isEmpty) {
+      // Not enough evidence: leave it out over guessing.
+      return false;
+    }
+
+    final rejectedCount = credited.where(isRejectedRegionalArtist).length;
+    final positiveCount = credited
+        .where((a) => playedArtist(a) || languageArtists.contains(a))
+        .length;
+    if (rejectedCount > 0 && rejectedCount >= positiveCount) {
+      return false;
+    }
+
+    final hasPlayed = credited.any(playedArtist);
+    final hasLang = credited.any(languageArtists.contains);
+    final hasTrustedChart = credited.any(trustedChartArtists.contains);
+
+    if (checkingRegion && hasTaste) {
+      return hasPlayed;
+    }
+    if (hasPlayed || hasLang) return true;
+    if (hasTrustedChart) return true;
+
+    if (!matchesAllowedScripts('${item.title} ${item.subtitle}')) {
+      return false;
+    }
+
+    // One-language market normal music (when playing local or cold guest).
+    if (!regional.manyLanguages && (wholeChart || (!hasTaste && !signedIn))) {
+      return true;
+    }
+
+    // Otherwise not enough evidence: prefer leaving out over guessing.
+    return false;
+  }
+
+  List<Track>? _loadedTracksFor(HomeItem item) {
+    if (knownCollectionTracks.isEmpty) return null;
+    final candidates = <String>[
+      item.id,
+      if (item.browseId != null) item.browseId!,
+      item.id.replaceFirst(RegExp('^VL'), ''),
+      if (item.browseId != null)
+        item.browseId!.replaceFirst(RegExp('^VL'), ''),
+    ];
+    for (final key in candidates) {
+      final list = knownCollectionTracks[key];
+      if (list != null && list.isNotEmpty) return list;
+    }
+    return null;
+  }
+
+  void _addTitleArtistMatches(String lowerTitle, Set<String> out) {
+    if (lowerTitle.isEmpty) return;
+    final pool = <String>{
+      ...artists,
+      ...likedArtists,
+      ...languageArtists,
+      ...trustedChartArtists,
+      ...localArtists,
+    };
+    for (final artist in pool) {
+      if (artist.length < 3) continue;
+      if (_containsWholePhrase(lowerTitle, artist)) {
+        out.add(artist);
+      }
+    }
+  }
+
+  static bool _containsWholePhrase(String haystack, String needle) {
+    final idx = haystack.indexOf(needle);
+    if (idx < 0) return false;
+    final beforeOk = idx == 0 || !_isWordChar(haystack.codeUnitAt(idx - 1));
+    final end = idx + needle.length;
+    final afterOk =
+        end == haystack.length || !_isWordChar(haystack.codeUnitAt(end));
+    return beforeOk && afterOk;
+  }
+
+  static bool _isWordChar(int c) =>
+      (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5A) ||
+      (c >= 0x61 && c <= 0x7A);
+
+  /// Whether [item] credits an artist the listener plays.
+  bool isByPlayedArtist(HomeItem item) {
+    if (item.contentType == HomeContentType.song ||
+        item.contentType == HomeContentType.video) {
+      final t = homeItemToTrack(item);
+      return t != null && artistsOfTrack(t).any(playedArtist);
+    }
+    final credited = <String>{...artistsOfItem(item)};
+    _addTitleArtistMatches(item.title.toLowerCase(), credited);
+    return credited.any(playedArtist);
+  }
+
+  bool isByLanguageArtist(HomeItem item) {
+    if (item.contentType == HomeContentType.song ||
+        item.contentType == HomeContentType.video) {
+      final t = homeItemToTrack(item);
+      if (t == null) return false;
+      return languageIds.contains(t.id) ||
+          languageKeys.contains(MusicQualityFilter.songKey(t)) ||
+          artistsOfTrack(t).any(languageArtists.contains);
+    }
+    final credited = <String>{...artistsOfItem(item)};
+    _addTitleArtistMatches(item.title.toLowerCase(), credited);
+    return credited.any(languageArtists.contains);
+  }
+
+  bool isByTrustedChartArtist(HomeItem item) {
+    if (item.contentType == HomeContentType.song ||
+        item.contentType == HomeContentType.video) {
+      final t = homeItemToTrack(item);
+      return t != null && artistsOfTrack(t).any(trustedChartArtists.contains);
+    }
+    final credited = <String>{...artistsOfItem(item)};
+    _addTitleArtistMatches(item.title.toLowerCase(), credited);
+    return credited.any(trustedChartArtists.contains);
+  }
+
+  // ── Script detection (guard against unchosen regional-script uploads) ────
+
+  static Set<String> detectNonLatinScripts(String text) {
+    final scripts = <String>{};
+    for (final rune in text.runes) {
+      final s = _scriptOfRune(rune);
+      if (s != null) scripts.add(s);
+    }
+    return scripts;
+  }
+
+  static String? _scriptOfRune(int r) {
+    if (r >= 0x0900 && r <= 0x097F) return 'devanagari';
+    if (r >= 0x0980 && r <= 0x09FF) return 'bengali';
+    if (r >= 0x0A00 && r <= 0x0A7F) return 'gurmukhi';
+    if (r >= 0x0A80 && r <= 0x0AFF) return 'gujarati';
+    if (r >= 0x0B00 && r <= 0x0B7F) return 'odia';
+    if (r >= 0x0B80 && r <= 0x0BFF) return 'tamil';
+    if (r >= 0x0C00 && r <= 0x0C7F) return 'telugu';
+    if (r >= 0x0C80 && r <= 0x0CFF) return 'kannada';
+    if (r >= 0x0D00 && r <= 0x0D7F) return 'malayalam';
+    if (r >= 0x0D80 && r <= 0x0DFF) return 'sinhala';
+    if (r >= 0x0E00 && r <= 0x0E7F) return 'thai';
+    if (r >= 0x0600 && r <= 0x06FF) return 'arabic';
+    if (r >= 0x0590 && r <= 0x05FF) return 'hebrew';
+    if (r >= 0x0400 && r <= 0x04FF) return 'cyrillic';
+    if (r >= 0x0370 && r <= 0x03FF) return 'greek';
+    if ((r >= 0xAC00 && r <= 0xD7AF) || (r >= 0x1100 && r <= 0x11FF)) {
+      return 'hangul';
+    }
+    if ((r >= 0x3040 && r <= 0x30FF) || (r >= 0x4E00 && r <= 0x9FFF)) {
+      return 'cjk';
+    }
+    return null;
+  }
+
+  static Set<String> _scriptsForLanguage(String lang) => switch (lang) {
+        'hi' || 'mr' || 'ne' || 'bho' || 'bgc' || 'sa' => const {'devanagari'},
+        'bn' || 'as' => const {'bengali'},
+        'pa' => const {'gurmukhi', 'devanagari'},
+        'gu' => const {'gujarati'},
+        'or' => const {'odia'},
+        'ta' => const {'tamil'},
+        'te' => const {'telugu'},
+        'kn' => const {'kannada'},
+        'ml' => const {'malayalam'},
+        'si' => const {'sinhala'},
+        'th' => const {'thai'},
+        'ar' || 'ur' || 'fa' => const {'arabic'},
+        'he' || 'iw' => const {'hebrew'},
+        'ru' || 'uk' || 'bg' || 'sr' => const {'cyrillic'},
+        'el' => const {'greek'},
+        'ko' => const {'hangul'},
+        'ja' || 'zh' => const {'cjk'},
+        _ => const {},
+      };
+
+  Set<String> _computeAllowedScripts({
+    required Set<String> preferredLanguages,
+    required List<Track> familiar,
+    required List<Track> langTracks,
+    required List<Track> localCharts,
+  }) {
+    final allowed = <String>{};
+    for (final lang in preferredLanguages) {
+      allowed.addAll(_scriptsForLanguage(lang.toLowerCase()));
+    }
+    for (final t in langTracks) {
+      allowed.addAll(detectNonLatinScripts('${t.trackName} ${t.artistName}'));
+    }
+    // Only unlock a script from listening history when the artist is chosen
+    // (one stray play of a regional script does not unlock that script).
+    for (final t in familiar) {
+      if (chosenTrack(t)) {
+        allowed.addAll(detectNonLatinScripts('${t.trackName} ${t.artistName}'));
+      }
+    }
+    if (wholeChart) {
+      for (final t in localCharts) {
+        allowed.addAll(detectNonLatinScripts('${t.trackName} ${t.artistName}'));
+      }
+    }
+    return allowed;
+  }
+
+  bool matchesAllowedScripts(String text) {
+    final found = detectNonLatinScripts(text);
+    if (found.isEmpty) return true;
+    return found.every(allowedScripts.contains);
+  }
+
+  /// Build a [HomeItem] from a [Track], preserving full metadata.
+  static HomeItem itemFromTrack(Track t) {
+    final isAlbum = t.id.startsWith('MPREb') || t.id.startsWith('OLAK');
+    final isPlaylist = t.id.startsWith('VL') || t.id.startsWith('PL');
+    final isArtist = t.id.startsWith('UC');
+    final isSong = !isAlbum && !isPlaylist && !isArtist && t.id.length == 11;
+    final artists =
+        t.artistName.isEmpty ? const <String>[] : [t.artistName];
+    return HomeItem(
+      id: t.id,
+      videoId: isSong ? t.id : null,
+      browseId: isSong ? null : t.id,
+      title: t.trackName,
+      subtitle: t.artistName,
+      artworkUrl: t.albumArtUrl,
+      contentType: isAlbum
+          ? HomeContentType.album
+          : isPlaylist
+              ? HomeContentType.playlist
+              : isArtist
+                  ? HomeContentType.artist
+                  : HomeContentType.song,
+      artists: artists,
+      supportLevel: t.albumArtUrl.isEmpty
+          ? SupportLevel.partiallySupported
+          : SupportLevel.fullySupported,
+      playability: isSong ? Playability.playable : Playability.unknown,
+      videoType: t.videoType,
+      artistChannel: t.artistChannel,
+      durationMs: t.durationMs,
+      albumId: t.albumId,
+    );
+  }
+
+  /// Converts a [HomeItem] (song, album, or playlist) into a [Track] shell for
+  /// `MusicProvider.newReleases` consumers.
+  static Track trackFromItem(HomeItem item) {
+    final existing = homeItemToTrack(item);
+    if (existing != null) return existing;
+    return Track(
+      id: item.id,
+      trackName: item.title,
+      artistName:
+          item.artists.isNotEmpty ? item.artists.join(', ') : item.subtitle,
+      albumName: '',
+      previewUrl: '',
+      albumArt: item.artworkUrl,
+      source: 'youtube',
+      videoType: item.videoType,
+      artistChannel: item.artistChannel,
+      durationMs: item.durationMs,
+      albumId: item.albumId,
+    );
+  }
+
+  /// Key used to prevent duplicate songs across or within rows.
+  static String? itemSongKey(HomeItem item) {
+    final t = homeItemToTrack(item);
+    if (t != null) return MusicQualityFilter.songKey(t);
+    final a = artistsOfItem(item).firstOrNull ?? '';
+    if (a.isEmpty) return null;
+    final clean = MusicQualityFilter.cleanTitle(item.title).toLowerCase().trim();
+    if (clean.isEmpty) return null;
+    return '$clean|$a';
+  }
+
+  static Iterable<T> dailyRotate<T>(List<T> items, int day) sync* {
+    if (items.isEmpty) return;
+    final offset = day % items.length;
+    yield* items.skip(offset);
+    yield* items.take(offset);
+  }
+
+  // ── New releases & every Home row filtering ──────────────────────────────
+
+  /// Selects taste-first New releases:
+  /// - Played artists first, then language chart artists, then current global
+  ///   releases that fit.
+  /// - Signed out with no history: sensible well-known current music for the
+  ///   phone's language/region, never empty when charts/releases exist.
+  List<HomeItem> selectNewReleases({
+    required int day,
+    List<HomeItem> nativeItems = const [],
+    List<Track> rawNewReleases = const [],
+    List<HomeItem> extraItems = const [],
+    Set<String> localIds = const {},
+    int limit = kMaxHomeRowItems,
+  }) {
+    final candidates = <HomeItem>[
+      ...nativeItems,
+      for (final t in rawNewReleases) itemFromTrack(t),
+      ...extraItems,
+    ];
+
+    final playedTier = <HomeItem>[];
+    final langTier = <HomeItem>[];
+    final globalTier = <HomeItem>[];
+
+    for (final item in candidates) {
+      if (!matchesHomeItem(item, isNewRelease: true, localIds: localIds)) {
+        continue;
+      }
+      if (isByPlayedArtist(item)) {
+        playedTier.add(item);
+      } else if (isByLanguageArtist(item)) {
+        langTier.add(item);
+      } else {
+        globalTier.add(item);
+      }
+    }
+
+    // Current global/outside/language songs as refill when native releases
+    // have too few fitting items.
+    final chartRefill = <HomeItem>[
+      for (final t in [
+        ...outside.current,
+        ...regional.languages.expand((l) => l),
+        ...global,
+        ...outside.preferred,
+        if (wholeChart || (!hasTaste && !regional.manyLanguages))
+          ...regional.preferred,
+      ])
+        if (!skipped.contains(t.id) &&
+            isCleanSong(t) &&
+            matchesTrack(t) &&
+            !artistsOfTrack(t).every(isRejectedRegionalArtist))
+          itemFromTrack(t),
+    ];
+
+    final playedFromCharts = <HomeItem>[];
+    final otherFromCharts = <HomeItem>[];
+    for (final item in chartRefill) {
+      if (isByPlayedArtist(item)) {
+        playedFromCharts.add(item);
+      } else {
+        otherFromCharts.add(item);
+      }
+    }
+
+    final rotate = hasTaste;
+    Iterable<HomeItem> order(List<HomeItem> list) =>
+        rotate ? dailyRotate(list, day) : list;
+
+    final ordered = <HomeItem>[
+      ...order(playedTier),
+      ...order(playedFromCharts),
+      ...order(langTier),
+      ...order(globalTier),
+      ...order(otherFromCharts),
+    ];
+
+    final out = <HomeItem>[];
+    final seenIds = <String>{};
+    final seenKeys = <String>{};
+    final artistCounts = <String, int>{};
+
+    for (final item in ordered) {
+      if (out.length >= limit) break;
+      if (!_admitItem(
+        item,
+        seenIds: seenIds,
+        seenKeys: seenKeys,
+        artistCounts: artistCounts,
+        maxPerArtist: 2,
+      )) {
+        continue;
+      }
+      out.add(item);
+    }
+
+    return out;
+  }
+
+  /// Filters every Home row according to the shared taste rules:
+  /// - Strips chart/Trending rows (Trending has its own dedicated shelf).
+  /// - Replaces Quick picks with the ranked [quick] tracks.
+  /// - Keeps genuine account-own shelves (Listen again, personal mixes, From
+  ///   your library, Similar to played artist), dropping only spam/non-music.
+  /// - Filters New releases, Song mixes, and every other shelf by taste.
+  /// - Enforces no item repeated across neighbouring rows.
+  /// - Never leaves a row with fewer than [kMinHomeRowItems] items: refills
+  ///   from the artists the listener plays (their new releases first), else
+  ///   drops the row.
+  List<HomeSection> filterSections({
+    required List<HomeSection> shelves,
+    required int day,
+    required List<Track> quick,
+    required List<HomeItem> filteredNewReleases,
+    List<Track> accountSongs = const [],
+    List<Track> relatedSongs = const [],
+    List<Track> mixSongs = const [],
+    Set<String> localIds = const {},
+    List<Track> trending = const [],
+  }) {
+    // Played-artist refill pool: their new releases first, then other clean
+    // tracks by artists the listener plays.
+    final playedNewReleases =
+        filteredNewReleases.where(isByPlayedArtist).toList();
+    final playedTracks = <HomeItem>[
+      for (final t in [
+        ...accountSongs,
+        ...relatedSongs,
+        ...mixSongs,
+        ...outside.current,
+        ...global,
+        ...regional.languages.expand((l) => l),
+        ..._familiar,
+      ])
+        if (!skipped.contains(t.id) &&
+            isCleanSong(t, played: localIds.contains(t.id)) &&
+            matchesTrack(t) &&
+            artistsOfTrack(t).any(playedArtist))
+          itemFromTrack(t),
+    ];
+
+    final playedRefillSongs = <HomeItem>[
+      ...dailyRotate(
+          playedNewReleases
+              .where((i) => i.contentType == HomeContentType.song)
+              .toList(),
+          day),
+      ...dailyRotate(playedTracks, day),
+    ];
+    final playedRefillAny = <HomeItem>[
+      ...dailyRotate(playedNewReleases, day),
+      ...dailyRotate(playedTracks, day),
+    ];
+
+    final result = <HomeSection>[];
+    final seenTitles = <String>{};
+    var prevIds = <String>{};
+    var prevKeys = <String>{};
+
+    for (final shelf in shelves) {
+      if (isHomeChartShelf(shelf)) continue;
+      if (!seenTitles.add(SectionIdentity.normalizedTitle(shelf.title))) {
+        continue;
+      }
+
+      // Quick picks: already selected by HomePickSources, just dedupe against
+      // the immediately preceding row.
+      if (shelfRoleOf(shelf) == HomeShelfRole.quickPicks) {
+        final items = <HomeItem>[];
+        final seenIds = <String>{};
+        final seenKeys = <String>{};
+        for (final t in quick) {
+          final item = itemFromTrack(t);
+          if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+          if (!_admitItem(item,
+              seenIds: seenIds, seenKeys: seenKeys, maxPerArtist: 2)) {
+            continue;
+          }
+          items.add(item);
+        }
+        // Keep Quick picks if it has items (or at least refill from played if
+        // neighbour dedupe trimmed it under 4 while other quick items exist).
+        if (items.length < kMinHomeRowItems && items.isNotEmpty) {
+          _refillFrom(
+            target: items,
+            pool: playedRefillSongs,
+            prevIds: prevIds,
+            prevKeys: prevKeys,
+            seenIds: seenIds,
+            seenKeys: seenKeys,
+            maxPerArtist: 2,
+          );
+        }
+        if (items.length >= kMinHomeRowItems ||
+            (items.isNotEmpty && quick.length < kMinHomeRowItems)) {
+          final section = _copySection(shelf, items);
+          result.add(section);
+          (prevIds, prevKeys) = _neighbourKeys(items);
+        }
+        continue;
+      }
+
+      // New releases shelf: played artists first, then current global releases.
+      if (isNewReleasesShelf(shelf)) {
+        final combined = selectNewReleases(
+          day: day,
+          nativeItems: shelf.items,
+          extraItems: filteredNewReleases,
+          localIds: localIds,
+          limit: kMaxHomeRowItems * 2,
+        );
+        final items = <HomeItem>[];
+        final seenIds = <String>{};
+        final seenKeys = <String>{};
+        final artistCounts = <String, int>{};
+        for (final item in combined) {
+          if (items.length >= kMaxHomeRowItems) break;
+          if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+          if (!_admitItem(item,
+              seenIds: seenIds,
+              seenKeys: seenKeys,
+              artistCounts: artistCounts,
+              maxPerArtist: 2)) {
+            continue;
+          }
+          items.add(item);
+        }
+        if (items.length < kMinHomeRowItems) {
+          _refillFrom(
+            target: items,
+            pool: playedRefillAny,
+            prevIds: prevIds,
+            prevKeys: prevKeys,
+            seenIds: seenIds,
+            seenKeys: seenKeys,
+            artistCounts: artistCounts,
+            maxPerArtist: 2,
+          );
+        }
+        if (items.length >= kMinHomeRowItems) {
+          final section = _copySection(shelf, items);
+          result.add(section);
+          (prevIds, prevKeys) = _neighbourKeys(items);
+        }
+        continue;
+      }
+
+      final personal = isPersonalShelf(shelf);
+      final songCount = shelf.items
+          .where((i) =>
+              i.contentType == HomeContentType.song ||
+              i.contentType == HomeContentType.video)
+          .length;
+      final isSongShelf =
+          shelf.items.isNotEmpty && songCount * 2 >= shelf.items.length;
+
+      final kept = <HomeItem>[];
+      final seenIds = <String>{};
+      final seenKeys = <String>{};
+      final artistCounts = <String, int>{};
+
+      for (final item in shelf.items) {
+        if (kept.length >= kMaxHomeRowItems) break;
+        if (skipped.contains(item.id)) continue;
+        if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+
+        final ok = personal
+            ? isCleanItem(
+                item,
+                played: localIds.contains(item.id),
+                personalShelf: true,
+              )
+            : matchesHomeItem(item, localIds: localIds);
+        if (!ok) continue;
+
+        if (!_admitItem(
+          item,
+          seenIds: seenIds,
+          seenKeys: seenKeys,
+          artistCounts: personal ? null : artistCounts,
+          maxPerArtist: personal ? null : 2,
+        )) {
+          continue;
+        }
+        kept.add(item);
+      }
+
+      // Never leave a row with fewer than 4 items: refill from the artists
+      // the listener plays (their new releases first), else drop the row.
+      // A non-personal shelf where ZERO items survived was completely off-taste
+      // (e.g. an unrelated regional shelf), so drop it instead of relabelling.
+      if (kept.length < kMinHomeRowItems && (kept.isNotEmpty || personal)) {
+        final pool = isSongShelf ? playedRefillSongs : playedRefillAny;
+        _refillFrom(
+          target: kept,
+          pool: pool,
+          prevIds: prevIds,
+          prevKeys: prevKeys,
+          seenIds: seenIds,
+          seenKeys: seenKeys,
+          artistCounts: personal ? null : artistCounts,
+          maxPerArtist: personal ? null : 2,
+        );
+      }
+
+      if (kept.length >= kMinHomeRowItems) {
+        final section = _copySection(shelf, kept);
+        result.add(section);
+        (prevIds, prevKeys) = _neighbourKeys(kept);
+      }
+    }
+
+    // Avoid repeating the visible Trending songs on the immediately preceding
+    // last feed row when doing so keeps the row at >= 4 items.
+    if (result.isNotEmpty && trending.isNotEmpty) {
+      final last = result.last;
+      if (!isPersonalShelf(last)) {
+        final trendingIds = trending.take(5).map((t) => t.id).toSet();
+        final trendingKeys =
+            trending.take(5).map(MusicQualityFilter.songKey).toSet();
+        final trimmed = last.items
+            .where((i) => !_overlapsNeighbour(i, trendingIds, trendingKeys))
+            .toList();
+        if (trimmed.length >= kMinHomeRowItems &&
+            trimmed.length < last.items.length) {
+          result[result.length - 1] = _copySection(last, trimmed);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  static void _refillFrom({
+    required List<HomeItem> target,
+    required List<HomeItem> pool,
+    required Set<String> prevIds,
+    required Set<String> prevKeys,
+    required Set<String> seenIds,
+    required Set<String> seenKeys,
+    Map<String, int>? artistCounts,
+    int? maxPerArtist,
+  }) {
+    for (final item in pool) {
+      if (target.length >= kMinHomeRowItems) break;
+      if (_overlapsNeighbour(item, prevIds, prevKeys)) continue;
+      if (!_admitItem(
+        item,
+        seenIds: seenIds,
+        seenKeys: seenKeys,
+        artistCounts: artistCounts,
+        maxPerArtist: maxPerArtist,
+      )) {
+        continue;
+      }
+      target.add(item);
+    }
+  }
+
+  static bool _overlapsNeighbour(
+    HomeItem item,
+    Set<String> prevIds,
+    Set<String> prevKeys,
+  ) {
+    if (prevIds.contains(item.id)) return true;
+    if (item.videoId != null && prevIds.contains(item.videoId)) return true;
+    final key = itemSongKey(item);
+    if (key != null && prevKeys.contains(key)) return true;
+    return false;
+  }
+
+  static (Set<String>, Set<String>) _neighbourKeys(List<HomeItem> items) {
+    final ids = <String>{};
+    final keys = <String>{};
+    for (final item in items) {
+      ids.add(item.id);
+      if (item.videoId != null) ids.add(item.videoId!);
+      final key = itemSongKey(item);
+      if (key != null) keys.add(key);
+    }
+    return (ids, keys);
+  }
+
+  static bool _admitItem(
+    HomeItem item, {
+    required Set<String> seenIds,
+    required Set<String> seenKeys,
+    Map<String, int>? artistCounts,
+    int? maxPerArtist,
+  }) {
+    if (seenIds.contains(item.id)) return false;
+    if (item.videoId != null && seenIds.contains(item.videoId)) return false;
+    final key = itemSongKey(item);
+    if (key != null && seenKeys.contains(key)) return false;
+    if (artistCounts != null && maxPerArtist != null) {
+      final primary = artistsOfItem(item).firstOrNull;
+      if (primary != null && (artistCounts[primary] ?? 0) >= maxPerArtist) {
+        return false;
+      }
+      if (primary != null) {
+        artistCounts[primary] = (artistCounts[primary] ?? 0) + 1;
+      }
+    }
+    seenIds.add(item.id);
+    if (item.videoId != null) seenIds.add(item.videoId!);
+    if (key != null) seenKeys.add(key);
+    return true;
+  }
+
+  static HomeSection _copySection(HomeSection shelf, List<HomeItem> items) =>
+      HomeSection(
+        id: shelf.id,
+        title: shelf.title,
+        items: items,
+        presentation: shelf.presentation,
+        sourcePath: shelf.sourcePath,
+        renderer: shelf.renderer,
+        sourceSubtitle: shelf.sourceSubtitle,
+        provenance: shelf.provenance,
+      );
+}
