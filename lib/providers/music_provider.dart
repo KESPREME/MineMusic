@@ -63,6 +63,7 @@ import '../services/backup/restore_signal.dart';
 import '../services/downloads/download_manager.dart';
 import '../services/explore/music_quality_filter.dart';
 import '../presentation/home/home_presentation.dart' show homeItemToTrack;
+import '../presentation/home/home_shelf_plan.dart' show isStreamableTrack;
 import '../services/home/home_diagnostics.dart';
 import '../services/home/home_models.dart';
 import '../services/home/ytm_home_source.dart';
@@ -78,7 +79,9 @@ import 'package:cast/cast.dart'; // Cast Models
 import '../services/lyrics/lyrics_service.dart'; // Multi-provider lyrics service
 import '../services/lyrics/provider_race.dart' show LyricsRaceCallbacks;
 import '../services/recommendation_service.dart'; // AI recommendation engine
-import '../services/recommendation/ranker.dart';
+import '../services/home/home_picks.dart';
+import '../services/home/home_charts.dart';
+import '../services/lyrics/lyrics_translation_service.dart';
 import '../services/recommendation/taste_profile.dart';
 import '../services/recommendation/candidate_metadata.dart';
 import '../services/recommendation/search_followup_graph.dart';
@@ -302,7 +305,8 @@ class MusicProvider
   late final FallbackHomeSource _homeFallbackSource =
       FallbackHomeSource(_innerTubeService);
   final HomeComposer _homeComposer = const HomeComposer();
-  late final HomeRepository _homeRepository = HomeRepository(
+  late HomeRepository _homeRepository = _newHomeRepository();
+  HomeRepository _newHomeRepository() => HomeRepository(
     primary: _homeSource,
     fallback: _homeFallbackSource,
   );
@@ -310,9 +314,6 @@ class MusicProvider
   // ── Recommendation engines (spec: Quick Picks / Trending / New Releases) ─
   late final SearchFollowupGraph _searchGraph = SearchFollowupGraph(
     store: SearchFollowupStore(),
-  );
-  late final QuickPicksEngine _quickPicksEngine = QuickPicksEngine(
-    signalProvider: _QuickPicksSignalAdapter(_recommendationService),
   );
 
   /// Search query pending follow-up attribution (set by searchTracks,
@@ -340,7 +341,8 @@ class MusicProvider
   void rememberSearchQuery(String raw) => _rememberSearchQuery(raw);
 
   HomeFeed? _homeFeed;
-  HomeFeed? get homeFeed => _homeFeed;
+  HomeFeed? _displayFeed;
+  HomeFeed? get homeFeed => _displayFeed;
 
   /// Whether Home should render a loading placeholder.
   ///
@@ -368,7 +370,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   /// it is never evidence that the feed arrived, and it is never absent for
   /// long.
   bool get hasHomeContent {
-    if (_homeFeed != null) return true;
+    if (_displayFeed?.sections.any((s) => s.items.isNotEmpty) ?? false) return true;
     return recentlyPlayed.isNotEmpty ||
         _quickPicks.isNotEmpty ||
         trendingTracks.isNotEmpty ||
@@ -381,8 +383,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   /// [homeContentVersion] like everything else the home screen renders.
   bool _homeLoadFailed = false;
 
-  /// Quick Picks section (spec #2A) — generated from local signals +
-  /// chart + native feed; deterministic, no randomization.
+  /// Account suggestions and listening, independent of the chart order.
   List<Track> get quickPicks => _quickPicks;
   List<Track> _quickPicks = [];
 
@@ -399,37 +400,34 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     // visitorData and a signature timestamp, and both cost seconds on a cold
     // start; doing it here keeps that cost off the listener's first tap, which
     // is what made the first tap look broken and a second press look instant.
-    unawaited(_innerTubeService.warmUp());
+    final repository = _homeRepository;
+    if (!_isOfflineMode) unawaited(_innerTubeService.warmUp());
     await _searchGraph.loadFromStore();
-    final feed = await _homeRepository.load();
+    if (_disposed || repository != _homeRepository) return;
+    final feed = await repository.load(online: !_isOfflineMode);
+    if (_disposed || repository != _homeRepository) return;
     _publishHomeFeed(feed);
-
-    // With a cached feed there is already something on screen, so the background
-    // refresh is allowed to finish whenever it finishes. With nothing cached
-    // there is an empty screen and no way for the UI to learn how the fetch
-    // ended - so wait for the answer and report it.
-    //
-    // This is what lets Home show a retry instead of a shimmer that runs
-    // forever. The reference implementation has no such state: if every request
-    // yields nothing it stays in Loading indefinitely.
-    if (feed == null) {
-      await _homeRepository.awaitFirstFetchSettled();
-      final arrived = _homeRepository.current;
-      if (arrived != null) {
-        _publishHomeFeed(arrived);
-      } else {
-        _homeLoadFailed = true;
-        _bumpHomeContent();
-      }
+    // A stale snapshot paints immediately. Do publish the background
+    // response too, even if the cache was non-empty.
+    await repository.awaitFirstFetchSettled();
+    if (_disposed || repository != _homeRepository) return;
+    final arrived = repository.current;
+    if (arrived != null && !identical(feed, arrived)) {
+      _publishHomeFeed(arrived);
+    } else if (arrived == null) {
+      _homeLoadFailed = true;
+      _bumpHomeContent();
+      notifyListeners();
     }
   }
 
   Future<void> refreshHomeFeed() async {
     final previous = _homeFeed;
-    // Controlled rotation (spec #37/#38): explicit refresh advances the
-    // generation so exposure penalties open slots for unseen candidates.
+    if (_isOfflineMode) return;
+    final repository = _homeRepository;
     _quickPicksGeneration++;
-    final feed = await _homeRepository.refresh();
+    final feed = await repository.refresh();
+    if (_disposed || repository != _homeRepository) return;
     if (kDebugMode)
       HomeDiagnostics.logRefreshDiff(previous: previous, next: feed);
     // A successful refresh clears the failure the retry was offering. Without
@@ -448,9 +446,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     await refreshHomeFeed();
   }
 
-  /// Exposure memory + refresh generation for controlled Quick Picks
-  /// rotation (spec #35-38).
-  final ExposureLedger _quickPicksExposure = ExposureLedger();
+  /// Explicit refresh can still move the hero.
   int _quickPicksGeneration = 0;
 
   /// Debug/diagnostics version (spec #67): grows with profile evidence.
@@ -470,7 +466,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _homeFeed = feed;
     _homeMoreExhausted = false;
     _homePagedIds.clear();
-    _generateQuickPicks(feed);
+    _updateHomePicks(feed);
     _bumpHomeContent();
     notifyListeners();
   }
@@ -546,77 +542,138 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       _homePagedIds.addAll(
           merged.sections.map((s) => s.id).where((id) => !before.contains(id)));
       _homeFeed = merged;
+      _updateHomePicks(merged);
       if (merged.continuationToken == null) _homeMoreExhausted = true;
     }
     _bumpHomeContent();
     notifyListeners();
   }
 
-  /// Generate Quick Picks from the composed feed + local signals +
-  /// chart data (Recommendation Engine 2.0). Deterministic; no randomization.
-  void _generateQuickPicks(HomeFeed feed) {
-    final nativeTracks = feed.sections
-        .expand((s) => s.items)
-        .where((i) => i.videoId != null)
-        .map((i) => Track(
-              id: i.videoId!,
-              trackName: i.title,
-              artistName:
-                  i.artists.isNotEmpty ? i.artists.join(', ') : i.subtitle,
-              albumName: '',
-              previewUrl: '',
-              albumArt: i.artworkUrl,
-              source: 'youtube',
-              videoType: i.videoType,
-              artistChannel: i.artistChannel,
-            ))
-        .toList();
+  // All entry points (including late pages and chart refreshes) publish
+  // the two shelves together. A stale worker cannot undo a newer selection.
+  int _pickRequest = 0;
+  int _chartRequest = 0;
+  String? _mixId;
+  List<Track> _mix = const [];
+  List<Track> _related = const [];
+  List<Track> _global = const [];
+  HomeCharts _regional = const HomeCharts();
+  HomeCharts _outside = const HomeCharts();
+  Future<HomeCharts>? _loadingGlobal;
+  bool _expandedCharts = false;
+  bool _checkingRegion = false;
 
-    // Chart tracks carry their chart position — the only legitimate
-    // numeric popularity signal we receive (popularity prior, spec #19).
-    //
-    // There is deliberately no guest seed pool here any more. It was a
-    // hardcoded list of sixteen hand-written tracks, which is the thing this
-    // project's own rules forbid: a section nobody can verify, going stale
-    // silently. Live checks found six of the sixteen video IDs dead (their
-    // thumbnails 404, so they rendered as blank squares in Quick Picks) and two
-    // more resolving to a completely different song than the label claimed.
-    //
-    // An honest cold start is now simply a weak one: the real chart plus the
-    // native feed, both of which carry their own artwork. The loading skeleton
-    // covers the window before they arrive.
-    final chartWithRank = _chartRankedTracks();
+  bool get _hasPickEvidence =>
+      _recentlyPlayed.take(20).any(isStreamableTrack) ||
+      _likedSongs.take(24).any(isStreamableTrack) ||
+      (isLoggedIn && (_homeFeed?.sections.any(hasPersonalSongs) ?? false));
+  HomePicks _lastGood = const HomePicks();
+  DateTime? _chartsAt;
 
-    final picks = _quickPicksEngine.generate(
-      nativeTracks: nativeTracks,
-      chartTracks: chartWithRank,
-      favorites: _likedSongs,
-      recentlyPlayed: _recentlyPlayed,
-      // The shelf is mostly albums; a pick has to be a song.
-      newReleases: _newReleases.where((t) => t.id.length == 11).toList(),
-      profile: _buildTasteProfile(),
-      searchQueries: List.unmodifiable(_recentSearchQueries),
-      generation: _quickPicksGeneration,
-      exposure: _quickPicksExposure,
-      limit: 8,
-    );
-    _quickPickCandidates = picks;
-    _quickPicks = picks.map((c) => c.track).toList();
-    if (picks.isEmpty) return;
-    // Record what was actually shown so the next generation rotates
-    // (spec #35/#38). Without this the ledger stays empty and picks
-    // repeat forever.
-    _quickPicksExposure.recordGeneration(
-        _quickPicksGeneration, picks.map((c) => c.trackId));
-    if (kDebugMode) {
-      debugPrint('QUICK_PICKS: ${_quickPicks.length} picks generated, '
-          'first="${_quickPicks.first.trackName}"');
+  String get _picksKey {
+    final auth = AuthService();
+    final who = auth.isLoggedIn ? auth.identityKey : 'anon';
+    final locales = WidgetsBinding.instance.platformDispatcher.locales.join('_');
+    return 'home_feed_snapshot_picks_v2_${who}_$locales';
+  }
+
+  Future<void> _restoreHomePicks() async {
+    final repository = _homeRepository;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed || repository != _homeRepository) return;
+      final raw = prefs.getString(_picksKey);
+      if (raw != null) {
+        final saved = await compute(HomePicks.decode, raw);
+        if (_disposed || repository != _homeRepository) return;
+        _lastGood = HomePicks(
+          quick: _lastGood.quick.isEmpty ? saved.quick : _lastGood.quick,
+          trending: _lastGood.trending.isEmpty ? saved.trending : _lastGood.trending,
+        );
+      }
+    } catch (_) {} // A missing or unreadable cache is a cold start.
+    if (!_disposed && repository == _homeRepository) await _selectHomePicks();
+  }
+
+  void _updateHomePicks(HomeFeed feed) {
+    _displayFeed = displayHome(feed, _quickPicks);
+    // The account feed can arrive after the guest-sized chart request.
+    if (!_expandedCharts && _hasPickEvidence && !_cutOff) {
+      unawaited(fetchTrendingTracks());
+    }
+    final id = isLoggedIn && !_isOfflineMode ? personalMix(feed) : null;
+    if (id != _mixId) {
+      _mixId = id;
+      _mix = const [];
+      if (id != null) unawaited(_loadMix(id));
+    }
+    unawaited(_selectHomePicks());
+  }
+
+  Future<void> _loadMix(String id) async {
+    final repository = _homeRepository;
+    try {
+      final tracks = await _innerTubeService.getMixTracks(id, limit: 16);
+      if (_disposed || repository != _homeRepository || _mixId != id) return;
+      _mix = tracks;
+      await _selectHomePicks();
+    } catch (_) {
+      if (repository == _homeRepository && _mixId == id) _mixId = null;
     }
   }
 
-  /// Chart list with position metadata for popularity normalization.
-  /// Falls back to the trending cache; never fabricates ranks.
-  List<Track> _chartRankedTracks() => _fullTrendingTracks;
+  Future<void> _selectHomePicks() async {
+    if (_disposed) return;
+    final request = ++_pickRequest;
+    final key = _picksKey;
+    final now = DateTime.now();
+    final history = _recentlyPlayed.take(20).toList();
+    final skipped = <String>{};
+    for (final t in history) {
+      final signal = _recommendationService.signalFor(t.id);
+      if (signal != null && signal.skipCount > 0 && signal.replayCount == 0 &&
+          signal.completionRate < 0.3) {
+        skipped.add(t.id);
+      }
+    }
+    final sources = HomePickSources(
+      signedIn: isLoggedIn,
+      day: DateTime.utc(now.year, now.month, now.day).millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay,
+      shelves: _homeFeed?.sections ?? const [],
+      history: history, likes: _likedSongs.take(24).toList(), skipped: skipped,
+      mix: _mix, related: _related,
+      regional: _regional, global: _global, outside: _outside,
+      checkingRegion: _checkingRegion, previous: _lastGood,
+    );
+    if (_homeFeed == null && history.isEmpty && _likedSongs.isEmpty &&
+        _global.isEmpty && _regional.isEmpty && _outside.isEmpty &&
+        _lastGood.quick.isEmpty && _lastGood.trending.isEmpty) {
+      return;
+    }
+    final HomePicks result;
+    try {
+      result = await compute(HomePickSources.select, sources);
+    } catch (e) {
+      if (kDebugMode) debugPrint('Home selection failed: $e');
+      return;
+    }
+    if (_disposed || request != _pickRequest || key != _picksKey) return;
+    _lastGood = result;
+    _quickPickCandidates = result.quick;
+    _quickPicks = result.quick.map((c) => c.track).toList();
+    _fullTrendingTracks = result.trending;
+    _trendingTracks = result.trending.take(5).toList();
+    if (_homeFeed != null) _displayFeed = displayHome(_homeFeed!, _quickPicks);
+    _bumpHomeContent();
+    notifyListeners();
+    if (result.quick.isEmpty && result.trending.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed || request != _pickRequest) return;
+      await prefs.setString(key, result.encode());
+    } catch (_) {} // A full device must not take down a good in-memory list.
+  }
 
   /// Explicit rich taste profile (spec #9) built from local signals,
   /// favorites and search intent. Deterministic.
@@ -662,9 +719,6 @@ for (final track in releases)
       );
       _newReleases = ranked.map((c) => c.track).toList();
       _bumpHomeContent();
-      // New arrival → recompute picks with fresh candidate pool (spec
-      // #36: variation from changing pools, not randomization).
-      if (_homeFeed != null) _generateQuickPicks(_homeFeed!);
       notifyListeners();
     } catch (e) {
       if (kDebugMode) debugPrint('MusicProvider: New releases failed: $e');
@@ -2495,32 +2549,46 @@ for (final track in releases)
     onIdentityFlipped: _refreshFeedForNewIdentity,
   );
 
-  /// Pull the feed for the new identity when online and a feed already
-  /// exists; otherwise the next load picks it up.
-  ///
-  /// Convergence memory is personalized - it pins WHICH sections exist and in
-  /// what order - so a new identity inheriting it ends up wearing the previous
-  /// account's shelf order. Persisted snapshots are now keyed by identity, which
-  /// is what stops the old account's feed being served to the new one; clearing
-  /// here also drops that account's copy from disk rather than leaving it for
-  /// the next cold start.
+  /// Replace the repository synchronously. Even a switch straight from
+  /// one signed-in profile to another invalidates every outstanding answer.
   Future<void> _refreshFeedForNewIdentity() async {
-    await _homeRepository.clearHomeCache();
+    _homeRepository = _newHomeRepository();
+    _pickRequest++;
+    _chartRequest++;
+    _mixId = null;
+    _mix = _related = _global = const [];
+    _regional = const HomeCharts();
+    _outside = const HomeCharts();
+    _loadingGlobal = null;
+    _expandedCharts = _checkingRegion = false;
+    _chartsAt = null;
+    _lastGood = const HomePicks();
     _quickPicks = [];
     _quickPickCandidates = [];
-
-    if (_homeFeed != null) {
-      // Drop the previous identity's feed instead of showing it under the new
-      // one. With a null feed HomeScreen still renders its local fallback
-      // sections, so this is a plainer Home, not an empty screen.
-      _homeFeed = null;
-      _homeLoadFailed = false;
-      _bumpHomeContent();
-      notifyListeners();
+    _trendingTracks = [];
+    _fullTrendingTracks = [];
+    _tracks = [];
+    _recommendedTracks = [];
+    _cachedTracks.remove('popular_music');
+    _homeFeed = _displayFeed = null;
+    _homePagedIds.clear();
+    _homeLoadFailed = false;
+    _quickPicksGeneration = 0;
+    _bumpHomeContent();
+    notifyListeners();
+    // Signing out takes the account's saved Home off the phone.
+    if (!isLoggedIn) {
+      final repository = _homeRepository;
+      try {
+        await repository.clearHomeCache();
+      } catch (_) {} // The saved copies are keyed by account either way.
+      if (_disposed || repository != _homeRepository) return;
     }
-
-    if (_networkService.isConnected && !_isOfflineMode) {
-      await refreshHomeFeed();
+    unawaited(_restoreHomePicks());
+    unawaited(loadHomeFeed());
+    if (!_cutOff) {
+      unawaited(fetchTracks(forceRefresh: true));
+      await fetchTrendingTracks(forceRefresh: true);
     }
   }
 
@@ -2564,6 +2632,7 @@ for (final track in releases)
     // a slow connection showed a skeleton for as long as they took even though a
     // full feed was sitting in preferences - which looks exactly like the app
     // having forgotten everything.
+    unawaited(_restoreHomePicks());
     unawaited(loadHomeFeed());
 
     final isConnected = _networkService.isConnected;
@@ -2573,9 +2642,11 @@ for (final track in releases)
       // blanket "Could not load initial content". `eagerError: false` waits for
       // all of them, and the per-call catch keeps one dead endpoint from
       // masquerading as a total failure.
+      // The chart may require a second browse. It publishes independently
+      // and must not hold up the rest of initialization or local files.
+      unawaited(fetchTrendingTracks());
       final loads = <Future<void>>[
         fetchTracks(),
-        fetchTrendingTracks(),
         fetchNewReleases(),
       ];
       await Future.wait(
@@ -6542,6 +6613,7 @@ for (final track in releases)
   }
 
   Future<void> _refreshDataOnReconnect() async {
+    unawaited(refreshHomeFeed());
     try {
       await fetchTracks(forceRefresh: true);
     } catch (_) {}
@@ -6830,6 +6902,10 @@ for (final track in releases)
       _tracks = [];
       _trendingTracks = [];
       _fullTrendingTracks = [];
+      _chartRequest++;
+      _loadingGlobal = null;
+      _expandedCharts = _checkingRegion = false;
+      _chartsAt = null;
 
       notifyListeners(); // Immediate update for UI switch
 
@@ -7547,7 +7623,9 @@ for (final track in releases)
     }
     try {
       // ENHANCED: Fetch personalized content based on recently played seeds
+      final repository = _homeRepository;
       final personalized = await _fetchPersonalizedForYou();
+      if (_disposed || repository != _homeRepository) return _tracks;
 
       // PHASE 2 FIX: Filter and apply diversity + AI ranking
       final processed = _processForYouTracks(personalized, 20);
@@ -7571,6 +7649,7 @@ for (final track in releases)
 
   /// Fetch personalized For You content using recently played as seeds
   Future<List<Track>> _fetchPersonalizedForYou() async {
+    final repository = _homeRepository;
     final allTracks = <Track>[];
     final seenIds = <String>{};
 
@@ -7631,12 +7710,20 @@ for (final track in releases)
       }
     }
 
+    // Only the responses to listening seeds are relevant to Quick picks.
+    // The following discovery pool is a different source entirely.
+    if (_disposed || repository != _homeRepository) return [];
+    if (allTracks.isNotEmpty) {
+      _related = allTracks.take(40).toList();
+      unawaited(_selectHomePicks());
+    }
+
     // Discovery seed: reuse the structured Home feed's parsed items when
     // available — one Home pipeline (spec #50) instead of a second
     // flattened getHomeTracks call. Falls back to the legacy flattened
     // call only when no feed exists yet.
     try {
-      final feed = _homeFeed;
+      final feed = _displayFeed;
       final List<Track> discoveryTracks;
       if (feed != null) {
         discoveryTracks = feed.sections
@@ -7773,54 +7860,65 @@ for (final track in releases)
   }
 
   Future<List<Track>> fetchTrendingTracks({bool forceRefresh = false}) async {
-    const k = 'trending_music';
     final now = DateTime.now();
+    final last = _chartsAt;
+    final expand = _hasPickEvidence;
+    final fresh = !forceRefresh && last != null && last.day == now.day &&
+        now.difference(last) < _discoveryCacheTTL;
+    if ((!forceRefresh && _checkingRegion) ||
+        (fresh && (!expand || _expandedCharts)) ||
+        _isOfflineMode || _currentMusicSource == MusicSource.local) {
+      return _fullTrendingTracks;
+    }
+    final request = ++_chartRequest;
+    final key = _picksKey;
+    final dispatcher = WidgetsBinding.instance.platformDispatcher;
+    final country = dispatcher.locale.countryCode;
+    final names = dispatcher.locales.map((l) => switch (l.languageCode) {
+      'bho' => 'Bhojpuri',
+      'bgc' => 'Haryanvi',
+      _ => LyricsTranslationService.languageName(l.languageCode),
+    }).where((name) => name.length > 2).toSet().toList();
+    Future<HomeCharts> chart(String? market,
+        {List<String>? languages, bool includeCurrent = false}) async {
+      try {
+        return await _innerTubeService.getHomeChart(
+            country: market,
+            languages: languages,
+            includeCurrent: includeCurrent);
+      } catch (_) {
+        return const HomeCharts();
+      }
+    }
 
-    if (!forceRefresh && _cachedTracks.containsKey(k)) {
-      final cachedTime = _discoveryCacheTimes[k];
-      if (cachedTime != null &&
-          now.difference(cachedTime) < _discoveryCacheTTL) {
-        _fullTrendingTracks = _cachedTracks[k]!;
-        _trendingTracks = _fullTrendingTracks.take(5).toList();
-        return _fullTrendingTracks;
-      }
-    }
-    if (_isOfflineMode || _currentMusicSource == MusicSource.local) {
-      _errorMessage = "Offline: No trending.";
-      notifyListeners();
+    _expandedCharts = _checkingRegion = expand;
+    if (forceRefresh) _loadingGlobal = null;
+    final global = fresh && _global.isNotEmpty
+        ? Future.value(HomeCharts(songs: _global))
+        : _loadingGlobal ??= chart('ZZ');
+    final charts = await Future.wait([
+      global,
+      if (expand) chart(country, languages: names),
+      if (expand) chart(country == 'US' ? 'GB' : 'US', includeCurrent: true),
+    ]);
+    if (_disposed || request != _chartRequest || key != _picksKey) {
       return _fullTrendingTracks;
     }
-    try {
-      // Use InnerTube for trending tracks (trusted chart source). The
-      // v2 engine validates + dedupes; NO taste profile involved (spec
-      // #48: personal favorites never become Trending).
-      final chart = await _innerTubeService.getTrendingTracks(limit: 20);
-      final picked = const TrendingEngineV2().generate(
-        regionalChart: chart,
-        globalChart: const [],
-        limit: 20,
-      );
-      _fullTrendingTracks = picked.map((c) => c.track).toList();
-      // An empty chart is not kept: the next visit asks again.
-      if (_fullTrendingTracks.isNotEmpty) {
-        _cachedTracks[k] = _fullTrendingTracks;
-        _capCache(_cachedTracks, 60);
-        _discoveryCacheTimes[k] = now;
-      }
-      _trendingTracks = _fullTrendingTracks.take(5).toList();
-      _bumpHomeContent();
-      // Chart arrival → recompute picks so the popularity prior is real
-      // (spec #36/#19) instead of leaving native-only filler.
-      if (_homeFeed != null) _generateQuickPicks(_homeFeed!);
-      notifyListeners();
-      return _fullTrendingTracks;
-    } catch (e) {
-      _errorMessage = 'Failed to load trending.';
-      _addToRetryQueue(_RetryOperation(
-          'Fetch trending', () => fetchTrendingTracks(forceRefresh: true)));
-      notifyListeners();
-      return _fullTrendingTracks;
+    _loadingGlobal = null;
+    _checkingRegion = false;
+    _global = charts.first.preferred;
+    // A failed refresh must not erase the regional evidence that keeps
+    // duplicate local hits out of the world chart.
+    if (!expand || !charts[1].isEmpty) {
+      _regional = expand ? charts[1] : const HomeCharts();
     }
+    _outside = expand ? charts[2] : const HomeCharts();
+    await _selectHomePicks();
+    if (request == _chartRequest && _fullTrendingTracks.isNotEmpty &&
+        charts.any((c) => !c.isEmpty)) {
+      _chartsAt = now;
+    }
+    return _fullTrendingTracks;
   }
 
   // Method for generic track search, used by SearchTabContent
@@ -8329,6 +8427,10 @@ for (final track in releases)
       _tracks = [];
       _trendingTracks = [];
       _fullTrendingTracks = [];
+      _chartRequest++;
+      _loadingGlobal = null;
+      _expandedCharts = _checkingRegion = false;
+      _chartsAt = null;
       _artistTracks = [];
       _genreTracks = [];
       _retryQueue.clear();
@@ -8702,53 +8804,28 @@ class _RetryOperation {
 /// The provider owns one instance and detaches it in dispose().
 class AuthSessionReset {
   AuthSessionReset({required this.onIdentityFlipped})
-      : _wasLoggedIn = AuthService().isLoggedIn {
+      : _identity = _currentIdentity() {
     AuthService().addListener(_onAuthChanged);
   }
 
   final Future<void> Function() onIdentityFlipped;
-  bool _wasLoggedIn;
+  (String, bool) _identity;
+
+  static (String, bool) _currentIdentity() {
+    final auth = AuthService();
+    return (auth.identityKey, auth.isLoggedIn);
+  }
 
   void _onAuthChanged() {
-    final loggedIn = AuthService().isLoggedIn;
-    if (loggedIn == _wasLoggedIn) return;
-    _wasLoggedIn = loggedIn;
+    final current = _currentIdentity();
+    if (current == _identity) return;
+    _identity = current;
     InnerTubeService.instance.resetSession();
     StreamResolutionService.instance.clearCache();
     unawaited(onIdentityFlipped());
   }
 
   void dispose() => AuthService().removeListener(_onAuthChanged);
-}
-
-/// Bridges RecommendationService's read-only signal view to the
-/// QuickPicksEngine's expected TrackSignal shape (spec #15: engine must not
-/// reach into the service's private cache).
-class _QuickPicksSignalAdapter implements QuickPicksSignalProvider {
-  _QuickPicksSignalAdapter(this._service);
-
-  final RecommendationService _service;
-
-  @override
-  QuickPicksTrackSignal? signalFor(String trackId) {
-    final view = _service.signalFor(trackId);
-    if (view == null) return null;
-    return QuickPicksTrackSignal(
-      trackId: view.trackId,
-      artistName: view.artistName,
-      playCount: view.playCount,
-      skipCount: view.skipCount,
-      replayCount: view.replayCount,
-      completionRate: view.completionRate,
-    );
-  }
-
-  @override
-  List<String> topArtists({int limit = 10}) =>
-      _service.topArtistsForPicks(limit: limit);
-
-  @override
-  List<String> topGenres({int limit = 5}) => _service.topGenres(limit: limit);
 }
 
 /// A liked song removed by [MusicProvider.unlikeSongs], and where it was.

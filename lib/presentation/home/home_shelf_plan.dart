@@ -35,6 +35,28 @@ import '../../services/explore/music_quality_filter.dart';
 import '../../services/home/home_models.dart';
 import 'home_presentation.dart' show homeItemToTrack;
 
+/// Both themes use the official chart on a cold start. A flattened
+/// recommendation response can repeat that chart. Once there are
+/// personal picks, keep those chart rows out of the hero.
+List<Track> homeHeroTracks({
+  required bool signedIn,
+  required List<Track> recommendations,
+  required List<Track> quick,
+  required List<Track> trending,
+}) {
+  if (quick.isEmpty) {
+    if (trending.isEmpty || (signedIn && recommendations.isNotEmpty)) {
+      return recommendations.take(8).toList();
+    }
+    return trending.take(8).toList();
+  }
+  final ids = trending.map((t) => t.id).toSet();
+  final distinct = recommendations.where((t) => !ids.contains(t.id)).take(8);
+  if (distinct.isNotEmpty) return distinct.toList();
+  // The plan excludes the hero's songs from the compact shelf below.
+  return quick.take(2).toList();
+}
+
 /// A job a Home shelf does.
 enum HomeShelfRole { quickPicks, history }
 

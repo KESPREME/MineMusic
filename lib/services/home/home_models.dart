@@ -19,9 +19,10 @@ library;
 ///
 /// schema v6, parser v7, ctx v4: a song carries its video kind and whether an
 /// artist's page is credited, which a snapshot from before cannot say.
-const int kHomeFeedSchemaVersion = 6;
-const int kHomeParserVersion = 7;
-const int kHomeRequestContextVersion = 4;
+/// v7: duration, release links, personal mixes and separate chart selection.
+const int kHomeFeedSchemaVersion = 7;
+const int kHomeParserVersion = 8;
+const int kHomeRequestContextVersion = 5;
 
 enum HomeContentType { song, video, album, artist, playlist, unknown }
 
@@ -314,6 +315,8 @@ class HomeItem {
     this.thumbnails = const [],
     this.videoType,
     this.artistChannel,
+    this.durationMs,
+    this.albumId,
   });
 
   /// Stable identity: videoId when playable, else browseId. Never derived
@@ -349,6 +352,8 @@ class HomeItem {
   /// (as on [Track]). Null when the shelf does not say.
   final String? videoType;
   final bool? artistChannel;
+  final int? durationMs;
+  final String? albumId;
 
   bool get isPlayable =>
       playability == Playability.playable ||
@@ -373,6 +378,8 @@ class HomeItem {
           'th': thumbnails.map((t) => t.toJson()).toList(),
         if (videoType != null) 'vt': videoType,
         if (artistChannel != null) 'ac': artistChannel,
+        if (durationMs != null) 'ms': durationMs,
+        if (albumId != null) 'album': albumId,
       };
 
   static HomeItem fromJson(Map<String, dynamic> json) => HomeItem(
@@ -406,6 +413,8 @@ class HomeItem {
             .toList(),
         videoType: json['vt'] as String?,
         artistChannel: json['ac'] as bool?,
+        durationMs: json['ms'] as int?,
+        albumId: json['album'] as String?,
       );
 }
 

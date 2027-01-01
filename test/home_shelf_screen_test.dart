@@ -101,6 +101,22 @@ Future<void> pumpHome(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final personal in [false, true]) {
+    testWidgets('For you follows the chart only on a cold start (picks $personal)',
+        (tester) async {
+      final music = MockMusicProvider()
+        ..setTestTrendingTracks([track(60), track(61)])
+        ..setTestRecommendedTracks([if (!personal) track(62), track(60), track(61)])
+        ..setTestQuickPicks([if (personal) track(63)]);
+      await pumpHome(tester, music);
+      final hero = find.byKey(const ValueKey('hero_personalized_quick_picks'));
+      expect(find.descendant(of: hero, matching: find.text(personal ? 'Title 63' : 'Title 60')),
+          findsOneWidget);
+      expect(find.descendant(of: hero, matching: find.text(personal ? 'Title 60' : 'Title 62')),
+          findsNothing);
+    });
+  }
+
   group('one shelf per job, on the real screen', () {
     testWidgets(
         'a feed that sends its own Quick picks and Listen again: each appears once',

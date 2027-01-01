@@ -29,6 +29,22 @@ Future<void> _pump(WidgetTester tester, PagesMusic music,
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
 
+  for (final personal in [false, true]) {
+    testWidgets('For you follows the chart only on a cold start (picks $personal)',
+        (tester) async {
+      final music = PagesMusic()
+        ..setTestTrendingTracks([song(60), song(61)])
+        ..setTestRecommendedTracks([if (!personal) song(62), song(60), song(61)])
+        ..setTestQuickPicks([if (personal) song(63)]);
+      await _pump(tester, music);
+      final hero = find.byKey(const ValueKey('hero'));
+      expect(find.descendant(of: hero, matching: find.text(personal ? 'Title 63' : 'Title 60')),
+          findsOneWidget);
+      expect(find.descendant(of: hero, matching: find.text(personal ? 'Title 60' : 'Title 62')),
+          findsNothing);
+    });
+  }
+
   testWidgets('shelves stand in the order the provider gives them',
       (tester) async {
     await _pump(tester, _full());

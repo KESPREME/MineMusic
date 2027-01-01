@@ -567,6 +567,13 @@ class YouTubeMusicHomeSource {
               ?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'])
           : null;
 
+      final fixed = r['fixedColumns'];
+      final duration = songLengthMs(fixed is List && fixed.isNotEmpty
+              ? (fixed.first['musicResponsiveListItemFixedColumnRenderer']?['text'])
+              : null) ??
+          flexColumns.skip(1).map((c) => songLengthMs(
+              c['musicResponsiveListItemFlexColumnRenderer']?['text'])).nonNulls.firstOrNull;
+      final albumId = rowReleaseLink(flexColumns);
       String subtitle = '';
       if (flexColumns.length > 1) {
         subtitle = _runsText(flexColumns[1]
@@ -593,6 +600,8 @@ class YouTubeMusicHomeSource {
           supportLevel: SupportLevel.partiallySupported,
           videoType: kind,
           artistChannel: byArtist,
+          durationMs: duration,
+          albumId: albumId,
         );
       }
 
@@ -615,6 +624,8 @@ class YouTubeMusicHomeSource {
         thumbnails: thumbs,
         videoType: kind,
         artistChannel: byArtist,
+        durationMs: duration,
+        albumId: albumId,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: responsive item failed: $e');
@@ -626,7 +637,9 @@ class YouTubeMusicHomeSource {
     try {
       final nav = r['navigationEndpoint'];
       final watch = nav?['watchEndpoint']?['videoId'];
-      final browse = nav?['browseEndpoint']?['browseId'];
+      final list = nav?['watchPlaylistEndpoint']?['playlistId'];
+      final browse = nav?['browseEndpoint']?['browseId'] ??
+          (list is String && list.startsWith('RD') ? 'VL$list' : null);
       final id = (watch is String && watch.isNotEmpty)
           ? watch
           : (browse is String && browse.isNotEmpty ? browse : null);
@@ -635,7 +648,11 @@ class YouTubeMusicHomeSource {
       final title = _runsText(r['title']);
       if (title.isEmpty) return null;
       final subtitle = _runsText(r['subtitle']);
-      final kind = videoTypeOf(nav);
+      final duration = songLengthMs(r['subtitle']) ?? songLengthMs(r['lengthText']);
+      final albumId = releaseLink(r['subtitle']?['runs']);
+      final kind = videoTypeOf(nav) ??
+          videoTypeOf(r['thumbnailOverlay']?['musicItemThumbnailOverlayRenderer']
+              ?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint']);
       final byArtist = artistChannelOf(r['subtitle']?['runs']);
 
       final thumbs = _thumbsFrom(r['thumbnailRenderer']
@@ -672,6 +689,8 @@ class YouTubeMusicHomeSource {
           supportLevel: SupportLevel.partiallySupported,
           videoType: kind,
           artistChannel: byArtist,
+          durationMs: duration,
+          albumId: albumId,
         );
       }
 
@@ -711,6 +730,8 @@ class YouTubeMusicHomeSource {
         thumbnails: thumbs,
         videoType: kind,
         artistChannel: byArtist,
+        durationMs: duration,
+        albumId: albumId,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('YTMHomeSource: two-row item failed: $e');
@@ -813,9 +834,8 @@ class YouTubeMusicHomeSource {
   }
 }
 
-/// Fallback feed when the native Home surface fails: trusted sectioned
-/// sources only (trending chart + new releases), real section semantics,
-/// source order preserved. Never random searches, never shuffles.
+/// Charts are fetched once by the provider for the two Home themes.
+/// Never cache a second, unfiltered Trending shelf in the fallback feed.
 class FallbackHomeSource {
   FallbackHomeSource(this._innerTube);
 
@@ -823,28 +843,11 @@ class FallbackHomeSource {
 
   Future<HomeFeed?> fetch() async {
     try {
-      // The charts failing must not take the new releases with them.
-      var trending = const <Track>[];
-      try {
-        trending = await _innerTube
-            .getTrendingTracks(limit: 20)
-            .timeout(const Duration(seconds: 12));
-      } catch (e) {
-        if (kDebugMode) debugPrint('FallbackHomeSource: charts failed: $e');
-      }
       final releases = await _innerTube
           .getNewReleases(limit: 12)
           .timeout(const Duration(seconds: 12));
 
       final sections = <HomeSection>[];
-      if (trending.isNotEmpty) {
-        sections.add(sectionFromTracks(
-          id: 'trending',
-          title: 'Trending',
-          tracks: trending,
-          presentation: HomePresentation.artworkRail,
-        ));
-      }
       if (releases.isNotEmpty) {
         sections.add(sectionFromTracks(
           id: 'new_releases',
@@ -941,7 +944,7 @@ class HomeRepository {
   final YouTubeMusicHomeSource _primary;
   final FallbackHomeSource _fallback;
 
-  static const _cachePrefix = 'home_feed_snapshot_v6';
+  static const _cachePrefix = 'home_feed_snapshot_v7';
   static const _freshTtl = Duration(minutes: 45);
   static const _maxBackoff = Duration(hours: 2);
 
@@ -989,17 +992,19 @@ class HomeRepository {
   /// restored from disk and merged into the new account's feed - Quick picks and
   /// Listen again from somebody else's history, standing in for shelves the new
   /// feed had not sent. The unscoped v1 key is deleted on first load.
-  /// 2: songs carry their video kind (see [kHomeFeedSchemaVersion]).
-  static const _memorySchema = 2;
+  /// 3: require the current song evidence (see [kHomeFeedSchemaVersion]).
+  static const _memorySchema = 3;
   static const _memoryPrefix = 'home_section_memory';
   static const _legacyMemoryKey = 'home_section_memory_v1';
 
   static String memoryKeyFor(String identity) =>
-      '${_memoryPrefix}_v2_$identity';
+      '${_memoryPrefix}_v3_$identity';
 
   Future<void> _persistMemory() async {
+    final identity = _identityTag();
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_identityTag() != identity) return;
       final json = <String, dynamic>{
         'schema': _memorySchema,
         'entries': _sectionMemory.entries
@@ -1010,7 +1015,7 @@ class HomeRepository {
                 })
             .toList(),
       };
-      await prefs.setString(memoryKeyFor(_identityTag()), jsonEncode(json));
+      await prefs.setString(memoryKeyFor(identity), jsonEncode(json));
     } catch (e) {
       if (kDebugMode) debugPrint('HomeRepository: memory persist failed: $e');
     }
@@ -1117,7 +1122,8 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     final forced = debugIdentity;
     if (forced != null) return forced;
     try {
-      return AuthService().identityKey;
+      final auth = AuthService();
+      return auth.isLoggedIn ? auth.identityKey : 'anon';
     } catch (_) {
       // Auth not initialized yet. Anonymous is the safe answer: it cannot leak
       // one identity's feed to another.
@@ -1127,11 +1133,15 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
 
   static String _localeTag() => PlatformDispatcher.instance.locale.toString();
 
-  Future<HomeFeed?> load() async {
+  Future<HomeFeed?> load({bool online = true}) async {
+    final identity = _identityTag();
     if (!_loadedFromCache) {
       _loadedFromCache = true;
-      _current = await _readCache(source: 'primary');
+      final cached = await _readCache(source: 'primary');
+      if (identity != _identityTag()) return null;
+      _current = cached;
       await _loadMemory();
+      if (identity != _identityTag()) return null;
       _bestKnown = _current;
       HomeLoadTrace.log(
         cacheRead: _current != null ? 'HIT' : 'MISS',
@@ -1143,7 +1153,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
             : DateTime.now().difference(_current!.fetchedAt).inMinutes,
       );
     }
-    if (_current == null || isRefreshDue) {
+    if (online && (_current == null || isRefreshDue)) {
       unawaited(refresh());
     }
     return _current;
@@ -1329,9 +1339,9 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
       }
 
       // Sparse-but-valid native feed → bounded enrichment (spec #30/#31):
-      // deterministic chart/new-release sections appended, provenance
+      // deterministic new-release sections appended, provenance
       // stamped, native shelves always first and untouched.
-      if (feed.sections.length < _sparseFloorSections) {
+      if (sourceTag == 'primary' && feed.sections.length < _sparseFloorSections) {
         final enriched = await _enrichSparse(feed);
         // Checked again: the account can change while the extra shelves are
         // fetched, and this feed is still the old one's.
@@ -1392,20 +1402,6 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     final extra = <HomeSection>[];
     final innerTube = InnerTubeService.instance;
     try {
-      final trending = await innerTube.getTrendingTracks(limit: 15);
-      final fresh =
-          trending.where((t) => nativeIds.add(t.id)).toList(growable: false);
-      if (fresh.length >= 4) {
-        extra.add(FallbackHomeSource.sectionFromTracks(
-          id: 'trending_enriched',
-          title: 'Trending',
-          tracks: fresh,
-          presentation: HomePresentation.artworkRail,
-        ));
-      }
-    } catch (_) {}
-
-    try {
       final releases = await innerTube.getNewReleases(limit: 12);
       final fresh =
           releases.where((t) => nativeIds.add(t.id)).toList(growable: false);
@@ -1463,7 +1459,9 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
   /// by the parser; here we guard against catastrophic regressions.
   static bool feedPassesQualityGate(HomeFeed feed) {
     if (feed.sections.isEmpty) return false;
-    if (feed.sections.length < 2) return false;
+    // Charts now arrive independently. A standalone releases shelf is
+    // the complete fallback and can stand on its own.
+    if (feed.sections.length < 2 && feed.source != 'fallback') return false;
     final items = feed.sections.fold<int>(0, (n, s) => n + s.items.length);
     if (items < 4) return false;
     for (final s in feed.sections) {
@@ -1496,10 +1494,10 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
   }
 
   Future<void> _writeCache(HomeFeed feed, String source) async {
+    final key = _cacheKeyFor(_currentSourceTag, _localeTag());
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_cacheKeyFor(_currentSourceTag, _localeTag()),
-          jsonEncode(feed.toJson()));
+      await prefs.setString(key, jsonEncode(feed.toJson()));
     } catch (e) {
       if (kDebugMode) debugPrint('HomeRepository: cache write failed: $e');
     }
@@ -1512,7 +1510,7 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
     for (final key in keys) {
       // The snapshot AND the memory, for every identity: this runs when who is
       // signed in changes, and neither may outlive that.
-      if (key.startsWith(_cachePrefix) || key.startsWith(_memoryPrefix)) {
+      if (key.startsWith('home_feed_snapshot_') || key.startsWith(_memoryPrefix)) {
         await prefs.remove(key);
       }
     }

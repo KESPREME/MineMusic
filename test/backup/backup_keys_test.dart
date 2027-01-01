@@ -12,14 +12,14 @@ import 'package:music_streaming_app/services/backup/backup_keys.dart';
 const _computed = {
   'lib/m3/pages/library/m3_playlists_page.dart': {'key'},
   'lib/presentation/home/home_view_mode.dart': {'section.storageKey'},
-  'lib/providers/music_provider.dart': {'key'},
+  'lib/providers/music_provider.dart': {'key', '_picksKey'},
   'lib/providers/theme_provider.dart': {'key'},
   'lib/providers/stored_list.dart': {'key', 'copyKey'},
   'lib/services/explore/explore_memory.dart': {'keyFor(identity)'},
   'lib/services/home/ytm_home_source.dart': {
     'memoryKeyFor(_identityTag())',
     'key',
-    '_cacheKeyFor(_currentSourceTag, _localeTag())',
+    'memoryKeyFor(identity)',
   },
   'lib/services/lock_screen/lock_screen_settings.dart': {'key'},
   'lib/services/update/update_service.dart': {'key'},
@@ -153,6 +153,17 @@ void main() {
     expect(both, isEmpty);
   });
 
+  test('Home caches are always denied, including personalized picks', () {
+    for (final key in [
+      'home_section_memory_v3_profile',
+      'home_feed_snapshot_v7_profile_primary_en',
+      'home_feed_snapshot_picks_v2_profile_en',
+    ]) {
+      expect(backupDenialFor(key), isNotNull, reason: key);
+      expect(backupKeyFor(key), isNull, reason: key);
+    }
+  });
+
   test('a key nobody listed is not allowed', () {
     expect(backupKeyFor('something_new'), isNull);
     expect(backupDenialFor('something_new'), isNull);
@@ -169,6 +180,9 @@ void main() {
       'explore_shown_v1:12345',
       'home_section_memory_v2_12345',
       'home_feed_snapshot_v6_youtube_en',
+      'home_section_memory_v3_12345',
+      'home_feed_snapshot_v7_anon_primary_en',
+      'home_feed_snapshot_picks_v2_anon_en',
       'session_v1_core',
       'downloadedTracks',
       'welcome_v1',

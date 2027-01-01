@@ -48,6 +48,7 @@ class M3HomePage extends StatefulWidget {
 ReadSignature _read(MusicProvider p) => ReadSignature([
       p.homeFeed,
       List.of(p.recentlyPlayed),
+      p.isLoggedIn,
       List.of(p.quickPicks),
       List.of(p.recommendedTracks),
       List.of(p.trendingTracks),
@@ -228,6 +229,10 @@ class _M3HomePageState extends State<M3HomePage> {
       _fallback(music, sections);
     }
 
+    if (music.trendingTracks.isNotEmpty) {
+      sections.add(M3WhatsHot(
+          key: const ValueKey('whats_hot'), tracks: music.trendingTracks));
+    }
     if (music.userPlaylists.isNotEmpty) {
       sections.add(M3YourPlaylists(
           key: const ValueKey('playlists'), playlists: music.userPlaylists));
@@ -239,10 +244,9 @@ class _M3HomePageState extends State<M3HomePage> {
   void _fallback(MusicProvider music, List<Widget> sections) {
     final recommended = music.recommendedTracks;
     final trending = music.trendingTracks;
-    var made = (recommended.length > 5 ? recommended.skip(5) : recommended)
+    final made = (recommended.length > 5 ? recommended.skip(5) : recommended)
         .take(6)
         .toList();
-    if (made.isEmpty) made = trending.take(6).toList();
     if (made.isNotEmpty) {
       sections.add(M3SimpleSongs(
           key: const ValueKey('made_for_you'),
@@ -273,10 +277,6 @@ class _M3HomePageState extends State<M3HomePage> {
           provenance: 'new_release',
         ),
       ));
-    }
-    if (trending.isNotEmpty) {
-      sections.add(
-          M3WhatsHot(key: const ValueKey('whats_hot'), tracks: trending));
     }
     final artists =
         m3ShelfArtists([...music.recentlyPlayed, ...trending].map((t) =>

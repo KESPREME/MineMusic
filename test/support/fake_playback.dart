@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:music_streaming_app/models/track.dart';
+import 'package:music_streaming_app/services/home/home_charts.dart';
 import 'package:music_streaming_app/services/audio_service.dart';
 import 'package:music_streaming_app/services/innertube/innertube_service.dart';
 import 'package:music_streaming_app/services/playback/playback_recovery.dart';
@@ -412,6 +413,12 @@ class QuietInnerTube extends Fake implements InnerTubeService {
       <Track>[];
   @override
   Future<List<Track>> getTrendingTracks({int limit = 20}) async => <Track>[];
+  @override
+  Future<HomeCharts> getHomeChart({
+    required String? country,
+    List<String>? languages,
+    bool includeCurrent = false,
+  }) async => HomeCharts(songs: await getTrendingTracks(limit: 100));
   @override
   Future<List<Track>> getHomeTracks({int limit = 20}) async => <Track>[];
   @override

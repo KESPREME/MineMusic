@@ -97,7 +97,7 @@ class Track {
       'previewUrl': previewUrl,
       'albumArtUrl': albumArtUrl,
       'source': source,
-      'duration': duration?.inMilliseconds, // Added
+      'duration': durationMs,
       'genre': genre,
       'isExplicit': isExplicit,
       if (videoType != null) 'videoType': videoType,

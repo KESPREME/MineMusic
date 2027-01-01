@@ -125,7 +125,7 @@ void main() {
     tube.chart = [];
     expect(await provider.fetchTrendingTracks(forceRefresh: true), isEmpty);
 
-    tube.chart = [song('hit')];
+    tube.chart = [song('hit').copyWith(artistChannel: true)];
     expect((await provider.fetchTrendingTracks()).map((t) => t.trackName),
         ['Song hit']);
   });
