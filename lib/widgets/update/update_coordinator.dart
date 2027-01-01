@@ -123,7 +123,7 @@ class _UpdateCoordinatorState extends State<UpdateCoordinator>
       final move = AppMove();
       if (!await move.trusted || await move.status() != 'ready') return;
       final ctx = rootNavigatorKey.currentContext;
-      if (!mounted || ctx == null || _showing || _somethingElseIsOpen) return;
+      if (!mounted || ctx == null || !ctx.mounted || _showing || _somethingElseIsOpen) return;
       _showing = true;
       try {
         await showMoveSheet(ctx, incoming: true);

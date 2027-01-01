@@ -45,7 +45,7 @@ public final class CarProbe extends Activity {
                     @Override public void onPlaybackStateChanged(PlaybackState state) {
                         if (step == 3 && state != null && state.getErrorMessage() != null) {
                             finishTest(state.getState() == PlaybackState.STATE_PLAYING
-                                    ? "PASS playback" : "FAIL search interrupted playback");
+                                    ? "PASS playback" : "FAIL search state " + state.getState());
                         }
                     }
                 });
@@ -114,8 +114,13 @@ public final class CarProbe extends Activity {
                 extras.putString("android.intent.extra.title", "Fixture 1");
                 session.getTransportControls().playFromSearch("Fixture", extras);
             } else if (step == 2 && "Fixture 1".equals(title)) {
-                step++;
-                session.getTransportControls().playFromSearch("No such song", null);
+                // Metadata can arrive before the previous track's playback
+                // state has been replaced. Wait for this selection to settle.
+                if (state.getActiveQueueItemId() == 0 && state.getPosition() > 0) {
+                    step++;
+                    main.postDelayed(() -> session.getTransportControls()
+                            .playFromSearch("No such song", null), 800);
+                }
             }
         }
         main.postDelayed(this::check, 400);

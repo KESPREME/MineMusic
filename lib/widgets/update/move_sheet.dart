@@ -237,8 +237,9 @@ class _MovePanelState extends State<_MovePanel> with WidgetsBindingObserver {
   }
 
   Future<void> _leave() async {
-    if (mode != 'done' && (prepared || mode == 'waiting'))
+    if (mode != 'done' && (prepared || mode == 'waiting')) {
       await move.action('cancel');
+    }
     if (mounted) widget.finish();
   }
 
