@@ -761,9 +761,11 @@ class HomeTaste {
     if (wholeChart) return true;
     if (!hasTaste && !signedIn) {
       if (foreignOrMultiMarket &&
-          (trustedChartArtists.isNotEmpty || languageArtists.isNotEmpty)) {
-        // Multi-language or foreign-connection cold guest with charts loaded:
-        // stick to well-known current/language music rather than random uploads.
+          (checkingRegion ||
+              trustedChartArtists.isNotEmpty ||
+              languageArtists.isNotEmpty)) {
+        // Multi-language, foreign or unknown connection: a cold guest waits
+        // for the charts, then sees well-known music, not random uploads.
         return isTrustedChart || isLang;
       }
       return true;

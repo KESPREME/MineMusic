@@ -1556,7 +1556,15 @@ bool get isColdStartExhausted => _current == null && _firstFetchSettled;
   /// replacing the raw candidate feed ([_current]) or clearing [_sectionMemory],
   /// so convergence and failed refreshes keep the full raw candidate shelves.
   Future<void> saveFilteredSnapshot(HomeFeed filtered) async {
-    if (!filtered.filtered || filtered.sections.isEmpty) return;
+    if (!filtered.filtered) return;
+    if (filtered.sections.isEmpty) {
+      // Nothing fits any more: rows saved under older evidence must not return.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_cacheKeyFor(_currentSourceTag, _localeTag()));
+      } catch (_) {}
+      return;
+    }
     await _writeCache(filtered, filtered.source);
   }
 

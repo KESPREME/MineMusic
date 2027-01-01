@@ -580,6 +580,15 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
   Future<HomeCharts>? _loadingGlobal;
   bool _expandedCharts = false;
   bool _checkingRegion = false;
+
+  /// Whether the charts have answered (or failed) once for this listener.
+  /// Until then an empty chart is no evidence of anything.
+  bool _chartsTried = false;
+  bool get _chartsPending =>
+      _checkingRegion ||
+      _loadingGlobal != null ||
+      (!_chartsTried && !_cutOff);
+
   String? _regionalCountry;
 
   bool get _hasPickEvidence =>
@@ -701,7 +710,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
       history: history, likes: _likedSongs.take(24).toList(), skipped: skipped,
       mix: _mix, related: _related, newReleases: _rawNewReleases,
       regional: _regional, global: _global, outside: _outside,
-      checkingRegion: _checkingRegion, previous: _lastGood,
+      checkingRegion: _checkingRegion || (!_hasPickEvidence && _chartsPending),
+      previous: _lastGood,
       preferredLanguages: preferredLanguages,
       preferredCountries: preferredCountries,
       connectionCountry: connectionCountry,
@@ -734,7 +744,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     final rawFeed = _homeFeed;
     final hasChartEvidence =
         _global.isNotEmpty || !_regional.isEmpty || !_outside.isEmpty;
-    final evidenceSettled = !_checkingRegion && _loadingGlobal == null;
+    final evidenceSettled = !_checkingRegion &&
+        _loadingGlobal == null &&
+        (_hasPickEvidence || !_chartsPending);
     final lessEvidence = _cutOff || !hasChartEvidence || !evidenceSettled;
     final savedDisplay = _displayFeed;
     final hasSavedSnapshot = _displayFromSnapshot &&
@@ -745,6 +757,12 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         ((_cutOff && rawFeed != null && rawFeed.filtered) ||
             (lessEvidence &&
                 _isThinnerFeed(result.sections, savedDisplay.sections)));
+    // With the charts in, a page where nothing fits is an answer: earlier
+    // rows that fail the same rules must go, on screen and on disk.
+    final nothingFits = !lessEvidence &&
+        rawFeed != null &&
+        !rawFeed.filtered &&
+        result.sections.isEmpty;
 
     _lastGood = HomePicks(
       quick: result.quick.isNotEmpty ? result.quick : _lastGood.quick,
@@ -757,7 +775,9 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
           ? savedDisplay.sections
           : (result.sections.isNotEmpty
               ? result.sections
-              : _lastGood.sections),
+              : nothingFits
+                  ? const []
+                  : _lastGood.sections),
     );
     _quickPickCandidates = result.quick;
     _quickPicks = result.quick.map((c) => c.track).toList();
@@ -767,8 +787,8 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
 
     if (keepSavedDisplay) {
       _homeLoadFailed = false;
-    } else if (result.sections.isNotEmpty) {
-      _homeLoadFailed = false;
+    } else if (result.sections.isNotEmpty || nothingFits) {
+      _homeLoadFailed = nothingFits && !hasHomeContent;
       _displayFromSnapshot = false;
       _displayFeed = HomeFeed(
         sections: result.sections,
@@ -789,7 +809,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
         final firstPageSections = result.sections
             .where((s) => !_homePagedIds.contains(s.id))
             .toList();
-        if (firstPageSections.isNotEmpty) {
+        if (firstPageSections.isNotEmpty || nothingFits) {
           unawaited(_homeRepository.saveFilteredSnapshot(HomeFeed(
             sections: firstPageSections,
             fetchedAt: rawFeed.fetchedAt,
@@ -2711,7 +2731,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     _regional = const HomeCharts();
     _outside = const HomeCharts();
     _loadingGlobal = null;
-    _expandedCharts = _checkingRegion = false;
+    _expandedCharts = _checkingRegion = _chartsTried = false;
     _regionalCountry = null;
     _chartsAt = null;
     _lastGood = const HomePicks();
@@ -8072,6 +8092,7 @@ bool get isHomeLoadExhausted => !hasHomeContent && _homeLoadFailed;
     }
     _loadingGlobal = null;
     _checkingRegion = false;
+    _chartsTried = true;
     _global = charts.first.preferred;
     // A failed refresh must not erase the regional evidence that keeps
     // duplicate local hits out of the world chart.
