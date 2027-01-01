@@ -52,6 +52,7 @@ Widget app(ThemeProvider themes, Widget child, GlobalKey shot,
             data: MediaQuery.of(context).copyWith(
               textScaler: TextScaler.linear(text),
               disableAnimations: still,
+              platformBrightness: platform,
               viewPadding: const EdgeInsets.only(top: 36, bottom: 20),
               padding: const EdgeInsets.only(top: 36, bottom: 20),
             ),
@@ -74,6 +75,7 @@ void main() {
     Size size = const Size(412, 892),
     double text = 1,
     bool still = false,
+    bool arriving = false,
   }) async {
     tester.view
       ..physicalSize = size * ratio
@@ -98,6 +100,7 @@ void main() {
           onPage: (_) {},
           onDone: ({required skipped}) async {},
           onRevealApp: () {},
+          fromLaunch: arriving,
         ),
         shot,
         text: text,
@@ -145,5 +148,6 @@ void main() {
   testWidgets('m3 light', (t) => sheet(t, 'm3_light', all, material: true, appearance: M3Appearance.light));
   testWidgets('narrow glass', (t) => sheet(t, 'narrow_glass', all, material: false, size: const Size(360, 736)));
   testWidgets('narrow m3', (t) => sheet(t, 'narrow_m3', all, material: true, size: const Size(360, 736)));
+  testWidgets('arriving', (t) => sheet(t, 'arriving', const [(0, 0), (0, 200), (0, 400), (0, 600), (0, 900), (0, 1900)], material: false, arriving: true, size: const Size(360, 792)));
   testWidgets('small', (t) => sheet(t, 'small', all, material: false, size: const Size(320, 568), text: 1.5, still: true));
 }

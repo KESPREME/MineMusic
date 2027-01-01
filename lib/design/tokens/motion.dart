@@ -79,8 +79,8 @@ abstract final class Motion {
   static const Duration welcomeDraw = Duration(milliseconds: 1700);
   static const Duration welcomeMix = Duration(milliseconds: 3600);
   static const Duration welcomeSong = Duration(milliseconds: 7600);
-  static const Duration welcomePluck = Duration(milliseconds: 1300);
-  static const Duration welcomeLand = Duration(milliseconds: 820);
+  static const Duration welcomePluck = Duration(milliseconds: 1700);
+  static const Duration welcomeLand = Duration(milliseconds: 1050);
   static const Duration welcomeBreath = Duration(seconds: 9);
   static const Duration welcomeAwake = Duration(seconds: 18);
 

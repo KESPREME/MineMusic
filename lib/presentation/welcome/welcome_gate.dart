@@ -40,6 +40,7 @@ Widget _screen(
       onPage: onPage,
       onDone: onDone,
       onRevealApp: onRevealApp,
+      fromLaunch: WelcomeGate.maybeOf(context)?.firstRun ?? false,
     );
 
 class WelcomeGate extends StatefulWidget {

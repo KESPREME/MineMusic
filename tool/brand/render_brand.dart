@@ -80,7 +80,7 @@ class _Sweep extends CustomPainter {
         final up = ((x - 420) / 480).clamp(0.0, 1.0);
         return Offset(
           x + side * 104,
-          742 -
+          718 -
               330 * up * up * (3 - 2 * up) +
               math.sin(x / 1960 * 2 * math.pi * 2.1 + 2.7) * (26 + 128 * up) +
               side * 24,
@@ -140,7 +140,7 @@ void main() {
                     WelcomePhone(
                         scheme: scheme, materialYou: false, black: false)),
                 const Positioned(
-                    left: 88, top: 182, child: RibbonMark(width: 262)),
+                    left: 84, top: 148, child: RibbonMark(width: 306)),
                 Positioned(
                   left: 88,
                   top: 384,
@@ -192,38 +192,43 @@ void main() {
         final canvas = Canvas(recorder);
         final pose = RibbonPose.blank()
           ..copyFrom(RibbonPose.mark)
-          ..place(side * .58, Offset(side * .512, side * .492));
-        const white = Color(0xFFFFFFFF);
-        final line = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = side * .026
-          ..strokeJoin = StrokeJoin.round
-          ..strokeCap = StrokeCap.round
-          ..color = white;
-        // A clear line round each leg, so one solid colour still shows folds.
-        final gap = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = side * .066
-          ..strokeJoin = StrokeJoin.round
-          ..blendMode = BlendMode.clear;
-        canvas.saveLayer(null, Paint());
-        // The far leg first, each one covering what is behind it.
-        for (var part = kRibbonParts - 1; part >= 0; part--) {
-          final from = part * kRibbonStep, to = from + kRibbonStep;
-          final leg = Path()..moveTo(pose.ax[from], pose.ay[from]);
+          ..place(side * .58, Offset(side * .524, side * .492));
+        // The system tints it by its opacity, so the legs behind are a lighter
+        // tone of the same colour: a folded ribbon without one cut in it.
+        Path leg(int from, int to) {
+          final path = Path()..moveTo(pose.ax[from], pose.ay[from]);
           for (var i = from + 1; i <= to; i++) {
-            leg.lineTo(pose.ax[i], pose.ay[i]);
+            path.lineTo(pose.ax[i], pose.ay[i]);
           }
           for (var i = to; i >= from; i--) {
-            leg.lineTo(pose.bx[i], pose.by[i]);
+            path.lineTo(pose.bx[i], pose.by[i]);
           }
-          leg.close();
-          canvas
-            ..drawPath(leg, gap)
-            ..drawPath(leg, Paint()..color = white)
-            ..drawPath(leg, line);
+          return path..close();
         }
-        canvas.restore();
+
+        const k = kRibbonStep;
+        // (from, to, tone), the far ones first. The tip goes with its leg.
+        for (final (from, to, tone) in const [
+          (3 * k, 5 * k, .58),
+          (2 * k, 3 * k, 1.0),
+          (k, 2 * k, .58),
+          (0, k, 1.0),
+        ]) {
+          final path = leg(from, to);
+          final edge = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = side * .022
+            ..strokeJoin = StrokeJoin.round
+            ..blendMode = BlendMode.src
+            ..color = Color.fromRGBO(255, 255, 255, tone);
+          canvas
+            ..drawPath(path, edge)
+            ..drawPath(
+                path,
+                Paint()
+                  ..blendMode = BlendMode.src
+                  ..color = Color.fromRGBO(255, 255, 255, tone));
+        }
         final image = await recorder.endRecording().toImage(side, side);
         File('android/app/src/main/res/drawable-${name}dpi/'
                 'ic_launcher_monochrome.png')

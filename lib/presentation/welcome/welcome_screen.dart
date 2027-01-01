@@ -38,7 +38,11 @@ class WelcomeScreen extends StatefulWidget {
     required this.onPage,
     required this.onDone,
     required this.onRevealApp,
+    this.fromLaunch = false,
   });
+
+  /// The launch screen was just there, with the logo on it.
+  final bool fromLaunch;
 
   final int initialPage;
   final ValueChanged<int> onPage;
@@ -178,6 +182,7 @@ class _WelcomeState extends State<_Welcome>
         pluck: _pluck,
         land: _land,
         still: still,
+        arriving: widget.host.fromLaunch && widget.host.initialPage == 0,
       );
       if (still || _page > 0) {
         _draw.value = 1;
@@ -380,8 +385,12 @@ class _WelcomeState extends State<_Welcome>
               .clamp(math.min(190.0, room * (cramped ? .38 : .44)), 600.0),
         ),
     ];
-    final navBar = Rect.fromLTWH(
-        16, size.height - media.viewPadding.bottom - 72, size.width - 32, 62);
+    final under = media.viewPadding.bottom;
+    final navBar = look.materialYou
+        ? Rect.fromLTWH(
+            0, size.height - under - 64, size.width, 64 + under)
+        : Rect.fromLTWH(
+            16, size.height - under - 9 - 62, size.width - 32, 62);
     final motion = _motion!;
 
     return Listener(
@@ -419,6 +428,7 @@ class _WelcomeState extends State<_Welcome>
                       look: look,
                       stages: stages,
                       navBar: navBar,
+                      screen: size,
                     ),
                   ),
                 ),
@@ -427,6 +437,7 @@ class _WelcomeState extends State<_Welcome>
                 ignoring: _leaving,
                 child: _Leaving(
                   land: _land,
+                  come: motion.arriving ? _draw : null,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -559,15 +570,24 @@ class _WelcomeState extends State<_Welcome>
 
 /// The words leave as the welcome does.
 class _Leaving extends StatelessWidget {
-  const _Leaving({required this.land, required this.child});
+  const _Leaving({required this.land, required this.child, this.come});
   final Animation<double> land;
+
+  /// The logo coming from the launch screen: the words follow it.
+  final Animation<double>? come;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => FadeTransition(
         opacity: ReverseAnimation(
-            CurvedAnimation(parent: land, curve: const Interval(0, .35))),
-        child: child,
+            CurvedAnimation(parent: land, curve: const Interval(0, .30))),
+        child: come == null
+            ? child
+            : FadeTransition(
+                opacity: CurvedAnimation(
+                    parent: come!, curve: const Interval(.28, .62)),
+                child: child,
+              ),
       );
 }
 
@@ -979,13 +999,13 @@ const List<int> _lineStarts = [300, 2700, 5100];
 final List<LyricsEntry> _lines = [
   _sung(300, 'Every light in the city', [380, 420, 180, 170, 900]),
   _sung(2700, 'is singing back to me', [260, 620, 420, 200, 620]),
-  _sung(5100, 'and I know all the words', [240, 260, 420, 260, 180, 860]),
+  _sung(5100, 'and I know every word', [240, 260, 420, 480, 820]),
 ];
 
 const List<String> _meanings = [
   'Cada luz de la ciudad',
   'me canta de vuelta',
-  'y me sé toda la letra',
+  'y me sé cada palabra',
 ];
 
 LyricsEntry _sung(int from, String text, List<int> lengths) {
@@ -1023,7 +1043,9 @@ class _SungLines extends StatelessWidget {
             child: SizedBox(
               width: box.maxWidth,
               child: Padding(
-                padding: EdgeInsets.only(bottom: box.maxHeight * .27),
+                padding: EdgeInsets.only(
+                    bottom:
+                        box.maxHeight * (box.maxHeight < 200 ? .36 : .27)),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,

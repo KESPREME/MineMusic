@@ -42,6 +42,7 @@ class WelcomeMotion {
     required this.pluck,
     required this.land,
     required this.still,
+    this.arriving = false,
   });
 
   /// Page position, in pages.
@@ -68,6 +69,10 @@ class WelcomeMotion {
   /// Reduced motion: pages change by fading, nothing flows.
   final bool still;
 
+  /// The app was just opened: the logo is there already, on the launch screen,
+  /// and comes from it instead of drawing itself.
+  final bool arriving;
+
   Listenable get all =>
       Listenable.merge([page, draw, breath, mix, song, pluck, land]);
 }
@@ -93,7 +98,7 @@ class RibbonTouch extends ChangeNotifier {
     final d = to - at;
     // Gives less the further it is pulled.
     final l = d.distance;
-    pull = l == 0 ? Offset.zero : d / l * (70 * (1 - math.exp(-l / 90)));
+    pull = l == 0 ? Offset.zero : d / l * (120 * (1 - math.exp(-l / 100)));
     notifyListeners();
   }
 
@@ -106,6 +111,9 @@ class RibbonTouch extends ChangeNotifier {
 /// The lights in the page. Apart from the ribbon, so that a breathing ribbon
 /// does not redraw a whole screen of gradient.
 class WelcomeGround extends CustomPainter {
+  /// The bar arrives first, and the app is uncovered from it.
+  static double _uncovered(double land) => _smooth(.30, 1, land);
+
   WelcomeGround({
     required this.look,
     required this.was,
@@ -131,7 +139,7 @@ class WelcomeGround extends CustomPainter {
     canvas.save();
     if (land.value > 0) {
       // The app is uncovered from its bottom bar outwards.
-      final r = land.value * (size.height + size.width * .3);
+      final r = _uncovered(land.value) * (size.height + size.width * .3);
       canvas.clipPath(Path()
         ..fillType = PathFillType.evenOdd
         ..addRect(full)
@@ -192,6 +200,7 @@ class WelcomeStage extends CustomPainter {
     required this.look,
     required this.stages,
     required this.navBar,
+    required this.screen,
   }) : super(repaint: Listenable.merge([motion.all, touch]));
 
   final WelcomeMotion motion;
@@ -201,8 +210,10 @@ class WelcomeStage extends CustomPainter {
   /// Where each page's picture goes; the words are under it.
   final List<Rect> stages;
 
-  /// Where the app's own bar is, for the landing.
+  /// Where the app's own bar is, for the landing: in Liquid Glass the pill and
+  /// the round search button, in Material You the whole bar down to the edge.
   final Rect navBar;
+  final Size screen;
 
   // Kept between frames and between painters.
   static final RibbonPose _from = RibbonPose.blank();
@@ -212,7 +223,7 @@ class WelcomeStage extends CustomPainter {
   static final RibbonBrush _brush = RibbonBrush();
 
   /// The point of the ribbon under [at], or -1.
-  static int pointAt(Offset at, {double reach = 64}) {
+  static int pointAt(Offset at, {double reach = 76}) {
     var best = -1;
     var near = reach * reach;
     for (var i = 0; i < kRibbonPoints; i++) {
@@ -236,13 +247,21 @@ class WelcomeStage extends CustomPainter {
     final turn = motion.breath.value * 2 * math.pi;
     switch (page) {
       case WelcomePage.hello:
-        final scale = math.min(w * .74, h * 1.28);
+        final there = motion.arriving ? _smooth(.05, .72, motion.draw.value) : 1.0;
+        final scale =
+            lerpDouble(launchMark, math.min(w * .74, h * 1.28), there)!;
         out
           ..copyFrom(RibbonPose.mark)
-          ..place(scale, Offset(c.dx, c.dy + h * .02));
+          ..place(
+              scale,
+              Offset.lerp(Offset(screen.width / 2 + launchMark * .05,
+                  screen.height / 2), Offset(c.dx, c.dy + h * .02), there)!);
+        // On its way it ripples from one end to the other.
+        final ripple = math.sin(math.pi * there) * scale * .075;
         for (var i = 0; i < kRibbonPoints; i++) {
           final t = i / (kRibbonPoints - 1);
-          final d = math.sin(turn + t * 5) * scale * .011;
+          final d = math.sin(turn + t * 5) * scale * .011 * there +
+              math.sin(t * 8 - there * 9) * ripple;
           out.ay[i] += d;
           out.by[i] += d * .7;
         }
@@ -285,25 +304,48 @@ class WelcomeStage extends CustomPainter {
                   side * h * .05,
             ));
       default:
-        final home = Rect.fromCenter(
-            center: Offset(c.dx, c.dy + h * .16 + _sway * 2),
-            width: math.min(w * .84, 420),
-            height: 68);
-        _capsule(out, Rect.lerp(home, navBar, _landed)!);
+        final bar = _barRect;
+        if (look.scheme != null) {
+          _capsule(out, bar, lerpDouble(28, 0, _landed)!);
+        } else {
+          final (pill, _) = _glassBar(bar);
+          _capsule(out, pill, pill.height / 2);
+        }
     }
   }
 
+  /// How wide the logo is on Android's launch screen (splash_mark.png).
+  static const double launchMark = 157;
+
+  /// The bar on the last page, on its way to where the app's own one is.
+  Rect get _barRect {
+    final stage = stages[WelcomePage.ready];
+    final home = Rect.fromCenter(
+        center: Offset(
+            stage.center.dx, stage.center.dy + stage.height * .16 + _sway * 2),
+        width: math.min(stage.width * .84, 420),
+        height: navBar.height.clamp(62, 66));
+    return Rect.lerp(home, navBar, _landed)!;
+  }
+
+  /// The pill with the tabs, and the round search button beside it.
+  static (Rect, Rect) _glassBar(Rect r) => (
+        Rect.fromLTRB(r.left, r.top, r.right - r.height - 8, r.bottom),
+        Rect.fromLTRB(r.right - r.height, r.top, r.right, r.bottom),
+      );
+
   double get _landed {
-    final x = (motion.land.value / .55).clamp(0.0, 1.0);
+    final x = (motion.land.value / .46).clamp(0.0, 1.0);
     return 1 - math.pow(1 - x, 3).toDouble();
   }
 
-  static void _capsule(RibbonPose out, Rect r) {
-    final half = r.width / 2, round = r.height / 2;
+  static void _capsule(RibbonPose out, Rect r, double round) {
+    final half = r.width / 2, flat = r.height / 2 - round;
     out.trace((t, side) {
       final x = half * math.sin(math.pi * (t - .5));
-      final into = math.max(0, x.abs() - (half - round)) / round;
-      final y = round * math.sqrt(math.max(0, 1 - into * into));
+      final into =
+          round <= 0 ? 0.0 : math.max(0, x.abs() - (half - round)) / round;
+      final y = flat + round * math.sqrt(math.max(0, 1 - into * into));
       return Offset(r.center.dx + x, r.center.dy + (side == 0 ? -y : y));
     });
   }
@@ -319,9 +361,10 @@ class WelcomeStage extends CustomPainter {
         k = math.exp(-math.pow(far / 15, 2)).toDouble();
       } else {
         // Let go: the bend swings, and runs along the ribbon as it dies.
-        k = math.exp(-math.pow(far / (15 + 60 * t), 2)) *
-            math.exp(-5.2 * t) *
-            math.cos(26 * t - far * .16 * math.min(1, t * 6));
+        k = math.exp(-math.pow(far / (15 + 90 * t), 2)) *
+            math.exp(-4.2 * t) *
+            math.cos(30 * t - far * .16 * math.min(1, t * 6)) *
+            (1 - t);
       }
       p.ax[i] += touch.pull.dx * k;
       p.ay[i] += touch.pull.dy * k;
@@ -354,8 +397,12 @@ class WelcomeStage extends CustomPainter {
     // How much this page is the one of two songs.
     final two = (1 - (p - WelcomePage.mix).abs()).clamp(0.0, 1.0);
     final m = motion.mix.value;
-    final light = motion.breath.value + motion.draw.value * 1.2 + p * .8;
-    final done = 1 - _smooth(.55, .95, motion.land.value);
+    final light = motion.breath.value +
+        motion.draw.value * 1.2 +
+        p * .8 +
+        // A plucked ribbon flashes along its length.
+        math.sin(math.pi * motion.pluck.value) * .9;
+    final done = 1 - _smooth(.66, .98, motion.land.value);
 
     if (two > 0) {
       if (motion.still) {
@@ -381,7 +428,7 @@ class WelcomeStage extends CustomPainter {
       canvas,
       _main,
       ink.faded(solid * done),
-      drawn: motion.draw.value,
+      drawn: motion.arriving ? 1 : motion.draw.value,
       light: light,
       rimWidth: 1.5,
     );
@@ -425,50 +472,138 @@ class WelcomeStage extends CustomPainter {
     row(look.songB, gapB, shift, 11, math.sin(m * math.pi / 2));
   }
 
-  /// What is in the bar the ribbon has become.
+  /// What is in the bar the ribbon has become: the app's own, tab by tab, so
+  /// that the one can give way to the other unseen.
   void _bar(Canvas canvas, double a) {
-    final r = Rect.fromLTRB(
-      (_main.ax.first), _minY, (_main.ax.last), _maxY);
-    const icons = [
-      Icons.home_rounded,
-      Icons.explore_rounded,
-      Icons.library_music_rounded,
-      Icons.search_rounded,
-    ];
-    // Still water inside the glass, so that what is on it can be read.
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(r.deflate(1.5), Radius.circular(r.height / 2)),
-        Paint()..color = look.ground.withValues(alpha: a * .62));
-    final slot = r.width / icons.length;
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(
-            Rect.fromCenter(
-                center: Offset(r.left + slot * .5 + 4, r.center.dy),
-                width: math.min(slot - 14, 72),
-                height: r.height - 20),
-            Radius.circular(r.height / 2)),
-        Paint()..color = look.accent.withValues(alpha: a * .22));
+    final bar = _barRect;
     // Gone before the app is uncovered under it.
     final player = a * (1 - _smooth(0, .18, motion.land.value));
     final room = stages[WelcomePage.ready].height >= 200;
-    if (player > 0 && room) _miniPlayer(canvas, r, player);
-    for (var i = 0; i < icons.length; i++) {
-      final text = TextPainter(
-        text: TextSpan(
-          text: String.fromCharCode(icons[i].codePoint),
-          style: TextStyle(
-            fontFamily: icons[i].fontFamily,
-            fontSize: 26,
-            color: look.ink.withValues(alpha: a * (i == 0 ? 1 : .78)),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final x = r.left + slot * (i + .5) + (i == 0 ? 4 : 0);
-      text
-        ..paint(canvas, Offset(x - text.width / 2, r.center.dy - text.height / 2))
-        ..dispose();
+    if (player > 0 && room) _miniPlayer(canvas, bar, player);
+    final scheme = look.scheme;
+    if (scheme == null) {
+      _glassTabs(canvas, bar, a);
+    } else {
+      _materialTabs(canvas, bar, a, scheme);
     }
+  }
+
+  static const _labels = ['Home', 'Explore', 'Library'];
+
+  void _glassTabs(Canvas canvas, Rect bar, double a) {
+    final (pill, button) = _glassBar(bar);
+    // The round one comes out of the long one.
+    final out = Rect.lerp(
+        Rect.fromCircle(
+            center: Offset(pill.right - pill.height / 2, pill.center.dy),
+            radius: pill.height / 2 - 2),
+        button,
+        a)!;
+    _capsule(_second, out, out.height / 2);
+    _brush.paint(canvas, _second, look.ribbon.faded(a),
+        light: motion.breath.value + .4, rimWidth: 1.5);
+    // Still water inside the glass, so that what is on it can be read.
+    final still = Paint()..color = look.ground.withValues(alpha: a * .62);
+    for (final r in [pill, out]) {
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              r.deflate(1.5), Radius.circular(r.height / 2)),
+          still);
+    }
+    final slot = (pill.width - 8) / 3;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(pill.left + 4, pill.top + 4, slot, pill.height - 8),
+            Radius.circular(pill.height / 2)),
+        Paint()..color = look.accent.withValues(alpha: a * .20));
+    const icons = [
+      Icons.home_rounded,
+      Icons.explore_outlined,
+      Icons.library_music_outlined,
+    ];
+    for (var i = 0; i < 3; i++) {
+      final x = pill.left + 4 + slot * (i + .5);
+      final ink = look.ink.withValues(alpha: a * (i == 0 ? 1 : .72));
+      _icon(canvas, i == 0 ? Icons.home_filled : icons[i],
+          Offset(x, pill.top + 22), 24, ink);
+      _word(canvas, _labels[i], Offset(x, pill.top + 46),
+          look.label.copyWith(fontSize: 11, color: ink));
+    }
+    _icon(canvas, Icons.search_rounded, out.center, 24,
+        look.ink.withValues(alpha: a * .9));
+  }
+
+  void _materialTabs(Canvas canvas, Rect bar, double a, ColorScheme scheme) {
+    final k = _landed;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            bar.deflate(1.2 * (1 - k)), Radius.circular(28 * (1 - k))),
+        Paint()
+          ..color = scheme.surfaceContainer
+              .withValues(alpha: a * lerpDouble(.84, 1, k)!));
+    final slot = (bar.width - 64) / 3;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+                bar.left + slot / 2 - 28, bar.top + 6, 56, 32),
+            const Radius.circular(16)),
+        Paint()..color = scheme.secondaryContainer.withValues(alpha: a));
+    const icons = [
+      Icons.home_rounded,
+      Icons.explore_outlined,
+      Icons.library_music_outlined,
+    ];
+    for (var i = 0; i < 3; i++) {
+      final x = bar.left + slot * (i + .5);
+      final on = i == 0;
+      _icon(
+          canvas,
+          icons[i],
+          Offset(x, bar.top + 22),
+          24,
+          (on ? scheme.onSecondaryContainer : scheme.onSurfaceVariant)
+              .withValues(alpha: a));
+      _word(
+          canvas,
+          _labels[i],
+          Offset(x, bar.top + 50),
+          look.label.copyWith(
+              fontSize: 12,
+              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+              color: (on ? scheme.secondary : scheme.onSurfaceVariant)
+                  .withValues(alpha: a)));
+    }
+    final search = Rect.fromLTWH(bar.right - 60, bar.top + 8, 48, 48);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(search, const Radius.circular(16)),
+        Paint()..color = scheme.tertiaryContainer.withValues(alpha: a));
+    _icon(canvas, Icons.search_rounded, search.center, 24,
+        scheme.onTertiaryContainer.withValues(alpha: a));
+  }
+
+  void _icon(Canvas canvas, IconData icon, Offset at, double size, Color c) =>
+      _word(
+          canvas,
+          String.fromCharCode(icon.codePoint),
+          at,
+          TextStyle(
+              fontFamily: icon.fontFamily, fontSize: size, height: 1, color: c));
+
+  // Laid out once: the last page breathes, and its words do not change.
+  static final Map<(String, TextStyle), TextPainter> _laid = {};
+
+  void _word(Canvas canvas, String text, Offset middle, TextStyle style) {
+    if (_laid.length > 48) {
+      for (final t in _laid.values) {
+        t.dispose();
+      }
+      _laid.clear();
+    }
+    final t = _laid[(text, style)] ??= TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    t.paint(canvas, middle - Offset(t.width / 2, t.height / 2));
   }
 
   /// The song that was playing all along, waiting above the bar.
@@ -525,9 +660,6 @@ class WelcomeStage extends CustomPainter {
           ..strokeJoin = StrokeJoin.round
           ..color = look.ink.withValues(alpha: a));
   }
-
-  double get _minY => _main.ay.reduce(math.min);
-  double get _maxY => _main.by.reduce(math.max);
 
   @override
   bool shouldRepaint(WelcomeStage old) =>

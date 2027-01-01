@@ -25,7 +25,11 @@ class WelcomeLook {
     required this.title,
     required this.body,
     required this.label,
+    this.scheme,
   });
+
+  /// Material You's colours; null in Liquid Glass.
+  final ColorScheme? scheme;
 
   final bool materialYou;
 
@@ -105,6 +109,10 @@ class WelcomeLook {
       return h
           .withHue((h.hue + 130) % 360)
           .withSaturation(h.saturation.clamp(least, .8))
+          // On a light page it has to hold its own.
+          .withLightness(scheme.brightness == Brightness.light
+              ? h.lightness * .80
+              : h.lightness)
           .toColor();
     }
 
@@ -134,6 +142,7 @@ class WelcomeLook {
           );
     return WelcomeLook(
       materialYou: true,
+      scheme: scheme,
       ground: black ? const Color(0xFF000000) : scheme.surface,
       glowA: black ? const Color(0x00000000) : scheme.primaryContainer,
       glowB: black ? const Color(0x00000000) : scheme.tertiaryContainer,
