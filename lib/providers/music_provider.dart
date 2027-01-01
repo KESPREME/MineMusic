@@ -2557,6 +2557,14 @@ for (final track in releases)
     _quickPicksGeneration = 0;
     _bumpHomeContent();
     notifyListeners();
+    // Signing out takes the account's saved Home off the phone.
+    if (!isLoggedIn) {
+      final repository = _homeRepository;
+      try {
+        await repository.clearHomeCache();
+      } catch (_) {} // The saved copies are keyed by account either way.
+      if (_disposed || repository != _homeRepository) return;
+    }
     unawaited(_restoreHomePicks());
     unawaited(loadHomeFeed());
     if (!_cutOff) {

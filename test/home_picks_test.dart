@@ -353,8 +353,15 @@ void main() {
     expect(p.homeFeed, isNull);
     p.debugPublishHomeFeed(_feed([_shelf('Quick picks', regional)]));
     await waitUntil(() => p.quickPicks.isNotEmpty, 'the second account');
+    await settle(100);
+    final second = auth.identityKey;
+    final prefs = await SharedPreferences.getInstance();
+    Iterable<String> saved() => prefs.getKeys().where((k) =>
+        k.startsWith('home_') && (k.contains(first) || k.contains(second)));
+    expect(saved(), isNotEmpty);
     await auth.logout();
     await settle(100);
+    expect(saved(), isEmpty, reason: 'signing out leaves no account Home');
     expect(p.quickPicks, isEmpty);
     expect(p.fullTrendingTracks, isEmpty);
   });
