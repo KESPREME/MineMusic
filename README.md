@@ -160,9 +160,13 @@ detail: [docs/PLAN-automix-v4.md](docs/PLAN-automix-v4.md).
 ## Install
 
 1. Open the [latest release](https://github.com/KESPREME/MineMusic/releases/latest) on your phone.
-2. Download the APK that ends in `arm64-v8a.apk`. It fits nearly every current phone. The other,
-   larger APK runs on any device.
-3. Open it, and allow installs from your browser when Android asks.
+2. For a new install, download the file ending in `arm64-v8a.apk.bin` or the larger
+   universal `.apk.bin`. Remove the final `.bin` from the file name.
+3. Open the APK and allow installs from your browser when Android asks.
+
+Already using Mine Music? Use **Settings → Software Update** in your existing app.
+It installs the bridge first. Keep both copies until the new app confirms the
+transfer. You can defer the move and return to Software Update later.
 
 Mine Music needs Android 7.0 or newer.
 

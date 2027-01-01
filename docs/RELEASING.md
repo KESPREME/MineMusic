@@ -7,7 +7,7 @@ git push  ->  CI (analyze + test)  ->  signed APK  ->  GitHub Release  ->  the a
                                    from the run      + SHA-256 + update.json
 ```
 
-Every push to `master`/`main` that passes CI becomes a release. The app checks GitHub when it
+Except for the gated 1.5.0 move below, pushes to `master`/`main` that pass CI become releases. The app checks GitHub when it
 opens (at most every six hours), tells you once per version, shows the notes and pictures,
 downloads the APK, verifies its SHA-256, and hands it to the system installer.
 
@@ -35,10 +35,10 @@ otherwise it prints what to paste into *Settings > Secrets and variables > Actio
 | `ANDROID_KEY_ALIAS` | key alias |
 | `ANDROID_KEY_PASSWORD` | key password |
 
-Both APKs carry the same versionCode, so Android treats them as one app. Without the secrets the release job **stops with a clear message** instead of publishing an APK that no
+The two ABIs of each package share a versionCode. Without the secrets the release job **stops with a clear message** instead of publishing an APK that no
 installed copy would accept.
 
-CI also compares the signature of both APKs with `release/signing-certificate.sha256` and stops
+CI also compares the package of every APK with its expected ID and the signature with `release/signing-certificate.sha256` and stops
 when they differ: an APK with another key installs on a clean phone and is refused by every phone
 that already has the app. Change that file only together with the key.
 
@@ -75,13 +75,14 @@ this automatically.
 | `MineMusic-<version>-b<build>.apk.bin` | the universal APK (~100 MB; runs on any CPU) |
 | `MineMusic-<version>-b<build>-arm64-v8a.apk.bin` | the arm64 APK (about a third of the size); the app picks it on phones that run arm64, which is nearly all of them |
 | `...apk.bin.sha256` | checksum (also inside `update.json`) |
-| `update.json` | what the app reads: version, notes, images, size, checksum |
+| `update-app.json` | permanent feed with version, notes, images, size and checksum |
+| `update.json` | legacy feed with the bridge and successor |
 | `...-banner.png`, `...-<screenshot>` | shown in the app's update screen and the release page |
 
 ### Versions
 * `version:` in `pubspec.yaml` is the **name** (`1.1.0`). Bump it when you want a new name.
-* The **build number** (Android's versionCode) is `workflow run number + 100`, so it always goes up
-  and needs no commit. Tag: `v1.1.0+142`.
+* The **build number** (Android versionCode) is pinned to 110 during 1.5.0 phone testing.
+  For later versions use the greater of the pubspec build and the workflow run number plus 100.
 * Push a tag `v2.0.0` (or `v2.0.0+500`) to pick the name yourself. `-beta.1` names, or *Run
   workflow > prerelease*, publish on the **beta channel** (marked pre-release; only phones with
   *Get early builds* on see them).

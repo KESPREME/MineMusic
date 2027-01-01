@@ -4,7 +4,7 @@
 //
 //   dart run tool/release/prepare.dart plan   --ref refs/heads/master --run-number 42 [--prerelease]
 //   dart run tool/release/prepare.dart notes  --repo O/R --name 1.1.0 --build 142 --tag 'v1.1.0+142' \
-//        --apk build/app/outputs/flutter-apk/app-release.apk --out build/release
+//        --apk build/app/outputs/flutter-apk/app-standard-release.apk --out build/release
 //
 // `plan` prints GITHUB_OUTPUT lines (name, build, tag, fileId, prerelease, channel).
 // `notes` writes into --out: the renamed APK, its .sha256, update.json, notes.md,
@@ -196,7 +196,7 @@ Future<void> _notes(Map<String, String> o) async {
   ));
   if (o.containsKey('bridge-apk') || o.containsKey('bridge-manifest')) {
     await _split(o, out, manifest, repo, tag);
-  } else if (name == '1.5.0') {
+  } else if (!RegExp(r'^1\.[0-4]\.').hasMatch(name)) {
     throw const FormatException('Missing bridge');
   }
   final manifestText = encodeManifest(manifest);
@@ -204,7 +204,7 @@ Future<void> _notes(Map<String, String> o) async {
   File('${out.path}/update.json').writeAsStringSync(manifestText);
 
   stdout
-    ..writeln('apk=${target.path}')
+    ..writeln('apk=${target.path}${manifest.containsKey('successor') ? '.bin' : ''}')
     ..writeln('sha256=$sha')
     ..writeln('arm64=${extra.isEmpty ? 'none' : extra.first.name}')
     ..writeln('images=${[if (bannerName != null) bannerName, ...gallery.map((g) => g.$1)].length}');

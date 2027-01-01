@@ -2,7 +2,7 @@ name: Release
 
 # PUSH -> TEST -> SIGNED APK -> GITHUB RELEASE -> THE APP OFFERS IT.
 #
-# Every push to master/main (or a pushed v* tag) that passes CI becomes a release:
+# 1.5.0 produces test artifacts until the owner runs the gated publish step.
 #   * a signed universal APK and its SHA-256,
 #   * release notes (a hand-written release/notes/<version>.md if there is one,
 #     otherwise the commits since the last release, as plain sentences),
@@ -56,7 +56,7 @@ jobs:
     name: Build and publish
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:

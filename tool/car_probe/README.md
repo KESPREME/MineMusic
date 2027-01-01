@@ -6,7 +6,7 @@ Run from the repository root in PowerShell with Java, Python, Android SDK 36 and
 
 ```powershell
 flutter build apk --debug --target-platform android-x64
-adb -s emulator-5554 install build/app/outputs/flutter-apk/app-debug.apk
+adb -s emulator-5554 install build/app/outputs/flutter-apk/app-standard-debug.apk
 ./tool/car_probe/build.ps1
 python tool/car_probe/fixture.py
 ./tool/car_probe/run.ps1 -Fixture

@@ -54,7 +54,7 @@ VersionPlan planVersion({
   bool forcePrerelease = false,
 }) {
   if (runNumber < 0) throw ArgumentError.value(runNumber, 'runNumber');
-  final fallbackBuild = pubspecVersion == '1.5.0+110' ? 110 : runNumber + offset;
+  final fallbackBuild = runNumber + offset;
 
   if (ref.startsWith('refs/tags/')) {
     final tag = ref.substring('refs/tags/'.length);
@@ -78,7 +78,10 @@ VersionPlan planVersion({
   final name = m.group(1)!;
   final pinned = m.group(2) == null ? 0 : int.parse(m.group(2)!);
   // Never go below what pubspec says, never repeat an earlier build.
-  final build = pinned > fallbackBuild ? pinned : fallbackBuild;
+  // Private test runs must never advance the one bridge tag.
+  final build = name == '1.5.0' && pinned == 110
+      ? 110
+      : (pinned > fallbackBuild ? pinned : fallbackBuild);
   return VersionPlan(
     name: name,
     build: build,
