@@ -235,7 +235,9 @@ class GenreBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final most = genres.fold<int>(1, (m, e) => math.max(m, e.ms));
+    // Out of everything heard, as the number beside it is.
+    final whole =
+        math.max(totalMs, genres.fold<int>(1, (m, e) => math.max(m, e.ms)));
     return Semantics(
       label: 'Listening by genre. ${[
         for (final e in genres)
@@ -272,7 +274,7 @@ class GenreBars extends StatelessWidget {
                   RepaintBoundary(
                     child: CustomPaint(
                       size: const Size(double.infinity, 16),
-                      painter: _SharePainter(e.ms / most,
+                      painter: _SharePainter(e.ms / whole,
                           i == 0 ? color : other, track, grow),
                     ),
                   ),
@@ -291,7 +293,7 @@ class _SharePainter extends CustomPainter {
   _SharePainter(this.part, this.color, this.track, this.grow)
       : super(repaint: grow);
 
-  /// Of the longest bar.
+  /// Of the track.
   final double part;
   final Color color;
   final Color track;
