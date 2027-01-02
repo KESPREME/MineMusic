@@ -1,3 +1,4 @@
+import '../app_platform.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -47,7 +48,7 @@ class CarArt {
         await ref.writeAsString(jsonEncode([id, url]));
         if (++_writes % 128 == 1) unawaited(_trim(dir));
       }
-      return Uri.parse('content://com.example.music_streaming_app.carart/$key');
+      return Uri.parse('content://${AppPlatform.applicationId}.carart/$key');
     } catch (_) {
       _folder = null;
       return null;

@@ -12,15 +12,15 @@ set -eu
 export MSYS_NO_PATHCONV=1
 serial=$1
 out=$2
-pkg=com.example.music_streaming_app
-apk=${APK:-build/app/outputs/flutter-apk/app-profile.apk}
+pkg=io.github.kespreme.minemusic
+apk=${APK:-build/app/outputs/flutter-apk/app-standard-profile.apk}
 mkdir -p "$out"
 adb -s "$serial" install -r -d "$apk" >/dev/null
 adb -s "$serial" shell am force-stop $pkg
 # The system's own media messages push the SHOT lines out of a small buffer.
 adb -s "$serial" logcat -G 16M
 adb -s "$serial" logcat -c
-adb -s "$serial" shell am start -n $pkg/$pkg.MainActivity >/dev/null
+adb -s "$serial" shell am start -n $pkg/com.example.music_streaming_app.MainActivity >/dev/null
 seen=""
 deadline=$((SECONDS + 240))
 while [ $SECONDS -lt $deadline ]; do

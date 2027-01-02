@@ -23,6 +23,7 @@ const _computed = {
   },
   'lib/services/lock_screen/lock_screen_settings.dart': {'key'},
   'lib/services/update/update_service.dart': {'key'},
+  'lib/services/auth_service.dart': {'key'},
 };
 
 void main() {

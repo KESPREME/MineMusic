@@ -56,7 +56,7 @@ import '../test_driver/perf_math.dart' show kPerfMetaKey;
 /// Anything over 50 KB works (smaller files are treated as corrupt by the app).
 const List<String> _fixturePaths = <String>[
   '/sdcard/Music/perf_fixture.mp3',
-  '/sdcard/Android/data/com.example.music_streaming_app/files/perf_fixture.mp3',
+  '/sdcard/Android/data/io.github.kespreme.minemusic/files/perf_fixture.mp3',
 ];
 
 /// How frames are scheduled while the test pumps; see `_framePolicy`.

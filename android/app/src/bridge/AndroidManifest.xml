@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="io.github.kespreme.minemusic" />
+    </queries>
+
+    <application>
+        <provider android:name=".MoveProvider"
+            android:authorities="${applicationId}.move"
+            android:permission="com.example.music_streaming_app.permission.MOVE"
+            android:grantUriPermissions="false"
+            android:exported="true" />
+    </application>
+</manifest>

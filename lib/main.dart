@@ -5,6 +5,8 @@ import 'package:audio_service/audio_service.dart' as svc;
 import 'services/playback/mine_audio_handler.dart';
 import 'services/playback/car_browser.dart';
 import 'dart:async';
+import 'services/move/app_move.dart';
+import 'widgets/update/move_sheet.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -113,6 +115,7 @@ void main() async {
   // Opt-in only (--dart-define=PERF_TRACE=true). No-op in every normal build.
   PerfTrace.install();
   final phone = _phoneReady();
+  await AppPlatform.loadIdentity();
 
   // Who sees the welcome is read off preferences as they were at launch, so this
   // is asked first and answered before anything below may write to them.
@@ -155,10 +158,23 @@ void main() async {
   unawaited(phone.then((_) => SystemChrome.setPreferredOrientations(
       [DeviceOrientation.portraitUp])));
   
-  final atLaunch = await preferencesAtLaunch;
+  var atLaunch = await preferencesAtLaunch;
   // A restore from a backup that was cut short is finished before anything
   // else reads preferences.
   await BackupService().recover();
+  // A car or a headset can start the new app with no screen to ask on. It
+  // plays, and the question waits for the phone.
+  final asks = AppPlatform.launchMove == 'offer'
+      ? await phone
+              .then((_) => true)
+              .timeout(const Duration(seconds: 3), onTimeout: () => false) &&
+          await AppMove().shouldOffer
+      : AppPlatform.launchMove.isNotEmpty;
+  if (asks) {
+    await phone;
+    await moveBeforeWelcome(AppPlatform.launchMove);
+    atLaunch = await welcomeStore.readLaunch();
+  }
 
   // These two are initialised separately on purpose. Sharing one try/catch
   // meant a failing EqualizerService reported itself as an audio init failure,
@@ -174,10 +190,10 @@ void main() async {
       // (a crossfade needs two; just_audio_background supports one).
       MineAudioHandler.shared = await svc.AudioService.init(
         builder: () => MineAudioHandler(waitForPlayer: true),
-        config: const svc.AudioServiceConfig(
+        config: svc.AudioServiceConfig(
           androidBrowsableRootExtras: carRootExtras,
           androidNotificationChannelId:
-              'com.example.music_streaming_app.channel.audio',
+              '${AppPlatform.applicationId}.channel.audio',
           androidNotificationChannelName: 'Music Playback',
           androidNotificationOngoing: true,
         ),

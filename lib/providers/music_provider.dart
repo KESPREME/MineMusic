@@ -32,7 +32,6 @@ import '../models/artist.dart'; // Import new model
 import '../models/album.dart'; // Import new model
 import '../models/session_handover.dart';
 import '../models/bitchord_page_models.dart';
-// import '../models/friend_listening.dart'; // Uncomment if FriendListening model and FirestoreService are used
 
 // Your Project Service Imports
 import '../services/audio_service.dart'; // Your audio player wrapper
@@ -94,7 +93,6 @@ import '../services/recommendation/autoplay_fill_runner.dart';
 import '../services/recommendation/queue_builder.dart';
 import '../services/listening_stats.dart';
 import '../services/innertube/library_playlists_parser.dart';
-// import '../services/firestore_service.dart'; // Uncomment if used
 
 // Your Project Utility Imports
 import '../utils/network_config.dart';

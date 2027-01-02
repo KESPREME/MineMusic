@@ -79,7 +79,7 @@ the sink handed the delegate for that mix (after rendering and splice) to
 `<cache>/mixdump/render/`, same file format, one file per mix; the mix's log line is
 tagged `MixSink` (plan type, takeover frame, resume lag found, deepest limiter gain,
 underruns). Off by default; nothing is written in release unless the channel turns it on. Pull with
-`adb exec-out run-as com.example.music_streaming_app cat cache/mixdump/<file>` (debug
+`adb exec-out run-as io.github.kespreme.minemusic cat cache/mixdump/<file>` (debug
 builds).
 
 ## `ClippingMediaSource(..., enableInitialDiscontinuity=false, ...)`: applied in P1c, only in AutoMix mode

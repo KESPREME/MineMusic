@@ -1,5 +1,6 @@
 // Android Auto gets opaque handles to snapshots. A tap plays the list the
 // driver saw, even if Home has refreshed or the library has been reordered.
+import '../app_platform.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -109,7 +110,7 @@ class CarBrowser {
     'artists': 'Artists',
   };
   static const _home = {'quick': 'Quick picks', 'mixes': 'Mixes'};
-  static const _package = 'com.example.music_streaming_app';
+  static String get _package => AppPlatform.applicationId;
 
   final _lists = <String, ({String title, List<Track> songs})>{};
   final _folders = <String, List<_Group>>{};

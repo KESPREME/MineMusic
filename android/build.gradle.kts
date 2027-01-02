@@ -2,19 +2,6 @@ import org.gradle.api.tasks.Delete
 import org.gradle.api.file.Directory
 import org.gradle.kotlin.dsl.*
 
-buildscript {
-    val kotlin_version by extra("2.1.20")
-
-    repositories {
-        google()
-        mavenCentral()
-        maven { url = uri("https://maven.google.com") }
-    }
-    dependencies {
-        classpath("com.google.gms:google-services:4.4.2")
-    }
-}
-
 allprojects {
     repositories {
         google()

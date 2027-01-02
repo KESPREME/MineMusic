@@ -2,20 +2,20 @@ name: Release
 
 # PUSH -> TEST -> SIGNED APK -> GITHUB RELEASE -> THE APP OFFERS IT.
 #
-# Every push to master/main (or a pushed v* tag) that passes CI becomes a release:
-#   * a signed universal APK and its SHA-256,
+# 1.5.0 produces signed DRAFT test releases (never published, no tag, never
+# pre-release) until the owner dispatches from master with phone_tested=true.
+#   * signed APKs and their SHA-256 files,
 #   * release notes (a hand-written release/notes/<version>.md if there is one,
 #     otherwise the commits since the last release, as plain sentences),
 #   * a banner and screenshots (release/images/, banner generated if missing),
-#   * update.json - the file the app reads to show "Software Update" with the
-#     notes and pictures, and to verify the download before installing it.
+#   * update.json (legacy/bridge feed) and update-app.json (new app feed).
 #
 # Setup is one time: see docs/RELEASING.md (tool/release/setup-signing.ps1).
 # Skip a release for one push with "[skip release]" in the commit message.
 
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, feat/1.5.0-app-id]
     tags: ['v*']
     paths-ignore:
       - '**/*.md'
@@ -23,6 +23,10 @@ on:
       - '.kiro/**'
   workflow_dispatch:
     inputs:
+      phone_tested:
+        description: 'Owner tested this 1.5.0 commit on a phone. Publish it.'
+        type: boolean
+        default: false
       prerelease:
         description: 'Publish on the beta channel (marked pre-release)'
         type: boolean
@@ -52,7 +56,7 @@ jobs:
     name: Build and publish
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,29 +127,44 @@ jobs:
               || echo "::warning::banner generation failed; the release goes out without one"
           fi
 
-      # Two APKs from one source. The universal one runs anywhere but is ~100 MB;
-      # the arm64 one is about a third of that and is what almost every phone
-      # downloads (the app picks by CPU). Both carry the same versionCode.
+      # New app: arm64 (~45 MB) and universal (~125 MB).
+      # Bridge: one per ABI (arm64-v8a, armeabi-v7a, x86_64) built separately
+      # for every release so manifest build always matches APK versionCode.
       - name: Build the APKs
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
         # No --no-pub here: resolving again is what writes the plugin list for a release.
         # The one left by "flutter pub get" names test-only plugins, and does not compile.
         run: |
-          flutter build apk --release --target-platform android-arm64 \
-            --build-name "${{ steps.plan.outputs.name }}" \
-            --build-number "${{ steps.plan.outputs.build }}"
-          cp build/app/outputs/flutter-apk/app-release.apk build/app-arm64.apk
-          flutter build apk --release \
-            --build-name "${{ steps.plan.outputs.name }}" \
-            --build-number "${{ steps.plan.outputs.build }}"
+          mkdir -p build
+          for abi in arm64 universal; do
+            flags=()
+            if [[ $abi == arm64 ]]; then flags+=(--target-platform android-arm64); fi
+            flutter build apk --release --flavor standard "${flags[@]}" \
+              --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
+            cp "build/app/outputs/flutter-apk/app-standard-release.apk" "build/standard-$abi.apk"
+          done
+          declare -A targets=(
+            [arm64-v8a]=android-arm64
+            [armeabi-v7a]=android-arm
+            [x86_64]=android-x64
+          )
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            flutter build apk --release --flavor bridge --target-platform "${targets[$abi]}" \
+              --build-name "${{ steps.plan.outputs.name }}" --build-number "${{ steps.plan.outputs.build }}"
+            cp "build/app/outputs/flutter-apk/app-bridge-release.apk" "build/bridge-$abi.apk"
+          done
 
       - name: Check the signature
         shell: bash
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           want=$(tr -d '[:space:]' < release/signing-certificate.sha256)
-          for apk in build/app-arm64.apk build/app/outputs/flutter-apk/app-release.apk; do
+          for apk in build/*.apk; do
+            id=io.github.kespreme.minemusic
+            if [[ "$apk" == build/bridge-* ]]; then id=com.example.music_streaming_app; fi
+            "$tools/aapt" dump badging "$apk" > badging.txt
+            grep -F "package: name='$id' versionCode='${{ steps.plan.outputs.build }}'" badging.txt
             "$tools/apksigner" verify --print-certs "$apk" | tee signature.txt
             got=$(grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]{64}' signature.txt | awk '{print $NF}')
             if [ "$got" != "$want" ]; then
@@ -167,13 +186,14 @@ jobs:
           echo "previous release tag: ${prev:-none}"
           flags=""
           if [ "${{ steps.plan.outputs.prerelease }}" = "true" ]; then flags="--prerelease true"; fi
+          flags="$flags --bridge-arm64 build/bridge-arm64-v8a.apk --bridge-armv7 build/bridge-armeabi-v7a.apk --bridge-x86_64 build/bridge-x86_64.apk"
           dart run tool/release/prepare.dart notes \
             --repo "$GITHUB_REPOSITORY" \
             --name "${{ steps.plan.outputs.name }}" \
             --build "${{ steps.plan.outputs.build }}" \
             --tag "$tag" \
-            --apk build/app/outputs/flutter-apk/app-release.apk \
-            --apk-arm64 build/app-arm64.apk \
+            --apk build/standard-universal.apk \
+            --apk-arm64 build/standard-arm64.apk \
             --out build/release \
             --from "$prev" --to HEAD \
             --min-sdk 24 $flags
@@ -183,7 +203,19 @@ jobs:
             cat build/release/notes.md
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify installed clients
+        run: python tool/release/check_clients.py build/release
+
       - name: Publish the release
+        if: >-
+          (steps.plan.outputs.name != '1.5.0' &&
+           (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+          ||
+          (steps.plan.outputs.name == '1.5.0' &&
+           github.event_name == 'workflow_dispatch' &&
+           github.ref == 'refs/heads/master' &&
+           inputs.phone_tested == true &&
+           inputs.prerelease != true)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -191,7 +223,26 @@ jobs:
           BUILD: ${{ steps.plan.outputs.build }}
           PRERELEASE: ${{ steps.plan.outputs.prerelease }}
           SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PHONE_TESTED: ${{ inputs.phone_tested }}
         run: bash tool/release/publish.sh build/release
+
+      - name: Create or refresh draft test release
+        if: >-
+          github.ref == 'refs/heads/feat/1.5.0-app-id'
+          || (steps.plan.outputs.name == '1.5.0' &&
+              !(github.event_name == 'workflow_dispatch' &&
+                github.ref == 'refs/heads/master' &&
+                inputs.phone_tested == true &&
+                inputs.prerelease != true))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.plan.outputs.name }}
+          BUILD: ${{ steps.plan.outputs.build }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: bash tool/release/draft.sh build/release
 
       - name: Keep the APK as a workflow artifact too
         uses: actions/upload-artifact@v4
@@ -200,4 +251,5 @@ jobs:
           path: |
             build/release/MineMusic-*.apk
             build/release/MineMusic-*.apk.sha256
+            build/release/update*.json
           retention-days: 14

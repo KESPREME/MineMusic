@@ -7,6 +7,9 @@
 // degrades instead of throwing.
 
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -100,6 +103,28 @@ enum ApkVerdict {
 
 class AppPlatform {
   AppPlatform._();
+
+  static const bridge = 'com.example.music_streaming_app';
+  static const standard = 'io.github.kespreme.minemusic';
+  static String applicationId = standard;
+  static String launchMove = '';
+
+  // A car can start the engine without an Activity or its method channel.
+  static Future<void> loadIdentity() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final files = await getApplicationSupportDirectory();
+      final lines = await File('${files.path}/identity').readAsLines();
+      final id = lines.first;
+      if (id != standard && id != bridge) throw const FormatException();
+      applicationId = id;
+      launchMove = lines.length > 1 ? lines.last : '';
+    } catch (_) {
+      // The Activity can answer if the startup marker could not be written.
+      final info = await _loadInfo();
+      if (info.packageName == bridge) applicationId = bridge;
+    }
+  }
 
   @visibleForTesting
   static MethodChannel channel = const MethodChannel('mine_music/app');

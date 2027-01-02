@@ -18,6 +18,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../app_platform.dart';
 import 'release_notes.dart';
 import 'update_http.dart';
 import 'update_json.dart';
@@ -356,14 +357,28 @@ class UpdateRepository {
   UpdateRepository({
     http.Client? client,
     this.repo = kDefaultUpdateRepo,
+    String? packageName,
     this.timeout = const Duration(seconds: 12),
     DateTime Function()? now,
-  })  : _client = client,
+  })  : _package = packageName,
+        _client = client,
         _ownsClient = client == null,
         _now = now ?? DateTime.now;
 
   /// `owner/name`.
   final String repo;
+  final String? _package;
+  bool get _standard => _package == AppPlatform.standard;
+
+  Future<Successor> successor(List<String> abis) async {
+    if (_standard) throw const FormatException();
+    final res = await _get(Uri.https(_apiHost, '/repos/$repo/releases/latest'), headers: _apiHeaders);
+    if (res.statusCode != 200) throw const FormatException();
+    final url = _manifestUrl(asMap(jsonDecode(_text(res)))!);
+    final manifest = await _fetchManifest(url!);
+    if (manifest?['package'] != AppPlatform.bridge) throw const FormatException();
+    return Successor.parse(asMap(manifest?['successor'])!, abis);
+  }
 
   /// Per request (the manifest and checksum downloads each get their own).
   final Duration timeout;
@@ -468,7 +483,12 @@ class UpdateRepository {
     final manifestUrl = _manifestUrl(json);
     if (manifestUrl != null) {
       final manifest = await _fetchManifest(manifestUrl);
+      if (_standard) {
+        if (manifest?['package'] != AppPlatform.standard) return null;
+        return Successor.parse(manifest!, abis).release;
+      }
       if (manifest != null) {
+        if (manifest.containsKey('package') && manifest['package'] != AppPlatform.bridge) return null;
         info = releaseFromManifest(manifest, abis: abis, release: json);
         // A manifest that lists no APK for this phone may still sit next to a
         // REST release that has one.
@@ -478,6 +498,7 @@ class UpdateRepository {
         }
       }
     }
+    if (_standard) return null;
     info ??= releaseFromGithub(json, abis: abis);
     if (info == null) return null;
 
@@ -496,7 +517,7 @@ class UpdateRepository {
 
   String? _manifestUrl(Map<String, dynamic> json) {
     for (final m in _restAssets(json)) {
-      if ((asTrimmed(m['name']) ?? '').toLowerCase() == kManifestAssetName) {
+      if ((asTrimmed(m['name']) ?? '').toLowerCase() == (_standard ? 'update-app.json' : kManifestAssetName)) {
         return asHttpsUrl(m['browser_download_url']);
       }
     }
@@ -596,4 +617,23 @@ class UpdateRepository {
   FetchResult _failureFromError(Object e) => looksOffline(e)
       ? const Failed(kOfflineMessage, offline: true)
       : const Failed(kUnreachableMessage);
+}
+
+class Successor {
+  const Successor(this.release, this.certificate);
+  final ReleaseInfo release;
+  final String certificate;
+
+  static Successor parse(Map<String,dynamic> json, List<String> abis) {
+    final release = releaseFromManifest(json, abis: abis);
+    final digest = normalizeSha256(json['certificate']);
+    final asset = release?.asset;
+    if (json['package'] != AppPlatform.standard || digest == null ||
+        release == null || release.build < 150 || asset == null ||
+        !asset.hasSafeName || asset.size <= 0 || asset.sha256.isEmpty ||
+        !Uri.parse(asset.url).path.endsWith('/${asset.name}')) {
+      throw const FormatException('Invalid Mine Music release');
+    }
+    return Successor(release, digest);
+  }
 }

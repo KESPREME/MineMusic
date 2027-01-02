@@ -58,7 +58,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$Package = 'com.example.music_streaming_app'
+$Package = 'io.github.kespreme.minemusic'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $OutDir = Join-Path $RepoRoot 'build\perf'
 Set-Location $RepoRoot

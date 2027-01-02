@@ -4,7 +4,6 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    id("com.google.gms.google-services")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -48,8 +47,19 @@ android {
         jvmTarget = JavaVersion.VERSION_1_8.toString()
     }
 
+    flavorDimensions += "installation"
+    productFlavors {
+        create("standard") {
+            dimension = "installation"
+            applicationId = "io.github.kespreme.minemusic"
+        }
+        create("bridge") {
+            dimension = "installation"
+            applicationId = "com.example.music_streaming_app"
+        }
+    }
+
     defaultConfig {
-        applicationId = "com.example.music_streaming_app"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -120,8 +130,6 @@ flutter {
 }
 
 dependencies {
-    implementation(platform("com.google.firebase:firebase-bom:33.11.0"))
-    implementation("com.google.firebase:firebase-firestore")
     // The media session, for the lock screen player (audio_service uses the same one).
     implementation("androidx.media:media:1.7.0")
 

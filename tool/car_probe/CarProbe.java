@@ -27,7 +27,7 @@ public final class CarProbe extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         main.postDelayed(() -> finishTest("FAIL timeout, step " + step), 45000);
-        ComponentName target = new ComponentName("com.example.music_streaming_app",
+        ComponentName target = new ComponentName(getIntent().getStringExtra("target"),
                 "com.ryanheise.audioservice.AudioService");
         browser = new MediaBrowser(this, target, new MediaBrowser.ConnectionCallback() {
             @Override public void onConnectionFailed() { finishTest("FAIL connect"); }
@@ -39,6 +39,16 @@ public final class CarProbe extends Activity {
                     return;
                 }
                 session = new MediaController(CarProbe.this, browser.getSessionToken());
+                // 1.4.0 keeps a loaded song playing on a voice-search miss.
+                // Observe the message when posted, before the next player tick.
+                session.registerCallback(new MediaController.Callback() {
+                    @Override public void onPlaybackStateChanged(PlaybackState state) {
+                        if (step == 3 && state != null && state.getErrorMessage() != null) {
+                            finishTest(state.getState() == PlaybackState.STATE_PLAYING
+                                    ? "PASS playback" : "FAIL search state " + state.getState());
+                        }
+                    }
+                });
                 load(browser.getRoot());
             }
         }, null);
@@ -82,7 +92,7 @@ public final class CarProbe extends Activity {
         PlaybackState state = session.getPlaybackState();
         MediaMetadata meta = session.getMetadata();
         if (state != null && state.getState() == PlaybackState.STATE_ERROR) {
-            finishTest(step == 3 && state.getErrorMessage() != null ? "PASS playback" : "FAIL error");
+            finishTest("FAIL error");
             return;
         }
         if (state != null && meta != null && state.getState() == PlaybackState.STATE_PLAYING &&
@@ -104,8 +114,13 @@ public final class CarProbe extends Activity {
                 extras.putString("android.intent.extra.title", "Fixture 1");
                 session.getTransportControls().playFromSearch("Fixture", extras);
             } else if (step == 2 && "Fixture 1".equals(title)) {
-                step++;
-                session.getTransportControls().playFromSearch("No such song", null);
+                // Metadata can arrive before the previous track's playback
+                // state has been replaced. Wait for this selection to settle.
+                if (state.getActiveQueueItemId() == 0 && state.getPosition() > 0) {
+                    step++;
+                    main.postDelayed(() -> session.getTransportControls()
+                            .playFromSearch("No such song", null), 800);
+                }
             }
         }
         main.postDelayed(this::check, 400);

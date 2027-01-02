@@ -1,6 +1,7 @@
 """Seed a fresh, debuggable emulator install with three silent WAV files."""
 import base64
 import io
+import sys
 import json
 import struct
 import subprocess
@@ -8,7 +9,7 @@ import wave
 import zlib
 from xml.sax.saxutils import escape
 
-APP = "com.example.music_streaming_app"
+APP = "com.example.music_streaming_app" if "--bridge" in sys.argv else "io.github.kespreme.minemusic"
 ADB = ["adb", "-s", "emulator-5554", "shell", "-T"]
 
 

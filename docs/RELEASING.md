@@ -7,7 +7,7 @@ git push  ->  CI (analyze + test)  ->  signed APK  ->  GitHub Release  ->  the a
                                    from the run      + SHA-256 + update.json
 ```
 
-Every push to `master`/`main` that passes CI becomes a release. The app checks GitHub when it
+Except for the gated 1.5.0 move below, pushes to `master`/`main` that pass CI become releases. The app checks GitHub when it
 opens (at most every six hours), tells you once per version, shows the notes and pictures,
 downloads the APK, verifies its SHA-256, and hands it to the system installer.
 
@@ -35,30 +35,60 @@ otherwise it prints what to paste into *Settings > Secrets and variables > Actio
 | `ANDROID_KEY_ALIAS` | key alias |
 | `ANDROID_KEY_PASSWORD` | key password |
 
-Both APKs carry the same versionCode, so Android treats them as one app. Without the secrets the release job **stops with a clear message** instead of publishing an APK that no
+The two ABIs of each package share a versionCode. Without the secrets the release job **stops with a clear message** instead of publishing an APK that no
 installed copy would accept.
 
-CI also compares the signature of both APKs with `release/signing-certificate.sha256` and stops
+CI also compares the package of every APK with its expected ID and the signature with `release/signing-certificate.sha256` and stops
 when they differ: an APK with another key installs on a clean phone and is refused by every phone
 that already has the app. Change that file only together with the key.
 
 The files go up to a draft release, which is published once all of them are there, and CI then
 asks GitHub the same questions the app does. See `tool/release/publish.sh`.
 
+## Moving to the permanent app ID
+
+1.5.0+150 starts the dual build. Pushes to `feat/1.5.0-app-id` (or running the
+release workflow without `phone_tested`) create or refresh a **draft** GitHub release
+with the signed test files and upload them as workflow artifacts — no tag is created,
+pre-release is off, and `/releases/latest` is unchanged. Test the exact commit on the
+owner's phone before dispatching from `master` with `phone_tested` checked. Both flavors
+use the same release key. Android reserves the main source set, so use `--flavor standard`
+(default) or `--flavor bridge`. Check the package and certificate of every build.
+
+Each release from `1.5.0` onward builds both `standard` (`io.github.kespreme.minemusic`)
+and `bridge` (`com.example.music_streaming_app`) at that release's own version and build
+number, so `update.json`'s build always equals the bridge APK's `versionCode`. That way,
+phones on 1.4.0 that tapped Later or Skip on 1.5.0, or bridge installs that tapped Not now,
+are offered the next release once (without looping or nagging) and move straight to the
+new app ID. The workflow exercises the actual released `UpdateRepository.fetchLatest` code
+from `v1.1.0+103`, `v1.2.0+105`, `v1.2.1+106`, `v1.3.0+107`, `v1.3.1+108`, and `v1.4.0+110`
+via `tool/release/check_clients.py`.
+
+Old installations use `update.json`. The new app (`io.github.kespreme.minemusic`) only
+uses `update-app.json` and never falls back to raw GitHub release assets.
+The new app APKs (`MineMusic-<version>.apk` for arm64 and
+`MineMusic-<version>-all-phones.apk` for universal) carry no ABI token in their
+filenames, while the three bridge APKs (`MineMusic-old-app-update-<version>-arm64-v8a.apk`,
+`-armeabi-v7a.apk`, `-x86_64.apk`) carry their exact ABI tokens. That way new users
+download normal `.apk` files, and even when `update.json` is unavailable, every legacy
+updater matches its exact ABI bridge APK in any asset order and never picks the new-ID APK.
+
 ## What a release contains
 
 | Asset | Used for |
 | --- | --- |
-| `MineMusic-<version>-b<build>.apk` | the universal APK (~100 MB; runs on any CPU) |
-| `MineMusic-<version>-b<build>-arm64-v8a.apk` | the arm64 APK (about a third of the size); the app picks it on phones that run arm64, which is nearly all of them |
-| `...apk.sha256` | checksum (also inside `update.json`) |
-| `update.json` | what the app reads: version, notes, images, size, checksum |
+| `MineMusic-<version>.apk` | new app arm64 APK (~45 MB); recommended for nearly all phones |
+| `MineMusic-<version>-all-phones.apk` | new app universal APK (~125 MB; runs on any CPU) |
+| `MineMusic-old-app-update-<version>-<abi>.apk` | bridge APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for old installations |
+| `...apk.sha256` | checksum for each APK (also inside `update.json` / `update-app.json`) |
+| `update-app.json` | permanent feed with explicit ABIs, version, notes, images, size and checksum |
+| `update.json` | legacy feed with the bridge assets and `successor` |
 | `...-banner.png`, `...-<screenshot>` | shown in the app's update screen and the release page |
 
 ### Versions
-* `version:` in `pubspec.yaml` is the **name** (`1.1.0`). Bump it when you want a new name.
-* The **build number** (Android's versionCode) is `workflow run number + 100`, so it always goes up
-  and needs no commit. Tag: `v1.1.0+142`.
+* `version:` in `pubspec.yaml` is the **name** (`1.5.0`). Bump it when you want a new name.
+* The **build number** (Android versionCode) is pinned to `150` for `1.5.0` (1.4.0 used `110`).
+  For later versions use the greater of the pubspec build and the workflow run number plus 100.
 * Push a tag `v2.0.0` (or `v2.0.0+500`) to pick the name yourself. `-beta.1` names, or *Run
   workflow > prerelease*, publish on the **beta channel** (marked pre-release; only phones with
   *Get early builds* on see them).
@@ -94,7 +124,7 @@ In order of preference:
   "releaseUrl": "https://github.com/<owner>/<repo>/releases/tag/v1.1.0%2B142" }
 ```
 
-Without `update.json` the app falls back to the GitHub release body (same layout, parsed) and a
+Without `update.json` the legacy client falls back to the GitHub release body (same layout, parsed) and a
 sibling `.sha256` asset.
 
 ## In the app
@@ -121,7 +151,7 @@ sibling `.sha256` asset.
 | App says up to date after a push | Checks are throttled to 6 h; *Software update > Check for updates* forces one. GitHub's unauthenticated API allows 60 requests/hour per IP. |
 | Wrong notes | Add `release/notes/<version>.md`, or reword commits. |
 | Banner missing | CI uses ImageMagick; commit `release/images/banner.png` to control it. |
-| Roll back | Delete the release on GitHub; `releases/latest` falls back to the previous one. Installed phones keep what they have (Android never downgrades). To supersede a bad build, push a fix: it gets a higher build number. |
+| Roll back | Keep v1.5.0+150 and its assets available permanently. Ship a fix with a higher build number. Android refuses downgrades. |
 
 ## Local release build
 
